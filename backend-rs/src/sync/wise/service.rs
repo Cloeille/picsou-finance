@@ -24,6 +24,7 @@ use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
 
 const TOKEN_REFUSED_CODE: &str = "SESSION_EXPIRED";
+const REMOVED: &str = "The Wise connection was removed during the sync.";
 const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
 
 /// WiseConnectionStatusResponse. The token itself is never returned.
@@ -39,7 +40,7 @@ pub(super) struct ConnectionStatus {
 }
 
 /// Reads the jars once to prove the token works, then stores it and imports them. A refused
-/// token stores nothing.
+/// token stores nothing, and neither does one whose connection was removed meanwhile.
 pub(super) async fn connect(
     state: &AppState,
     api_token: &str,
@@ -49,15 +50,22 @@ pub(super) async fn connect(
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;
     let token = java_trim(api_token);
+    let removals = &state.connectors.removals;
+    let sign_in = removals.sign_in(SOURCE, member.id);
     let jars = fetch_jars(state, token).await?;
     let encrypted = state.crypto.encrypt(token)?;
     let now = state.clock.now();
     prefetch_rates(state, &jars, member.id).await?;
     let mut tx = state.db.begin().await?;
     store::save_token(&mut tx, member.id, &encrypted, now).await?;
-    tracing::info!("Wise token stored for member {member_id}");
     let responses = import_jars(state, &mut tx.as_handle(), &jars, member.id, now).await?;
-    tx.commit().await?;
+    if !removals
+        .commit_unless_removed(tx, sign_in, SOURCE, member.id)
+        .await?
+    {
+        return Err(WiseError::sync(REMOVED).into());
+    }
+    tracing::info!("Wise token stored for member {member_id}");
     Ok(responses)
 }
 
@@ -94,9 +102,12 @@ pub(super) async fn connection_status(
 }
 
 pub(super) async fn delete_connection<'e>(
+    state: &AppState,
     db: impl crate::db::DbExec<'e>,
     member_id: i64,
 ) -> sqlx::Result<bool> {
+    let removals = &state.connectors.removals;
+    removals.record(SOURCE, member_id).await;
     let deleted = store::delete_by_member(db, member_id).await?;
     tracing::info!("Wise connection cleared for member {member_id}");
     Ok(deleted)
@@ -194,6 +205,10 @@ async fn try_sync(
     let jars = fetch_jars(state, &token).await?;
     prefetch_rates(state, &jars, member_id).await?;
     let mut tx = state.db.begin().await?;
+    // The connection first, then its accounts: the order an account deletion takes them in.
+    if !store::lock(&mut tx, connection.id).await? {
+        return Err(WiseError::sync(REMOVED));
+    }
     let member = members::find_by_id(&mut tx, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;

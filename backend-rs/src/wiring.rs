@@ -603,8 +603,31 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                     crate::sync::wallets::lock_wallet(conn, wallet_id, member_id).await?;
                 }
             }
-            // The scheduled syncs of the others write the accounts first, or lock the member before
-            // both. Connecting Wise or an exchange again writes the connection first.
+            K::Wise => {
+                crate::db::query("SELECT id FROM wise_connection WHERE member_id = $1 FOR UPDATE")
+                    .bind(member_id)
+                    .fetch_optional(conn)
+                    .await?;
+            }
+            K::Simplefin => {
+                crate::db::query(
+                    "SELECT id FROM simplefin_connection WHERE member_id = $1 FOR UPDATE",
+                )
+                .bind(member_id)
+                .fetch_optional(conn)
+                .await?;
+            }
+            K::Exchange => {
+                crate::db::query(
+                    "SELECT id FROM crypto_exchange_session \
+                     WHERE exchange_type = $1 AND member_id = $2 FOR UPDATE",
+                )
+                .bind(&connection.discriminator)
+                .bind(member_id)
+                .fetch_all(conn)
+                .await?;
+            }
+            // The syncs of the others write the accounts first, or lock the member before both.
             _ => {}
         }
         Ok(())
@@ -642,21 +665,8 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 true
             }
             K::Exchange => {
-                let id: Option<i64> = crate::db::query_scalar(
-                    "SELECT id FROM crypto_exchange_session WHERE exchange_type = $1 AND member_id = $2",
-                )
-                .bind(&connection.discriminator)
-                .bind(member_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-                let Some(id) = id else {
-                    return Ok(RemovedConnection::simple(false));
-                };
-                crate::db::query("DELETE FROM crypto_exchange_session WHERE id = $1")
-                    .bind(id)
-                    .execute(&mut *conn)
-                    .await?;
-                true
+                let exchange = &connection.discriminator;
+                crate::sync::exchanges::delete_connection(&state, conn, exchange, member_id).await?
             }
             K::Amundi => delete_sidecar(&state, &mut *conn, SidecarBank::Amundi, member_id).await?,
             K::Cmes => {
@@ -729,16 +739,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 rows > 0
             }
             K::Simplefin => {
-                let rows =
-                    crate::db::query("DELETE FROM simplefin_connection WHERE member_id = $1")
-                        .bind(member_id)
-                        .execute(&mut *conn)
-                        .await?
-                        .rows_affected();
-                rows > 0
+                crate::sync::simplefin::delete_connection(&state, conn, member_id).await?
             }
             K::Yomoni => crate::sync::yomoni::delete_connection(&mut *conn, member_id).await?,
-            K::Wise => crate::sync::wise::delete_connection(&mut *conn, member_id).await?,
+            K::Wise => crate::sync::wise::delete_connection(&state, conn, member_id).await?,
             K::Louve => {
                 let removal =
                     crate::sync::louve::service::delete_connection_in(&state, conn, member_id)

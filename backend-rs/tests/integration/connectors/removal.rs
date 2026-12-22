@@ -4,16 +4,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::testing::{Client, Response, TestApp};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
     DelayedNotify, admin, answer, app_with_sidecar, count, seed_account, session_of, store_session,
 };
+use crate::writer_free::Slow;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -482,6 +485,28 @@ async fn deleting_the_last_account_waits_for_a_sync_that_is_writing_it() {
             ),
             false,
         ),
+        (
+            "wise_jar_102",
+            "wise_connection",
+            insert("wise_connection", "api_token", "'token'"),
+            false,
+        ),
+        (
+            "sfin_1",
+            "simplefin_connection",
+            insert("simplefin_connection", "access_url", "'url'"),
+            false,
+        ),
+        (
+            "crypto_exchange_meria",
+            "crypto_exchange_session",
+            insert(
+                "crypto_exchange_session",
+                "exchange_type, api_key",
+                "'MERIA', 'key'",
+            ),
+            false,
+        ),
     ] {
         let app = TestApp::with_admin().await;
         let (client, member_id) = admin(&app).await;
@@ -543,6 +568,250 @@ async fn deleting_the_last_account_waits_for_a_sync_that_is_writing_it() {
         assert_eq!(count(&app, &left).await, 0, "{external_id}");
         let live = "SELECT count(*) FROM account WHERE deleted_at IS NULL";
         assert_eq!(count(&app, live).await, 0, "{external_id}");
+    }
+}
+
+/// A connection made with a token or an API key: no login, but the provider is asked before the
+/// connection is stored.
+#[derive(Debug, Clone, Copy)]
+enum Token {
+    Wise,
+    Simplefin,
+    Meria,
+}
+
+impl Token {
+    const ALL: [Self; 3] = [Self::Wise, Self::Simplefin, Self::Meria];
+
+    fn table(self) -> &'static str {
+        match self {
+            Self::Wise => "wise_connection",
+            Self::Simplefin => "simplefin_connection",
+            Self::Meria => "crypto_exchange_session",
+        }
+    }
+
+    fn external_id(self) -> &'static str {
+        match self {
+            Self::Wise => "wise_jar_102",
+            Self::Simplefin => "sfin_1",
+            Self::Meria => "crypto_exchange_meria",
+        }
+    }
+
+    fn connect(self, client: &Client) -> picsou::testing::Request {
+        let claim = "https://beta-bridge.simplefin.org/simplefin/claim/abc";
+        match self {
+            Self::Wise => client
+                .post("/api/wise/connect")
+                .json(&json!({ "token": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" })),
+            Self::Simplefin => client
+                .post("/api/simplefin/connect")
+                .json(&json!({ "token": STANDARD.encode(claim) })),
+            Self::Meria => client
+                .post("/api/crypto/exchange")
+                .json(&json!({ "type": "MERIA", "apiKey": "synthetic-key" })),
+        }
+    }
+
+    /// The request that disconnects it, or syncs it.
+    async fn url(self, app: &TestApp, sync: bool) -> String {
+        match (self, sync) {
+            (Self::Wise, true) => "/api/wise/sync".to_owned(),
+            (Self::Wise, false) => "/api/wise/connection".to_owned(),
+            (Self::Simplefin, true) => "/api/simplefin/sync".to_owned(),
+            (Self::Simplefin, false) => "/api/simplefin/connection".to_owned(),
+            (Self::Meria, _) => {
+                let id: i64 = picsou::db::query_scalar("SELECT id FROM crypto_exchange_session")
+                    .fetch_one(&app.state.db)
+                    .await
+                    .unwrap();
+                let action = if sync { "/sync" } else { "" };
+                format!("/api/crypto/exchange/{id}{action}")
+            }
+        }
+    }
+
+    /// Answers every request of the provider, the first one of a connection through `first`.
+    async fn answer(self, server: &MockServer, first: impl wiremock::Respond + 'static) {
+        let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+        let none = ok(json!({ "success": true, "data": [] }));
+        let jar = json!([{
+            "id": 102, "currency": "EUR", "type": "SAVINGS", "name": "Jar",
+            "totalWorth": { "value": 60, "currency": "EUR" },
+        }]);
+        let account = json!({ "errors": [], "accounts": [{
+            "id": "1", "name": "Checking", "currency": "EUR", "balance": "60.00",
+            "balance-date": 1_768_046_400, "transactions": [],
+        }] });
+        let (first_path, others) = match self {
+            Self::Wise => ("/v2/profiles", vec![("/v4/profiles/11/balances", ok(jar))]),
+            Self::Simplefin => (
+                "/simplefin/claim/abc",
+                vec![("/simplefin/accounts", ok(account))],
+            ),
+            Self::Meria => (
+                "/status",
+                vec![
+                    ("/wallets", none.clone()),
+                    ("/stakings", none.clone()),
+                    ("/lendings", none),
+                ],
+            ),
+        };
+        Mock::given(path(first_path))
+            .respond_with(first)
+            .mount(server)
+            .await;
+        for (url_path, answer) in others {
+            Mock::given(path(url_path))
+                .respond_with(answer)
+                .mount(server)
+                .await;
+        }
+    }
+
+    fn first_answer(self) -> ResponseTemplate {
+        let answer = ResponseTemplate::new(200);
+        match self {
+            Self::Wise => answer.set_body_json(json!([{ "id": 11, "type": "PERSONAL" }])),
+            Self::Simplefin => {
+                answer.set_body_string("https://user:synthetic@beta-bridge.simplefin.org/simplefin")
+            }
+            Self::Meria => answer.set_body_json(json!({ "success": true })),
+        }
+    }
+
+    async fn app(self, server: &MockServer) -> TestApp {
+        let app = TestApp::builder()
+            .env("WISE_API_URL", server.uri())
+            .env("MERIA_BASE_URL", server.uri())
+            .with_admin()
+            .spawn()
+            .await;
+        app.state.sync.simplefin.route_bridge_to(&server.uri());
+        app
+    }
+}
+
+#[tokio::test]
+async fn a_token_accepted_after_its_connection_was_removed_does_not_bring_it_back() {
+    for token in Token::ALL {
+        for with_its_last_account in [true, false] {
+            let case = format!("{token:?} (account: {with_its_last_account})");
+            let server = MockServer::start().await;
+            token.answer(&server, token.first_answer()).await;
+            let app = token.app(&server).await;
+            let (client, member_id) = admin(&app).await;
+            let connected = token.connect(&client).send().await;
+            assert!(
+                connected.status.is_success(),
+                "{case}: {}",
+                connected.text()
+            );
+            let external_id = token.external_id();
+            let exists = "SELECT count(*) FROM account";
+            if count(&app, exists).await == 0 {
+                let name = "Compte";
+                seed_account(
+                    &app,
+                    member_id,
+                    external_id,
+                    name,
+                    "CHECKING",
+                    "Bank",
+                    false,
+                )
+                .await;
+            }
+            let removal = if with_its_last_account {
+                format!("/api/accounts/{}", account_id(&app, external_id).await)
+            } else {
+                token.url(&app, false).await
+            };
+
+            server.reset().await;
+            let (slow, asked) = Slow::answering(token.first_answer());
+            token.answer(&server, slow).await;
+            let removing = async {
+                tokio::time::timeout(DEADLINE, asked.notified())
+                    .await
+                    .expect("the provider is asked");
+                client.delete(&removal).send().await
+            };
+            let (connected, removed) = tokio::join!(token.connect(&client).send(), removing);
+
+            assert_eq!(removed.status, 204, "{case}: {}", removed.text());
+            assert_eq!(connected.status, 422, "{case}: {}", connected.text());
+            let detail = connected.json()["detail"].to_string();
+            assert!(detail.contains("was removed during"), "{case}: {detail}");
+            let left = format!("SELECT count(*) FROM {}", token.table());
+            assert_eq!(count(&app, &left).await, 0, "{case}");
+
+            // Connecting again after the removal is a new choice.
+            if !matches!(token, Token::Meria) {
+                server.reset().await;
+                token.answer(&server, token.first_answer()).await;
+                let again = token.connect(&client).send().await;
+                assert!(again.status.is_success(), "{case}: {}", again.text());
+                assert_eq!(count(&app, &left).await, 1, "{case}");
+            }
+        }
+    }
+}
+
+/// The counterpart of `deleting_the_last_account_waits_for_a_sync_that_is_writing_it`: a sync that
+/// wrote an account before it locked its connection would deadlock with the deletion here.
+#[tokio::test]
+async fn a_token_sync_waits_for_the_removal_of_its_connection_and_writes_nothing() {
+    for token in Token::ALL {
+        let server = MockServer::start().await;
+        token.answer(&server, token.first_answer()).await;
+        let app = token.app(&server).await;
+        let (client, member_id) = admin(&app).await;
+        let connected = token.connect(&client).send().await;
+        assert!(
+            connected.status.is_success(),
+            "{token:?}: {}",
+            connected.text()
+        );
+        if count(&app, "SELECT count(*) FROM account").await == 0 {
+            let (id, name) = (token.external_id(), "Compte");
+            seed_account(&app, member_id, id, name, "CHECKING", "Bank", false).await;
+        }
+        let account = account_id(&app, token.external_id()).await;
+        let sync = token.url(&app, true).await;
+
+        let mut removal = app.state.db.begin().await.unwrap();
+        let table = token.table();
+        picsou::db::query(&format!("SELECT id FROM {table} FOR UPDATE"))
+            .fetch_one(&mut removal)
+            .await
+            .unwrap();
+        let removing = async {
+            if app.state.db.is_sqlite() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            } else {
+                tokio::time::timeout(DEADLINE, blocks_another(&mut removal))
+                    .await
+                    .expect("the sync waits for the removal");
+            }
+            picsou::db::query("UPDATE account SET current_balance = 7 WHERE id = $1")
+                .bind(account)
+                .execute(&mut removal)
+                .await
+                .unwrap_or_else(|e| panic!("{token:?}: {e}"));
+            picsou::db::query(&format!("DELETE FROM {table}"))
+                .execute(&mut removal)
+                .await
+                .unwrap();
+            removal.commit().await.unwrap();
+        };
+        let (synced, ()) = tokio::join!(client.post(&sync).send(), removing);
+
+        assert_eq!(synced.status, 422, "{token:?}: {}", synced.text());
+        let written = "SELECT count(*) FROM account WHERE current_balance <> 7";
+        assert_eq!(count(&app, written).await, 0, "{token:?}");
     }
 }
 

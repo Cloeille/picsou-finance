@@ -436,8 +436,13 @@ A sync locks its connection's row, then writes the accounts. Some lock the famil
 both: Yomoni, Louve, Interactive Brokers, and the connectors built with
 `SyncTemplate::new(.., true)`. An account deletion takes the same locks in the same order
 (`ConnectionRemoval::lock_connection`, `ledger/locks.rs`), otherwise PostgreSQL ends one of the
-two as a deadlock. Connections made with a token (Wise, SimpleFIN, the crypto exchanges) have
-neither guard yet while the member connects them again.
+two as a deadlock.
+
+Connections made with a token or an API key (Wise, SimpleFIN, the crypto exchanges) have no login,
+but follow the same two rules: `Removals::commit_unless_removed` stores the connection only if it
+was not removed since the provider was asked, and their syncs lock the connection before the
+accounts. A sync that finds its connection gone writes nothing. Both cases answer 422 without an
+error code.
 
 #### Starting an employee savings connector
 

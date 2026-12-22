@@ -682,7 +682,7 @@ async fn every_endpoint_acts_for_the_signed_in_member_only() {
         json!({ "connected": false })
     );
     assert!(
-        !wise::delete_connection(&wise.app.state.db, alice)
+        !wise::delete_connection(&wise.app.state, &wise.app.state.db, alice)
             .await
             .expect("delete")
     );
