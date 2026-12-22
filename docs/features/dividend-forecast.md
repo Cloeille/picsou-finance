@@ -92,7 +92,8 @@ the row as something other than a credit or names another instrument. The automa
 1. Owned accounts only. Categories are member-scoped, so a co-owned row is classified by its owner.
 2. Credits of the last 45 days: amount > 0, category not set manually (`categoryManual`, which
    an explicit category on a manual transaction now sets, or any hand-entered row that already
-   has a category), not budget-neutral (a CORUM Life row, see
+   has a category), not budget-neutral (a corporate action in a
+   [Fortuneo](./fortuneo.md#securities-ledger) PEA or CTO, or a CORUM Life row, see
    [CORUM Life](./corum-life.md#operations)), type empty, `DEPOSIT` or `DIVIDEND`,
    category empty or of kind INCOME, and not a Trade Republic `TRADING` row. A TRANSFER or EXPENSE
    auto category marks a trade leg (TR books the BUY investment leg and the SELL cash leg as
