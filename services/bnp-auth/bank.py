@@ -1052,10 +1052,7 @@ class BrowserBankClient:
             landing = landing_host(page.url, brand)
             snapshot = await self._first_snapshot(state, brand, landing, deadline - time.monotonic())
             session = encode_session(brand, await state["context"].cookies(), landing)
-            # Only a complete snapshot is kept: `/accounts` serves it without another read, so an answer missed
-            # here would stay missed, while the usual read may well get it.
-            if (snapshot is not None and all(account["snapshotComplete"] for account in snapshot[0])
-                    and not state["guard"].tainted):
+            if snapshot is not None and not state["guard"].tainted:
                 self._remember(session, snapshot)
             return session
         except HTTPException as exc:
@@ -1196,7 +1193,8 @@ class BrowserBankClient:
         synthesis: list[dict] = []
         securities = [row for row in rows if row["kind"] in ("PEA", "COMPTE_TITRES") and not row["cash"]]
         if securities:
-            # Without it the securities accounts are incomplete; the others do not depend on it.
+            # Without it the securities accounts are incomplete, and the backend leaves them out of this sync;
+            # the others do not depend on it.
             synthesis = await self._optional(page, "synthesis", {}, parsers.parse_synthesis) or []
         for row in rows:
             if row["cash"]:

@@ -1339,21 +1339,26 @@ class FlowTest(unittest.TestCase):
             run(self.client.accounts(session))
         launch.assert_awaited_once()
 
-    def test_a_first_snapshot_that_missed_an_answer_is_read_again_not_served(self):
-        for missed, failure in (
-            ("synthesis", HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")),
-            ("history", HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")),
-            ("history", RuntimeError("Failed to fetch")),
-        ):
-            with self.subTest(missed=missed, failure=type(failure).__name__):
-                async def fetch(_page, key, body=None):
-                    if key == missed:
-                        raise failure
-                    return {**self.SECURITIES_ANSWERS, "synthesis": {"codeRetour": 0, "data": {}}}[key]
+    def test_a_first_snapshot_keeps_the_other_accounts_when_the_securities_cannot_be_read(self):
+        async def fetch(_page, key, body=None):
+            if key == "synthesis":
+                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            return self.SECURITIES_ANSWERS[key]
 
-                session, _ = self.complete_none(self.logged_in_page(), fetch)
-                self.assertEqual(len(self.client._first), 0)
-                self.assertEqual(bank.decode_session_state(session)[2], "mabanqueprivee.bnpparibas")
+        session, _ = self.complete_none(self.logged_in_page(), fetch)
+        with patch.object(bank, "launch", AsyncMock(side_effect=AssertionError("read at login already"))):
+            result = run(self.client.accounts(session))
+        self.assertEqual([(a["kind"], a["snapshotComplete"]) for a in result["accounts"]],
+                         [("CURRENT_ACCOUNT", True), ("PEA", False)])
+
+    def test_a_history_that_gets_no_answer_at_login_is_read_again_by_accounts(self):
+        async def fetch(_page, key, body=None):
+            if key == "history":
+                raise RuntimeError("Failed to fetch")
+            return {**self.SECURITIES_ANSWERS, "synthesis": {"codeRetour": 0, "data": {}}}[key]
+
+        self.complete_none(self.logged_in_page(), fetch)
+        self.assertEqual(len(self.client._first), 0)
 
     def test_an_old_first_snapshot_or_another_session_is_not_served(self):
         session, _ = self.complete_none(self.logged_in_page(), self.answering())

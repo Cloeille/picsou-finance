@@ -111,8 +111,6 @@ endpoint's constant path instead of its name, both in the login window and in a 
 
 The first snapshot is read **in the browser that logged in**, at the end of `/complete`, and kept in memory
 (keyed by a hash of the session state, 120 s, one `/accounts` call) for the `/accounts` call that follows.
-A snapshot with an incomplete account is not kept: that call reads again and may get what was missed.
-(Desktop reads again too, with the captured cookies, and falls back to the login window's snapshot.)
 A later `/accounts` opens a new browser, restores the cookies and goes to the host the login ended on (recorded
 in the session state as `landing`, one of the bank's own hosts; `brand.base` only for a state saved without it),
 because the private banking space is on another `.bnpparibas` host and host-only cookies do not travel across
