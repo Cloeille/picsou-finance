@@ -4,9 +4,11 @@ No real Firefox starts: a fake launcher stands in, and the bank's `complete` hoo
 """
 
 import asyncio
+import dataclasses
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -410,6 +412,33 @@ class CompletionTtlTest(AttemptTestCase):
         self.assertEqual(self.launcher.displays[0].stopped, 1)
         await self.attempts.start("member-2", 412, 860)
 
+    async def test_a_timeout_raised_inside_the_hook_is_the_hook_failing_not_the_bound(self):
+        self.fake_bank.outcomes = [TimeoutError()]
+        with self.assertLogs(LOG_NAME, level="DEBUG") as captured:
+            attempt = await self.attempts.start("member-1", 412, 860)
+            write_bank_cookie(self.attempts.profile_dir("member-1"))
+            body = await self.until(attempt.process_id, {"DONE", "FAILED"})
+        self.assertEqual(body, {"status": "FAILED", "errorCode": "INTERNAL_ERROR"})
+        self.assertNotIn("hook timed out", "\n".join(captured.output))
+
+    async def test_a_cookie_read_that_never_returns_is_bounded_too(self):
+        self.fake_bank.outcomes = [Done({"token": "t"})]
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def stuck_read(profile_dir):
+            release.wait(5)
+            return []
+
+        self.attempts.bank = dataclasses.replace(self.attempts.bank, cookies=stuck_read)
+        with patch.object(attempts_module, "COMPLETE_TIMEOUT_SECONDS", 0.05):
+            attempt = await self.attempts.start("member-1", 412, 860)
+            write_bank_cookie(self.attempts.profile_dir("member-1"))
+            body = await self.until(attempt.process_id, {"DONE", "FAILED"})
+        self.assertEqual(body, {"status": "FAILED", "errorCode": "AUTH_ATTEMPT_EXPIRED"})
+        self.assertEqual(self.fake_bank.calls, [])
+        self.assertFalse(attempt.completing)
+
 
 class LifecycleTest(AttemptTestCase):
     async def test_status_of_an_unknown_id_is_none(self):
@@ -545,6 +574,21 @@ class ProfileRaceTest(AttemptTestCase):
         self.attempts.launcher = launcher
         attempt = await self.attempts.start(key, 412, 860)
         return attempt, slow, launches
+
+    async def test_another_members_firefox_still_stopping_holds_the_only_slot(self):
+        attempt, slow, launches = await self.start_with_slow_stop()
+        self.addCleanup(slow.release.set)
+        cancel = asyncio.ensure_future(self.attempts.cancel(attempt.process_id))
+        await asyncio.sleep(0.05)
+        self.assertFalse(attempt.live)
+        with self.assertRaises(HTTPException) as caught:
+            await self.attempts.start("member-2", 412, 860)
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (503, "UPSTREAM_UNAVAILABLE"))
+        self.assertEqual(len(launches), 1, "a second Xvnc and Firefox started while the first still held its memory")
+        slow.release.set()
+        await cancel
+        await self.attempts.start("member-2", 412, 860)
+        self.assertEqual(len(launches), 2)
 
     async def test_a_start_waits_for_the_previous_firefox_to_finish_stopping(self):
         attempt, slow, launches = await self.start_with_slow_stop()

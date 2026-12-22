@@ -95,6 +95,11 @@ class Attempt:
         return self.status in LIVE_STATUSES
 
     @property
+    def occupies_slot(self) -> bool:
+        """Live, or its Xvnc and Firefox still stopping: either way they hold the container's memory."""
+        return self.live or (self.stopping is not None and not self.stopping.done())
+
+    @property
     def expired(self) -> bool:
         """Past the TTL while still waiting. A `complete` in progress, or Firefox stopping after it: never discarded."""
         return (
@@ -199,7 +204,8 @@ class Attempts:
             for previous in live:
                 await self._end(previous, CANCELLED)
             await self._settle(profile_key)
-            if sum(1 for a in self.items.values() if a.live) >= MAX_LIVE_ATTEMPTS:
+            # A display still stopping holds its memory: it counts until its processes are gone.
+            if sum(1 for a in self.items.values() if a.occupies_slot) >= MAX_LIVE_ATTEMPTS:
                 raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
             attempt = Attempt(uuid.uuid4().hex, profile_key)
             try:
@@ -321,8 +327,7 @@ class Attempts:
             if self._start_lock.locked() or lock.locked():
                 continue
             async with self._start_lock, lock:
-                if any(a.profile_key == key and (a.live or a.stopping is not None and not a.stopping.done())
-                       for a in self.items.values()):
+                if any(a.profile_key == key and a.occupies_slot for a in self.items.values()):
                     continue
                 try:
                     path = self.profile_dir(key)
@@ -383,11 +388,14 @@ class Attempts:
                     # From here to the end of `complete` the TTL must not end the attempt.
                     attempt.completing = True
                     try:
-                        cookies = await asyncio.to_thread(self.bank.cookies, profile_dir)
-                        async with asyncio.timeout(COMPLETE_TIMEOUT_SECONDS):
+                        async with asyncio.timeout(COMPLETE_TIMEOUT_SECONDS) as deadline:
+                            cookies = await asyncio.to_thread(self.bank.cookies, profile_dir)
                             outcome = await self.bank.complete(attempt, cookies)
                     except TimeoutError:
-                        self.log.warning("%s remote login hook timed out attempt=%s", self.bank.label, attempt.process_id[:8])
+                        # A timeout of the hook's own is the hook failing, not the bound: INTERNAL_ERROR below.
+                        if not deadline.expired():
+                            raise
+                        self.log.warning("%s remote login cookie read or hook timed out attempt=%s", self.bank.label, attempt.process_id[:8])
                         outcome = Failed("AUTH_ATTEMPT_EXPIRED")
                     finally:
                         attempt.completing = False
