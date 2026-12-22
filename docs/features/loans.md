@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 
 ## Sign convention
 
@@ -47,6 +47,11 @@ The daily snapshot job (`SchedulerService.dailySnapshots`) calls
 `AccountService.liveBalanceEur(account)`, which for LOAN accounts is now branched to compute the
 remaining capital from the formula. As a result, the historical balance chart shows the natural
 "décote" — the balance steps down each month as installments are paid.
+
+The loan form creates the account with the typed balance, then saves the schedule: `PUT /debt` on a
+manual loan brings the day's DERIVED point to the remaining capital
+(`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure,
+and terms that never repay, whose capital outgrows a stored balance, leave the point as it was.
 
 ### Key files
 

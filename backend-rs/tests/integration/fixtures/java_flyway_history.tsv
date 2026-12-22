@@ -169,3 +169,4 @@
 169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
 170	174	amex stored credentials	SQL	V174__amex_stored_credentials.sql	1649572439	t
 171	175	ibkr cash history backfill	SQL	V175__ibkr_cash_history_backfill.sql	-1833772744	t
+172	176	linxea sidecar session	SQL	V176__linxea_sidecar_session.sql	628881681	t

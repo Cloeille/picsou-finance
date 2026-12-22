@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -48,6 +48,17 @@ Estimate (manual button, or monthly job)
 
 Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 ```
+
+**The day's point follows the balance.** Creating the account records the day at the cost basis,
+and the estimate comes right after: the point would stay on the curve as a one-day spike. So
+whatever changes the balance (an applied estimate, the cost-basis floor of the form or of a failed
+estimate) also calls `valuation::refresh_today_point` in the same transaction: it writes what the
+daily job would record (value and invested amount) over today's DERIVED point, in the application's
+time zone. It never touches a MANUAL point or another day, and creates none: a day without a point,
+as when the monthly job runs before the daily one, is left to the daily job. Without a EUR rate for
+the account's currency the point is kept as it was. An estimate that ends after the member locked
+the value (`MANUAL`) is stored but not applied. Correcting the price or the fees of a property that
+has a value changes neither its balance nor the point.
 
 ### Key files
 

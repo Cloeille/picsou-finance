@@ -509,7 +509,7 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS: default the 6 pure-HTTP bank connectors to `native://<service>`.
+    /// APP_NATIVE_SIDECARS: default the 5 pure-HTTP bank connectors to `native://<service>`.
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
@@ -687,6 +687,10 @@ pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "degiro-auth",
     "natixis-auth",
 ];
+
+/// Sidecars that exist only in-process (no container, no row in sidecars.tsv), with the URL
+/// variable that may still point them elsewhere (tests point it at a wiremock sidecar).
+pub const NATIVE_ONLY_SIDECAR_SERVICES: &[(&str, &str)] = &[("linxea-auth", "LINXEA_AUTH_URL")];
 
 /// Sidecar compose service name, its URL variable, the production default and the dev default:
 /// the rows of sidecars.tsv, which the Helm chart check and the workflow tests read too.
@@ -910,6 +914,12 @@ impl Config {
                 };
                 (name, value)
             })
+            .chain(NATIVE_ONLY_SIDECAR_SERVICES.iter().map(|(name, var)| {
+                let value = env
+                    .get(var)
+                    .map_or_else(|| format!("native://{name}"), str::to_owned);
+                (*name, value)
+            }))
             .collect();
 
         let log_file = Self::log_file_of(env);

@@ -660,6 +660,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 state.connectors.natixis_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Natixis, member_id).await?
             }
+            K::Linxea => delete_sidecar(&mut *conn, SidecarBank::Linxea, member_id).await?,
             K::TradeRepublic => {
                 debug_assert!(lock.covers(K::TradeRepublic));
                 state.connectors.trade_republic.bump_generation(member_id);
@@ -1441,6 +1442,7 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,
             Some(Bank::Corum) => connectors::corum::resync_reporting(state, member_id).await,
             Some(Bank::Fortuneo) => connectors::fortuneo::resync_reporting(state, member_id).await,
+            Some(Bank::Linxea) => connectors::linxea::resync_reporting(state, member_id).await,
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await
