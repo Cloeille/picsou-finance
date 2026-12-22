@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -45,8 +45,9 @@ pub struct TransactionData {
 }
 
 /// The first day to fetch: the newest synced row minus an overlap, or the initial history for
-/// an account without one (rows all stored on [`NO_DATE`] say nothing), or when the newest row is dated in the future (a value-dated entry
-/// must not stall the import).
+/// an account without one, when the newest row is dated in the future (a value-dated entry must
+/// not stall the import), or while a row stored on [`NO_DATE`] may still be in the bank's answer:
+/// only that answer tells its day (see [`date_undated`]).
 pub async fn window_start(
     conn: &mut DbHandle<'_>,
     account_id: i64,
@@ -54,10 +55,15 @@ pub async fn window_start(
     initial_history_days: u64,
 ) -> sqlx::Result<NaiveDate> {
     let initial = minus_days(today, initial_history_days);
-    let latest = transactions::latest_synced_date(conn, account_id).await?;
+    let latest = transactions::latest_synced_date(&mut *conn, account_id).await?;
     let Some(latest) = latest.filter(|day| *day > NO_DATE) else {
         return Ok(initial);
     };
+    // An entry happened before its row was stored, so an older row's is out of reach by now.
+    let reachable = initial.and_time(NaiveTime::MIN).and_utc();
+    if transactions::has_synced_on(conn, account_id, NO_DATE, reachable).await? {
+        return Ok(initial);
+    }
     let incremental = minus_days(latest, OVERLAP_DAYS);
     Ok(if incremental > today {
         initial
@@ -110,9 +116,10 @@ pub async fn import_fetched(
 
 /// Gives the rows an earlier version stored on [`NO_DATE`] the day their entry has now, and takes
 /// that entry out of `to_insert`: inserted beside them, it would count twice. The row keeps its id,
-/// so the member's category stays on it. One for one: by bank id and amount, then by content where
-/// either side has no stable id. A row whose entry the bank no longer lists stays where it is,
-/// since nothing says when it happened.
+/// so the member's category stays on it. One for one, as [`select_new`] matches: by stable bank id,
+/// amount and description, since a bank can reuse an id, then by content for a row stored without a
+/// stable id. A row whose entry the bank no longer lists stays where it is, since nothing says when
+/// it happened.
 async fn date_undated(
     conn: &mut DbHandle<'_>,
     account_id: i64,
@@ -134,14 +141,14 @@ async fn date_undated(
                     .external_transaction_id
                     .as_deref()
                     .filter(|key| is_bank_stable_key(key));
+                let incoming =
+                    content_fingerprint(NO_DATE, amount, Some(&row.description)).description;
                 row.amount == amount
                     && if by_id {
                         key.is_some_and(|key| ids.contains(key))
+                            && (incoming == text || re_describes(&text, &incoming))
                     } else {
-                        (key.is_none() || ids.is_empty())
-                            && content_fingerprint(NO_DATE, amount, Some(&row.description))
-                                .description
-                                == text
+                        ids.is_empty() && incoming == text
                     }
             });
             let Some(entry) = entry else {

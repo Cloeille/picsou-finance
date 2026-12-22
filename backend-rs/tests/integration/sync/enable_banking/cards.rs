@@ -799,3 +799,56 @@ async fn card_rows_older_than_the_current_accounts_history_keep_counting() {
         ]
     );
 }
+
+/// A row stored without a day (#1233) says nothing of where the current account's history starts.
+#[tokio::test]
+async fn a_current_accounts_row_without_a_day_does_not_stand_for_older_card_rows() {
+    let b = bank().await;
+    store(
+        &b,
+        Stored {
+            name: "immediat_debit",
+            balance: "0.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    store_row(&b, "2025-06-01", "CARTE SYNTHETIC OLD", false).await;
+    store_row(&b, "2026-01-05", "CARTE SYNTHETIC RECENT", false).await;
+    store(
+        &b,
+        Stored {
+            external_id: CURRENT,
+            name: "Synthetic current account",
+            balance: "100.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, \
+         created_at, is_manual, budget_neutral) \
+         SELECT id, '1970-01-01', 'PRLV SYNTHETIC UNDATED', -30.00, 'EUR', now(), false, false \
+         FROM account WHERE external_account_id = $1",
+    )
+    .bind(CURRENT)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        json!([]),
+        current_account(),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![
+            ("CARTE SYNTHETIC OLD".to_owned(), false, false),
+            ("CARTE SYNTHETIC RECENT".to_owned(), false, true),
+        ]
+    );
+}

@@ -4,6 +4,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
+use super::bank_import::NO_DATE;
 use super::model::{
     Account, NewTransaction, TRANSACTION_COLUMNS, TRANSACTION_RETURNING, Transaction,
     TransactionType,
@@ -146,6 +147,24 @@ pub(super) async fn synced_on<'e>(
     .bind(account_id)
     .bind(date)
     .fetch_all(db)
+    .await
+}
+
+/// Whether the account holds a synced row of that day, stored since `stored_since`.
+pub(super) async fn has_synced_on<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    stored_since: DateTime<Utc>,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM \"transaction\" WHERE account_id = $1 AND is_manual = false \
+         AND date = $2 AND created_at >= $3)",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(stored_since)
+    .fetch_one(db)
     .await
 }
 
@@ -519,15 +538,17 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// The date of the oldest synced row of the account.
+/// The date of the oldest synced row of the account, leaving out the rows stored without a day
+/// (see [`NO_DATE`]).
 pub async fn earliest_synced_date<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
 ) -> sqlx::Result<Option<NaiveDate>> {
     crate::db::query_scalar(
-        "SELECT MIN(date) FROM \"transaction\" WHERE account_id = $1 AND is_manual = false",
+        "SELECT MIN(date) FROM \"transaction\" WHERE account_id = $1 AND is_manual = false AND date > $2",
     )
     .bind(account_id)
+    .bind(NO_DATE)
     .fetch_one(db)
     .await
 }
