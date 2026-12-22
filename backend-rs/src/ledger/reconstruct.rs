@@ -22,6 +22,9 @@ use super::transactions;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 
+mod gaps;
+pub use gaps::{UnpricedLine, unpriced_lines};
+
 /// Rebuilds the holes of one account's history inside the caller's transaction: a failed
 /// reconstruction rolls back with the import. `balance_as_of_eur` is the balance recorded at
 /// `as_of`; only ledger rows dated on or before `as_of` are walked back from it. Returns how many
@@ -118,6 +121,7 @@ pub async fn redraw_with_cash(
         zone,
         cash_by_day,
         true,
+        false,
     )
     .await?;
     if replay.from.is_none() {
@@ -226,6 +230,7 @@ async fn reconstruct_with_ledger(
             zone,
             cash_by_day,
             false,
+            false,
         )
         .await?
         .days
@@ -310,6 +315,7 @@ pub async fn rebuild_securities_history(
                 state.clock.zone(),
                 &cash_by_day,
                 true,
+                false,
             )
             .await?;
             persist_replacing(
@@ -816,6 +822,7 @@ async fn securities(
     zone: Tz,
     cash_by_day: &BTreeMap<NaiveDate, Decimal>,
     replace: bool,
+    gaps: bool,
 ) -> AppResult<Replay> {
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
@@ -892,7 +899,7 @@ async fn securities(
     }
     // No price data at all over the replay window (empty price_snapshot, or a failed backfill):
     // draw nothing rather than freezing flat fixed-line values a later sync could never overwrite.
-    if prices_map.is_empty() {
+    if prices_map.is_empty() && !gaps {
         return Ok(Replay::default());
     }
     // "Without a price" means never priced, at any date and under any key: a listed line priced
@@ -975,6 +982,7 @@ async fn securities(
     };
 
     let mut created = Vec::new();
+    let mut unpriced = BTreeMap::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
     let mut next = 0;
     let mut day = first_day;
@@ -1006,11 +1014,19 @@ async fn securities(
                 add_if_absent(&mut created, account, day, value, invested, &mut existing);
             }
         }
+        if gaps {
+            let missing =
+                gaps::unpriced_on(day, &held, &excess, &fixed_tickers, &following, &prices_map);
+            if !missing.is_empty() {
+                unpriced.insert(day, missing);
+            }
+        }
         day = day + Days::new(1);
     }
     Ok(Replay {
         from: Some(first_day),
         days: created,
+        unpriced,
     })
 }
 
@@ -1020,6 +1036,8 @@ async fn securities(
 struct Replay {
     from: Option<NaiveDate>,
     days: Vec<NewSnapshot>,
+    /// With `gaps` only: the held lines without a price on each day, stored or not (#1513).
+    unpriced: BTreeMap<NaiveDate, Vec<String>>,
 }
 
 /// A held line the trades never move (a loyalty bonus attributed, shares transferred in) that has

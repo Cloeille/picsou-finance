@@ -16,6 +16,7 @@ import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
+import { HistoryGapsNotice } from '@/components/shared/HistoryGapsNotice'
 import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
 import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange'
 import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
@@ -588,6 +589,11 @@ export function AccountDetailPage() {
           } : undefined}
         />
       ) : null}
+
+      {/* Why the curve of a synced PEA or securities account starts late: the lines without a price. */}
+      {account && !account.isManual && (account.type === 'PEA' || account.type === 'COMPTE_TITRES') && (
+        <HistoryGapsNotice key={`history-gaps-${account.id}`} accountId={account.id} canFollow={account.isOwner !== false} />
+      )}
 
       {/* Loan detail */}
       {isLoan && account && <LoanDetailSection account={account} now={now} />}
