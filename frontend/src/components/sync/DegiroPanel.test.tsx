@@ -1,15 +1,69 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }))
-vi.mock('@/lib/api-client', () => ({
-  api: { get: async () => ({ data: { isActive: false, status: null, lastSyncedAt: null } }), post },
+const { post, session } = vi.hoisted(() => ({
+  post: vi.fn(),
+  session: { isActive: false, status: null as string | null, lastSyncedAt: null },
 }))
+vi.mock('@/lib/api-client', () => ({ api: { get: async () => ({ data: { ...session } }), post } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const { DegiroPanel } = await import('./DegiroPanel')
+
+beforeEach(() => {
+  post.mockReset()
+  Object.assign(session, { isActive: false, status: null })
+})
+afterEach(() => vi.useRealTimers())
+
+async function signIn(onConnected?: () => void) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><DegiroPanel onConnected={onConnected} /></QueryClientProvider>)
+  fireEvent.change(await screen.findByLabelText('sync.degiro.username'), { target: { value: 'sample' } })
+  fireEvent.change(screen.getByLabelText('sync.degiro.password'), { target: { value: 'synthetic' } })
+  fireEvent.click(screen.getByRole('button', { name: 'sync.degiro.connect' }))
+}
+
+const APPROVAL = { data: { processId: 'p1', totpRequired: false, approvalRequired: true } }
+
+it('waits for the approval in the DEGIRO app without asking for a code', async () => {
+  const onConnected = vi.fn()
+  let approve: (answer: unknown) => void = () => {}
+  post.mockResolvedValueOnce(APPROVAL).mockReturnValueOnce(new Promise(resolve => { approve = resolve }))
+  await signIn(onConnected)
+
+  expect(await screen.findByText('sync.degiro.approvalPrompt')).toBeVisible()
+  expect(screen.queryByLabelText('sync.degiro.totpCode')).not.toBeInTheDocument()
+  expect(post).toHaveBeenLastCalledWith('/degiro/auth/complete', { processId: 'p1', code: undefined })
+
+  session.isActive = true
+  approve({ data: { isActive: true } })
+  await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+  expect(screen.queryByText('sync.degiro.approvalPrompt')).not.toBeInTheDocument()
+})
+
+it('says so when the sign-in was not approved', async () => {
+  post.mockResolvedValueOnce(APPROVAL).mockRejectedValueOnce({
+    response: { status: 422, data: { detail: 'The login was not approved in the DEGIRO app. Please try again.' } },
+  })
+  await signIn()
+  expect(await screen.findByText('sync.degiro.errors.notApproved')).toBeVisible()
+})
+
+it('keeps waiting when the phone drops the request while the member approves', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const onConnected = vi.fn()
+  post.mockResolvedValueOnce(APPROVAL).mockRejectedValueOnce(new Error('Network Error'))
+  await signIn(onConnected)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  expect(await screen.findByText('sync.degiro.approvalPrompt')).toBeVisible()
+
+  session.isActive = true
+  await vi.advanceTimersByTimeAsync(3_000)
+  await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+})
 
 it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {
   post.mockResolvedValueOnce({ data: { processId: 'p1', totpRequired: true } })

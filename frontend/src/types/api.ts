@@ -1540,7 +1540,9 @@ export interface DegiroSessionStatus {
  */
 export type DegiroAuthInitResponse =
   | { totpRequired: true; processId: string }
-  | { totpRequired: false; processId: string | null }
+  /** The member approves in the DEGIRO app; `/complete` then waits for it and takes no code. */
+  | { totpRequired: false; approvalRequired: true; processId: string }
+  | { totpRequired: false; approvalRequired?: undefined; processId: string | null }
 
 export type BourseDirectSessionStatus = SidecarSessionStatusOf<BourseDirectErrorCode, SessionExpiry>
 

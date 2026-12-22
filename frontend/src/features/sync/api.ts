@@ -465,7 +465,7 @@ export const degiroApi = {
       .post<DegiroAuthInitResponse>('/degiro/auth/initiate', { username, password })
       .then(r => r.data),
 
-  completeAuth: (processId: string, code: string) =>
+  completeAuth: (processId: string, code?: string) =>
     api
       .post<DegiroSessionStatus>('/degiro/auth/complete', { processId, code })
       .then(r => r.data),

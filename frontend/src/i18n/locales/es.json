@@ -2126,11 +2126,14 @@
       "reauthRequired": "Reconexión necesaria",
       "lastSyncedAt": "Última sincronización el",
       "totpPrompt": "Introduce el código de 6 dígitos de tu aplicación de autenticación",
+      "approvalPrompt": "Abre la aplicación de DEGIRO y aprueba el inicio de sesión.",
+      "approvalHint": "Esta página se actualiza sola en cuanto lo apruebes.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera un momento.",
         "invalidCredentials": "Credenciales incorrectas.",
         "invalidTotpCode": "Código del autenticador no válido o caducado.",
         "sessionExpired": "Sesión caducada. Vuelve a conectarte.",
+        "notApproved": "El inicio de sesión no se aprobó en la aplicación de DEGIRO. Vuelve a empezar.",
         "serverError": "Error del servidor de DEGIRO. Inténtalo de nuevo."
       }
     },

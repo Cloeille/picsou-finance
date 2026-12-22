@@ -2126,11 +2126,14 @@
       "reauthRequired": "Erneute Anmeldung erforderlich",
       "lastSyncedAt": "Zuletzt synchronisiert am",
       "totpPrompt": "Gib den 6-stelligen Code aus deiner Authenticator-App ein",
+      "approvalPrompt": "Öffne die DEGIRO-App und bestätige die Anmeldung.",
+      "approvalHint": "Diese Seite aktualisiert sich automatisch, sobald du bestätigt hast.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warte einen Moment.",
         "invalidCredentials": "Ungültige Zugangsdaten.",
         "invalidTotpCode": "Ungültiger oder abgelaufener Authenticator-Code.",
         "sessionExpired": "Sitzung abgelaufen. Bitte verbinde dich erneut.",
+        "notApproved": "Die Anmeldung wurde in der DEGIRO-App nicht bestätigt. Bitte beginne von vorn.",
         "serverError": "DEGIRO-Serverfehler. Bitte versuche es erneut."
       }
     },

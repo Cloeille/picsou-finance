@@ -2556,11 +2556,14 @@
       "reauthRequired": "Reconnexion nécessaire",
       "lastSyncedAt": "Dernière synchronisation le",
       "totpPrompt": "Saisissez le code à 6 chiffres de votre application d'authentification",
+      "approvalPrompt": "Ouvrez l'application DEGIRO et approuvez la connexion.",
+      "approvalHint": "Cette page se met à jour automatiquement dès que vous avez approuvé.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Identifiants invalides.",
         "invalidTotpCode": "Code d'authentification invalide ou expiré.",
         "sessionExpired": "Session expirée. Veuillez vous reconnecter.",
+        "notApproved": "La connexion n'a pas été approuvée dans l'application DEGIRO. Recommencez.",
         "serverError": "Erreur serveur DEGIRO. Veuillez réessayer."
       }
     },

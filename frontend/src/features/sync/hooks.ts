@@ -461,7 +461,7 @@ export function useInitiateDegiroAuth() {
 
 export function useCompleteDegiroAuth() {
   return useInvalidatingMutation({
-    mutationFn: ({ processId, code }: { processId: string; code: string }) =>
+    mutationFn: ({ processId, code }: { processId: string; code?: string }) =>
       degiroApi.completeAuth(processId, code),
     invalidates: [syncKeys.degiro(), ...ACCOUNT_VIEWS],
   })
