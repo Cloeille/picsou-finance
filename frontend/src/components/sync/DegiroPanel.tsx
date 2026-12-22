@@ -95,7 +95,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
     setTotpCode("")
   }
 
-  const watchLostConfirmation = useLostConfirmation()
+  const watchLostConfirmation = useLostConfirmation(authState === "AWAITING_APPROVAL")
   const watchLostApproval = () => watchLostConfirmation({
     readStatus: degiroApi.getStatusWithin,
     waitMs: LOST_APPROVAL_WAIT_MS,

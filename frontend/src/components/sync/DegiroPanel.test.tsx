@@ -5,9 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const { post, session } = vi.hoisted(() => ({
   post: vi.fn(),
-  session: { isActive: false, status: null as string | null, lastSyncedAt: null },
+  session: { isActive: false, status: null as string | null, lastSyncedAt: null as string | null },
 }))
-vi.mock('@/lib/api-client', () => ({ api: { get: async () => ({ data: { ...session } }), post } }))
+let statusFails = false
+vi.mock('@/lib/api-client', () => ({ api: {
+  get: async () => {
+    if (statusFails) throw new Error('Network Error')
+    return { data: { ...session } }
+  },
+  post,
+} }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const { DegiroPanel } = await import('./DegiroPanel')
@@ -15,6 +22,7 @@ const { DegiroPanel } = await import('./DegiroPanel')
 beforeEach(() => {
   post.mockReset()
   Object.assign(session, { isActive: false, status: null })
+  statusFails = false
 })
 afterEach(() => vi.useRealTimers())
 
@@ -24,6 +32,7 @@ async function signIn(onConnected?: () => void) {
   fireEvent.change(await screen.findByLabelText('sync.degiro.username'), { target: { value: 'sample' } })
   fireEvent.change(screen.getByLabelText('sync.degiro.password'), { target: { value: 'synthetic' } })
   fireEvent.click(screen.getByRole('button', { name: 'sync.degiro.connect' }))
+  return client
 }
 
 const APPROVAL = { data: { processId: 'p1', totpRequired: false, approvalRequired: true } }
@@ -78,6 +87,22 @@ it('blames nobody when the answer is lost and no session appears', async () => {
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
   await vi.advanceTimersByTimeAsync(163_000)
   expect(await screen.findByText('sync.degiro.errors.approvalUnconfirmed')).toBeVisible()
+})
+
+it('forgets an abandoned approval when the member starts over', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  post.mockResolvedValueOnce(APPROVAL).mockRejectedValueOnce(new Error('Network Error'))
+  const client = await signIn()
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+
+  // A status read that fails meanwhile offers to try again, which goes back to the form.
+  statusFails = true
+  void client.invalidateQueries()
+  fireEvent.click(await screen.findByRole('button', { name: 'common.retry' }))
+  statusFails = false
+  expect(await screen.findByLabelText('sync.degiro.username')).toBeVisible()
+  await vi.advanceTimersByTimeAsync(200_000)
+  expect(screen.queryByText('sync.degiro.errors.approvalUnconfirmed')).not.toBeInTheDocument()
 })
 
 it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {

@@ -32,10 +32,13 @@ interface LostConfirmation extends LostConfirmationHandlers {
  * iOS drops the pending `auth/complete` while the member approves in the bank's app on the same phone,
  * and the backend finishes the login regardless (#1476). The returned function follows the session
  * status instead, until it is active or the wait is over; the attempt itself is spent and never replayed.
+ * `waiting` says that the page still shows the waiting screen: leaving it ends the follow-up.
  */
-export function useLostConfirmation(): (lost: LostConfirmation) => void {
+export function useLostConfirmation(waiting: boolean): (lost: LostConfirmation) => void {
   const queryClient = useQueryClient()
   const [watched, setWatched] = useState<(LostConfirmation & { since: number }) | null>(null)
+  // The member started over or cancelled: the end of this wait must not touch what they do next.
+  if (watched !== null && !waiting) setWatched(null)
 
   useEffect(() => {
     if (watched === null) return
