@@ -238,17 +238,14 @@ async fn resolve_instrument_logos(state: &AppState) {
 }
 
 /// Weekly on Sunday at 03:45: refresh stale security_profile rows (capped at 40 per pass).
-/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set.
+/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set,
+/// with the instruments price aliases follow (`profiles::refresh_tickers`).
 pub async fn refresh_security_profiles(state: &AppState) -> AppResult<usize> {
     let linked = crate::accounts::tracked_fund::resolve_pending(state).await;
     if linked > 0 {
         tracing::info!("Security profiles: linked {linked} tracked fund ISINs to a ticker");
     }
-    let mut tickers: BTreeSet<String> = holdings::distinct_tickers(&state.db, None)
-        .await?
-        .into_iter()
-        .collect();
-    tickers.extend(crate::accounts::tracked_fund::profile_tickers(&state.db).await?);
+    let tickers = crate::accounts::analysis::profiles::refresh_tickers(&state.db).await?;
     if tickers.is_empty() {
         return Ok(0);
     }
@@ -272,7 +269,8 @@ pub async fn refresh_dividend_history(state: &AppState) -> AppResult<usize> {
 }
 
 /// Synchronous/awaitable body of `refresh_dividend_history`: refreshes up to 40 non-crypto (or
-/// ISIN-identified) held tickers via `wealth::dividends::history::refresh_stale`.
+/// ISIN-identified) held tickers and price alias targets via
+/// `wealth::dividends::history::refresh_stale`.
 pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize> {
     let held = holdings::distinct_tickers(&state.db, None).await?;
     if held.is_empty() {
@@ -294,6 +292,16 @@ pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize>
     };
 
     let mut tickers: BTreeSet<String> = BTreeSet::new();
+    // The instruments price aliases follow (#1034): a line without a history of its own is
+    // forecast with its target's, which nobody may hold directly.
+    // A crypto pseudo-ISIN pays no dividend. A symbol is kept even when a coin shares it: the
+    // registry knows symbols, not which security a line follows.
+    tickers.extend(
+        crate::accounts::price_alias::all_targets(&state.db)
+            .await?
+            .into_iter()
+            .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t)),
+    );
     for ticker in held {
         if ticker.trim().is_empty() {
             continue;

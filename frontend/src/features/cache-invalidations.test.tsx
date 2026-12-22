@@ -13,6 +13,7 @@ import {
   useUpdateCategory,
   useUpdateRecurring,
 } from './budget/hooks'
+import { useSetPriceAlias } from './analysis/hooks'
 import { useCreateMember, useUpdateSharingSettings } from './family/hooks'
 import { useDeleteManualContribution, useSetMonthOverride } from './goals/hooks'
 import { useImportHomeBank } from './homebank/hooks'
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   createFromTransaction: vi.fn().mockResolvedValue(undefined),
   createMember: vi.fn().mockResolvedValue({ id: 1 }),
   updateSharingSettings: vi.fn().mockResolvedValue(undefined),
+  setPriceAlias: vi.fn().mockResolvedValue({ ticker: 'L', target: 'T', editable: true }),
 }))
 
 vi.mock('./accounts/api', () => ({
@@ -64,6 +66,9 @@ vi.mock('./peer-loans/api', () => ({
     addRepayment: mocks.addRepayment,
     createFromTransaction: mocks.createFromTransaction,
   },
+}))
+vi.mock('./analysis/api', () => ({
+  analysisApi: { setPriceAlias: mocks.setPriceAlias },
 }))
 vi.mock('./family/api', () => ({
   familyApi: {
@@ -218,5 +223,14 @@ describe('cache invalidations across feature mutations', () => {
     const { result: sharing } = renderHook(() => useUpdateSharingSettings(), { wrapper })
     await sharing.current.mutateAsync({ resourceType: 'ACCOUNTS', sharingLevel: 'ALL' })
     expect(invalidatedKeys(spy)).toContainEqual(['family', 'dashboard'])
+  })
+
+  it('a price alias refreshes what the line borrows from the followed instrument', async () => {
+    const { spy, wrapper } = createHarness()
+    const { result } = renderHook(() => useSetPriceAlias(), { wrapper })
+    await result.current.mutateAsync({ accountId: 1, ticker: 'L', target: 'T' })
+    expect(invalidatedKeys(spy)).toEqual(
+      expect.arrayContaining([['price-history'], ['security-insight'], ['dividends'], ['analysis']]),
+    )
   })
 })

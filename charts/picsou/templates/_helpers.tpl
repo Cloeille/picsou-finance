@@ -66,12 +66,14 @@ Service name of a sidecar. Call with (dict "ctx" $ "name" "bourso-auth").
 {{- end }}
 
 {{/*
-True when nativeSidecars is enabled and this sidecar is one of the 6 pure-HTTP
+True when nativeSidecars is enabled and this sidecar is one of the 5 pure-HTTP
 connectors compiled natively into the Rust app binary.
 */}}
 {{- define "picsou.sidecar.isNative" -}}
-{{- $native := list "bourso-auth" "cic-auth" "cmes-auth" "degiro-auth" "natixis-auth" "sofidy-auth" -}}
-{{- if and .ctx.Values.nativeSidecars (has .name $native) -}}true{{- end -}}
+{{- $native := list "bourso-auth" "cic-auth" "cmes-auth" "degiro-auth" "natixis-auth" -}}
+{{- /* Sofidy has no sidecar image left: a sidecars.sofidy-auth entry kept from an older values file renders nothing. */}}
+{{- $inProcess := list "sofidy-auth" -}}
+{{- if or (has .name $inProcess) (and .ctx.Values.nativeSidecars (has .name $native)) -}}true{{- end -}}
 {{- end }}
 
 {{/*
