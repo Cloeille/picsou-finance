@@ -1416,28 +1416,41 @@ async fn detected_inflow_counts_monthly_external_wires_to_broker_cash_and_pea_bu
     assert_eq!(projection["detectedInflowAccountId"], pea);
 }
 
+/// Fortuneo and IBKR store their purchases budget-neutral: they rank the suggested account, but a
+/// deposit then the purchase it pays for is one contribution, never two.
 #[tokio::test]
-async fn detected_inflow_ranks_accounts_by_purchases_left_out_of_the_budget_too() {
-    let app = TestApp::with_admin().await;
-    let (alice, client) = signed_in(&app, "alice").await;
-    let pea = simple(&app, alice, "PEA", "1000").await;
-    let cto = simple(&app, alice, "COMPTE_TITRES", "5000").await;
-    sql(
-        &app,
-        &format!(
-            "INSERT INTO \"transaction\" (account_id, date, description, amount, tx_type, ticker, budget_neutral) VALUES \
-             ({pea}, '2025-10-05', 'Achat', -500, 'BUY', 'ETFW', true), \
-             ({pea}, '2025-11-05', 'Achat', -500, 'BUY', 'ETFW', true), \
-             ({cto}, '2025-10-05', 'Monthly wire', 100, 'DEPOSIT', NULL, false), \
-             ({cto}, '2025-11-05', 'Monthly wire', 100, 'DEPOSIT', NULL, false), \
-             ({cto}, '2025-12-05', 'Monthly wire', 100, 'DEPOSIT', NULL, false)"
-        ),
-    )
-    .await;
+async fn detected_inflow_ranks_neutral_purchases_without_counting_them_as_contributions() {
+    for (provider, kind) in [
+        ("Fortuneo", "PEA"),
+        ("Interactive Brokers", "COMPTE_TITRES"),
+    ] {
+        let app = TestApp::with_admin().await;
+        let (alice, client) = signed_in(&app, "alice").await;
+        let broker = simple(&app, alice, kind, "1000").await;
+        set_provider(&app, broker, provider).await;
+        // Larger, and fed by larger deposits: only the broker's purchases put it first.
+        let other = simple(&app, alice, "COMPTE_TITRES", "5000").await;
+        for month in ["2025-10", "2025-11", "2025-12"] {
+            sql(
+                &app,
+                &format!(
+                    "INSERT INTO \"transaction\" (account_id, date, description, amount, tx_type, ticker, budget_neutral) VALUES \
+                     ({broker}, '{month}-05', 'Wire', 100, 'DEPOSIT', NULL, false), \
+                     ({broker}, '{month}-07', 'Buy', -100, 'BUY', 'ETFW', true), \
+                     ({other}, '{month}-05', 'Wire', 150, 'DEPOSIT', NULL, false)"
+                ),
+            )
+            .await;
+        }
 
-    let projection = get_json(&client, "/api/analysis/projection?years=1").await;
-    assert_eq!(num(&projection["detectedMonthlyInflowEur"]), "100.00");
-    assert_eq!(projection["detectedInflowAccountId"], pea);
+        let projection = get_json(&client, "/api/analysis/projection?years=1").await;
+        assert_eq!(
+            num(&projection["detectedMonthlyInflowEur"]),
+            "250.00",
+            "{provider}: the deposits alone"
+        );
+        assert_eq!(projection["detectedInflowAccountId"], broker, "{provider}");
+    }
 }
 
 #[tokio::test]
