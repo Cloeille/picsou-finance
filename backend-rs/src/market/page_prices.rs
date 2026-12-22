@@ -560,6 +560,8 @@ impl PriceRead for PagePrices {
             let pound = self.fx_rate_eur("GBP").await?;
             return Some(divide(pound, Decimal::ONE_HUNDRED, 10, HALF_UP));
         }
+        // As `prefetch` asks it: a bank's `usd` must find the rate read for `USD`.
+        let currency = &currency.to_uppercase();
         let read = read_rate(
             self.prices.clone(),
             self.clock.clone(),

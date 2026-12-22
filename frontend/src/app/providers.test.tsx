@@ -158,6 +158,11 @@ describe('Providers: a price retry under way when the profile changes', () => {
       view.rerender(<Providers queryClient={queryClient}><Accounts /></Providers>)
       await act(() => vi.advanceTimersByTimeAsync(0))
       expect(screen.getByRole('status')).toHaveTextContent('figures of 3')
+
+      // The new profile gets its own first retry, whatever step the other's had reached.
+      hold = true
+      await act(() => vi.advanceTimersByTimeAsync(PENDING_RETRY_DELAYS_MS[0]))
+      expect(hold).toBe(false)
     } finally {
       vi.useRealTimers()
       api.defaults.adapter = adapter

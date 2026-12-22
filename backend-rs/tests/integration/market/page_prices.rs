@@ -681,3 +681,21 @@ async fn pence_follow_the_pound() {
     assert_eq!(pound, Some("1.2".parse().unwrap()));
     assert_eq!(penny, Some("0.012".parse().unwrap()));
 }
+
+#[tokio::test]
+async fn a_currency_code_in_lower_case_finds_the_rate_already_read() {
+    let yahoo = MockServer::start().await;
+    chart(&yahoo, "USDEUR=X", 0.9, SLOW, 1).await;
+    let app = app(&yahoo).await;
+    let prices = &app.state.ledger.prices;
+    prices.fx_rate_eur("USD").await;
+    app.clock.advance(Duration::from_secs(20 * 60));
+    yahoo.reset().await;
+    chart(&yahoo, "USDEUR=X", 0.8, SLOW, 1).await;
+
+    let page = PageRead::new(Duration::from_millis(100), Duration::from_millis(200));
+    let rate = page.scope(prices.fx_rate_eur("usd")).await;
+    assert_eq!(rate, Some("0.9".parse().unwrap()));
+    // Let the slow lookup reach its end before the mock counts its calls.
+    tokio::time::sleep(SLOW).await;
+}
