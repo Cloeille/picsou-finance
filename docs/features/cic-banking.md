@@ -202,13 +202,18 @@ itself (`accès est bloqué`…) counts even when the login page showed it: a re
 make the login page carry the lock. A wrong login or password, or a locked access (`bloqué`,
 `pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
 password, or locked the access": the stored password is forgotten, never replayed against an
-access the site locks. Any other banner is `ACTION_REQUIRED`: the member logs in once on the
-bank's website to see why.
+access the site locks. Past the first banner, `bloqué` counts only in a banner that also names the
+login (`accès`, `compte`, `identifiant`, `mot de passe`, `code`, `connexion`, `espace`): "Votre carte
+est bloquée" below another refusal says nothing of the password (#1494). Any other banner
+is `ACTION_REQUIRED`: the member logs in once on the bank's website to see why.
 
 When the login form comes back without a banner of its own, the visible text the refused page
 shows that the login page did not is read the same way, with a locked access matched only as the
 access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
-Text naming a wrong password or a locked access counts even if the login page carried it hidden.
+Text naming a wrong password or a locked access counts even if the login page carried it hidden,
+or shows a piece of it that a tag splits off (`<b>Mot de passe</b> est faux`). The bare
+`accès bloqué` is the exception, its pieces count only when new: a login page whose menu reads
+"Demande d'accès" then "Bloqué ?" would otherwise forget the password at each refusal.
 Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
 inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
 text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as

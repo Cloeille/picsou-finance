@@ -169,6 +169,65 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
             (unauthorized, "ACTION_REQUIRED"),
         ),
         (
+            "a card said blocked below the refusal",
+            page(login_page(&format!(
+                "{}{}",
+                banner("err", "Acceptez les nouvelles conditions."),
+                banner("alerte", "Votre carte est bloquée.")
+            ))),
+            (unauthorized, "ACTION_REQUIRED"),
+        ),
+        (
+            "locked access below another notice",
+            page(login_page(&format!(
+                "{}{}",
+                banner("alerte", "Attention aux tentatives de fraude."),
+                banner("err", "Votre accès est bloqué.")
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "locked account below another notice",
+            page(login_page(&format!(
+                "{}{}",
+                banner("alerte", "Attention aux tentatives de fraude."),
+                banner("err", "Votre compte est bloqué.")
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "access locked for a reason, below another notice",
+            page(login_page(&format!(
+                "{}{}",
+                banner("alerte", "Attention aux tentatives de fraude."),
+                banner(
+                    "err",
+                    "Suite à des opérations inhabituelles, votre accès Internet est bloqué."
+                )
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "savings said blocked below the refusal",
+            page(login_page(&format!(
+                "{}{}",
+                banner("err", "Acceptez les nouvelles conditions."),
+                banner("alerte", "Vos avoirs sont bloqués pendant cinq ans.")
+            ))),
+            (unauthorized, "ACTION_REQUIRED"),
+        ),
+        (
+            "wrong password in a block nested in the banner",
+            page(login_page(&format!(
+                "<div class=\"page\">{}",
+                banner(
+                    "err",
+                    "<div><b>Erreur</b> : votre mot de passe est faux.</div>"
+                )
+            ))),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
             "wrong password said outside an error banner",
             page(login_page(
                 "<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>",
@@ -210,6 +269,81 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
     ] {
         let (status, detail) = cic_login(answer).await;
         assert_eq!((status, detail.as_str()), expected, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_split_by_a_tag_is_read_whole_even_if_the_login_page_shows_a_piece_of_it() {
+    let label = "<label>Mot de passe</label>";
+    for (refusal, expected) in [
+        ("<p><b>Mot de passe</b> est faux</p>", "INVALID_CREDENTIALS"),
+        (
+            "<p>Votre <b>mot de passe</b> est faux</p>",
+            "INVALID_CREDENTIALS",
+        ),
+        (
+            "<p><code>Mot de passe</code> est faux</p>",
+            "INVALID_CREDENTIALS",
+        ),
+        ("<p><b>Mot de passe</b> à changer</p>", "ACTION_REQUIRED"),
+    ] {
+        let answer = page(login_page(&format!("{label}{refusal}")));
+        let (status, detail) = cic_login_as("12345678", label, answer).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, expected),
+            "{refusal}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_split_refusal_the_login_page_carries_hidden_still_counts() {
+    let hidden = "<p hidden><b>Mot de passe</b> est faux</p>";
+    let answer = page(login_page("<p><b>Mot de passe</b> est faux</p>"));
+    let (status, detail) = cic_login_as("12345678", hidden, answer).await;
+    assert_eq!(
+        (status, detail.as_str()),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS")
+    );
+}
+
+#[tokio::test]
+async fn a_menu_that_only_reads_as_a_refusal_end_to_end_does_not_forget_the_password() {
+    let access = "<a>Problème d'accès</a>";
+    let locked = "<a>Bloqué à l'étranger ?</a>";
+    for (known, refused) in [
+        (format!("{access}{locked}"), format!("{access}{locked}")),
+        (
+            format!("{access}{locked}"),
+            format!("{access}{locked}<a>Retour</a>"),
+        ),
+        (locked.to_owned(), format!("{access}{locked}")),
+    ] {
+        let answer = page(login_page(&refused));
+        let (status, detail) = cic_login_as("12345678", &known, answer).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, "ACTION_REQUIRED"),
+            "{refused}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_empty_banner_does_not_hide_the_refusal_below_it() {
+    let icon = r#"<div class="blocmsg alerte"><i class="icon"></i></div>"#;
+    let locked = banner("err", "Votre compte est bloqué.");
+    for (content, expected) in [
+        (format!("{icon}{locked}"), "INVALID_CREDENTIALS"),
+        (icon.to_owned(), "ACTION_REQUIRED"),
+    ] {
+        let (status, detail) = cic_login(page(login_page(&content))).await;
+        assert_eq!(
+            (status, detail.as_str()),
+            (StatusCode::UNAUTHORIZED, expected),
+            "{content}"
+        );
     }
 }
 

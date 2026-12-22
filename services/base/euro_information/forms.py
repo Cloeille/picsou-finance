@@ -9,8 +9,8 @@ as served, plus the one submit button pressed.
 import html as html_module
 import re
 from dataclasses import dataclass, field
+from typing import Iterator
 
-_FORM_RE = re.compile(r"<form\b(?P<attrs>[^>]*)>(?P<body>.*?)</form>", re.DOTALL | re.IGNORECASE)
 _INPUT_RE = re.compile(r"<input\b(?P<attrs>[^>]*)/?>", re.IGNORECASE)
 _ATTR_RE = re.compile(r'(?P<name>[\w:-]+)\s*=\s*(?:"(?P<dq>[^"]*)"|\'(?P<sq>[^\']*)\')')
 _QUOTED_RE = re.compile(r'"[^"]*"|\'[^\']*\'')
@@ -36,7 +36,30 @@ class Form:
 
 def html_text(fragment: str) -> str:
     """The text of an HTML fragment: tags dropped, entities decoded, whitespace (non-breaking included) collapsed."""
-    return " ".join(html_module.unescape(_TAG_RE.sub(" ", fragment)).split())
+    # No tag closes past the last ">": searched there, each "<" would scan to the end again.
+    end = fragment.rfind(">") + 1
+    return " ".join(html_module.unescape(_TAG_RE.sub(" ", fragment[:end]) + fragment[end:]).split())
+
+
+def elements(page: str, tag: str, attributes: re.Pattern[str] | None = None) -> Iterator[tuple[str, str]]:
+    """The attributes and the content, up to the first closing tag, of each
+    `tag` element whose attributes match, in order.
+
+    Found tag by tag, for one lazy regex over the whole element would scan to
+    the end of the page again from every element left unclosed."""
+    opening = re.compile(rf"<{tag}\b", re.IGNORECASE)
+    closing = re.compile(rf"</{tag}>", re.IGNORECASE)
+    at = 0
+    while (start := opening.search(page, at)) and (end := page.find(">", start.end())) >= 0:
+        at = end + 1
+        attrs = page[start.end() : end]
+        if attributes is not None and not attributes.search(attrs):
+            continue
+        # Not closed: nor is any element after it.
+        if (close := closing.search(page, at)) is None:
+            return
+        yield attrs, page[at : close.start()]
+        at = close.end()
 
 
 def _attrs(raw: str) -> dict[str, str]:
@@ -50,15 +73,15 @@ def _attrs(raw: str) -> dict[str, str]:
 
 def parse_forms(page: str) -> list[Form]:
     forms: list[Form] = []
-    for match in _FORM_RE.finditer(page):
-        attrs = _attrs(match.group("attrs"))
+    for raw_attrs, body in elements(page, "form"):
+        attrs = _attrs(raw_attrs)
         form = Form(
             action=attrs.get("action", ""),
             method=attrs.get("method", "get").lower(),
             name=attrs.get("name", ""),
             id=attrs.get("id", ""),
         )
-        for field_match in _INPUT_RE.finditer(match.group("body")):
+        for field_match in _INPUT_RE.finditer(body):
             field_attrs = _attrs(field_match.group("attrs"))
             name = field_attrs.get("name")
             if not name:
