@@ -1109,7 +1109,8 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    for bank in ["BOURSO", "TRADE_REPUBLIC"] {
+    // SOFIDY is in use but runs in-process: it has no registry entry, so no container is probed.
+    for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY"] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)
             .bind(member)

@@ -892,7 +892,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = workflow["jobs"]
         every = sorted(_selectable(jobs))
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(every))
-        draft = _select_sidecars(["services/sofidy-auth/main.py"], changes=every, draft=True)
+        draft = _select_sidecars(["services/degiro-auth/main.py"], changes=every, draft=True)
         self.assertEqual(json.loads(draft["matrix"]), [])
         self.assertEqual(
             set(json.loads(draft["jobs"])),
@@ -903,7 +903,7 @@ class CiJobSelectionTest(unittest.TestCase):
         # Without the path filter every job runs, so the sidecar matrix stays full.
         huge = _select_sidecars([], every=True, changes=(), draft=True)
         self.assertEqual(json.loads(huge["matrix"]), _batches())
-        ready = _select_sidecars(["services/sofidy-auth/main.py"], changes=every)
+        ready = _select_sidecars(["services/degiro-auth/main.py"], changes=every)
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
@@ -971,7 +971,7 @@ class CiJobSelectionTest(unittest.TestCase):
                 "desktop", "desktop-windows", "desktop-macos", "workflow-inventory",
             },
             "charts/picsou/templates/sidecars.yaml": {"helm-chart"},
-            "services/sofidy-auth/main.py": {"sidecar:sofidy-auth"} | services,
+            "services/degiro-auth/main.py": {"sidecar:degiro-auth"} | services,
             "services/tr-auth/main.py": {"sidecar:tr-auth"} | services,
             # On the python base, but the desktop serves AMEX natively: no macOS or Windows run.
             "services/amex-auth/main.py": {"sidecar:amex-auth"} | services,
