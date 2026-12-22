@@ -2195,6 +2195,37 @@ async fn the_cash_of_each_day_counts_in_the_reconstructed_history() {
     assert_eq!(f.balance_on(id, "2025-03-06").await, Some(dec("738")));
 }
 
+#[tokio::test]
+async fn a_day_with_everything_sold_is_worth_its_cash() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    // The last sale takes the 8 shares and leaves 770 EUR; nothing is held since.
+    let cash = |day: &str| {
+        format!(
+            "<CashReport><CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+             fromDate=\"{day}\" toDate=\"{day}\" endingCash=\"770\"/></CashReport>"
+        )
+    };
+    let sold = TRADES
+        .replace("quantity=\"-3\"", "quantity=\"-8\"")
+        .replace("<Trades>", &format!("{}<Trades>", cash("20250602")));
+    let statement = statement_with_trades("").replace(
+        "<OpenPositions>",
+        &format!("{}<OpenPositions>", cash("20260113")),
+    );
+    f.flex(&[&statement]).await;
+    f.flex_history(&sold).await;
+
+    let (status, body) = f.sync().await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(f.balance_on(id, "2025-06-03").await, Some(dec("770")));
+    // A day a held share has no price stays undrawn, cash or not.
+    assert_eq!(f.balance_on(id, "2025-05-30").await, None);
+}
+
 impl Fixture {
     /// The last sync asked from the opening when `expected` is 20241201, else from `expected`
     /// only.

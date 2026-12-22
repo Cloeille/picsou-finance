@@ -2,6 +2,8 @@
 //! skips, anchor handling, overwrite protection, one-rate FX conversion, per-account failure
 //! isolation. The TestApp clock is fixed at 2026-01-15.
 
+use std::collections::{BTreeMap, HashMap};
+
 use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
 use http::StatusCode;
 use picsou::db::AsDbHandle;
@@ -3330,8 +3332,7 @@ async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manu
         ]
     );
 }
-#[tokio::test]
-async fn an_alias_rebuild_keeps_the_ibkr_cash_of_each_day() {
+async fn alias_rebuild_keeps_the_cash_of(table: &str) {
     let (app, member) = app().await;
     let pea = pea_holding_an_unquoted_line(&app, member).await;
     for day in [3, 2] {
@@ -3343,10 +3344,10 @@ async fn an_alias_rebuild_keeps_the_ibkr_cash_of_each_day() {
         .await
         .unwrap();
     }
-    // The Cash Report's end-of-day cash: 20 EUR three days ago, nothing reported since.
-    picsou::db::query(
-        "INSERT INTO ibkr_cash_history (account_id, date, cash_eur) VALUES ($1, $2, 20)",
-    )
+    // The end-of-day cash the provider gave: 20 EUR three days ago, nothing reported since.
+    picsou::db::query(&format!(
+        "INSERT INTO {table} (account_id, date, cash_eur) VALUES ($1, $2, 20)",
+    ))
     .bind(pea.id)
     .bind(days_ago(3))
     .execute(&app.state.db)
@@ -3366,6 +3367,14 @@ async fn an_alias_rebuild_keeps_the_ibkr_cash_of_each_day() {
             (days_ago(2).to_string(), d("120"), d("100")),
         ]
     );
+}
+#[tokio::test]
+async fn an_alias_rebuild_keeps_the_ibkr_cash_of_each_day() {
+    alias_rebuild_keeps_the_cash_of("ibkr_cash_history").await;
+}
+#[tokio::test]
+async fn an_alias_rebuild_keeps_the_cash_read_from_a_cash_page() {
+    alias_rebuild_keeps_the_cash_of("account_cash_history").await;
 }
 #[tokio::test]
 async fn a_rebuild_without_a_trade_the_replay_accepts_leaves_the_history_alone() {
@@ -4135,4 +4144,809 @@ async fn waiting_sweep_sees_movements_committed_by_concurrent_member_lock_holder
         ],
         "waiting sweep must observe the freshly committed movement and anchor after lock release"
     );
+}
+
+/// A PEA that bought 10 KEPT at 80 four days ago and sold 5 of them at 90 two days ago, priced at
+/// 90 every day, with its live point today.
+async fn pea_after_a_sale(app: &TestApp, member: i64) -> Account {
+    let pea = insert_account(app, &synced_account(member, "PEA", AccountType::Pea, "EUR")).await;
+    anchor(app, pea.id, today(), "950").await;
+    for day in 1..=4 {
+        price(app, "KEPT", days_ago(day), "90").await;
+    }
+    for (day, kind, quantity, unit) in [
+        (4, TransactionType::Buy, "10", "80"),
+        (2, TransactionType::Sell, "5", "90"),
+    ] {
+        trade(app, pea.id, days_ago(day), kind, "KEPT", quantity, unit).await;
+    }
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("5"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    // Known before any day is drawn: the clock of the app is two hours behind `now()`.
+    stored_at(app, "true", app.state.clock.now()).await;
+    pea
+}
+
+fn cash(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, Decimal> {
+    days.iter()
+        .map(|(day, eur)| (days_ago(*day), d(eur)))
+        .collect()
+}
+
+/// The account's only position; none for zero shares.
+async fn holds(app: &TestApp, pea: &Account, ticker: &str, quantity: &str) {
+    let position = picsou::ledger::model::HoldingDraft {
+        ticker: ticker.to_owned(),
+        quantity: d(quantity),
+        ..Default::default()
+    };
+    let held = if position.quantity.is_zero() {
+        vec![]
+    } else {
+        vec![position]
+    };
+    let mut tx = app.state.db.begin().await.unwrap();
+    picsou::ledger::holdings::replace_all(&mut tx.as_handle(), pea.id, &held, now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn stored_at(app: &TestApp, which: &str, at: DateTime<Utc>) {
+    picsou::db::query(&format!(
+        "UPDATE \"transaction\" SET created_at = $1 WHERE {which}"
+    ))
+    .bind(at)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+/// The transactions a later sync brought.
+async fn stored_an_hour_later(app: &TestApp, which: &str) {
+    stored_at(app, which, now() + chrono::Duration::hours(1)).await;
+}
+
+async fn sync_with_cash(
+    app: &TestApp,
+    member: i64,
+    pea: &Account,
+    read: Option<BTreeMap<NaiveDate, Decimal>>,
+) -> usize {
+    reconstruct::reconstruct_accounts_with_cash(
+        &app.state,
+        member,
+        &[pea.id],
+        &HashMap::from([(pea.id, read)]),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_proceeds_of_a_sale_stay_in_the_history_as_cash() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(4).to_string(), d("950"), d("850")),
+            // A day without a movement carries the cash of the day before.
+            (days_ago(3).to_string(), d("950"), d("850")),
+            (days_ago(2).to_string(), d("950"), d("900")),
+            (days_ago(1).to_string(), d("950"), d("900")),
+            (today().to_string(), d("950"), d("950")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_first_cash_read_redraws_the_drawn_days_once_and_keeps_the_syncs_own_points() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    // The point a sync wrote on its own day counts the cash already.
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) \
+         VALUES ($1, $2, 961, 911, 'DERIVED', $3)",
+    )
+    .bind(pea.id)
+    .bind(days_ago(1))
+    .bind(now() - chrono::Duration::days(1))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+        .await
+        .unwrap();
+    assert_eq!(snapshots_of(&app, pea.id).await[2].1, d("450"));
+
+    // Cash known from two days ago only: the days before it stay the securities alone.
+    sync_with_cash(&app, member, &pea, Some(cash(&[(2, "500")]))).await;
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!(
+        drawn,
+        vec![
+            (days_ago(4).to_string(), d("900"), d("800")),
+            (days_ago(3).to_string(), d("900"), d("800")),
+            (days_ago(2).to_string(), d("950"), d("900")),
+            (days_ago(1).to_string(), d("961"), d("911")),
+            (today().to_string(), d("950"), d("950")),
+        ]
+    );
+    // The same answer again changes nothing; one that reaches further back redraws those days.
+    let again = Some(cash(&[(2, "500")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, again).await, 0);
+    let further = Some(cash(&[(4, "50"), (2, "500")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, further).await, 2);
+    assert_eq!(snapshots_of(&app, pea.id).await[0].1, d("950"));
+}
+
+#[tokio::test]
+async fn cash_not_read_leaves_the_holes_of_an_account_whose_cash_is_known() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    // Never read: drawn with the securities alone, as before.
+    assert_eq!(sync_with_cash(&app, member, &pea, None).await, 4);
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+    picsou::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND date = $2")
+        .bind(pea.id)
+        .bind(days_ago(1))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    assert_eq!(sync_with_cash(&app, member, &pea, None).await, 0);
+    assert_eq!(snapshots_of(&app, pea.id).await.len(), 4);
+
+    // Read again, over a window that starts later: the older cash is kept, the hole is drawn.
+    let window = Some(cash(&[(2, "500")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, window).await, 1);
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!((drawn[0].1, drawn[3].1), (d("950"), d("950")));
+}
+
+#[tokio::test]
+async fn a_day_with_everything_sold_is_worth_its_cash_when_it_is_known() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    price(&app, "KEPT", days_ago(4), "90").await;
+    for (day, kind) in [(4, TransactionType::Buy), (3, TransactionType::Sell)] {
+        trade(&app, pea.id, days_ago(day), kind, "KEPT", "10", "90").await;
+    }
+
+    sync_with_cash(
+        &app,
+        member,
+        &pea,
+        Some(cash(&[(4, "0"), (3, "900"), (2, "0")])),
+    )
+    .await;
+
+    // Two days ago the cash left too: the account is known to be empty.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(4).to_string(), d("900"), d("900")),
+            (days_ago(3).to_string(), d("900"), d("900")),
+            (days_ago(2).to_string(), d("0"), d("0")),
+            (days_ago(1).to_string(), d("0"), d("0")),
+            (today().to_string(), d("900"), d("900")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_movement_posted_after_the_days_were_drawn_corrects_them() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+
+    // A dividend valued yesterday, posted since; the days before it do not change.
+    let late = Some(cash(&[(4, "50"), (2, "500"), (1, "520")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, late).await, 1);
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!((drawn[2].1, drawn[3].1), (d("950"), d("970")));
+}
+
+#[tokio::test]
+async fn shares_gone_without_a_trade_do_not_leave_a_day_worth_its_cash_alone() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "90").await;
+    for (day, ticker) in [(4, "GONE"), (1, "KEPT")] {
+        price(&app, ticker, days_ago(day), "90").await;
+        trade(
+            &app,
+            pea.id,
+            days_ago(day),
+            TransactionType::Buy,
+            ticker,
+            "1",
+            "90",
+        )
+        .await;
+    }
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("1"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50")]))).await;
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(1).to_string(), d("140"), d("140")),
+            (today().to_string(), d("90"), d("90")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn shares_the_replay_cannot_see_keep_a_day_from_being_all_cash() {
+    // Transferred in without a trade, and quoted: still held today, or sold since.
+    for (still_held, sold) in [(Some("100"), None), (None, Some("100"))] {
+        let (app, member) = app().await;
+        let pea = insert_account(
+            &app,
+            &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+        )
+        .await;
+        anchor(&app, pea.id, today(), "900").await;
+        price(&app, "KEPT", days_ago(4), "90").await;
+        price(&app, "MOVED", days_ago(4), "100").await;
+        for (day, kind) in [(4, TransactionType::Buy), (3, TransactionType::Sell)] {
+            trade(&app, pea.id, days_ago(day), kind, "KEPT", "10", "90").await;
+        }
+        if let Some(quantity) = sold {
+            trade(
+                &app,
+                pea.id,
+                days_ago(1),
+                TransactionType::Sell,
+                "MOVED",
+                quantity,
+                "100",
+            )
+            .await;
+        }
+        if let Some(quantity) = still_held {
+            picsou::ledger::holdings::insert(
+                &app.state.db,
+                pea.id,
+                &picsou::ledger::model::HoldingDraft {
+                    ticker: "MOVED".to_owned(),
+                    quantity: d(quantity),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .await
+            .unwrap();
+        }
+
+        sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (3, "900")]))).await;
+
+        let drawn = snapshots_of(&app, pea.id).await;
+        assert_eq!(drawn.len(), 2, "only the purchase day and today: {drawn:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_trade_without_an_instrument_keeps_a_day_from_being_all_cash() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    price(&app, "KEPT", days_ago(4), "90").await;
+    for (day, kind) in [(4, TransactionType::Buy), (3, TransactionType::Sell)] {
+        trade(&app, pea.id, days_ago(day), kind, "KEPT", "10", "90").await;
+    }
+    // The proceeds went into a fund the provider gives no ISIN for.
+    let mut fund = NewTransaction::new(pea.id, days_ago(2), "FUND", d("-900"));
+    fund.is_manual = false;
+    fund.tx_type = Some(TransactionType::Buy);
+    fund.quantity = Some(d("1"));
+    transactions::insert(&app.state.db, &fund, now())
+        .await
+        .unwrap();
+
+    sync_with_cash(
+        &app,
+        member,
+        &pea,
+        Some(cash(&[(4, "0"), (3, "900"), (2, "0")])),
+    )
+    .await;
+
+    assert_eq!(snapshots_of(&app, pea.id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_late_movement_rewrites_only_the_days_whose_cash_it_changes() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+    // The price of an older day changed since it was drawn: the day keeps its figure.
+    picsou::db::query("UPDATE price_snapshot SET price_eur = 10 WHERE date = $1")
+        .bind(days_ago(4))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let late = Some(cash(&[(4, "50"), (2, "500"), (1, "520")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, late).await, 1);
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!((drawn[0].1, drawn[3].1), (d("950"), d("970")));
+}
+
+#[tokio::test]
+async fn a_share_movement_or_a_shortfall_keeps_a_day_from_being_all_cash() {
+    // KEPT is bought then sold; the shares of MOVED leave no trace the replay can value.
+    for untyped in [true, false] {
+        let (app, member) = app().await;
+        let pea = insert_account(
+            &app,
+            &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+        )
+        .await;
+        anchor(&app, pea.id, today(), "900").await;
+        price(&app, "KEPT", days_ago(4), "90").await;
+        for (day, kind) in [(4, TransactionType::Buy), (3, TransactionType::Sell)] {
+            trade(&app, pea.id, days_ago(day), kind, "KEPT", "10", "90").await;
+        }
+        if untyped {
+            let mut movement = NewTransaction::new(pea.id, days_ago(1), "TRANSFER", d("0"));
+            movement.is_manual = false;
+            movement.ticker = Some("MOVED".to_owned());
+            movement.quantity = Some(d("5"));
+            transactions::insert(&app.state.db, &movement, now())
+                .await
+                .unwrap();
+        } else {
+            for (day, kind) in [(2, TransactionType::Sell), (1, TransactionType::Buy)] {
+                trade(&app, pea.id, days_ago(day), kind, "MOVED", "5", "10").await;
+            }
+        }
+
+        sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (3, "900")]))).await;
+
+        assert_eq!(
+            snapshots_of(&app, pea.id).await.len(),
+            2,
+            "untyped={untyped}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_trade_posted_after_the_day_was_drawn_moves_the_shares_with_the_cash() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    for day in 1..=4 {
+        price(&app, "KEPT", days_ago(day), "90").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(4),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "90",
+    )
+    .await;
+    holds(&app, &pea, "KEPT", "10").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0")]))).await;
+
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "KEPT",
+        "5",
+        "90",
+    )
+    .await;
+    stored_an_hour_later(&app, "tx_type = 'SELL'").await;
+    holds(&app, &pea, "KEPT", "5").await;
+    // Without a price the day keeps its figure; the days before the sale are not concerned.
+    picsou::db::query("UPDATE price_snapshot SET ticker = 'AWAY' WHERE date = $1")
+        .bind(days_ago(1))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (2, "450")]))).await;
+
+    for (_, balance, invested) in snapshots_of(&app, pea.id).await {
+        assert_eq!((balance, invested), (d("900"), d("900")));
+    }
+}
+
+#[tokio::test]
+async fn an_alias_rebuild_keeps_a_sold_out_day_a_later_movement_makes_doubtful() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    price(&app, "KEPT", days_ago(4), "90").await;
+    for (day, kind) in [(4, TransactionType::Buy), (3, TransactionType::Sell)] {
+        trade(&app, pea.id, days_ago(day), kind, "KEPT", "10", "90").await;
+    }
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (3, "900")]))).await;
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!(drawn.len(), 5);
+    let mut movement = NewTransaction::new(pea.id, today(), "TRANSFER", d("0"));
+    movement.is_manual = false;
+    movement.ticker = Some("MOVED".to_owned());
+    movement.quantity = Some(d("5"));
+    transactions::insert(&app.state.db, &movement, now())
+        .await
+        .unwrap();
+
+    reconstruct::rebuild_securities_history(&app.state, member, "KEPT")
+        .await
+        .unwrap();
+
+    assert_eq!(snapshots_of(&app, pea.id).await, drawn);
+}
+
+#[tokio::test]
+async fn past_balances_another_import_stored_never_count_the_cash_twice() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    // A Finary import stores past totals, cash included, the day it runs.
+    for (day, total) in [(6, "700"), (3, "950")] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d(total), d(total)),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+
+    // It also replaces the ledger, which the next sync stores again.
+    stored_an_hour_later(&app, "tx_type IS NOT NULL").await;
+
+    let read = Some(cash(&[(7, "50"), (2, "500")]));
+    sync_with_cash(&app, member, &pea, read).await;
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    // Before the first trade nothing is replayed: the import's figure stays. After it, the day is
+    // the replay's: 10 shares at 90 and 50 of cash.
+    assert_eq!(drawn[0], (days_ago(6).to_string(), d("700"), d("700")));
+    assert_eq!(drawn[2], (days_ago(3).to_string(), d("950"), d("850")));
+}
+
+#[tokio::test]
+async fn the_cash_corrects_drawn_days_without_any_price_and_touches_nothing_else() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+        .await
+        .unwrap();
+    // A balance typed by hand, a point a sync wrote on its own day, and no price left at all.
+    for (day, balance, source, written) in [(3, "777", "MANUAL", 0), (1, "961", "DERIVED", 1)] {
+        picsou::db::query(
+            "UPDATE balance_snapshot SET balance = $3, invested_amount = $3, \
+             source = $4, created_at = $5 \
+             WHERE account_id = $1 AND date = $2",
+        )
+        .bind(pea.id)
+        .bind(days_ago(day))
+        .bind(d(balance))
+        .bind(source)
+        .bind(now() - chrono::Duration::days(written))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    picsou::db::query("DELETE FROM price_snapshot")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let read = Some(cash(&[(4, "50"), (2, "500")]));
+    assert_eq!(sync_with_cash(&app, member, &pea, read).await, 2);
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(4).to_string(), d("950"), d("850")),
+            (days_ago(3).to_string(), d("777"), d("777")),
+            (days_ago(2).to_string(), d("950"), d("900")),
+            (days_ago(1).to_string(), d("961"), d("961")),
+            (today().to_string(), d("950"), d("950")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn shares_gone_since_a_day_was_drawn_stay_in_it_when_its_cash_changes() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+        .await
+        .unwrap();
+    // A reverse split: today's holding is a tenth of the shares the past days rightly count.
+    picsou::db::query("UPDATE account_holding SET quantity = 0.5 WHERE account_id = $1")
+        .bind(pea.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+
+    let balances: Vec<Decimal> = snapshots_of(&app, pea.id)
+        .await
+        .into_iter()
+        .map(|(_, balance, _)| balance)
+        .collect();
+    assert_eq!(balances, ["950", "950", "950", "950", "950"].map(d));
+}
+
+#[tokio::test]
+async fn an_alias_rebuild_still_removes_a_sold_day_whose_cash_is_unknown() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    for day in 1..=4 {
+        price(&app, "KEPT", days_ago(day), "90").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(4),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "90",
+    )
+    .await;
+    reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+        .await
+        .unwrap();
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "KEPT",
+        "10",
+        "90",
+    )
+    .await;
+
+    reconstruct::rebuild_securities_history(&app.state, member, "KEPT")
+        .await
+        .unwrap();
+
+    assert_eq!(snapshots_of(&app, pea.id).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_purchase_moved_to_a_later_day_leaves_its_cash_alone_on_the_days_before() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "1800").await;
+    for day in 1..=4 {
+        price(&app, "KEPT", days_ago(day), "90").await;
+    }
+    for day in [4, 3] {
+        trade(
+            &app,
+            pea.id,
+            days_ago(day),
+            TransactionType::Buy,
+            "KEPT",
+            "10",
+            "90",
+        )
+        .await;
+    }
+    stored_at(&app, "true", app.state.clock.now()).await;
+    holds(&app, &pea, "KEPT", "20").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "900"), (3, "0")]))).await;
+    assert_eq!(snapshots_of(&app, pea.id).await[1].1, d("1800"));
+
+    // The provider corrects the second purchase's date: its row is replaced by one dated later.
+    picsou::db::query("UPDATE \"transaction\" SET date = $2, created_at = $3 WHERE date = $1")
+        .bind(days_ago(3))
+        .bind(days_ago(1))
+        .bind(now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "900"), (1, "0")]))).await;
+
+    for (_, balance, _) in snapshots_of(&app, pea.id).await {
+        assert_eq!(balance, d("1800"));
+    }
+}
+
+#[tokio::test]
+async fn shares_redeemed_without_a_trade_are_not_counted_with_their_proceeds() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "900").await;
+    for day in 1..=4 {
+        price(&app, "GONE", days_ago(day), "90").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(4),
+        TransactionType::Buy,
+        "GONE",
+        "10",
+        "90",
+    )
+    .await;
+    stored_at(&app, "true", app.state.clock.now()).await;
+    holds(&app, &pea, "GONE", "10").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0")]))).await;
+
+    // Redeemed two days ago, shown today: an untyped exit, and its cash.
+    let mut exit = NewTransaction::new(pea.id, days_ago(2), "REDEMPTION", d("900"));
+    exit.is_manual = false;
+    exit.ticker = Some("GONE".to_owned());
+    exit.quantity = Some(d("10"));
+    transactions::insert(&app.state.db, &exit, now())
+        .await
+        .unwrap();
+    holds(&app, &pea, "GONE", "0").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (2, "900")]))).await;
+
+    for (_, balance, _) in snapshots_of(&app, pea.id).await {
+        assert_eq!(balance, d("900"));
+    }
+
+    // An alias rebuild cannot value those days any more: they keep their row.
+    let drawn = snapshots_of(&app, pea.id).await;
+    reconstruct::rebuild_securities_history(&app.state, member, "GONE")
+        .await
+        .unwrap();
+    assert_eq!(snapshots_of(&app, pea.id).await, drawn);
+}
+
+/// 100 SPLIT bought four days ago at 9 and drawn at 900, become 10 today by a reverse split.
+async fn pea_split_since(app: &TestApp, member: i64, known: &[(u64, &str)]) -> Account {
+    let pea = insert_account(app, &synced_account(member, "PEA", AccountType::Pea, "EUR")).await;
+    anchor(app, pea.id, today(), "900").await;
+    for day in 1..=4 {
+        price(app, "SPLIT", days_ago(day), "9").await;
+    }
+    trade(
+        app,
+        pea.id,
+        days_ago(4),
+        TransactionType::Buy,
+        "SPLIT",
+        "100",
+        "9",
+    )
+    .await;
+    stored_at(app, "true", app.state.clock.now()).await;
+    holds(app, &pea, "SPLIT", "100").await;
+    sync_with_cash(app, member, &pea, Some(cash(known))).await;
+    holds(app, &pea, "SPLIT", "10").await;
+    pea
+}
+
+#[tokio::test]
+async fn a_late_movement_after_a_reverse_split_never_divides_the_days_before_it() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[(4, "0")]).await;
+
+    // A dividend valued three days ago, posted after the split.
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "0"), (3, "20")]))).await;
+
+    for (_, balance, _) in snapshots_of(&app, pea.id).await {
+        assert_eq!(balance, d("900"));
+    }
+}
+
+#[tokio::test]
+async fn a_renamed_trade_does_not_stop_the_first_cash_when_the_replay_agrees() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[]).await;
+    // Drawn again after the split, at ten shares, then the trade's row is stored anew.
+    picsou::db::query("DELETE FROM balance_snapshot WHERE date < $1")
+        .bind(today())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+        .await
+        .unwrap();
+    stored_an_hour_later(&app, "true").await;
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50")]))).await;
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!((drawn[0].1, drawn[3].1), (d("140"), d("140")));
+}
+
+#[tokio::test]
+async fn a_day_kept_without_its_cash_gets_it_once_the_replay_agrees() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[]).await;
+    // Drawn at 100 shares, 900, before the split; its trade is stored anew since.
+    stored_an_hour_later(&app, "true").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50")]))).await;
+    // The replay only knows ten shares: the days keep their figure, without the cash.
+    assert_eq!(snapshots_of(&app, pea.id).await[3].1, d("900"));
+
+    // Today's count agrees with the ledger but for one share, and yesterday's cash changes: the
+    // replay still disagrees.
+    holds(&app, &pea, "SPLIT", "99").await;
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (1, "60")]))).await;
+    assert_eq!(snapshots_of(&app, pea.id).await[3].1, d("900"));
+
+    // Yesterday was drawn at 99 shares after all: the replay agrees, and its cash is added.
+    picsou::db::query("UPDATE balance_snapshot SET balance = 891 WHERE date = $1")
+        .bind(days_ago(1))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (1, "70")]))).await;
+    assert_eq!(snapshots_of(&app, pea.id).await[3].1, d("961"));
 }

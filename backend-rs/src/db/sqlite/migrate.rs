@@ -59,6 +59,8 @@ const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_si
 const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
     include_str!("migrations/V24__balance_snapshot_carried_back.sql");
 
+const V25_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V25__account_cash_history.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -290,6 +292,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "balance snapshot carried back",
             sql: V24_BALANCE_SNAPSHOT_CARRIED_BACK,
             checksum: sha256_checksum(V24_BALANCE_SNAPSHOT_CARRIED_BACK),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "25",
+            description: "account cash history",
+            sql: V25_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V25_ACCOUNT_CASH_HISTORY),
             mode: MigrationMode::Transactional,
         },
     ]
