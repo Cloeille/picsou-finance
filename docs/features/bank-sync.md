@@ -386,9 +386,9 @@ or starting an import. This UI does not schedule imports or replay credentials.
 
 Linxea, Sofidy and Euro-Information keep the original login deadline while
 checking a code or approval. If that deadline passes before a retry can be
-saved, or the member cancels the login meanwhile, the same request returns
-`AUTH_ATTEMPT_EXPIRED` (410). A full store still reports the connector's
-temporary error (503).
+saved, the same request returns `AUTH_ATTEMPT_EXPIRED` (410); so does a Linxea
+login that is cancelled meanwhile, the only one of the three with a cancel
+route. A full store still reports the connector's temporary error (503).
 
 Linxea checks the page count and item count across the entire portfolio read.
 If either changes, the import fails with `PORTFOLIO_INCOMPLETE` so a partial
