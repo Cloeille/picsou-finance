@@ -144,36 +144,15 @@ async fn history_changes(
     for row in snapshots::forward_fill_data(&mut *conn, from, Some(&ids)).await? {
         changes.entry(row.date).or_insert_with(Vec::new).push(row);
     }
-    // An insurer's last statement seeds the window, and so does the last point of a property or a
-    // loan: a purchase before the window has one point, on its own day (#1490).
-    let is_carried =
-        |a: &Account| matches!(a.account_type, AccountType::RealEstate | AccountType::Loan);
-    let carried_ids: HashSet<i64> = list
-        .iter()
-        .filter(|a| is_carried(a))
-        .map(|a| a.id)
-        .collect();
-    let seeding_ids: HashSet<i64> = list
-        .iter()
-        .filter(|a| is_carried(a) || providers::is_insurer_contract(a))
-        .map(|a| a.id)
-        .collect();
+    // Each account's last point before the window seeds it, and the window's first day shows the
+    // seeds: an account with no point inside, or whose first one comes later, is worth its last
+    // known value until then (#1300).
     let before = snapshots::latest_before(&mut *conn, &ids, from).await?;
-    // A property or a loan may have no point in the window: its first day shows the seeds, unless
-    // another account's earlier balance would be missing from that day.
-    if before
-        .iter()
-        .any(|row| carried_ids.contains(&row.account_id))
-        && before
-            .iter()
-            .all(|row| seeding_ids.contains(&row.account_id))
-    {
+    if !before.is_empty() {
         changes.entry(from).or_default();
     }
     for row in before {
-        if seeding_ids.contains(&row.account_id) {
-            changes.entry(row.date).or_default().push(row);
-        }
+        changes.entry(row.date).or_default().push(row);
     }
     Ok(changes)
 }
@@ -233,7 +212,8 @@ pub(crate) async fn build_history_preloaded(
         return Ok(Vec::new());
     }
     let today = state.clock.today();
-    let from = minus_months(today, months);
+    // A negative count would open the window after today.
+    let from = minus_months(today, months).min(today);
     let changes = history_changes(&mut *conn, from, list).await?;
     let per_ids: HashSet<i64> = list
         .iter()

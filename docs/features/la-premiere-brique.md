@@ -84,9 +84,8 @@ back.
    accounts hidden as the loans account is (a hidden one counts in no net worth; one restored
    after the migration is only deleted): one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
    their first point to yesterday, each the sum of every old account's latest value on or before
-   that day (as `/history` carries values forward), the amount invested equal to the value. One
-   point a day because `/history` reads an account only from its first point inside the window it
-   shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
+   that day (as `/history` carries values forward), the amount invested equal to the value. The
+   net-worth curve is the same on every past day, and no day counts LPB twice;
 2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
 3. on the import that creates the loans account, a goal that counted every old account holding
    money (one at 0, a repaid loan, adds nothing) counts the loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
@@ -325,11 +324,7 @@ in that import:
 
 Both accounts then get a point on every day from their first movement to yesterday that has none,
 the value at the end of that day (the loans' curve; the wallet's transactions walked back from its
-balance), as DERIVED: the net-worth history reads an account only
-from its first point inside the window it shows, so a sparse history would count as nothing at the
-start of a window falling between two of its points. That is a general limit of `/history`
-([#1300](https://github.com/Cloeille/picsou-finance/issues/1300)), worked around here. Nothing is
-filled when the rebuild was refused, nor any of the wallet's days (its reconstruction included) when
+balance), as DERIVED. Nothing is filled when the rebuild was refused, nor any of the wallet's days (its reconstruction included) when
 its walk-back does not start from an empty wallet or goes below zero (a stored transaction edited or deleted by hand would shift every
 day before it). A point already stored must fit the rebuilt values: its
 day's closing value, or, for a point read live on a day that moved, anything between that day's
