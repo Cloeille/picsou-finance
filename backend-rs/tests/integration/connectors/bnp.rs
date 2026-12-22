@@ -484,6 +484,63 @@ async fn sync_imports_products_securities_rotates_jar_adopts_verified_iban_and_c
 }
 
 #[tokio::test]
+async fn an_unreadable_securities_account_keeps_its_values_and_does_not_stop_the_others() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    let snapshot = |current: &str, pea: Value| {
+        json!({ "brand": "bnp", "unsupported": [], "accounts": [
+            acct("cc1", "CURRENT_ACCOUNT", "Current", current, None, None, vec![]),
+            pea,
+        ] })
+    };
+    let line = || vec![pos("FR0000000001", "Fund", "10", "1000.00", None)];
+    let readable = acct(
+        "pea1",
+        "PEA",
+        "PEA",
+        "1500.00",
+        Some("500.00"),
+        None,
+        line(),
+    );
+    answer(&sidecar, "/accounts", snapshot("100.00", readable)).await;
+    let st = sync(&app, &client).await;
+    assert_eq!(st["syncStatus"], "SUCCESS", "{st}");
+    assert_eq!(st["unsupportedCount"], 0);
+
+    let mut incomplete = acct("pea1", "PEA", "PEA", "0.00", None, None, vec![]);
+    incomplete["snapshotComplete"] = json!(false);
+    let unreconciled = acct(
+        "pea1",
+        "PEA",
+        "PEA",
+        "9000.00",
+        Some("500.00"),
+        None,
+        line(),
+    );
+    for (current, pea) in [("200.00", incomplete), ("300.00", unreconciled)] {
+        sidecar.reset().await;
+        answer(&sidecar, "/accounts", snapshot(current, pea)).await;
+
+        let st = sync(&app, &client).await;
+
+        assert_eq!(st["syncStatus"], "SUCCESS", "{st}");
+        assert_eq!(st["unsupported"][0]["familyCode"], "PEA");
+        assert_eq!(
+            balances(&app).await,
+            [
+                ("bnp_cc1".to_owned(), d(current)),
+                ("bnp_pea1".to_owned(), d("1500.00")),
+            ]
+        );
+        assert_eq!(count(&app, "SELECT count(*) FROM account_holding").await, 1);
+    }
+}
+
+#[tokio::test]
 async fn invalid_snapshots_refuse_whole_and_expired_session_reports_needs_reauth() {
     let cases = [
         (

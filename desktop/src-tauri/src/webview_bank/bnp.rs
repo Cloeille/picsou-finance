@@ -838,6 +838,8 @@ impl BnpWebviewManager {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
         if status != StatusCode::OK {
+            // The path is one of the constants above; the answer is never logged.
+            tracing::warn!("BNP request failed (endpoint={path}; status={status})");
             return Err(ApiError::new(
                 StatusCode::BAD_GATEWAY,
                 "UPSTREAM_UNAVAILABLE",
@@ -886,9 +888,11 @@ where
         .iter()
         .any(|r| matches!(r.kind, "PEA" | "COMPTE_TITRES") && !r.cash);
     if has_securities {
-        let syn_raw = fetch("POST", EP_SYNTHESIS, Some(json!({}))).await?;
-        let syn_data = unwrap_envelope(&syn_raw)?;
-        synthesis = bnp_parsers::parse_synthesis(&syn_data);
+        // Without it the securities accounts are incomplete; the others do not depend on it.
+        synthesis = optional(fetch("POST", EP_SYNTHESIS, Some(json!({}))))
+            .await?
+            .map(|data| bnp_parsers::parse_synthesis(&data))
+            .unwrap_or_default();
     }
 
     for row in &rows {
@@ -900,15 +904,9 @@ where
             let lines = match matched {
                 Some(sec) => {
                     let body = json!({ "securityAccountNumber": sec.number });
-                    match fetch("POST", EP_PORTFOLIO, Some(body)).await {
-                        Ok(raw) => match unwrap_envelope(&raw) {
-                            Ok(data) => bnp_parsers::parse_positions(&data),
-                            Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                            Err(_) => None,
-                        },
-                        Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                        Err(_) => None,
-                    }
+                    optional(fetch("POST", EP_PORTFOLIO, Some(body)))
+                        .await?
+                        .and_then(|data| bnp_parsers::parse_positions(&data))
                 }
                 None => None,
             };
@@ -921,21 +919,28 @@ where
                 "startDate": start_date,
                 "endDate": end_date,
             });
-            let ops = match fetch("POST", EP_HISTORY, Some(body)).await {
-                Ok(raw) => match unwrap_envelope(&raw) {
-                    Ok(data) => bnp_parsers::parse_operations(&data),
-                    Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                    Err(_) => None,
-                },
-                Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                Err(_) => None,
-            };
+            let ops = optional(fetch("POST", EP_HISTORY, Some(body)))
+                .await?
+                .and_then(|data| bnp_parsers::parse_operations(&data));
             histories.insert(row.external_id.clone(), ops);
         }
     }
 
     let accounts = bnp_parsers::build_accounts(&rows, &histories, &synthesis, &portfolios);
     Ok((accounts, unsupported))
+}
+
+/// Data the snapshot can do without: `None` when the bank answered something unusable, which leaves
+/// that account incomplete. A dead session still ends the whole snapshot.
+async fn optional<Fut>(answer: Fut) -> Result<Option<Value>, ApiError>
+where
+    Fut: std::future::Future<Output = Result<Value, ApiError>>,
+{
+    match answer.await.and_then(|raw| unwrap_envelope(&raw)) {
+        Ok(data) => Ok(Some(data)),
+        Err(err) if err.detail == "SESSION_EXPIRED" => Err(err),
+        Err(_) => Ok(None),
+    }
 }
 
 fn unwrap_envelope(raw: &Value) -> Result<Value, ApiError> {
@@ -1637,6 +1642,46 @@ mod tests {
         );
         assert_eq!(decoded.cookies.len(), 1);
         assert_eq!(decoded.cookies[0].name, "JSESSIONID");
+    }
+
+    #[tokio::test]
+    async fn a_failing_securities_overview_leaves_the_other_accounts_readable() {
+        let answers = |synthesis: fn() -> Result<Value, ApiError>| {
+            move |_method: &'static str, path: &'static str, _body: Option<Value>| {
+                let answer = match path {
+                    EP_IBANS => Ok(json!({ "codeRetour": 0, "data": { "listeRib": [] } })),
+                    EP_ACCOUNTS => Ok(json!({ "codeRetour": 0, "data": { "infoUdc": {
+                        "familleCompte": [
+                            { "idFamilleCompte": "1", "compte": [{ "key": "k1", "value": "0001",
+                                "libelleProduit": "Compte de cheques", "soldeDispo": 100 }] },
+                            { "idFamilleCompte": "4", "compte": [{ "key": "k2", "value": "0002",
+                                "libelleProduit": "PEA", "soldeDispo": 500 }] },
+                        ] } } })),
+                    EP_HISTORY => Ok(json!({ "codeRetour": 0, "data": {
+                        "listerOperations": { "compte": { "operationPassee": [] } } } })),
+                    _ => synthesis(),
+                };
+                async move { answer }
+            }
+        };
+        let unavailable = || {
+            Err(ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "UPSTREAM_UNAVAILABLE",
+            ))
+        };
+        for synthesis in [unavailable, || Ok(json!({ "codeRetour": 99 }))] {
+            let (accounts, _) = fetch_snapshot_with(answers(synthesis)).await.unwrap();
+            let read: Vec<_> = accounts
+                .iter()
+                .map(|a| (a.kind.as_str(), a.snapshot_complete))
+                .collect();
+            assert_eq!(read, [("CURRENT_ACCOUNT", true), ("PEA", false)]);
+        }
+
+        let expired = || Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
+        let refused = fetch_snapshot_with(answers(expired)).await.unwrap_err();
+        assert_eq!(refused.detail, "SESSION_EXPIRED");
     }
 
     #[test]

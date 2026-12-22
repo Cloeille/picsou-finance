@@ -1,0 +1,1 @@
+- **BNP Paribas (#1254).** A PEA or securities account that cannot be read no longer stops the current account, savings and loans from syncing. It keeps its last values and is listed as not imported.

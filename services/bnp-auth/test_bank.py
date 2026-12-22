@@ -1230,6 +1230,39 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(caught.exception.detail, "SESSION_EXPIRED")
 
 
+    SECURITIES_ANSWERS = {
+        bank.INFOS_CLIENT: SIGNED_IN,
+        "ibans": {"codeRetour": 0, "data": {"listeRib": []}},
+        "accounts": {"codeRetour": 0, "data": {"infoUdc": {"familleCompte": [
+            {"idFamilleCompte": "1", "compte": [{"key": "k1", "value": "0001", "libelleProduit": "Compte de cheques", "soldeDispo": 100}]},
+            {"idFamilleCompte": "4", "compte": [{"key": "k2", "value": "0002", "libelleProduit": "PEA", "soldeDispo": 500}]}]}}},
+        "history": {"codeRetour": 0, "data": {"listerOperations": {"compte": {"operationPassee": []}}}},
+    }
+
+    def test_a_failing_securities_overview_leaves_the_other_accounts_readable(self):
+        for refusal in (bank.fail(502, "UPSTREAM_UNAVAILABLE"), {"codeRetour": 99}):
+            async def fetch(_page, key, body=None):
+                if key == "synthesis":
+                    if isinstance(refusal, HTTPException):
+                        raise refusal
+                    return refusal
+                return self.SECURITIES_ANSWERS[key]
+
+            with self.subTest(refusal=str(refusal)):
+                result, _ = self.accounts(FakePage(SECURE), fetch)
+                self.assertEqual([(a["kind"], a["snapshotComplete"]) for a in result["accounts"]],
+                                 [("CURRENT_ACCOUNT", True), ("PEA", False)])
+
+    def test_a_session_that_dies_on_the_securities_overview_still_asks_for_a_new_login(self):
+        async def fetch(_page, key, body=None):
+            if key == "synthesis":
+                raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+            return self.SECURITIES_ANSWERS[key]
+
+        with self.assertRaises(HTTPException) as caught:
+            self.accounts(FakePage(SECURE), fetch)
+        self.assertEqual(caught.exception.detail, "SESSION_EXPIRED")
+
     # -- the first snapshot and the session stages ---------------------------------
 
     ANSWERS = {
@@ -1533,6 +1566,13 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(caught.exception.detail, detail)
         with self.assertRaises(HTTPException):
             self.fetch(None)
+
+    def test_a_failed_request_names_its_endpoint_and_status_but_never_its_answer(self):
+        with self.assertLogs("bnp-auth", level="WARNING") as logs, self.assertRaises(HTTPException):
+            self.fetch({"status": 503, "text": "SECRET-ANSWER"})
+        text = "\n".join(logs.output)
+        self.assertIn("endpoint=accounts; status=503", text)
+        self.assertNotIn("SECRET", text)
 
     def test_only_the_fixed_endpoints_are_ever_requested(self):
         self.assertTrue(all(method in ("GET", "POST") and path.startswith("/") and "//" not in path

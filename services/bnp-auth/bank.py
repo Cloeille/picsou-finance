@@ -729,6 +729,9 @@ async def fetch_json(page: Any, key: str, body: dict | None = None) -> Any:
     if result.get("status") in (401, 403):
         raise fail(401, "SESSION_EXPIRED")
     if result.get("status") != 200:
+        # Which of the fixed endpoints and the status are all a report can give; never the answer.
+        log.warning("BNP request failed (endpoint=%s; status=%s)",
+                    "infos" if key == INFOS_CLIENT else key, result.get("status"))
         raise fail(502, "UPSTREAM_UNAVAILABLE")
     return parsers.loads(result["text"])
 
@@ -1190,7 +1193,8 @@ class BrowserBankClient:
         synthesis: list[dict] = []
         securities = [row for row in rows if row["kind"] in ("PEA", "COMPTE_TITRES") and not row["cash"]]
         if securities:
-            synthesis = parsers.parse_synthesis(parsers.envelope(await fetch_json(page, "synthesis", {})))
+            # Without it the securities accounts are incomplete; the others do not depend on it.
+            synthesis = await self._optional(page, "synthesis", {}, parsers.parse_synthesis) or []
         for row in rows:
             if row["cash"]:
                 continue

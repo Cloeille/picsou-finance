@@ -1016,20 +1016,39 @@ async fn prepare(state: &AppState, snapshot: AccountsSnapshot) -> Result<Prepare
     };
     let mut external_ids = HashSet::new();
     let mut accounts = Vec::with_capacity(raw_accounts.len());
+    let mut unsupported = Vec::new();
+    let mut unread = None;
     for account in raw_accounts {
-        if account.snapshot_complete != Some(true) {
-            return Err(error(
-                SidecarErrorCode::PortfolioIncomplete,
-                "BNP Paribas returned an incomplete snapshot",
-            ));
-        }
         let external_id = stable_external_id(account.external_id.as_deref())?;
         if !external_ids.insert(external_id.clone()) {
             return Err(invalid("BNP Paribas returned duplicate accounts"));
         }
-        accounts.push(prepare_account(state, account, external_id).await?);
+        let provisional = provisional_product(&account);
+        let read = if account.snapshot_complete == Some(true) {
+            prepare_account(state, account, external_id).await
+        } else {
+            Err(error(
+                SidecarErrorCode::PortfolioIncomplete,
+                "BNP Paribas returned an incomplete snapshot",
+            ))
+        };
+        match (read, provisional) {
+            (Ok(prepared), _) => accounts.push(prepared),
+            (Err(cause), Some(product)) if is_unreadable(&cause) => {
+                tracing::warn!(
+                    "BNP Paribas {} account left out of the sync: {}",
+                    product.family_code,
+                    cause.message
+                );
+                unsupported.push(product);
+                unread = Some(cause);
+            }
+            (Err(cause), _) => return Err(cause),
+        }
     }
-    let mut unsupported = Vec::new();
+    if let (true, Some(cause)) = (accounts.is_empty(), unread) {
+        return Err(cause);
+    }
     for item in snapshot.unsupported.unwrap_or_default() {
         let (Some(external_id), Some(family_code)) = (
             clean(item.external_id.as_deref()),
@@ -1053,6 +1072,27 @@ async fn prepare(state: &AppState, snapshot: AccountsSnapshot) -> Result<Prepare
         accounts,
         unsupported,
     })
+}
+
+/// The bank's securities pages have never been read on a real account, so these kinds are
+/// provisional (ADR 2026-11-07): one that cannot be read is listed and keeps its last values, while
+/// the other accounts sync.
+fn provisional_product(account: &AccountData) -> Option<UnsupportedProduct> {
+    let kind = account.kind.as_deref()?;
+    matches!(kind, "PEA" | "COMPTE_TITRES").then(|| UnsupportedProduct {
+        external_id: clean(account.external_id.as_deref()).unwrap_or_default(),
+        family_code: kind.to_owned(),
+    })
+}
+
+/// What the bank answered cannot be used, as opposed to a failure on our side.
+fn is_unreadable(cause: &SyncError) -> bool {
+    [
+        SidecarErrorCode::PortfolioIncomplete,
+        SidecarErrorCode::InvalidData,
+    ]
+    .iter()
+    .any(|code| cause.code() == Some(code.as_str()))
 }
 
 async fn prepare_account(

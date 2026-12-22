@@ -102,6 +102,10 @@ Every stop logs a fixed stage name next to the stable code, for example
 `password_expired`, `sms_code`, `approval_wait`, `session_cookies`, `snapshot_load`, `snapshot_fetch`, `snapshot_parse`,
 `snapshot`, and for a session found dead `snapshot_off_site`, `snapshot_info_dead`, `snapshot_http_401`. A stage is a constant of the code, never page content, so it is safe to share.
 
+A bank request answered with anything but 200, 401 or 403 leaves one line,
+`BNP request failed (endpoint=synthesis; status=503)`: the name of a fixed endpoint and the status,
+never the answer (#1254). The desktop refresh logs the endpoint's constant path instead of its name.
+
 ### Session checks (`SESSION_EXPIRED`)
 
 The first snapshot is read **in the browser that logged in**, at the end of `/complete`, and kept in memory
@@ -189,7 +193,12 @@ title as a length, form ids and field names and types, a few element ids. Names 
   `sidecar_import` and `bank_import` so distinct same-day operations are kept on re-sync and adopted
   Enable Banking links deduplicate overlapping rows without duplicating them.
 - An incomplete snapshot (`snapshotComplete: false`) fails the whole sync and keeps the previous data:
-  nothing is imported and nothing is closed.
+  nothing is imported and nothing is closed. The securities accounts (PEA, compte-titres) are the
+  exception while their pages are unverified on a real account: following the ADR
+  [Provisional kinds per bank](../decisions/2026-11-07-provisional-kinds-per-bank.md), one that is
+  incomplete or does not reconcile is listed as not imported (`PEA`, `COMPTE_TITRES`) and keeps its
+  last values, while the other accounts sync (#1254). A snapshot with nothing else to import still
+  fails.
 - On a complete snapshot, an imported account (`bnp_` external id, same bank: BNP Paribas and Hello
   bank! never close each other's) that the bank no longer lists is closed at zero: balance and cash set to
   0, holdings deleted, a zero balance snapshot written. It is not soft-deleted, which would read as removed
