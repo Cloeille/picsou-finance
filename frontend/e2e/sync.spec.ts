@@ -24,6 +24,7 @@ test.describe('Connections page', () => {
       'Bourse Direct',
       'DEGIRO',
       'Interactive Brokers',
+      'Saxo',
       'SimpleFIN',
       'Wise Jars',
       'Yomoni',

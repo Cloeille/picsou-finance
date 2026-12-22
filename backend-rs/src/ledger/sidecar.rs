@@ -223,6 +223,9 @@ pub enum SidecarBank {
     /// session is the browser's cookies, rewritten on every read; nothing re-signs in on its own,
     /// so an expired session waits for the member and a refused reCAPTCHA is never retried.
     PremiereBrique,
+    /// SaxoInvestor: identifier and password, then a code (SMS or authenticator) or an approval in
+    /// the Saxo app. The session is the web platform's browser state; no password or code is stored.
+    Saxo,
     Sofidy,
     /// The sidecar logs in with the phone number and PIN, then waits for an in-app confirmation (or
     /// a 4-digit code when TR falls back to the v1 login). It stores no password: the session state
@@ -249,6 +252,7 @@ impl SidecarBank {
         SidecarBank::Fortuneo,
         SidecarBank::Natixis,
         SidecarBank::PremiereBrique,
+        SidecarBank::Saxo,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
     ];
@@ -271,6 +275,7 @@ impl SidecarBank {
             Self::Fortuneo => "fortuneo",
             Self::Natixis => "natixis",
             Self::PremiereBrique => "premiere-brique",
+            Self::Saxo => "saxo",
             Self::Sofidy => "sofidy",
             Self::TradeRepublic => "trade-republic",
         }
@@ -302,6 +307,7 @@ impl SidecarBank {
             | SidecarBank::BourseDirect
             | SidecarBank::Bourso
             | SidecarBank::Fortuneo
+            | SidecarBank::Saxo
             | SidecarBank::Sofidy => error == SessionExpired,
         }
     }
@@ -331,6 +337,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "FORTUNEO",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
+            SidecarBank::Saxo => "SAXO",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
         }
@@ -355,6 +362,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "ft_",
             SidecarBank::Natixis => "natixis_",
             SidecarBank::PremiereBrique => "premiere_brique_",
+            SidecarBank::Saxo => "saxo_",
             SidecarBank::Sofidy => "sofidy_",
             SidecarBank::TradeRepublic => "tr_",
         }
@@ -378,6 +386,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "Fortuneo",
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::PremiereBrique => "La Première Brique",
+            SidecarBank::Saxo => "Saxo",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
         }
@@ -401,6 +410,7 @@ impl SidecarBank {
             SidecarBank::Fortuneo => "fortuneo-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::PremiereBrique => "premiere-brique-auth",
+            SidecarBank::Saxo => "saxo-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
         }
@@ -975,6 +985,24 @@ impl SidecarBank {
                     InternalError,
                     "La Première Brique is temporarily unavailable",
                 ),
+            ],
+            SidecarBank::Saxo => &[
+                (InvalidCredentials, "Saxo rejected the credentials"),
+                (InvalidOtp, "Saxo rejected the verification code"),
+                (
+                    AppValidationTimeout,
+                    "The Saxo app approval was not confirmed in time",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "The Saxo authentication attempt expired",
+                ),
+                (SessionExpired, "The Saxo session expired"),
+                (PortfolioIncomplete, "Saxo returned an incomplete portfolio"),
+                (UpstreamFormatChanged, "The Saxo website format changed"),
+                (InvalidData, "Saxo returned invalid portfolio data"),
+                (UpstreamUnavailable, "Saxo is temporarily unavailable"),
+                (InternalError, "Saxo is temporarily unavailable"),
             ],
             SidecarBank::Sofidy => &[
                 (

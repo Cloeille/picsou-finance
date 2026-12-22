@@ -395,7 +395,7 @@ list cannot replace the last complete one.
 
 #### Last successful import
 
-The 16 connectors with a job status share two timestamps. A job that commits
+The 17 connectors with a job status share two timestamps. A job that commits
 the accounts sets `lastSuccessfulSyncAt` in the same transaction. Queueing
 another job clears `lastSyncCompletedAt`, which records the end of that
 attempt whether it succeeds or fails. Renewing a token can change
@@ -463,8 +463,8 @@ adapters use `NativeSidecarError::unavailable` or `request_failed`. Keep the
 delay unknown when a browser hides response headers. A rate limit, unknown
 delay or unmarked error response cannot trigger the extra read.
 
-Amex, Amundi, Bourse Direct, BoursoBank, CIC, CMES, CORUM, Fortuneo and
-Sofidy opt in. BNP, Bricks, Natixis, Première Brique and Trade Republic can renew or
+Amex, Amundi, Bourse Direct, BoursoBank, CIC, CMES, CORUM, Fortuneo, Saxo
+and Sofidy opt in. BNP, Bricks, Natixis, Première Brique and Trade Republic can renew or
 open a session during a fetch. They keep a single attempt in the template.
 La Banque Postale and Revolut have separate sync paths. Enable Banking keeps
 its own policy.

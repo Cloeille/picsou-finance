@@ -17,7 +17,7 @@ const RELATIVE_RECONCILIATION_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, 
 /// Rounding drift of one amount rounded to the cent on its own.
 const PER_LINE_RECONCILIATION_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 /// Scale of derived per-unit figures, matching HoldingComputeService.
-const UNIT_PRICE_SCALE: u32 = 8;
+pub const UNIT_PRICE_SCALE: u32 = 8;
 
 /// Java's String.trim(): strips every char up to U+0020, control characters included.
 pub(crate) fn java_trim(value: &str) -> &str {

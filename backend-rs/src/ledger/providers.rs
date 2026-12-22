@@ -22,6 +22,8 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 pub const PREMIERE_BRIQUE: &str = "La Première Brique";
+/// Saxo values every line in EUR itself (the sidecar imports EUR accounts only).
+pub const SAXO: &str = "Saxo";
 
 /// The affirmative allow-list of sidecar banks that get a per-job history sweep, as
 /// `external_account_id` prefixes. Source identity is the prefix (or the requisition id for
@@ -55,6 +57,7 @@ pub const PROVIDER_VALUED: &[&str] = &[
     FORTUNEO,
     BNP,
     HELLO_BANK,
+    SAXO,
 ];
 
 /// Accounts never priced from market quotes: Natixis and CMES employer funds (provider-valued)

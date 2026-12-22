@@ -14,6 +14,7 @@ import {
   fortuneoApi,
   lbpApi,
   bnpApi,
+  saxoApi,
   sofidyApi,
 } from './api'
 import type { SidecarApi } from './api'
@@ -192,6 +193,12 @@ export const sidecarProviders = {
     ...loginFlow(amundiApi),
   },
 
+  saxo: {
+    queryKey: syncKeys.saxo(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(saxoApi),
+  },
+
   cmes: {
     queryKey: syncKeys.cmes(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
@@ -334,6 +341,7 @@ export const panelFields = {
   cmes: { otp: [4, 8] },
   fortuneo: { otp: [6, 6] },
   natixis: { otp: [4, 12] },
+  saxo: { otp: [6, 6] },
   sofidy: { otp: [6, 6], loginDigits: 6 },
   amex: {},
   corum: {},

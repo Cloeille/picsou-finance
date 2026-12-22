@@ -19,6 +19,7 @@ pub mod lbp;
 pub mod natixis;
 pub mod premiere_brique;
 pub mod revolut;
+pub mod saxo;
 pub mod seams;
 pub mod sidecar;
 pub mod sofidy;
@@ -55,6 +56,7 @@ pub fn register(routes: &mut Routes) {
     natixis::register(routes);
     premiere_brique::register(routes);
     revolut::register(routes);
+    saxo::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
 }
@@ -71,6 +73,8 @@ pub struct Connectors {
     pub cic_logins: PendingLogins,
     /// Natixis logins waiting for their code (no credentials are kept).
     pub natixis_logins: PendingLogins,
+    /// Saxo logins waiting for their second factor (no credentials are kept).
+    pub saxo_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
     pub trade_republic: trade_republic::Runtime,
     /// Native in-process sidecar implementations (dispatched when a bank URL is `native://...`).
@@ -103,6 +107,7 @@ impl Connectors {
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
+            saxo_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),
         })
@@ -176,6 +181,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;
+    saxo::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("saxo", e))?;
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;

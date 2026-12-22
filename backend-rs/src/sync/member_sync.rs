@@ -46,6 +46,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::PremiereBrique.source(),
     SidecarBank::Sofidy.source(),
     "louve",
+    SidecarBank::Saxo.source(),
 ];
 
 /// Each connector decides whether the saved session can run without user input.

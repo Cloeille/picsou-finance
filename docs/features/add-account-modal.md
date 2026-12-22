@@ -50,7 +50,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 |---|---|---|
 | `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `ADD_ACCOUNT_GROUPS`, `matchesConnectorSearch`) | grouped source list + search | grouped connector list + search |
 | `components/sync/ChooseAccounts.tsx` | the Accounts step | `BankSyncTab` after `/sync/callback` |
-| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Yomoni, Louve, Bourso, BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire, CIC, Natixis, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab`, in a card |
+| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Yomoni, Louve, Bourso, BNP Paribas, La Banque Postale, Caisse d'Epargne, Banque Populaire, CIC, Natixis, Bourse Direct, DEGIRO, Amundi, Saxo, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab`, in a card |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
 | `components/sync/CryptoExchangeForm.tsx` (Astryx: exchange list, region list, secret with an eye) | `ExchangeWizard` | `CryptoExchangeTab` |
 | `components/sync/CryptoWalletForm.tsx` (Astryx: network segments, address, optional label) | `WalletWizard` | `CryptoWalletTab` |
@@ -71,7 +71,7 @@ AccountsPage → "Add account" button
        ├─ Exchanges → ExchangeWizard: pick type → API key (+ secret) → add ─┐
        ├─ Wallets → WalletWizard: pick chain → address + label → add ──────┤
        ├─ Trade Republic → TradeRepublicWizard: phone + PIN → code ─────────┤
-       ├─ DEGIRO, IBKR, SimpleFIN, Wise, Amundi, Fortuneo, Amex, CORUM,     │
+       ├─ DEGIRO, IBKR, SimpleFIN, Wise, Amundi, Saxo, Fortuneo, Amex, CORUM,│
        │  Sofidy, Caisse d'Epargne, Banque Populaire… → <XPanel> ───────────┤
        │                                                                    └─ Accounts: ChooseAccounts → Done
        ├─ Finary → FinaryWizard (its own 3 steps, no stepper)

@@ -63,6 +63,11 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bricks/sync"),
     ("GET", "/api/bricks/status"),
     ("DELETE", "/api/bricks/session"),
+    ("POST", "/api/saxo/auth/initiate"),
+    ("POST", "/api/saxo/auth/complete"),
+    ("POST", "/api/saxo/sync"),
+    ("GET", "/api/saxo/status"),
+    ("DELETE", "/api/saxo/session"),
     ("PUT", "/api/amex/auto-reconnect"),
     ("DELETE", "/api/amex/auto-reconnect"),
 ];

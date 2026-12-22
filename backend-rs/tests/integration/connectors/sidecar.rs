@@ -356,6 +356,7 @@ async fn scheduled_read_budget_is_per_bank_and_excludes_session_renewal() {
         (Bank::Cmes, "CMES_AUTH_URL", "/positions", 2),
         (Bank::Corum, "CORUM_AUTH_URL", "/portfolio", 2),
         (Bank::Fortuneo, "FORTUNEO_AUTH_URL", "/accounts", 2),
+        (Bank::Saxo, "SAXO_AUTH_URL", "/accounts", 2),
         (Bank::Sofidy, "SOFIDY_AUTH_URL", "/positions", 2),
         (Bank::Bnp, "BNP_AUTH_URL", "/accounts", 1),
         (Bank::Bricks, "BRICKS_AUTH_URL", "/portfolio", 1),

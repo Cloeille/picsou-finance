@@ -145,6 +145,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   'bourse-direct': ChartLineUp,
   degiro: ChartLineUp,
   ibkr: ChartLineUp,
+  saxo: ChartLineUp,
   simplefin: Bank,
   yomoni: ChartLineUp,
   wise: PiggyBank,
@@ -324,6 +325,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // manual SCPI keeps its original provider, so also match its fund code.
   const sessionProviders: SessionProvider[] = [
     useSidecarRow('amundi', 'Amundi', 'Amundi Épargne Salariale'),
+    useSidecarRow('saxo', 'Saxo'),
     useSidecarRow('fortuneo', 'Fortuneo'),
     useSidecarRow('bourso', 'BoursoBank'),
     useSidecarRow('caisseEpargne', "Caisse d'Epargne"),
