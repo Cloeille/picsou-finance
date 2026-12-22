@@ -2046,3 +2046,243 @@ async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation
         vec!["2022-01-01".to_owned()]
     );
 }
+
+fn cash_move(id: &str, date: &str, label: &str, amount: &str, kind: Option<&str>) -> Value {
+    json!({
+        "externalId": format!("ft_c_{id}"), "date": date, "operationDate": date, "label": label,
+        "amount": n(amount), "txType": kind
+    })
+}
+
+/// A PEA holding 5 ACME of the 10 it bought at 90 four days ago, sold two days ago at 100 (its
+/// price every day), with the cash movements given, or a cash page that was not read.
+async fn sync_pea_with_cash(s: &Synced, cash: &str, movements: Option<Vec<Value>>) {
+    let today = s.today();
+    let trade = |days_ago: u64, amount: &str, quantity: &str, kind: &str| {
+        json!({
+            "externalId": format!("op-{days_ago}"), "date": day(today, days_ago), "label": "ACME",
+            "amount": n(amount), "txType": kind, "quantity": n(quantity), "unitPrice": n("90"),
+            "isin": "FR0000120271"
+        })
+    };
+    let total = (d("500") + d(cash)).to_string();
+    let mut account = pea(
+        vec![position(Some("FR0000120271"), "ACME", "5", "500")],
+        &total,
+        cash,
+        vec![trade(4, "-900", "10", "BUY"), trade(2, "500", "5", "SELL")],
+    );
+    account["cashMovements"] = json!(movements);
+    let status = s.sync(json!([account])).await;
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+}
+
+async fn price_acme(s: &Synced) {
+    for days_ago in 1..=4 {
+        picsou::db::query(
+            "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('FR0000120271', $1, 100, now())",
+        )
+        .bind(s.today() - chrono::Days::new(days_ago))
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+}
+
+async fn balances_before_today(s: &Synced) -> Vec<(Decimal, Decimal)> {
+    picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE date < $1 ORDER BY date",
+    )
+    .bind(s.today())
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Description, type, transfer category, budget-neutral.
+async fn transfers(s: &Synced) -> Vec<(String, String, bool, bool)> {
+    picsou::db::query_as(
+        "SELECT t.description, t.tx_type::text, COALESCE(c.slug = 'investissement', false), t.budget_neutral \
+         FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.external_id LIKE 'ft\\_c\\_%' ESCAPE '\\' ORDER BY t.date, t.id",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_cash_page_fills_the_history_and_brings_the_transfers() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let movements = vec![
+        cash_move("sale", &day(today, 2), "vente 5 acme", "500", None),
+        cash_move("out", &day(today, 3), "retrait", "-20", Some("WITHDRAWAL")),
+        cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None),
+        cash_move("in", &day(today, 4), "versement", "1000", Some("DEPOSIT")),
+    ];
+
+    sync_pea_with_cash(&s, "580", Some(movements.clone())).await;
+
+    let drawn = vec![
+        // The deposit and the purchase of the same day leave its closing cash, 100.
+        (d("1100"), d("1000")),
+        (d("1080"), d("980")),
+        // The sale's proceeds stay in the account.
+        (d("1080"), d("1030")),
+        (d("1080"), d("1030")),
+    ];
+    assert_eq!(balances_before_today(&s).await, drawn);
+    let expected = vec![
+        ("versement".to_owned(), "DEPOSIT".to_owned(), true, false),
+        ("retrait".to_owned(), "WITHDRAWAL".to_owned(), true, false),
+    ];
+    assert_eq!(transfers(&s).await, expected);
+
+    // A sync that could not read the page keeps the transfers, the cash and the days.
+    sync_pea_with_cash(&s, "580", None).await;
+    assert_eq!(transfers(&s).await, expected);
+    assert_eq!(balances_before_today(&s).await, drawn);
+
+    // The category a member chose survives the next read. A transfer the page dropped goes once
+    // the page covers more than a week before it.
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = NULL, category_manual = true WHERE external_id = 'ft_c_in'",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    let mut kept: Vec<Value> = movements
+        .into_iter()
+        .filter(|m| m["externalId"] != "ft_c_out")
+        .collect();
+    let chosen = ("versement".to_owned(), "DEPOSIT".to_owned(), false, false);
+    sync_pea_with_cash(&s, "600", Some(kept.clone())).await;
+    assert_eq!(transfers(&s).await, [chosen.clone(), expected[1].clone()]);
+    kept.push(cash_move("old", &day(today, 11), "frais", "-1", None));
+    sync_pea_with_cash(&s, "600", Some(kept)).await;
+    assert_eq!(transfers(&s).await, [chosen]);
+}
+
+#[tokio::test]
+async fn a_page_window_that_slides_keeps_the_older_cash_and_transfers() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let sale = cash_move("sale", &day(today, 2), "vente 5 acme", "500", None);
+    let older = vec![
+        sale.clone(),
+        cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None),
+        cash_move("in", &day(today, 4), "versement", "1000", Some("DEPOSIT")),
+    ];
+    sync_pea_with_cash(&s, "600", Some(older)).await;
+    let drawn = balances_before_today(&s).await;
+
+    sync_pea_with_cash(&s, "600", Some(vec![sale])).await;
+
+    assert_eq!(balances_before_today(&s).await, drawn);
+    assert_eq!(transfers(&s).await.len(), 1);
+    let days: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, cash_eur FROM account_cash_history ORDER BY date")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        days,
+        [(5, "0"), (4, "100"), (3, "100"), (2, "600")]
+            .map(|(ago, cash)| (day(today, ago), d(cash)))
+    );
+}
+
+#[tokio::test]
+async fn the_days_before_the_first_movement_read_count_the_securities_only() {
+    let s = Synced::new().await;
+    price_acme(&s).await;
+    // Drawn before the cash was ever read.
+    sync_pea_with_cash(&s, "600", None).await;
+    let securities = [d("1000"), d("1000"), d("500"), d("500")];
+    let balances =
+        |rows: Vec<(Decimal, Decimal)>| rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+    assert_eq!(balances(balances_before_today(&s).await), securities);
+
+    let sale = cash_move("sale", &day(s.today(), 2), "vente 5 acme", "500", None);
+    sync_pea_with_cash(&s, "600", Some(vec![sale])).await;
+
+    // Known from the eve of that movement: 100 before the sale.
+    assert_eq!(
+        balances(balances_before_today(&s).await),
+        [d("1000"), d("1100"), d("1100"), d("1100")]
+    );
+}
+
+#[tokio::test]
+async fn a_transfer_the_page_window_may_have_cut_is_kept() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let deposit = cash_move("in", &day(today, 3), "versement", "1000", Some("DEPOSIT"));
+    let mut buy = cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None);
+    let sale = cash_move("sale", &day(today, 2), "vente 5 acme", "500", None);
+    sync_pea_with_cash(&s, "600", Some(vec![sale.clone(), deposit, buy.clone()])).await;
+
+    // The window now starts at an operation of two days ago whose value date is older than the
+    // deposit it no longer shows.
+    buy["operationDate"] = json!(day(today, 2));
+    sync_pea_with_cash(&s, "600", Some(vec![sale, buy])).await;
+
+    assert_eq!(transfers(&s).await.len(), 1);
+}
+
+#[tokio::test]
+async fn transfers_stay_out_of_income_without_the_investment_category() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit =
+        |id: &str, ago| cash_move(id, &day(today, ago), "versement", "600", Some("DEPOSIT"));
+    sync_pea_with_cash(&s, "600", Some(vec![deposit("first", 4)])).await;
+    picsou::db::query("UPDATE category SET archived = true WHERE slug = 'investissement'")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+
+    sync_pea_with_cash(
+        &s,
+        "600",
+        Some(vec![deposit("second", 3), deposit("first", 4)]),
+    )
+    .await;
+
+    let slugs: Vec<Option<String>> = picsou::db::query_scalar(
+        "SELECT c.slug FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.tx_type = 'DEPOSIT' ORDER BY t.date",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        slugs,
+        [
+            Some("investissement".to_owned()),
+            Some("virement-interne".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_window_fallback_leaves_the_transfers_alone() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit = cash_move("in", &day(today, 4), "versement", "600", Some("DEPOSIT"));
+    sync_pea_with_cash(&s, "600", Some(vec![deposit])).await;
+
+    s.sync(json!([pea(
+        vec![],
+        "600",
+        "600",
+        vec![tx(None, &day(today, 1), "FRAIS", "-1")]
+    )]))
+    .await;
+
+    assert_eq!(transfers(&s).await.len(), 1);
+}

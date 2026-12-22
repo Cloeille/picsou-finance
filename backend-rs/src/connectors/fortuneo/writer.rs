@@ -233,16 +233,17 @@ pub enum Upsert {
     Insert(Box<NewTransaction>),
 }
 
-/// replaceRecentTransactions: deletes the synced rows from `cutoff` on, then inserts their
-/// replacements, inside the caller's transaction.
+/// replaceRecentTransactions: deletes the `replaced` rows (the caller leaves out the transfers of
+/// the cash page), then inserts their replacements, inside the caller's transaction.
 pub async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
-    account_id: i64,
-    cutoff: NaiveDate,
+    replaced: &[Transaction],
     replacements: &[NewTransaction],
     now: chrono::DateTime<chrono::Utc>,
 ) -> sqlx::Result<()> {
-    transactions::delete_synced_by_account(&mut *conn, account_id, Some(cutoff)).await?;
+    for row in replaced {
+        transactions::delete(&mut *conn, row.id).await?;
+    }
     for row in replacements {
         transactions::insert(&mut *conn, row, now).await?;
     }
