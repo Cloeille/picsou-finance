@@ -1293,7 +1293,7 @@ class FlowTest(unittest.TestCase):
         run(bank.fetch_json(page, "synthesis", {}))
         script, arguments = page.evaluated[-1]
         self.assertIn("AbortSignal.timeout(timeout)", script)
-        self.assertEqual(arguments, ["POST", "/pe-war/rpc/synthesis/get", {}, 25_000])
+        self.assertEqual(arguments, ["POST", "/pe-war/rpc/synthesis/get", {}, 60_000])
 
     def test_a_session_that_dies_on_the_securities_overview_still_asks_for_a_new_login(self):
         async def fetch(_page, key, body=None):

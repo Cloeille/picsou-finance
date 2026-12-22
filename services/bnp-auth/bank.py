@@ -213,8 +213,9 @@ _PASSWORD_CHANGE_JS = """() => {
   };
 }"""
 
-# A page that never answers must not hold the whole read until the backend gives up on it.
-FETCH_TIMEOUT_MS = 25_000
+# A page that never answers must not hold the whole read until the backend gives up on it (180 s). A year
+# of history can be slow: this only stops what is not coming.
+FETCH_TIMEOUT_MS = 60_000
 
 _FETCH_JS = """async ([method, path, body, timeout]) => {
   const init = {method, credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'application/json'},
