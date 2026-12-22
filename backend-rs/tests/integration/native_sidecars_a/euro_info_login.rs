@@ -30,7 +30,7 @@ fn banner(kind: &str, text: &str) -> String {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
 impl io::Write for LogBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -43,7 +43,7 @@ impl io::Write for LogBuffer {
 }
 
 impl LogBuffer {
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
     }
 }
@@ -55,7 +55,7 @@ impl LogBuffer {
 static SECOND_DISPATCHER: LazyLock<tracing::Dispatch> =
     LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
 
-pub(super) fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+pub(crate) fn capture_logs() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
     LazyLock::force(&SECOND_DISPATCHER);
     let logs = LogBuffer::default();
     let writer = logs.clone();
