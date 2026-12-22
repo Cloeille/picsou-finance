@@ -10,11 +10,13 @@ never logged.
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from decimal import Decimal
 from typing import Any
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env, upstream_unavailable
@@ -31,10 +33,22 @@ from positions_parser import PositionsFormatError, parse_plans
 
 log = configure_logging("amundi-auth")
 
-BASE_URL = "https://epargnant.amundi-ee.com"
+DEFAULT_PORTAL = "epargnant.amundi-ee.com"
+# The portals that serve this same application. Which one holds an account is only known once its
+# credentials are accepted: the site then names the right portal (see `_next_step`). Credentials
+# and the bearer only ever go to a host of this list.
+PORTALS = frozenset({
+    DEFAULT_PORTAL,
+    "epargnant.amundi-tc.com",
+    "epargnant.amundi-ca-assurances.com",
+})
 # Angular SPA with hash routing; "/" redirects here anyway, but going straight
 # to the route avoids a redirect race on a cold load.
-LOGIN_URL = f"{BASE_URL}/#/connexion"
+LOGIN_ROUTE = "/#/connexion"
+# The dialog the application opens when the login answer names another portal ("Vous ne pouvez pas
+# vous connecter sur ce site"). An element name of the application, not a text that can be reworded.
+WRONG_PORTAL_DIALOG = "app-multisite-dialog"
+_PORTAL_ADDRESS = re.compile(r"https://([a-z0-9.-]{1,100})")
 # dispositifsMulti is the espace-épargnant (EE) endpoint. `positionsFonds`,
 # which woob uses, is the employee-shareholding portal and 404s here.
 POSITIONS_PATH = "/api/individu/dispositifsMulti?flagUrlFicheFonds=true&codeLangueIso2=fr"
@@ -160,6 +174,8 @@ class TokenCollector:
 
     def __init__(self) -> None:
         self.token: str | None = None
+        # The portal that served the authenticated call: the one positions are read from.
+        self.portal = DEFAULT_PORTAL
 
     def attach(self, context: BrowserContext) -> None:
         context.on("request", self._on_request)
@@ -171,10 +187,13 @@ class TokenCollector:
             if AUTHENTICATED_API_PREFIX not in request.url:
                 return
             value = request.headers.get(TOKEN_HEADER)
+            host = urlsplit(request.url).hostname
         except Exception:  # noqa: BLE001 - a dead request must never break login
             return
         if value and value.strip():
             self.token = value.strip()
+            if host in PORTALS:
+                self.portal = host
 
     async def wait(self, timeout_seconds: int) -> str | None:
         for _ in range(timeout_seconds * 4):
@@ -340,23 +359,27 @@ async def _otp_inputs(page: Page):
 
 
 async def _app_validation_visible(page: Page) -> bool:
+    """The application waits for the push in a dialog of its own, `push2fa`. The texts are for a renamed
+    one, and only count inside a dialog: a notice on the login page can mention the mobile app too, and
+    taking it for the prompt leaves the user waiting for a push that was never sent (#1277)."""
     prompt = await _first_visible(page, [
-        'text=/notification/i',
-        'text=/Mon Épargne/i',
-        'text=/application mobile/i',
-        'text=/valider.*application/i',
+        '#push2fa',
+        'mat-dialog-container >> text=/notification/i',
+        'mat-dialog-container >> text=/Mon Épargne/i',
+        'mat-dialog-container >> text=/application mobile/i',
+        'mat-dialog-container >> text=/valider.*application/i',
     ])
     return prompt is not None
 
 
-def _encode_session(storage_state: dict[str, Any], token: str) -> str:
+def _encode_session(storage_state: dict[str, Any], token: str, portal: str) -> str:
     return json.dumps(
-        {"storageState": storage_state, "token": token},
+        {"storageState": storage_state, "token": token, "portal": portal},
         separators=(",", ":"),
     )
 
 
-def _decode_session(raw: str) -> tuple[dict[str, Any], str]:
+def _decode_session(raw: str) -> tuple[dict[str, Any], str, str]:
     try:
         decoded = json.loads(raw)
     except (TypeError, json.JSONDecodeError) as exc:
@@ -365,9 +388,13 @@ def _decode_session(raw: str) -> tuple[dict[str, Any], str]:
         raise HTTPException(status_code=400, detail="INVALID_DATA")
     storage_state = decoded.get("storageState")
     token = decoded.get("token")
+    # A session stored before the portal was recorded could only come from the default one.
+    portal = decoded.get("portal", DEFAULT_PORTAL)
     if not isinstance(storage_state, dict) or not isinstance(token, str) or not token:
         raise HTTPException(status_code=400, detail="INVALID_DATA")
-    return storage_state, token
+    if not isinstance(portal, str) or portal not in PORTALS:
+        raise HTTPException(status_code=400, detail="INVALID_DATA")
+    return storage_state, token, portal
 
 
 async def _capture_session(
@@ -379,7 +406,7 @@ async def _capture_session(
     if token is None:
         return ""
     storage_state = await context.storage_state()
-    return _encode_session(storage_state, token)
+    return _encode_session(storage_state, token, collector.portal)
 
 
 # Amundi's anti-robot check is FriendlyCaptcha, a proof-of-work widget that
@@ -423,6 +450,78 @@ async def _new_browser(
     return browser, context, collector
 
 
+async def _sign_in(page: Page, portal: str, login: str, password: str) -> None:
+    """Submit the credentials on one portal, up to the click on "Connexion"."""
+    await page.goto(f"https://{portal}{LOGIN_ROUTE}", wait_until="domcontentloaded", timeout=30_000)
+
+    # Angular paints the form a beat after domcontentloaded, and the consent
+    # overlay lands after that; both have to settle before anything is typed.
+    if await _wait_for_visible(page, ['#identifiant'], LOGIN_FORM_TIMEOUT_SECONDS) is None:
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    await _dismiss_consent(page)
+
+    # Sign-in is two screens: the account number, then the password. Selector
+    # lists are ordered most-specific first and deliberately redundant -- the
+    # espace épargnant ships front-end changes without notice, and a missing
+    # field must surface as UPSTREAM_FORMAT_CHANGED rather than as a
+    # wrong-credentials accusation. The `name` attributes carry a per-load
+    # UUID suffix, so only the ids are usable.
+    typed = await _type_into(page, ['#identifiant', 'input[inputmode="numeric"]'], login)
+    next_button = await _first_visible(page, [
+        'button[type="submit"]:has-text("Suivant")', 'button:has-text("Suivant")',
+    ])
+    if not typed or not next_button:
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    await next_button.click()
+
+    password_field = None
+    for _ in range(PASSWORD_STEP_TIMEOUT_SECONDS * 4):
+        password_field = await _first_visible(page, ['#password', 'input[type="password"]'])
+        if password_field is not None:
+            break
+        await asyncio.sleep(0.25)
+    if password_field is None:
+        # Amundi rejects an unknown account number on this step, before a
+        # password is ever asked for.
+        raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
+
+    if not await _type_into(page, ['#password', 'input[type="password"]'], password):
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+    if not await _wait_for_captcha_solution(page, CAPTCHA_SOLUTION_TIMEOUT_SECONDS):
+        raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
+
+    submit = await _wait_until_enabled(page, [
+        'button[type="submit"]:has-text("Connexion")', 'button:has-text("Connexion")',
+    ], SUBMIT_ENABLED_TIMEOUT_SECONDS)
+    if submit is None:
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    await submit.click()
+
+
+async def _next_step(page: Page, collector: TokenCollector) -> tuple[str | None, str | None]:
+    """What the site answers to the credentials: (second factor, None), or (None, the portal it names
+    instead of this one), or (None, None) when it asks for nothing."""
+    dialog = None
+    for _ in range(MFA_PROMPT_TIMEOUT_SECONDS * 4):
+        if collector.token is not None:
+            return None, None
+        dialog = await _first_visible(page, [WRONG_PORTAL_DIALOG])
+        if dialog is not None:
+            # Its text is filled in a beat after it opens. Nothing behind it is a second factor.
+            named = _PORTAL_ADDRESS.search((await dialog.inner_text()).lower())
+            if named is not None:
+                return None, named.group(1)
+        elif await _otp_inputs(page) is not None:
+            return "SMS", None
+        elif await _app_validation_visible(page):
+            return "APP_PUSH", None
+        await asyncio.sleep(0.25)
+    if dialog is not None:
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    return None, None
+
+
 @app.post("/initiate", response_model=InitiateResponse)
 async def initiate(req: InitiateRequest) -> dict:
     await _pending.expire()
@@ -434,63 +533,21 @@ async def initiate(req: InitiateRequest) -> dict:
         pw = await async_playwright().start()
         browser, context, collector = await _new_browser(pw)
         page = await context.new_page()
-        await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
-
-        # Angular paints the form a beat after domcontentloaded, and the consent
-        # overlay lands after that; both have to settle before anything is typed.
-        if await _wait_for_visible(page, ['#identifiant'], LOGIN_FORM_TIMEOUT_SECONDS) is None:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await _dismiss_consent(page)
-
-        # Sign-in is two screens: the account number, then the password. Selector
-        # lists are ordered most-specific first and deliberately redundant -- the
-        # espace épargnant ships front-end changes without notice, and a missing
-        # field must surface as UPSTREAM_FORMAT_CHANGED rather than as a
-        # wrong-credentials accusation. The `name` attributes carry a per-load
-        # UUID suffix, so only the ids are usable.
-        typed = await _type_into(page, ['#identifiant', 'input[inputmode="numeric"]'], req.login)
-        next_button = await _first_visible(page, [
-            'button[type="submit"]:has-text("Suivant")', 'button:has-text("Suivant")',
-        ])
-        if not typed or not next_button:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await next_button.click()
-
-        password_field = None
-        for _ in range(PASSWORD_STEP_TIMEOUT_SECONDS * 4):
-            password_field = await _first_visible(page, ['#password', 'input[type="password"]'])
-            if password_field is not None:
-                break
-            await asyncio.sleep(0.25)
-        if password_field is None:
-            # Amundi rejects an unknown account number on this step, before a
-            # password is ever asked for.
-            raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
-
-        if not await _type_into(page, ['#password', 'input[type="password"]'], req.password):
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-
-        if not await _wait_for_captcha_solution(page, CAPTCHA_SOLUTION_TIMEOUT_SECONDS):
-            raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
-
-        submit = await _wait_until_enabled(page, [
-            'button[type="submit"]:has-text("Connexion")', 'button:has-text("Connexion")',
-        ], SUBMIT_ENABLED_TIMEOUT_SECONDS)
-        if submit is None:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await submit.click()
-
-        mfa_type: str | None = None
-        for _ in range(MFA_PROMPT_TIMEOUT_SECONDS * 4):
-            if collector.token is not None:
-                break
-            if await _otp_inputs(page) is not None:
-                mfa_type = "SMS"
-                break
-            if await _app_validation_visible(page):
-                mfa_type = "APP_PUSH"
-                break
-            await asyncio.sleep(0.25)
+        await _sign_in(page, DEFAULT_PORTAL, req.login, req.password)
+        mfa_type, named_portal = await _next_step(page, collector)
+        if named_portal is not None:
+            # The credentials were accepted, on a portal that does not hold this account (#1277). Signing in
+            # on the one the site names is what its own "Poursuivre" button leads to, not another guess at a
+            # password. Once only, and never to a host outside the list.
+            if named_portal not in PORTALS or named_portal == DEFAULT_PORTAL:
+                log.warning("Amundi named a portal this connector does not know (host=%s)", named_portal)
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            log.info("Amundi account held by another portal (host=%s)", named_portal)
+            await _sign_in(page, named_portal, req.login, req.password)
+            mfa_type, named_again = await _next_step(page, collector)
+            if named_again is not None:
+                log.warning("Amundi portals name each other (host=%s)", named_again)
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
 
         if mfa_type is not None:
             await _pending.put_or_raise(process_id, {
@@ -595,7 +652,7 @@ async def complete(req: CompleteRequest) -> dict:
 
 @app.post("/positions", response_model=list[PlanPayload])
 async def positions(req: PositionsRequest) -> list[PlanPayload]:
-    storage_state, token = _decode_session(req.sessionState)
+    storage_state, token, portal = _decode_session(req.sessionState)
 
     pw: Playwright | None = None
     browser: Browser | None = None
@@ -604,7 +661,7 @@ async def positions(req: PositionsRequest) -> list[PlanPayload]:
         pw = await async_playwright().start()
         browser, context, _ = await _new_browser(pw, storage_state=storage_state)
         response = await context.request.get(
-            f"{BASE_URL}{POSITIONS_PATH}",
+            f"https://{portal}{POSITIONS_PATH}",
             headers={
                 "X-noee-authorization": token,
                 "Accept": "application/json",

@@ -1,0 +1,1 @@
+- **Amundi accounts held by Amundi Tenue de Comptes can connect (#1277).** When Amundi answers that an account belongs to another of its portals, the connector signs in on that portal instead of waiting for a notification that never comes.
