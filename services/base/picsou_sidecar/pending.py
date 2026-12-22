@@ -35,6 +35,10 @@ class PendingStore:
         self._dispose = dispose
         self._log = log
         self._states: dict[str, State] = {}
+        # Attempts `take` handed out, with their `created_at`, and those closed while out: a
+        # login cancelled during its code check must not be parked again by the wrong code.
+        self._taken: dict[str, float] = {}
+        self._cancelled: set[str] = set()
         self._lock = asyncio.Lock()
 
     def __len__(self) -> int:
@@ -65,10 +69,17 @@ class PendingStore:
             raise HTTPException(status_code=503, detail=detail)
 
     async def repark(self, process_id: str, state: State, detail: str = "UPSTREAM_UNAVAILABLE") -> None:
-        """Take ownership of a retry, disposing it if parking fails or is cancelled."""
+        """Take ownership of a retry, disposing it if parking fails or is cancelled.
+
+        An attempt closed since it was taken is over: disposed, and answered 410."""
         parked = False
         try:
             await self.put_or_raise(process_id, state, detail)
+            # Read once parked: parking may wait for expired attempts to be disposed.
+            if process_id in self._cancelled:
+                self._states.pop(process_id, None)
+                raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
+            self._taken.pop(process_id, None)
             parked = True
         finally:
             if not parked:
@@ -81,17 +92,25 @@ class PendingStore:
         if state is not None and state["created_at"] < time.time() - self.ttl_seconds:
             await self._dispose(state)
             return None
+        if state is not None:
+            self._taken[process_id] = state["created_at"]
         return state
 
     async def close(self, process_id: str) -> None:
+        """End an attempt, parked or taken: a taken one is still its caller's to dispose."""
+        if process_id in self._taken:
+            self._cancelled.add(process_id)
         state = await self.take(process_id)
         if state is not None:
+            self._taken.pop(process_id, None)
             await self._dispose(state)
 
     async def expire(self) -> None:
         cutoff = time.time() - self.ttl_seconds
         async with self._lock:
             expired = [pid for pid, state in self._states.items() if state["created_at"] < cutoff]
+            self._taken = {pid: created for pid, created in self._taken.items() if created >= cutoff}
+            self._cancelled &= self._taken.keys()
         # Leave unvisited states in the store if disposal fails or is cancelled;
         # shutdown (or the next sweep) must still be able to release them.
         for pid in expired:

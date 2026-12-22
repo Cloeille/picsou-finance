@@ -763,12 +763,17 @@ async def initiate(req: InitiateRequest) -> dict:
                 state = await _open_login(client, CAISSE_EPARGNE_REDIRECT_URI)
                 await _password_login(client, state, req.email, req.password, req.companyNumber)
             mode = await _send_code(client, state)
+            if process_id not in _pending:
+                raise NatixisError(410, "AUTH_ATTEMPT_EXPIRED", "the attempt ended while its code was sent")
             attempt.update(state)
             attempt["ready"] = ready = True
             return {"processId": process_id, "mfaRequired": True, "mfaType": mode}
     finally:
         if not ready:
             await _pending.close(process_id)
+            # The attempt may have left the store since: the client the partner portal got is
+            # then nobody else's to close, and closing one twice is harmless.
+            await _dispose(attempt)
 
 
 @app.post("/complete", response_model=SessionResponse)

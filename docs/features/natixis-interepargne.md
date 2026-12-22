@@ -185,7 +185,10 @@ spending. The rows stay visible on the account page and in exports.
 - **A login slot is reserved before Natixis sends the code.** A full pending store
   (16 attempts) refuses the login before any code goes out. `POST /cancel
   {processId}` frees an abandoned attempt at once; the backend calls it when a
-  member disconnects during the second factor.
+  member disconnects during the second factor. Cancelling while a code is being
+  checked ends the attempt too: a wrong code then answers `AUTH_ATTEMPT_EXPIRED`
+  instead of keeping it open. An attempt gone by the time its code was sent answers
+  the same, not a `processId` nothing can complete.
 - **A mistyped code keeps the login attempt open:** the saver retries with the same
   `processId` until the 10-minute TTL runs out.
 - **A missing fund detail** only leaves the line's `fundCode` empty and never blocks

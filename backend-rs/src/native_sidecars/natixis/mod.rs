@@ -611,7 +611,10 @@ impl NativeNatixis {
 
         match result {
             Ok((client, state, mode)) => {
-                self.inner.pending.mark_ready(&process_id, client, state);
+                // The slot can be gone, past its lifetime: no code can complete that attempt.
+                if !self.inner.pending.mark_ready(&process_id, client, state) {
+                    return Err(NativeError::new(StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED"));
+                }
                 slot_guard.process_id = None;
                 let payload = InitiateResponse {
                     process_id,
@@ -659,7 +662,7 @@ impl NativeNatixis {
                         if let Err(park_err) = self.inner.pending.repark(process_id, entry) {
                             return Err(NatixisError::new(
                                 park_err.status,
-                                "UPSTREAM_UNAVAILABLE",
+                                park_err.detail,
                                 "could not repark login attempt",
                             ));
                         }
