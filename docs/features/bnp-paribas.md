@@ -104,7 +104,8 @@ Every stop logs a fixed stage name next to the stable code, for example
 
 A bank request answered with anything but 200, 401 or 403 leaves one line,
 `BNP request failed (endpoint=synthesis; status=503)`: the name of a fixed endpoint and the status,
-never the answer (#1254). The desktop refresh logs the endpoint's constant path instead of its name.
+never the answer (#1254). Desktop logs the endpoint's constant path instead of its name, both in the
+login window and in a later refresh.
 
 ### Session checks (`SESSION_EXPIRED`)
 

@@ -966,7 +966,17 @@ async fn webview_fetch_json(
 ) -> Result<Value, ApiError> {
     webview_fetch_json_with_timeout(window, method, path, body, FETCH_TIMEOUT)
         .await
-        .map_err(|err| err.api)
+        .map_err(|err| {
+            if err.api.detail != "SESSION_EXPIRED" {
+                // The path is one of the constants above; the answer is never logged.
+                tracing::warn!(
+                    "BNP request failed (endpoint={path}; status={}; reason={})",
+                    err.status.unwrap_or(0),
+                    err.reason
+                );
+            }
+            err.api
+        })
 }
 
 /// Runs a same-origin `fetch(...)` inside the WebView with an explicit timeout and returns its

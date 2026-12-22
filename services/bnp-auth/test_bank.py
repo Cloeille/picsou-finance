@@ -1240,10 +1240,11 @@ class FlowTest(unittest.TestCase):
     }
 
     def test_a_failing_securities_overview_leaves_the_other_accounts_readable(self):
-        for refusal in (bank.fail(502, "UPSTREAM_UNAVAILABLE"), {"codeRetour": 99}):
+        # The last one is what the page's fetch does on a redirect.
+        for refusal in (bank.fail(502, "UPSTREAM_UNAVAILABLE"), {"codeRetour": 99}, RuntimeError("Failed to fetch")):
             async def fetch(_page, key, body=None):
                 if key == "synthesis":
-                    if isinstance(refusal, HTTPException):
+                    if isinstance(refusal, Exception):
                         raise refusal
                     return refusal
                 return self.SECURITIES_ANSWERS[key]

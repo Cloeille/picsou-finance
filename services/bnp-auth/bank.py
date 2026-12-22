@@ -1221,6 +1221,10 @@ class BrowserBankClient:
             if isinstance(exc, HTTPException) and exc.detail == "SESSION_EXPIRED":
                 raise
             return None
+        except Exception:
+            # The page's own fetch failed (a redirect, a cut connection): no status to report.
+            log.warning("BNP request failed (endpoint=%s; no answer)", key)
+            return None
 
 
 # ─── session state ───────────────────────────────────────────────────────────

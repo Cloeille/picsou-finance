@@ -2625,7 +2625,7 @@
       "sendCode": "Code senden",
       "sendingCode": "Sende…",
       "unsupportedTitle": "Nicht importierte Produkte",
-      "unsupportedHint": "Picsou importiert diese Produkte noch nicht. Angezeigt wird nur der Produktfamilien-Code.",
+      "unsupportedHint": "Picsou konnte diese Produkte bei der letzten Synchronisierung nicht importieren. Ein bereits importiertes Konto behält seine letzten Werte. Angezeigt wird nur der Produktcode.",
       "errors": {
         "invalidIdentifier": "Die Kundennummer muss 7 bis 10 Ziffern haben.",
         "invalidCredentials": "Die Bank hat diese Zugangsdaten abgelehnt. Warte, bevor Du es erneut versuchst.",
