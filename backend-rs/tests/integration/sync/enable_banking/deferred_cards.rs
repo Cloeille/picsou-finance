@@ -408,6 +408,18 @@ async fn the_card_is_never_asked_further_back_than_a_first_sync() {
 }
 
 #[tokio::test]
+async fn operations_without_a_real_currency_settle_in_the_cards() {
+    let b = linked().await;
+    sync(&b, DEFERRED, card_entries_in("XXX")).await;
+
+    assert_eq!(due(&b).await, settled());
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
 async fn the_payment_due_does_not_need_a_transfer_category() {
     let b = linked().await;
     // A member with categories, none of them the transfer one: nothing is seeded.

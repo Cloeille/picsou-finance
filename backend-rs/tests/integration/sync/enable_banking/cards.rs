@@ -639,6 +639,27 @@ async fn a_current_account_in_another_currency_does_not_stand_for_a_euro_card() 
 }
 
 #[tokio::test]
+async fn a_current_account_without_a_currency_still_stands_for_the_card() {
+    let b = bank().await;
+    let mut unknown = current_account().unwrap();
+    unknown.details["currency"] = json!("XXX");
+    unknown.balances[0]["balance_amount"]["currency"] = json!("XXX");
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        Some(unknown),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, true)]
+    );
+}
+
+#[tokio::test]
 async fn an_immediate_debit_cards_purchases_keep_counting_when_the_bank_refuses_the_current_accounts_rows()
  {
     let b = bank().await;
