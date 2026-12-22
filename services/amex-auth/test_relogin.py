@@ -211,6 +211,27 @@ class FillerTest(RunTestCase):
                 self.assertEqual(clicks[1], ("click", 10, 20))
                 self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
 
+    async def test_a_continue_modal_over_the_form_is_clicked_before_typing(self):
+        modal = snapshot(*FORM["elements"], field("", 7, 8, role="push button", name="Continue"))
+        await self.drive(Script(modal, FORM, FORM))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8), ("click", 10, 20), ("click", 30, 40)])
+        self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
+
+    async def test_a_continue_button_that_stays_beside_the_form_does_not_block_it(self):
+        page = snapshot(*FORM["elements"], field("", 7, 8, role="push button", name="Continue"))
+        await self.drive(Script(page))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8)] * 3 + [("click", 10, 20), ("click", 30, 40)])
+        self.assertIn(("type", PASSWORD), self.log)
+
+    async def test_windows_closed_before_the_form_do_not_count_against_the_one_over_it(self):
+        button = field("", 7, 8, role="push button", name="Continue")
+        alone, over = snapshot(button), snapshot(*FORM["elements"], button)
+        await self.drive(Script(alone, alone, alone, over, FORM, FORM))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8)] * 4 + [("click", 10, 20), ("click", 30, 40)])
+
     async def test_a_form_on_another_page_gets_nothing(self):
         for url in (
             None, "https://evil.example/fr-fr/account/login/", "http://www.americanexpress.com/fr-fr/account/login/",
