@@ -669,7 +669,7 @@ class FakePage:
         self.clicked = []
         self.codes = 0
         self.text = ""
-        self.password_change = {}
+        self.renewal_form = {}
         self.on_submit = lambda: None
         self.sms_typed = []
 
@@ -693,9 +693,9 @@ class FakePage:
     async def evaluate(self, script, arg=None):
         self.evaluated.append((script, arg))
         if script == bank._PASSWORD_CHANGE_JS:
-            if isinstance(self.password_change, Exception):
-                raise self.password_change
-            return self.password_change
+            if isinstance(self.renewal_form, Exception):
+                raise self.renewal_form
+            return self.renewal_form
         return self.results.pop(0)
 
     async def fill(self, selector, value, **_):
@@ -947,7 +947,7 @@ class FlowTest(unittest.TestCase):
 
     def test_a_pingfederate_password_change_page_is_detected_by_dom_as_action_required(self):
         page = FakePage()
-        page.password_change = {
+        page.renewal_form = {
             "mcsForm": True, "newPassword": True, "confirmNewPassword": True,
             "newPositions": True, "confirmPositions": True,
         }
@@ -962,7 +962,7 @@ class FlowTest(unittest.TestCase):
         for kwargs in ({"codes": 1, "text": "code"}, {"codes": 0, "text": "application mobile Clé Digitale"}):
             with self.subTest(kwargs=kwargs):
                 page = FakePage()
-                page.password_change = {"mcsForm": True, "newPassword": True, "confirmNewPassword": True}
+                page.renewal_form = {"mcsForm": True, "newPassword": True, "confirmNewPassword": True}
                 with self.assertLogs("bnp-auth", level="WARNING"), self.assertRaises(HTTPException) as caught:
                     self.keypad(page, [0, 1, 2, 3, 4, 5], **kwargs)
                 self.assertEqual((caught.exception.status_code, caught.exception.detail), (409, "ACTION_REQUIRED"))
@@ -971,7 +971,7 @@ class FlowTest(unittest.TestCase):
 
     def test_an_unreadable_password_change_probe_falls_through_cleanly(self):
         page = FakePage()
-        page.password_change = RuntimeError("execution context destroyed")
+        page.renewal_form = RuntimeError("execution context destroyed")
         status = self.keypad(page, [0, 1, 2, 3, 4, 5], codes=1, text="code")
         self.assertEqual(status, "CODE_REQUIRED")
         self.assertEqual(self.client.pending._states["p1"]["kind"], "sms")
@@ -986,7 +986,7 @@ class FlowTest(unittest.TestCase):
         for label, kind, code, url, dom in cases:
             with self.subTest(label=label):
                 page = FakePage(url)
-                page.password_change = dom
+                page.renewal_form = dom
                 self.park(page, stage="mfa", kind=kind)
                 with (
                     patch.object(bank, "APP_APPROVAL_SECONDS", 0.05),
