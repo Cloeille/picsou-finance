@@ -724,16 +724,43 @@ impl BnpWebviewManager {
         &self,
         session_state: &str,
     ) -> Result<super::renewal::Read<AccountsResponse>, ApiError> {
-        use super::renewal::{Read, checkpoint};
+        use super::renewal::Read;
         let decoded = decode_session_state(session_state)?;
-        if let Some((accounts, unsupported)) = self.take_cached_snapshot(session_state) {
-            return Ok(Read::Complete(AccountsResponse {
+        let at_login = self
+            .take_cached_snapshot(session_state)
+            .map(|(accounts, unsupported)| AccountsResponse {
                 brand: decoded.brand.name.to_owned(),
                 accounts,
                 unsupported,
                 session_state: session_state.to_owned(),
-            }));
+            });
+        let missed = match at_login {
+            Some(read) if read.accounts.iter().all(|a| a.snapshot_complete) => {
+                return Ok(Read::Complete(read));
+            }
+            other => other,
+        };
+        // An answer missed in the login window may come now. When this read fails too, what the
+        // login window got is still worth more than nothing.
+        match (self.read_with_cookies(session_state, decoded).await, missed) {
+            // That read may have renewed the session before it failed.
+            (Ok(Read::RenewalOnly { session_state, .. }), Some(missed)) => {
+                Ok(Read::Complete(AccountsResponse {
+                    session_state,
+                    ..missed
+                }))
+            }
+            (Err(_), Some(missed)) => Ok(Read::Complete(missed)),
+            (outcome, _) => outcome,
         }
+    }
+
+    async fn read_with_cookies(
+        &self,
+        session_state: &str,
+        decoded: DecodedSession,
+    ) -> Result<super::renewal::Read<AccountsResponse>, ApiError> {
+        use super::renewal::{Read, checkpoint};
         if decoded.cookies.is_empty() {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
@@ -1712,6 +1739,37 @@ mod tests {
         let expired = || Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         let refused = fetch_snapshot_with(answers(expired)).await.unwrap_err();
         assert_eq!(refused.detail, "SESSION_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn a_login_snapshot_that_missed_an_answer_is_served_only_when_no_better_read_works() {
+        let account = |complete| NormalizedAccount {
+            external_id: "1".to_owned(),
+            kind: "PEA".to_owned(),
+            name: "PEA".to_owned(),
+            balance: "500".to_owned(),
+            cash_balance: None,
+            currency: "EUR".to_owned(),
+            iban: None,
+            transactions: Vec::new(),
+            positions: Vec::new(),
+            snapshot_complete: complete,
+        };
+        let manager = BnpWebviewManager::new();
+        // Without cookies the read over HTTP refuses at once, with no request sent.
+        for complete in [true, false] {
+            let session = encode_session(BNP_BRAND, vec![], None).unwrap();
+            manager.remember_snapshot(&session, vec![account(complete)], Vec::new());
+            let read = manager.accounts(&session).await.unwrap();
+            let super::super::renewal::Read::Complete(response) = read else {
+                panic!("the login snapshot is served");
+            };
+            assert_eq!(response.accounts[0].snapshot_complete, complete);
+            assert_eq!(
+                manager.accounts(&session).await.unwrap_err().detail,
+                "SESSION_EXPIRED"
+            );
+        }
     }
 
     #[test]
