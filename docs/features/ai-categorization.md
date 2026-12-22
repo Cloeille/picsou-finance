@@ -69,7 +69,7 @@ saved values when the user comes back to the saved provider:
 
 | Key | Label | Default base URL | Default model | API key | Default parallel requests |
 |---|---|---|---|---|---|
-| `anthropic` | Anthropic | `https://api.anthropic.com` | `claude-haiku-4-5` | required | 8 |
+| `anthropic` | Anthropic | `https://api.anthropic.com` | `claude-haiku-5-5` | required | 8 |
 | `openai` | OpenAI | `https://api.openai.com` | `gpt-4o-mini` | required | 8 |
 | `gemini` | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-flash-latest` | required | 4 |
 | `mistral` | Mistral | `https://api.mistral.ai` | `mistral-small-latest` | required | 4 |

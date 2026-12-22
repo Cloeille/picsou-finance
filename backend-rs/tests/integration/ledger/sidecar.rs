@@ -106,6 +106,7 @@ const STORES_CREDENTIALS: &[SidecarBank] = &[
     SidecarBank::Cic,
     SidecarBank::Cmes,
     SidecarBank::Corum,
+    SidecarBank::Linxea,
 ];
 
 /// A SQLite rebuild of sidecar_session written against an older schema drops another
@@ -257,6 +258,8 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
         ("amex", SessionExpired),
+        ("linxea", SessionExpired),
+        ("linxea", InvalidCredentials),
         ("bricks", SessionExpired),
         ("bricks", InvalidCredentials),
         ("bricks", InvalidSessionState),

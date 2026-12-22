@@ -4,7 +4,7 @@
 //! plain HTML login form (`bloc_ident`), SMS OTP or mobile app confirmation polling,
 //! remembered-device cookie (`auth_client_state`) replay, and strict same-origin redirects.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,14 @@ const BAD_CREDENTIALS_MARKERS: &[&str] = &[
     "devez renseigner votre identifiant",
 ];
 const LOCKED_MARKERS: &[&str] = &["bloqué", "pas autorisé à accéder à ce service"];
+/// Outside an error banner a page can say "bloqué" of anything (a card, a help panel): only the
+/// access itself being locked counts there.
+const ACCESS_LOCKED_MARKERS: &[&str] = &[
+    "accès est bloqué",
+    "accès a été bloqué",
+    "accès bloqué",
+    "pas autorisé à accéder à ce service",
+];
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
 
@@ -249,6 +257,14 @@ impl UpstreamError {
     }
 
     pub fn into_sidecar_error(self) -> NativeSidecarError {
+        if self.code == "UPSTREAM_FORMAT_CHANGED" {
+            // The only trace of which page or step the site changed: the messages name a step, a
+            // status or a row label, never the customer's data.
+            tracing::warn!(
+                "Euro-Information site format changed: {}",
+                safe_log(&self.message, 200)
+            );
+        }
         let status = match self.code {
             "INVALID_CREDENTIALS"
             | "ACTION_REQUIRED"
@@ -742,9 +758,23 @@ impl EuroInfoClient {
         let response = self
             .post_form(client, target, &fields, Some(login_page.url.as_str()))
             .await?;
+        // What reaches the log never carries what the customer typed, echoed in the page.
+        let typed = [login, password];
         if !response.is_redirect() {
-            let code = match login_error(&response.text) {
-                Some(code) => code,
+            let code = match login_refusal(&login_page.text, &response.text) {
+                Some(refusal) => self.log_refusal(&refusal, typed),
+                // The login form came back without an error banner of its own: the bank's
+                // message, if it gives one, is the text the login page did not show.
+                None if find_form_by_name(&response.text, LOGIN_FORM).is_some() => {
+                    let new = new_text(&login_page.text, &response.text);
+                    let code = refusal_code(&new.join(" "), ACCESS_LOCKED_MARKERS);
+                    tracing::warn!(
+                        "{}: login refused ({code}) without an error banner (the login form came back); new text: {}",
+                        self.site.name,
+                        loggable(&response.text, &new, typed)
+                    );
+                    code
+                }
                 None => {
                     self.diagnose("login", &response);
                     "UPSTREAM_FORMAT_CHANGED"
@@ -754,10 +784,38 @@ impl EuroInfoClient {
         }
         let landing = self.follow(client, response).await?;
         if landing.url.path() == self.site.login_path {
-            let code = login_error(&landing.text).unwrap_or("INVALID_CREDENTIALS");
+            // Sent back to the login form: the site answers a wrong password this way once the
+            // form itself was accepted.
+            let code = match login_refusal(&login_page.text, &landing.text) {
+                Some(refusal) => self.log_refusal(&refusal, typed),
+                None => {
+                    tracing::info!(
+                        "{}: login refused without an error banner (sent back to the login form); new text: {}",
+                        self.site.name,
+                        loggable(
+                            &landing.text,
+                            &new_text(&login_page.text, &landing.text),
+                            typed
+                        )
+                    );
+                    "INVALID_CREDENTIALS"
+                }
+            };
             return Err(UpstreamError::new(code, "Login refused").into_sidecar_error());
         }
         Ok(landing)
+    }
+
+    /// Logs what the bank's banners said, personal details masked, and returns the code they read
+    /// as.
+    fn log_refusal(&self, refusal: &LoginRefusal, typed: [&str; 2]) -> &'static str {
+        tracing::warn!(
+            "{}: login refused ({}): {}",
+            self.site.name,
+            refusal.code,
+            safe_log(&mask_personal(&refusal.message, typed), 200)
+        );
+        refusal.code
     }
 
     async fn skip_notices(
@@ -1098,8 +1156,9 @@ impl EuroInfoClient {
                 _ => {
                     self.withdraw_confirmation(state).await;
                     tracing::warn!(
-                        "{} confirmation polling returned an unknown state",
-                        self.site.name
+                        "{} confirmation polling returned an unknown state (state={})",
+                        self.site.name,
+                        safe_log(&current, 40)
                     );
                     return Err(UpstreamError::new(
                         "UPSTREAM_FORMAT_CHANGED",
@@ -1161,16 +1220,184 @@ async fn read_page(
     })
 }
 
-fn login_error(page: &str) -> Option<&'static str> {
-    let cap = ERROR_BLOCK_RE.captures(page)?;
-    let message = html_text(&cap["text"]).to_lowercase();
-    if BAD_CREDENTIALS_MARKERS.iter().any(|m| message.contains(m)) {
-        return Some("INVALID_CREDENTIALS");
+/// The error banners a refused login shows, and what they read as.
+struct LoginRefusal {
+    code: &'static str,
+    message: String,
+}
+
+fn banners(page: &str) -> Vec<String> {
+    ERROR_BLOCK_RE
+        .captures_iter(page)
+        .map(|cap| html_text(&cap["text"]))
+        .collect()
+}
+
+/// Every banner of the refused page is read, a notice above the refusal included, except those
+/// the login page already showed: a standing notice is not why this login was refused, unless
+/// it names a wrong password or a locked access itself. A wrong
+/// login or password, or a locked access, reads as `INVALID_CREDENTIALS`: the stored password is
+/// forgotten, never replayed against an access CIC locks. Any other banner is the bank refusing
+/// for a reason only its site explains: `ACTION_REQUIRED`.
+fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
+    let standing: HashSet<String> = banners(login_page).into_iter().collect();
+    let messages: Vec<String> = banners(page)
+        .into_iter()
+        .filter(|message| !standing.contains(message) || names_a_refusal(message))
+        .collect();
+    if messages.is_empty() {
+        return None;
     }
-    if LOCKED_MARKERS.iter().any(|m| message.contains(m)) {
-        return Some("INVALID_CREDENTIALS");
+    let message = messages.join(" | ");
+    Some(LoginRefusal {
+        code: refusal_code(&message, LOCKED_MARKERS),
+        message,
+    })
+}
+
+/// Whether text says, in so many words, that the login or password is wrong or the access
+/// locked: such text is the refusal even when the login page already showed it.
+fn names_a_refusal(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    BAD_CREDENTIALS_MARKERS
+        .iter()
+        .chain(ACCESS_LOCKED_MARKERS)
+        .any(|m| lower.contains(m))
+}
+
+/// What the words of a refusal read as: a wrong login or password, or a locked access, is
+/// `INVALID_CREDENTIALS`; anything else, no words included, `ACTION_REQUIRED`.
+fn refusal_code(text: &str, locked: &[&str]) -> &'static str {
+    let lower = text.to_lowercase();
+    if BAD_CREDENTIALS_MARKERS
+        .iter()
+        .chain(locked)
+        .any(|m| lower.contains(m))
+    {
+        "INVALID_CREDENTIALS"
+    } else {
+        "ACTION_REQUIRED"
     }
-    Some("UPSTREAM_FORMAT_CHANGED")
+}
+
+/// Script and style bodies and comments, an unclosed one running to the end of the page.
+static HIDDEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)|<!--.*?(?:-->|\z)",
+    )
+    .expect("static regex")
+});
+/// A tag, a `>` inside a quoted attribute value included. A quote opens a value only right after
+/// `=`: an apostrophe elsewhere (`alt=l'aide`) is a plain character.
+static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>"#)
+        .expect("static regex")
+});
+
+/// The visible text segments of a page, in order: script and style bodies and comments left out.
+fn text_segments(page: &str) -> Vec<String> {
+    let visible = HIDDEN_RE.replace_all(page, " ");
+    TAG_RE
+        .split(&visible)
+        .map(|segment| {
+            unescape_html(segment)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// The text a refused login page shows that the login page did not: where the bank says why
+/// when it gives no error banner. Text naming a wrong password or a locked access counts even if
+/// the login page carried it, hidden until the refusal.
+fn new_text(login_page: &str, refused: &str) -> Vec<String> {
+    let known: HashSet<String> = text_segments(login_page).into_iter().collect();
+    let mut seen = HashSet::new();
+    text_segments(refused)
+        .into_iter()
+        .filter(|segment| {
+            (!known.contains(segment) || names_a_refusal(segment)) && seen.insert(segment.clone())
+        })
+        .collect()
+}
+
+/// The new text segments of a refused page fit for the log, personal details masked. The whole
+/// page is checked first: filtering and deduplication can drop a piece of an echoed value
+/// (`Secret | Secret`), which the check on the remaining segments would then miss.
+fn loggable(refused: &str, segments: &[String], typed: [&str; 2]) -> String {
+    if segments.is_empty() {
+        return "none".to_owned();
+    }
+    if mask_personal(&text_segments(refused).join(" | "), typed) == WITHHELD {
+        return WITHHELD.to_owned();
+    }
+    safe_log(&mask_personal(&segments.join(" | "), typed), 300)
+}
+
+const WITHHELD: &str = "[withheld]";
+
+static EMAIL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\s@]+@[^\s@]+").expect("static regex"));
+
+/// Below this many characters, masking each place a typed value occurs would show the value
+/// itself (`[password]ntactez`): a message holding one is withheld whole.
+const SHORTEST_MASKABLE: usize = 4;
+
+/// An entity reference left in decoded text (`&atilde;`, which `unescape_html` does not know): a
+/// typed value echoed through one cannot be found, so the message is withheld.
+static UNDECODED_ENTITY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"&#?[A-Za-z0-9]+;").expect("static regex"));
+
+/// A bank message fit for the log: the login and password the customer typed, e-mail addresses
+/// and every ASCII digit (a customer number) masked.
+fn mask_personal(text: &str, [login, password]: [&str; 2]) -> String {
+    if UNDECODED_ENTITY_RE.is_match(text) {
+        return "[withheld]".to_owned();
+    }
+    let mut masked = text.to_owned();
+    // Spaced the way page text is, so a typed value echoed in it is found.
+    let normalize = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut typed = [
+        (normalize(password), "[password]"),
+        (normalize(login), "[login]"),
+    ];
+    // The longer first, so one typed value inside the other is masked whole.
+    typed.sort_by_key(|(value, _)| std::cmp::Reverse(value.chars().count()));
+    for (value, label) in typed {
+        if value.is_empty() {
+            continue;
+        }
+        let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(&value))) else {
+            continue;
+        };
+        if value.chars().count() < SHORTEST_MASKABLE && re.is_match(&masked) {
+            return "[withheld]".to_owned();
+        }
+        masked = re.replace_all(&masked, regex::NoExpand(label)).into_owned();
+    }
+    // Markup can split an echoed value (`sec<b>ret</b>` reads `sec ret`), which the search above
+    // misses: with spaces and segment separators removed, any rest of a typed value withholds all.
+    let rest = compact(&masked);
+    if [login, password].iter().any(|value| {
+        let value = compact(value);
+        !value.is_empty() && rest.contains(&value)
+    }) {
+        return "[withheld]".to_owned();
+    }
+    EMAIL_RE
+        .replace_all(&masked, "[e-mail]")
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .collect()
+}
+
+fn compact(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '|')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 pub fn link_with(page: &str, phrases: &[&str]) -> Option<String> {
@@ -1298,6 +1525,49 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("poll {poll}: {e}"));
             assert_eq!(answer.text().await.expect("body"), "PENDING");
+        }
+    }
+
+    #[test]
+    fn a_message_with_an_undecoded_entity_is_withheld() {
+        let typed = ["12345678", "S\u{e3}fe-Pass"];
+        let page = "<p>Mot de passe S&atilde;fe-Pass refus&eacute;.</p>";
+        assert_eq!(loggable(page, &text_segments(page), typed), "[withheld]");
+        let long = format!("<p>Mot de passe S&#x{}e3;fe-Pass</p>", "0".repeat(40));
+        assert_eq!(loggable(&long, &text_segments(&long), typed), "[withheld]");
+        let plain = "<p>Mot de passe refus&eacute;.</p>";
+        assert_eq!(
+            loggable(plain, &text_segments(plain), typed),
+            "Mot de passe refusé."
+        );
+    }
+
+    #[test]
+    fn an_echo_cut_by_deduplication_is_withheld() {
+        let typed = ["12345678", "SecretSecret"];
+        let login_page = "<form name=\"bloc\"><p>Identifiant</p></form>";
+        let refused = "<p>Mot de passe <b>Secret</b><b>Secret</b> refus\u{e9}.</p>";
+        let new = new_text(login_page, refused);
+        assert_eq!(new, ["Mot de passe", "Secret", "refus\u{e9}."]);
+        assert_eq!(loggable(refused, &new, typed), "[withheld]");
+    }
+
+    #[test]
+    fn a_hostile_page_is_read_quickly() {
+        let run = "=\"\"".repeat(100_000);
+        for page in [
+            format!("<{run}>"),
+            format!("<{run}"),
+            format!("<={run}<p>x"),
+            "<".repeat(100_000),
+        ] {
+            let started = std::time::Instant::now();
+            text_segments(&page);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "{}",
+                &page[..12]
+            );
         }
     }
 }

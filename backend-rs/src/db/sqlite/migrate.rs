@@ -52,12 +52,12 @@ const V19_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V19__bricks_si
 const V20_CROWDFUNDING_LOAN: &str = include_str!("migrations/V20__crowdfunding_loan.sql");
 const V21_AMEX_STORED_CREDENTIALS: &str =
     include_str!("migrations/V21__amex_stored_credentials.sql");
-
 const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
     include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
+const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_sidecar_session.sql");
 
-const V23_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
-    include_str!("migrations/V23__balance_snapshot_carried_back.sql");
+const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
+    include_str!("migrations/V24__balance_snapshot_carried_back.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -280,9 +280,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "23",
+            description: "linxea sidecar session",
+            sql: V23_LINXEA_SIDECAR_SESSION,
+            checksum: sha256_checksum(V23_LINXEA_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "24",
             description: "balance snapshot carried back",
-            sql: V23_BALANCE_SNAPSHOT_CARRIED_BACK,
-            checksum: sha256_checksum(V23_BALANCE_SNAPSHOT_CARRIED_BACK),
+            sql: V24_BALANCE_SNAPSHOT_CARRIED_BACK,
+            checksum: sha256_checksum(V24_BALANCE_SNAPSHOT_CARRIED_BACK),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1347,10 +1354,8 @@ mod tests {
     fn v21_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v21: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "21").cloned().collect();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &before_v21)?, all.len() - 1);
+            assert_eq!(migrate_with(conn, &all[..20])?, 20);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
@@ -1366,7 +1371,7 @@ mod tests {
             );
             assert!(refused.is_err(), "the old CHECK refuses AMEX credentials");
 
-            assert_eq!(migrate_with(conn, &all)?, 1);
+            assert_eq!(migrate_with(conn, &all[..21])?, 1);
 
             let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
             assert_eq!(fk_on, 1);
@@ -1392,8 +1397,7 @@ mod tests {
                 [],
                 |r| r.get(0),
             )?;
-            assert_eq!(bricks, 1, "the bank V19 added survives the rebuild"
-            );
+            assert_eq!(bricks, 1, "the bank V19 added survives the rebuild");
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
 
             conn.execute(
@@ -1415,9 +1419,80 @@ mod tests {
                 |r| r.get(0),
             )?;
             assert_eq!(index, 1);
+            migrate_with(conn, &all)?;
             Ok(())
         })
         .expect("v21");
         db.verify_schema().expect("schema parity after V21");
+    }
+
+    #[test]
+    fn v23_accepts_linxea_and_keeps_the_stored_sessions() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let sessions = "SELECT bank, session_state, encrypted_credentials, skipped_accounts, region, last_successful_sync_at \
+                        FROM sidecar_session ORDER BY id";
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> Result<Vec<Stored>, rusqlite::Error> {
+            conn.prepare(sessions)?
+                .query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                })?
+                .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..22])?, 22);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, region)
+                     VALUES ('BANQUE_POPULAIRE', 1, 'b', 'BRED');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('PREMIERE_BRIQUE', 1, 'c', '2026-01-03T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('BRICKS', 1, 'd', '2026-01-04T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('AMEX', 1, 'e', 'amex-enc');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let linxea = "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) \
+                          VALUES ('LINXEA', 1, 'f', 'enc')";
+            assert!(
+                conn.execute(linxea, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 5);
+
+            assert_eq!(migrate_with(conn, &all[..23])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(linxea, [])?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v23");
+        db.verify_schema().expect("schema parity after V23");
     }
 }

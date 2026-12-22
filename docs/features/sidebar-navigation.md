@@ -80,7 +80,7 @@ connections are part of Accounts, opened from its "More actions" menu
 
 ### Admin profile switching
 
-The admin switcher is backed by `profile-store.activeMemberId`. Selecting a managed profile calls `setActiveMember(member.id)` and invalidates TanStack Query so the current page refetches under the new `?memberId=` scope. Selecting the admin's own account clears the override with `setActiveMember(null)`.
+The admin switcher is backed by `profile-store.activeMemberId`. Selecting a managed profile calls `setActiveMember(member.id)` and drops what TanStack Query holds for the previous profile (`readAsNewProfile`), so the current page starts over under the new `?memberId=` scope. Selecting the admin's own account clears the override with `setActiveMember(null)`.
 
 The switcher loads family members through `useFamilyMembers({ enabled: canSwitchProfile })`, where `canSwitchProfile = !demoMode && user?.role === 'ADMIN'`. It must stay disabled for non-admin and demo sessions because `/family/members` is admin-only and a regular member would otherwise be redirected to the global 403 page.
 

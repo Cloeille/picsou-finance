@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 
 ## Sign convention
 
@@ -48,6 +48,11 @@ The daily snapshot job (`SchedulerService.dailySnapshots`) calls
 remaining capital from the formula. As a result, the historical balance chart shows the natural
 "décote" — the balance steps down each month as installments are paid.
 
+The loan form creates the account with the typed balance, then saves the schedule: `PUT /debt` on a
+manual loan brings the day's DERIVED point to the remaining capital
+(`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure,
+and terms that never repay, whose capital outgrows a stored balance, leave the point as it was.
+
 **The days before the loan was added (#1490).** The daily job only writes from the day the account
 exists. A scheduled loan is also carried back to its start date (`ledger/purchase_history.rs`):
 one DERIVED point at `start_date` with `borrowedAmount`, then one per instalment date with the
@@ -76,7 +81,7 @@ insurer's last statement does, so a purchase older than the window still counts 
 - **Accounts saved before this existed.** The daily job carries back each property and loan that has
   no carried-back point (`purchase_history::fill_missing`), and leaves the others to the redraws
   above, so a foreign currency's past is not converted again every day.
-- **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V176/V23);
+- **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V177/V24);
   only marked DERIVED rows are ever deleted. A day a sync writes in place (`snapshots::upsert`)
   loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The account
   row is locked while the points are redrawn, so two saves at once cannot both keep theirs.

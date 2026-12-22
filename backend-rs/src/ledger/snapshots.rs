@@ -253,6 +253,28 @@ pub async fn update_derived_balance<'e>(
     Ok(done.rows_affected() == 1)
 }
 
+/// Writes balance and invested amount over the day's row if there is one and it is DERIVED: a
+/// MANUAL statement is left alone.
+pub async fn update_derived_amounts<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    balance: Decimal,
+    invested_amount: Decimal,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET balance = $3, invested_amount = $4 \
+         WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Writes balance and invested amount over an existing row, leaving its source alone.
 pub async fn update_amounts<'e>(
     db: impl DbExec<'e>,

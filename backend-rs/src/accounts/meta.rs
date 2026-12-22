@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::model::{AccountType, Debt, ValuationMode};
 use crate::ledger::prices::PriceNeeds;
-use crate::ledger::{access, accounts, liabilities, loans, purchase_history};
+use crate::ledger::{access, accounts, liabilities, loans, purchase_history, valuation};
 
 static ENERGY_CLASS: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new("^[A-G]$").expect("regex"));
@@ -168,6 +168,13 @@ pub async fn update_real_estate(
     Path(id): Path<i64>,
     ValidJson(req): ValidJson<RealEstateMetadataRequest>,
 ) -> AppResult<axum::Json<RealEstateMetadataResponse>> {
+    let prices = &*state.ledger.prices;
+    let today = state.clock.today();
+    let mut conn = state.db.pool_handle();
+    let before = accounts::get_or_throw(&mut conn, id, auth.member_id).await?;
+    if before.current_balance.is_zero() {
+        valuation::prefetch_for(&mut conn, prices, &before, today).await?;
+    }
     prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
     let mut account =
@@ -264,25 +271,12 @@ pub async fn update_real_estate(
     if account.current_balance.is_zero() && cost_basis > Decimal::ZERO {
         account.current_balance = cost_basis;
         accounts::update(&mut tx, &account, now).await?;
+        valuation::refresh_today_point(&mut tx.as_handle(), prices, &account, today).await?;
     }
     save_real_estate(&mut tx, &m, now).await?;
-    purchase_history::refresh(
-        &mut tx.as_handle(),
-        &*state.ledger.prices,
-        &account,
-        state.clock.today(),
-        now,
-    )
-    .await?;
+    purchase_history::refresh(&mut tx.as_handle(), prices, &account, today, now).await?;
     for loan in purchase_history::loans_financing(&mut tx.as_handle(), id).await? {
-        purchase_history::refresh(
-            &mut tx.as_handle(),
-            &*state.ledger.prices,
-            &loan,
-            state.clock.today(),
-            now,
-        )
-        .await?;
+        purchase_history::refresh(&mut tx.as_handle(), prices, &loan, today, now).await?;
     }
     let valued = last_valued_at(&mut tx, id).await?;
     tx.commit().await?;
@@ -398,6 +392,13 @@ pub async fn update_debt(
     Path(id): Path<i64>,
     ValidJson(req): ValidJson<DebtRequest>,
 ) -> AppResult<axum::Json<DebtResponse>> {
+    let prices = &*state.ledger.prices;
+    let today = state.clock.today();
+    let mut conn = state.db.pool_handle();
+    let before = accounts::get_or_throw(&mut conn, id, auth.member_id).await?;
+    if before.account_type == AccountType::Loan && before.is_manual {
+        valuation::prefetch_for(&mut conn, prices, &before, today).await?;
+    }
     prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
     let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
@@ -448,11 +449,15 @@ pub async fn update_debt(
     .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
+    // A synced loan's point is the bank's own figure.
+    if account.account_type == AccountType::Loan && account.is_manual {
+        valuation::refresh_today_point(&mut tx.as_handle(), prices, &account, today).await?;
+    }
     purchase_history::refresh(
         &mut tx.as_handle(),
-        &*state.ledger.prices,
+        prices,
         &account,
-        state.clock.today(),
+        today,
         state.clock.now(),
     )
     .await?;

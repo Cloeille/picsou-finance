@@ -488,14 +488,20 @@ impl YahooFinance {
     }
 
     /// searchSymbols: Yahoo's own matches for a query (an ISIN), in its relevance order, limited
-    /// to entries it indexes itself and symbols this client can request. Empty on failure.
+    /// to entries it indexes itself and symbols this client can request. Empty on failure, and
+    /// while the cooldown is armed (nothing is sent); a 429 arms it, as for the quote probe.
     pub async fn search_symbols(&self, query: &str) -> Vec<SymbolMatch> {
-        if query.trim().is_empty() {
+        if query.trim().is_empty() || self.cooldown.active() {
             return Vec::new();
         }
         let quotes = match self.search(query).await {
             Ok(quotes) => quotes,
             Err(e) => {
+                if let YahooError::Status { retry_after, .. } = &e
+                    && e.is_rate_limited()
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                }
                 tracing::debug!("Yahoo symbol search failed for {}: {e}", safe(query));
                 return Vec::new();
             }

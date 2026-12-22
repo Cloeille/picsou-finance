@@ -595,6 +595,7 @@
       "tier": "Wealth tier",
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
+      "inferredFrom": "Detected automatically from {{source}}: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
       "listTitle": "Lines to classify",
       "missing": "Missing: {{fields}}",
@@ -1100,6 +1101,7 @@
     "assetPrice": "Asset price",
     "myPosition": "My position",
     "followedPrice": "Price of {{target}}",
+    "kindFollowed": "{{kind}} (from {{target}})",
     "evolution": "Evolution",
     "capitalInvested": "Capital invested",
     "avgBuyIn": "Avg buy-in",
@@ -1111,6 +1113,7 @@
     "editTitle": "Edit {{ticker}}",
     "perShare": "/ share",
     "insight": {
+      "followed": "Composition of {{target}}",
       "title": "Composition",
       "companies": "Companies",
       "countries": "Countries",
@@ -2680,8 +2683,8 @@
       "scope": "Syncs your Crédit Mutuel or CIC employee savings plans (PEE, PEG, PERCOL) and the funds they hold: units, unit value and gain.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait before retrying.",
-        "invalidCredentials": "Invalid username or password.",
-        "actionRequired": "The site needs you to act first (terms to accept, contact details to complete). Sign in once on the website, then retry.",
+        "invalidCredentials": "Invalid username or password. The bank may also have locked the access: check on its website before retrying.",
+        "actionRequired": "The bank refused the login without a reason Picsou can read, or needs you to act on its website (terms to accept, contact details to complete). Sign in once on the website to see why, then retry.",
         "mfaTypeUnsupported": "The site asked for a Digipass or Safetrans, which Picsou cannot handle. Choose mobile confirmation or SMS in your security settings.",
         "appValidationTimeout": "The mobile confirmation was not approved in time. Please start over.",
         "appValidationCancelled": "The mobile confirmation was refused in the app.",
@@ -2719,8 +2722,8 @@
       "scope": "Syncs your CIC or Crédit Mutuel current and savings accounts (Livret A, LDDS, PEL…), which the PSD2 bank connection does not return. Balances only.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait before retrying.",
-        "invalidCredentials": "Invalid customer number or password. Check the selected bank too.",
-        "actionRequired": "The site needs you to act first (terms to accept, contact details to complete). Sign in once on the website, then retry.",
+        "invalidCredentials": "Invalid customer number or password. Check the selected bank too. The bank may also have locked the access: check on its website before retrying.",
+        "actionRequired": "The bank refused the login without a reason Picsou can read, or needs you to act on its website (terms to accept, contact details to complete). Sign in once on the website to see why, then retry.",
         "mfaTypeUnsupported": "The site asked for a Digipass or Safetrans, which Picsou cannot handle. Choose mobile confirmation or SMS in your security settings.",
         "appValidationTimeout": "The mobile confirmation was not approved in time. Please start over.",
         "appValidationCancelled": "The mobile confirmation was refused in the app.",
@@ -2881,11 +2884,12 @@
       "screen": "Remote browser",
       "input": "Keyboard input",
       "placeholder": "Type here",
-      "scrollUp": "Scroll up",
-      "scrollDown": "Scroll down",
       "backspace": "Backspace",
       "tab": "Tab",
       "enter": "Enter",
+      "keyboardOpen": "Show the keyboard",
+      "keyboardClose": "Hide the keyboard",
+      "hintDismiss": "Dismiss the hint",
       "hint": "Fetching your code in another app? Come back here, the login waits.",
       "connecting": "Connecting to the remote screen…",
       "reconnecting": "Connection lost. Retrying shortly…"
@@ -3788,6 +3792,7 @@
     "serverErrorCode": "Error code: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "An action started before the profile change did not go through.",
     "dashboard": {
       "title": "Family",
       "sharedNetWorth": "Shared net worth",
