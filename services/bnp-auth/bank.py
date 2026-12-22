@@ -118,6 +118,7 @@ MAX_SESSION_STATE = 150_000
 MAX_COOKIES = 200
 SNAPSHOT_CACHE_SECONDS = 120
 FIRST_SNAPSHOT_SECONDS = 45
+OPTIONAL_RETRY_SECONDS = 1.0
 # All of /complete: the second-factor wait, then the first snapshot. The backend stops waiting at 200 s
 # (BnpAdapter.COMPLETE_TIMEOUT); the 10 s between the two are for reading the cookies and closing the browser.
 COMPLETE_SECONDS = 190
@@ -1211,20 +1212,26 @@ class BrowserBankClient:
         return parsers.build_accounts(rows, histories, synthesis, portfolios), unsupported
 
     async def _optional(self, page: Any, key: str, body: dict, parse) -> Any:
-        """Parsed data, or None when the bank answered something unusable (the account turns incomplete).
-        A dead session still ends the whole snapshot."""
-        try:
-            return parse(parsers.envelope(await fetch_json(page, key, body)))
-        except parsers.SessionExpired:
-            raise
-        except (parsers.ParseError, HTTPException) as exc:
-            if isinstance(exc, HTTPException) and exc.detail == "SESSION_EXPIRED":
+        """Parsed data, or None when the bank gives nothing usable (the account turns incomplete). A dead
+        session still ends the whole snapshot. A failed request is asked once more: what this returns may
+        be the first snapshot, which `/accounts` serves as it is, without another read."""
+        for retry in (True, False):
+            try:
+                return parse(parsers.envelope(await fetch_json(page, key, body)))
+            except parsers.SessionExpired:
                 raise
-            return None
-        except Exception:
-            # The page's own fetch failed (a redirect, a cut connection): no status to report.
-            log.warning("BNP request failed (endpoint=%s; no answer)", key)
-            return None
+            except parsers.ParseError as exc:
+                log.warning("BNP answer not usable (endpoint=%s; code=%s)", key, exc.code)
+                return None
+            except HTTPException as exc:
+                if exc.detail == "SESSION_EXPIRED":
+                    raise
+            except Exception:
+                # The page's own fetch failed (a redirect, a cut connection): no status to report.
+                log.warning("BNP request failed (endpoint=%s; no answer)", key)
+            if retry:
+                await asyncio.sleep(OPTIONAL_RETRY_SECONDS)
+        return None
 
 
 # ─── session state ───────────────────────────────────────────────────────────

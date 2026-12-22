@@ -104,8 +104,10 @@ Every stop logs a fixed stage name next to the stable code, for example
 
 A bank request answered with anything but 200, 401 or 403 leaves one line,
 `BNP request failed (endpoint=synthesis; status=503)`: the name of a fixed endpoint and the status,
-never the answer (#1254). Desktop logs the endpoint's constant path instead of its name, both in the
-login window and in a later refresh.
+never the answer (#1254). A 200 whose content cannot be used leaves `BNP answer not usable (endpoint=...)`.
+Desktop logs the endpoint's constant path instead of its name, both in the login window and in a later
+refresh. The reads the snapshot can do without (history, securities overview, portfolio) are asked once
+more after a failed request, because the first snapshot is served to the next sync without another read.
 
 ### Session checks (`SESSION_EXPIRED`)
 

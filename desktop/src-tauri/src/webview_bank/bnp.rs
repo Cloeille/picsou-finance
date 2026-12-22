@@ -48,6 +48,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(600);
 const FETCH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
+const OPTIONAL_RETRY: Duration = Duration::from_secs(1);
 const SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(180);
 const MAX_PROCESSES: usize = 4;
 const MAX_CACHE_ENTRIES: usize = 8;
@@ -889,10 +890,13 @@ where
         .any(|r| matches!(r.kind, "PEA" | "COMPTE_TITRES") && !r.cash);
     if has_securities {
         // Without it the securities accounts are incomplete; the others do not depend on it.
-        synthesis = optional(fetch("POST", EP_SYNTHESIS, Some(json!({}))))
-            .await?
-            .map(|data| bnp_parsers::parse_synthesis(&data))
-            .unwrap_or_default();
+        synthesis = optional(
+            EP_SYNTHESIS,
+            || fetch("POST", EP_SYNTHESIS, Some(json!({}))),
+            |data| Some(bnp_parsers::parse_synthesis(data)),
+        )
+        .await?
+        .unwrap_or_default();
     }
 
     for row in &rows {
@@ -904,9 +908,12 @@ where
             let lines = match matched {
                 Some(sec) => {
                     let body = json!({ "securityAccountNumber": sec.number });
-                    optional(fetch("POST", EP_PORTFOLIO, Some(body)))
-                        .await?
-                        .and_then(|data| bnp_parsers::parse_positions(&data))
+                    optional(
+                        EP_PORTFOLIO,
+                        || fetch("POST", EP_PORTFOLIO, Some(body.clone())),
+                        bnp_parsers::parse_positions,
+                    )
+                    .await?
                 }
                 None => None,
             };
@@ -919,9 +926,12 @@ where
                 "startDate": start_date,
                 "endDate": end_date,
             });
-            let ops = optional(fetch("POST", EP_HISTORY, Some(body)))
-                .await?
-                .and_then(|data| bnp_parsers::parse_operations(&data));
+            let ops = optional(
+                EP_HISTORY,
+                || fetch("POST", EP_HISTORY, Some(body.clone())),
+                bnp_parsers::parse_operations,
+            )
+            .await?;
             histories.insert(row.external_id.clone(), ops);
         }
     }
@@ -930,17 +940,41 @@ where
     Ok((accounts, unsupported))
 }
 
-/// Data the snapshot can do without: `None` when the bank answered something unusable, which leaves
-/// that account incomplete. A dead session still ends the whole snapshot.
-async fn optional<Fut>(answer: Fut) -> Result<Option<Value>, ApiError>
+/// Data the snapshot can do without: `None` when the bank gives nothing usable, which leaves that
+/// account incomplete. A dead session still ends the whole snapshot. A failed request is asked once
+/// more, because the snapshot read at login is served to the sync that follows without another read.
+async fn optional<F, Fut, T>(
+    endpoint: &str,
+    fetch: F,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> Result<Option<T>, ApiError>
 where
+    F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<Value, ApiError>>,
 {
-    match answer.await.and_then(|raw| unwrap_envelope(&raw)) {
-        Ok(data) => Ok(Some(data)),
-        Err(err) if err.detail == "SESSION_EXPIRED" => Err(err),
-        Err(_) => Ok(None),
+    for retry in [true, false] {
+        match fetch().await {
+            Ok(raw) => {
+                let parsed = match unwrap_envelope(&raw) {
+                    Ok(data) => parse(&data),
+                    Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
+                    Err(_) => None,
+                };
+                if parsed.is_none() {
+                    tracing::warn!("BNP answer not usable (endpoint={endpoint})");
+                }
+                return Ok(parsed);
+            }
+            // The caller's fetch logged the endpoint and the status.
+            Err(err) if err.detail != "SESSION_EXPIRED" => {
+                if retry {
+                    tokio::time::sleep(OPTIONAL_RETRY).await;
+                }
+            }
+            Err(err) => return Err(err),
+        }
     }
+    Ok(None)
 }
 
 fn unwrap_envelope(raw: &Value) -> Result<Value, ApiError> {
@@ -1688,6 +1722,30 @@ mod tests {
                 .collect();
             assert_eq!(read, [("CURRENT_ACCOUNT", true), ("PEA", false)]);
         }
+
+        // A request that fails once is asked again before the account is given up.
+        let asked = std::cell::Cell::new(0);
+        let read = optional(
+            EP_HISTORY,
+            || {
+                asked.set(asked.get() + 1);
+                let first = asked.get() == 1;
+                async move {
+                    if first {
+                        Err(ApiError::new(
+                            StatusCode::BAD_GATEWAY,
+                            "UPSTREAM_UNAVAILABLE",
+                        ))
+                    } else {
+                        Ok(json!({ "codeRetour": 0, "data": "read" }))
+                    }
+                }
+            },
+            |data| data.as_str().map(str::to_owned),
+        )
+        .await
+        .unwrap();
+        assert_eq!((read.as_deref(), asked.get()), (Some("read"), 2));
 
         let expired = || Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         let refused = fetch_snapshot_with(answers(expired)).await.unwrap_err();
