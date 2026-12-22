@@ -178,8 +178,13 @@ Within the candidates, the adapter prefers the following
 5. `CLAV`, closing available.
 
 Exception: when the selected `CLBD` is exactly zero and the same candidates hold exactly one
-non-zero `ITAV`, that `ITAV` is used instead, because some banks send a zero `CLBD` placeholder
-(#1159). A zero `CLBD` with no non-zero `ITAV`, or with several, is kept.
+non-zero `ITAV`, the `CLBD` can be a placeholder some banks send (#1159) and the next balance in
+this order is used: `XPCD`, then `ITBD`, zero included since they count no credit, then that `ITAV`.
+A zero `CLBD` with no non-zero `ITAV`, with several, or with two balances of the type to use, is
+kept. So is the zero of an account whose `ITAV` is exactly its declared `credit_limit` (the whole
+authorised overdraft of an empty account), and the zero of a `CARD` in the fallback path, whose `ITAV`
+is the credit left (#1443). Any other `ITAV` is used: nothing in the answer says whether it counts an
+overdraft, and a zero would hide the member's money.
 
 Other or missing types have lower priority. For shared or unproven responses, when the
 description is missing, shared, or matches no balance, fallback first excludes entries
