@@ -1,8 +1,9 @@
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, type RouteObject } from 'react-router'
 import { RequireAuth, PublicOnly, RequireAdmin } from '@/features/auth/guards'
 import { RequireSetup, SetupOnly } from '@/features/setup/guards'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { ErrorLayout } from '@/components/layout/ErrorLayout'
+import { RouteError } from '@/components/shared/RouteError'
 import { RouteSpinner } from '@/components/shared/RouteFallback'
 import '@/pages/setup/setup.css'
 import { BUDGET_SETTINGS_PATH, TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
@@ -54,7 +55,7 @@ import {
   SuspensePage,
 } from './lazy-pages'
 
-export const router = createBrowserRouter([
+const routes: RouteObject[] = [
   {
     path: '/login',
     element: (
@@ -207,4 +208,9 @@ export const router = createBrowserRouter([
       { path: '*', element: <SuspensePage><NotFoundPage /></SuspensePage> },
     ],
   },
-])
+]
+
+// On every top-level route, so that a crash in any page reaches Picsou's own screen.
+export const router = createBrowserRouter(
+  routes.map((route) => ({ ...route, errorElement: <RouteError /> })),
+)

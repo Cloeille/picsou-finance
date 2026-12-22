@@ -3365,6 +3365,7 @@
     "serverError": "Auf dem Server ist ein Fehler aufgetreten. Versuche es gleich noch einmal.",
     "crashTitle": "Etwas ist schiefgelaufen",
     "crashDesc": "Picsou ist auf einen unerwarteten Fehler gestoßen. Lade die Seite neu, um weiterzumachen.",
+    "chunkDesc": "Ein Teil von Picsou konnte nicht geladen werden. Lade die Seite neu. Erscheint diese Meldung wieder, leere den Cache der Website in deinem Browser oder deaktiviere seine Erweiterungen.",
     "reload": "Seite neu laden",
     "degradedModeHint": "Die angezeigten Zahlen sind womöglich nicht aktuell, und manche Aktionen schlagen fehl, bis die Verbindung wiederhergestellt ist.",
     "notFoundTitle": "Seite nicht gefunden",

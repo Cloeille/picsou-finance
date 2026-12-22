@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode, Suspense } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { clearChunkReloadMarker, reloadOnceOnChunkError } from '@/lib/chunk-reload'
+import { reloadOnceOnChunkError } from '@/lib/chunk-reload'
 import { BudgetLayout, BudgetTransactionsPage, EnvelopesPage } from './lazy-pages'
 import * as preloadable from './preloadable'
 import { prefetchRoute } from './route-prefetch'
@@ -22,7 +22,8 @@ vi.mock('@/pages/budget/BudgetTransactionsPage', () => ({
 
 afterEach(() => {
   cleanup()
-  clearChunkReloadMarker()
+  vi.useRealTimers()
+  window.sessionStorage.clear()
 })
 
 it('renders both prefetched Budget chunks on the first commit without mounting on hover', async () => {
@@ -118,5 +119,20 @@ it('retries a failed preload without consuming the reload guard until a page mou
   render(<Page />)
   expect(screen.getByText('recovered')).toBeTruthy()
   expect(load).toHaveBeenCalledTimes(2)
+})
+
+it('does not reload in a loop when a page loads and a part of it keeps failing', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const reload = vi.fn()
   expect(reloadOnceOnChunkError(reload)).toBe(true)
+
+  // After that reload the page's own chunk is there, and its nested one fails again.
+  render(<EnvelopesPage />)
+  expect(await screen.findByText('envelopes')).toBeTruthy()
+  expect(reloadOnceOnChunkError(reload)).toBe(false)
+
+  // A later update of the server can still be recovered from.
+  vi.setSystemTime(Date.now() + 60_000)
+  expect(reloadOnceOnChunkError(reload)).toBe(true)
+  expect(reload).toHaveBeenCalledTimes(2)
 })

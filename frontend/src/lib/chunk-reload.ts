@@ -1,6 +1,8 @@
 import { lazy, type ComponentType } from 'react'
 
 const RELOAD_KEY = 'picsou:chunk-reload-attempted'
+/** A chunk that fails again this soon after a reload was not stale: reloading does not bring it back. */
+const RELOAD_COOLDOWN_MS = 60_000
 let speculativePrefetchCount = 0
 
 /**
@@ -25,33 +27,24 @@ export function isChunkLoadError(err: unknown): boolean {
 }
 
 /**
- * Reloads the page at most once per current URL when a stale lazy chunk fails to load, preventing
- * an infinite reload loop if the server is genuinely unreachable.
+ * Reloads the page when a stale lazy chunk fails to load, at most once a minute: past that, the
+ * caller lets the error reach the crash screen. Only time re-arms it. A chunk that loads proves
+ * nothing about the others, and a page whose own chunk loads while a nested one keeps failing used
+ * to reload forever (#1402).
  */
 export function reloadOnceOnChunkError(
   reload: () => void = () => window.location.reload(),
 ): boolean {
   try {
-    const marker = window.location.pathname + window.location.search
-    if (window.sessionStorage.getItem(RELOAD_KEY) === marker) {
-      return false
-    }
-    window.sessionStorage.setItem(RELOAD_KEY, marker)
+    const sinceReload = Date.now() - Number(window.sessionStorage.getItem(RELOAD_KEY))
+    if (sinceReload >= 0 && sinceReload < RELOAD_COOLDOWN_MS) return false
+    window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
   } catch {
-    // sessionStorage unavailable (private mode / restricted WebView): still attempt reload once.
+    // Without storage (private mode, restricted WebView) nothing would stop a loop.
+    return false
   }
   reload()
   return true
-}
-
-// Only a real navigation can recover a stale chunk. A speculative import must
-// neither reload the tab nor clear the one-reload guard for the current URL.
-export function clearChunkReloadMarker() {
-  try {
-    window.sessionStorage.removeItem(RELOAD_KEY)
-  } catch {
-    // Storage may be unavailable in a restricted webview.
-  }
 }
 
 export function retryChunkError(error: unknown): boolean {
@@ -59,8 +52,8 @@ export function retryChunkError(error: unknown): boolean {
 }
 
 /**
- * Drop-in `React.lazy` wrapper that triggers a clean single reload when a lazy route chunk vanished
- * after an app/SPA update instead of crashing into a blank "Unexpected Application Error!" screen.
+ * Drop-in `React.lazy` wrapper that triggers a clean single reload when a lazy chunk vanished after an
+ * app/SPA update, before the failure reaches the crash screen.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches React.lazy's own generic signature (ComponentType<any>)
 export function lazyWithRetry<T extends ComponentType<any>>(
@@ -68,9 +61,7 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 ) {
   return lazy(async () => {
     try {
-      const mod = await factory()
-      clearChunkReloadMarker()
-      return mod
+      return await factory()
     } catch (err) {
       if (retryChunkError(err)) {
         // Keep Suspense pending while the browser navigates to the fresh index.html.

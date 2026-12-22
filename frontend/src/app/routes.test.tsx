@@ -31,6 +31,9 @@ vi.mock('@/components/layout/AppLayout', () => ({
   ),
 }))
 
+const { crash } = vi.hoisted(() => ({ crash: vi.fn() }))
+vi.mock('@/pages/goals/GoalsPage', () => ({ GoalsPage: () => crash() }))
+
 const { router } = await import('./routes')
 const { KeepHashRedirect } = await import('./KeepHashRedirect')
 const { useAuthStore } = await import('@/stores/auth-store')
@@ -105,6 +108,30 @@ describe('error routes', () => {
       expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
     },
   )
+})
+
+describe('a page that crashes', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    useAuthStore.setState({ user: USER, isAuthenticated: true })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['a chunk that never loads', new TypeError('Importing a module script failed.'), 'error.chunkDesc'],
+    ['any other failure', new Error('boom'), 'error.crashDesc'],
+  ])('offers to reload after %s', async (_, error, description) => {
+    crash.mockImplementation(() => { throw error })
+
+    await renderAt('/goals')
+
+    expect(await screen.findByRole('heading', { name: 'error.crashTitle' })).toBeInTheDocument()
+    expect(screen.getByText(description)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'error.reload' })).toBeInTheDocument()
+  })
 })
 
 describe('Budget routes', () => {

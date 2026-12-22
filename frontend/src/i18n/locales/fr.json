@@ -3784,6 +3784,7 @@
     "serverError": "Une erreur s'est produite sur le serveur. Réessayez dans un instant.",
     "crashTitle": "Une erreur est survenue",
     "crashDesc": "Picsou a rencontré une erreur inattendue. Rechargez la page pour reprendre.",
+    "chunkDesc": "Une partie de Picsou n'a pas pu se charger. Rechargez la page. Si ce message revient, videz le cache du site dans votre navigateur ou désactivez ses extensions.",
     "reload": "Recharger la page",
     "degradedModeHint": "Les chiffres affichés peuvent dater, et certaines actions échoueront tant que la connexion n'est pas rétablie.",
     "notFoundTitle": "Page introuvable",

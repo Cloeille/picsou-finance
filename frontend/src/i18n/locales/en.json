@@ -3784,6 +3784,7 @@
     "serverError": "Something went wrong on the server. Try again in a moment.",
     "crashTitle": "Something went wrong",
     "crashDesc": "Picsou ran into an unexpected error. Reload the page to carry on.",
+    "chunkDesc": "Part of Picsou could not be loaded. Reload the page. If this message comes back, clear the site's cache in your browser or turn off its extensions.",
     "reload": "Reload page",
     "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back.",
     "notFoundTitle": "Page not found",

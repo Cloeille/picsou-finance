@@ -15,11 +15,11 @@ interface State {
   hasError: boolean
 }
 
-function CrashFallback() {
+export function CrashFallback({ description }: { description?: string }) {
   const { t } = useTranslation()
   return (
     <PublicPage>
-      <PublicCard title={t('error.crashTitle')} subtitle={t('error.crashDesc')}>
+      <PublicCard title={t('error.crashTitle')} subtitle={description ?? t('error.crashDesc')}>
         <Button
           label={t('error.reload')}
           variant="primary"
