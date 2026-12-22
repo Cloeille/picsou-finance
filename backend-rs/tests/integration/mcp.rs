@@ -2893,8 +2893,8 @@ async fn a_bank_sync_longer_than_the_tool_call_finishes_on_the_server() {
         .await;
     let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
     // It may start a sync, not read the status.
-    let trigger_key = app.create_access_key(uid, &["sync:trigger"]).await;
-    let (trigger_only, _) = StreamableClient::connect(&app, &trigger_key, "2025-11-25").await;
+    let trigger_jwt = mint_mcp_jwt(&app, uid, "admin", 0, &["sync:trigger"]).await;
+    let (trigger_only, _) = StreamableClient::connect(&app, &trigger_jwt, "2025-11-25").await;
 
     app.state
         .mcp
