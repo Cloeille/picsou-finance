@@ -521,7 +521,13 @@ async fn an_unreadable_securities_account_keeps_its_values_and_does_not_stop_the
         None,
         line(),
     );
-    for (current, pea) in [("200.00", incomplete), ("300.00", unreconciled)] {
+    // Read, but unusable: a securities account always states its cash.
+    let without_cash = acct("pea1", "PEA", "PEA", "1500.00", None, None, line());
+    for (current, pea) in [
+        ("200.00", incomplete),
+        ("300.00", unreconciled),
+        ("400.00", without_cash),
+    ] {
         sidecar.reset().await;
         answer(&sidecar, "/accounts", snapshot(current, pea)).await;
 

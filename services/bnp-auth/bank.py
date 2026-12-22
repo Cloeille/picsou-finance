@@ -727,15 +727,16 @@ async def log_session_stop(state: dict[str, Any], stage: str, phase: str, landin
 async def fetch_json(page: Any, key: str, body: dict | None = None) -> Any:
     """One of the fixed read endpoints, requested by the page itself (same origin, its cookies)."""
     method, path = ENDPOINTS[key] if key in ENDPOINTS else ("GET", key)
+    # One of the fixed endpoints and the status are all a report can give; never the answer.
+    endpoint = "infos" if key == INFOS_CLIENT else key
     result = await page.evaluate(_FETCH_JS, [method, path, body, FETCH_TIMEOUT_MS])
     if not isinstance(result, dict) or not isinstance(result.get("text"), str) or len(result["text"]) > 8_000_000:
+        log.warning("BNP answer not usable (endpoint=%s; code=UPSTREAM_FORMAT_CHANGED)", endpoint)
         raise fail(502, "UPSTREAM_FORMAT_CHANGED", stage="snapshot_fetch")
     if result.get("status") in (401, 403):
         raise fail(401, "SESSION_EXPIRED")
     if result.get("status") != 200:
-        # Which of the fixed endpoints and the status are all a report can give; never the answer.
-        log.warning("BNP request failed (endpoint=%s; status=%s)",
-                    "infos" if key == INFOS_CLIENT else key, result.get("status"))
+        log.warning("BNP request failed (endpoint=%s; status=%s)", endpoint, result.get("status"))
         raise fail(502, "UPSTREAM_UNAVAILABLE")
     return parsers.loads(result["text"])
 

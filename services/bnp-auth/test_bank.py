@@ -1280,6 +1280,13 @@ class FlowTest(unittest.TestCase):
         self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
         self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
 
+    def test_an_oversized_answer_leaves_its_endpoint_in_the_log(self):
+        page = FakePage(SECURE)
+        page.results = [{"status": 200, "text": "x" * 8_000_001}]
+        with self.assertLogs("bnp-auth", level="WARNING") as logs, self.assertRaises(HTTPException):
+            run(bank.fetch_json(page, "synthesis", {}))
+        self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
+
     def test_a_read_is_given_up_long_before_the_backend_stops_waiting(self):
         page = FakePage(SECURE)
         page.results = [{"status": 200, "text": "{}"}]
