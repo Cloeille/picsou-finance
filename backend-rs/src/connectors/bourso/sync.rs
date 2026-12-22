@@ -147,11 +147,20 @@ struct Fetched {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SkippedKind {
     PerUnreadable,
+    /// Any other investment account whose own page could not be read.
+    AccountUnreadable,
     ThirdParty,
 }
 
+impl SkippedKind {
+    /// One of the member's own accounts, which keeps its last synced values.
+    fn is_unreadable(self) -> bool {
+        matches!(self, Self::PerUnreadable | Self::AccountUnreadable)
+    }
+}
+
 /// An account the dashboard lists that the last sync neither imported nor refreshed, as stored
-/// on the session. Only a PER carries its external id.
+/// on the session. Only an unreadable account carries its external id.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SkippedAccount {
@@ -454,8 +463,8 @@ async fn store_session_and_queue(
     Ok(SessionStatusResponse::of(&session))
 }
 
-/// One skipped account as the Sync tab shows it: a PER is named from the member's own account,
-/// never by its BoursoBank id.
+/// One skipped account as the Sync tab shows it: an unreadable one is named from the member's own
+/// account, never by its BoursoBank id.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedView {
@@ -633,13 +642,12 @@ fn is_line_valued(account_type: AccountType) -> bool {
 
 /// A missing, incomplete, duplicate or unsupported account refuses the whole sync, and an
 /// investment account must reconcile with its balance so a truncated position list never
-/// overwrites a correct portfolio. A snapshot whose only account is an unreadable PER is
-/// complete: the PER keeps its values. The sidecar refuses a dashboard without an own account, so
+/// overwrites a correct portfolio. A snapshot whose only account is an unreadable one is
+/// complete: that account keeps its values. The sidecar refuses a dashboard without an own account, so
 /// only third-party ones mean a misread.
 async fn prepare_accounts(state: &AppState, fetched: Fetched) -> Result<Snapshot, SyncError> {
     let skipped = prepare_skipped(fetched.skipped)?;
-    if fetched.accounts.is_empty() && !skipped.iter().any(|s| s.kind == SkippedKind::PerUnreadable)
-    {
+    if fetched.accounts.is_empty() && !skipped.iter().any(|s| s.kind.is_unreadable()) {
         return Err(incomplete("BoursoBank returned no account"));
     }
     let mut external_ids = HashSet::new();
@@ -723,14 +731,14 @@ fn prepare_skipped(raw: Vec<Option<SkippedData>>) -> Result<Vec<SkippedAccount>,
             let entry = entry.ok_or_else(refused)?;
             let kind = match entry.kind.as_deref() {
                 Some("PER_UNREADABLE") => SkippedKind::PerUnreadable,
+                Some("ACCOUNT_UNREADABLE") => SkippedKind::AccountUnreadable,
                 Some("THIRD_PARTY") => SkippedKind::ThirdParty,
                 _ => return Err(refused()),
             };
-            let external_id = match kind {
-                SkippedKind::PerUnreadable => {
-                    Some(stable_external_id(entry.external_id.as_deref())?)
-                }
-                SkippedKind::ThirdParty => None,
+            let external_id = if kind.is_unreadable() {
+                Some(stable_external_id(entry.external_id.as_deref())?)
+            } else {
+                None
             };
             Ok(SkippedAccount {
                 kind,

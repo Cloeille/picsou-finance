@@ -2302,6 +2302,82 @@ async fn collect_accounts_full_flow_av_per_identity_notice_and_history_edges() {
         "externalId": format!("bourso_{PER_ID}")
     })));
 
+    // 3b. An assurance vie or a PEA whose own page cannot be read is skipped the same way (#1174).
+    let mut truncated = default_trading_summary();
+    truncated[1]["positions"] = json!([]);
+    // Within 0.1 % of a total that is nearly all cash, but 5 % off what the position is worth: the
+    // backend would refuse every account.
+    let mut mostly_cash = default_trading_summary();
+    mostly_cash[0]["account"]["cash"] = money("99000.00", Some("EUR"));
+    mostly_cash[0]["account"]["valuation"] = money("1050.00", Some("EUR"));
+    mostly_cash[0]["account"]["total"] = money("100000.00", Some("EUR"));
+    mostly_cash[1]["positions"][0]["amount"] = money("1050.00", Some("EUR"));
+    let av_gone = format!("bourso_{LIFE_INSURANCE_ID}");
+    let pea = format!("bourso_{PEA_ID}");
+    let av_page = li_page(&default_li_rows(), "3 300,00 €");
+    let cases = [
+        (
+            ResponseTemplate::new(404),
+            default_trading_summary(),
+            &av_gone,
+            "UPSTREAM_FORMAT_CHANGED",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string(li_page(&default_li_rows(), "9 300,00 €")),
+            default_trading_summary(),
+            &av_gone,
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string(av_page.clone()),
+            truncated,
+            &pea,
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string(av_page.clone()),
+            mostly_cash,
+            &pea,
+            "PORTFOLIO_INCOMPLETE",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_string(av_page),
+            json!({ "unexpected": true }),
+            &pea,
+            "UPSTREAM_FORMAT_CHANGED",
+        ),
+    ];
+    for (contract_page, trading, unreadable, reason) in cases {
+        let server = MockServer::start().await;
+        mount_standard_accounts(&server, &dashboard_with_life_insurance(), trading).await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/compte/assurance-vie/{LIFE_INSURANCE_ID}/positions"
+            )))
+            .respond_with(contract_page)
+            .mount(&server)
+            .await;
+        let answer = bourso_for_server(&server)
+            .call(
+                Method::POST,
+                "/accounts",
+                Some(json!({ "sessionState": state })),
+            )
+            .await
+            .unwrap();
+        let synced = answer["accounts"].as_array().unwrap();
+        assert_eq!(synced.len(), 3, "{unreadable} {reason}");
+        assert!(!synced.iter().any(|a| a["externalId"] == json!(unreadable)));
+        assert!(
+            answer["skipped"].as_array().unwrap().contains(&json!({
+                "kind": "ACCOUNT_UNREADABLE",
+                "reason": reason,
+                "externalId": unreadable
+            })),
+            "{unreadable} {reason}"
+        );
+    }
+
     // 4. PER outage (503) fails whole sync; PER 401 expires session.
     let per_503_server = MockServer::start().await;
     mount_standard_accounts(
@@ -2724,7 +2800,19 @@ async fn history_deadline_pagination_cap_and_session_expiry() {
         default_trading_summary(),
     )
     .await;
-    for server in [&absolute_logout, &dashboard_logout, &positions_logout] {
+    let trading_logout = MockServer::start().await;
+    mount_logout_redirect(
+        &trading_logout,
+        &format!("/services/api/v1.7/_user_/_{USER_HASH}_/trading/accounts/summary/{PEA_ID}"),
+    )
+    .await;
+    mount_standard_accounts(&trading_logout, DASHBOARD_HTML, default_trading_summary()).await;
+    for server in [
+        &absolute_logout,
+        &dashboard_logout,
+        &positions_logout,
+        &trading_logout,
+    ] {
         assert_eq!(
             bourso_for_server(server)
                 .call(
