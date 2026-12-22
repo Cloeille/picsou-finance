@@ -108,7 +108,8 @@ A card (`cash_account_type = CARD`) whose `details` is a known technical token
 `product`, with `Card` as the fallback, because `name` is then the label the holder sees,
 which also tells apart two cards of one joint account (#664). Any other card keeps the usual
 order, where `details` describes the card better than the holder's name.
-On a card, a currency of `XXX` (ISO 4217 "no currency", sent by Boursorama) counts as absent.
+On a card, a currency of `XXX` (ISO 4217 "no currency", sent by Boursorama) counts as absent; on a
+transaction too, whatever the account.
 A card's balance is what it owes, stored negative as on the BPCE and La Banque Postale cards.
 Only an account-scoped balance list can say what a card owes: in the fallback (shared-list) path
 a `CARD` resource is imported as before, as `CHECKING`. "Available" balances (`ITAV`, `CLAV`,
@@ -681,9 +682,9 @@ account's line is the one counted, so every sync leaves the card's synced rows o
 (`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
 recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
 Only when the sync also wrote a current account of the session with synced rows: Enable Banking
-does not say which account a card draws on, so any account in the card's currency that both the
-bank and Picsou call `CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
-consented alone, beside a current account deleted here or taken over by hand (both skipped by the
+does not say which account a card draws on, so any account in the card's currency (or stored
+without a real one, `XXX`) that both the bank and Picsou call `CHECKING` stands for it, a card the
+shared-list fallback imports as `CHECKING` included. A card consented alone, beside a current account deleted here or taken over by hand (both skipped by the
 sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
 rows counted, since they are then the purchases' only trace. A hidden current account still
 stands for it: it is often a second connector's copy, whose visible twin counts. Only the card's

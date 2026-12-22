@@ -148,7 +148,7 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
             date: Some(date),
             description: Some(truncate_utf16(&describe(&item), MAX_DESCRIPTION_LENGTH)),
             amount: Some(amount),
-            // `XXX` is no currency: stored as one, no rate would ever convert the row.
+            // `XXX` is no currency: the row takes its account's, as when the bank sends none.
             currency: item
                 .transaction_amount
                 .as_ref()

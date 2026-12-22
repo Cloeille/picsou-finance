@@ -510,6 +510,14 @@ pub(super) fn real_currency(currency: Option<&str>) -> Option<String> {
     first_non_blank(&[currency]).filter(|value| !eq_ignore_case(NO_CURRENCY, value))
 }
 
+/// Whether two stored currencies may be one: an account kept with `XXX` can be in any.
+pub(super) fn may_share_currency(a: &str, b: &str) -> bool {
+    match (real_currency(Some(a)), real_currency(Some(b))) {
+        (Some(a), Some(b)) => eq_ignore_case(&a, &b),
+        _ => true,
+    }
+}
+
 /// Only the exact tokens seen on an ASPSP are mapped; a token we don't know leaves the nature
 /// unknown.
 fn card_nature_of(token: Option<&str>) -> Option<CardNature> {
