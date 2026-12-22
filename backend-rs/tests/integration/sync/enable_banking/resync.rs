@@ -103,6 +103,59 @@ async fn resync_matches_a_rotated_uid_by_iban_and_currency() {
     assert_eq!(attempted, Some(b.app.state.clock.now()));
 }
 
+/// A member's account converted to a peer loan keeps its IBAN and is in EUR. Enable Banking brings
+/// the bank's account beside one another connector imported, and none beside one of its own, whose
+/// uid the bank changed at the renewed consent.
+#[tokio::test]
+async fn an_account_converted_by_the_member_stands_only_for_the_one_enable_banking_brought() {
+    for (own, expected) in [(false, vec!["old", "uid-new"]), (true, vec!["old"])] {
+        let b = bank().await;
+        let converted = insert_account(&b, "old", Some("FR7611111111111111111111111"), false).await;
+        let id = requisition(
+            &b.app,
+            b.member_id,
+            "sess-1",
+            "Banque::FR::personal",
+            RequisitionStatus::Linked,
+            None,
+        )
+        .await;
+        picsou::db::query(
+            "UPDATE account SET type = 'PEER_LOAN', is_manual = true, requisition_id = $2 WHERE id = $1",
+        )
+        .bind(converted)
+        .bind(own.then_some(id))
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+        session(
+            &b.server,
+            "sess-1",
+            "uid-new",
+            "FR7611111111111111111111111",
+            "77.70",
+        )
+        .await;
+        no_transactions(&b.server).await;
+        empty_catalog(&b.server).await;
+        let result = resync_all_reporting(&b.app.state, b.member_id).await;
+        assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+        let ids: Vec<String> =
+            picsou::db::query_scalar("SELECT external_account_id FROM account ORDER BY id")
+                .fetch_all(&b.app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(ids, expected, "own={own}");
+        let balance: rust_decimal::Decimal =
+            picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
+                .bind(converted)
+                .fetch_one(&b.app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(balance, rust_decimal::Decimal::ONE);
+    }
+}
+
 #[tokio::test]
 async fn resync_never_resurrects_a_deleted_account() {
     let b = bank().await;

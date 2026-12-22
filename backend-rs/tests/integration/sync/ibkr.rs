@@ -2786,9 +2786,12 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
     f.flex(&[&statement("", MIXED)]).await;
     assert_eq!(f.sync().await.0, StatusCode::OK);
     keep_by_hand(&f.app, &f.admin, "ibkr_U1234567").await;
+    let numberless = f.numberless_account().await;
 
     let (status, body) = f.sync().await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_left_alone(&f.app, "ibkr_U1234567").await;
+    // Kept by hand is not deleted: the numberless account still hands over its positions.
+    assert!(f.holdings(numberless).await.is_empty());
 }

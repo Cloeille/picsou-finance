@@ -1071,4 +1071,24 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
         balances(&app).await,
         vec![("rev-eur".into(), d("1600")), ("rev-usd".into(), d("7")),]
     );
+
+    // The EUR wallet as Enable Banking brought it, under an id of its own: still found behind the
+    // older account kept by hand that shares its IBAN, not duplicated.
+    picsou::db::query(
+        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'rev-eur'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    import("1700.00").await;
+    assert_left_alone(&app, "rev-usd").await;
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 2);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE type = 'CHECKING' AND current_balance = 1700"
+        )
+        .await,
+        1
+    );
 }

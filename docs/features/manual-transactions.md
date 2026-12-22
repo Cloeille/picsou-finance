@@ -152,7 +152,9 @@ Every other connector leaves alone an account it imported that the member conver
 peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
 holding, transaction or snapshot on it. The type decides, not `is_manual` alone, which accounts
 synced since an old version can still carry. Such an account does not stand for another one that
-shares its IBAN either: a connector that matches by IBAN then gives the bank's account its own.
+shares its IBAN either: a connector that matches by IBAN then gives the bank's account its own. Enable
+Banking does so too, except for an account it brought itself: the uid changes with the consent, so that
+IBAN is all that says the account is the converted one, and it stays skipped.
 
 Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
 through it never takes a synced account over. Unticking **Manual** later does not give the account back to

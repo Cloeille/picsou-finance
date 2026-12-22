@@ -2491,3 +2491,44 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
         assert_left_alone(&app, external_id).await;
     }
 }
+
+#[tokio::test]
+async fn trades_reach_the_other_accounts_while_tr_cash_is_kept_by_hand() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let mut ids = Vec::new();
+    for (name, account_type, external_id) in [
+        ("TR Cash", "CHECKING", "tr_cash"),
+        ("TR PEA", "PEA", "tr_pea"),
+    ] {
+        let id: i64 = picsou::db::query_scalar(&format!(
+            "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+             external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, '{name}', \
+             '{account_type}', 'Trade Republic', 'EUR', 0, '{external_id}', false, '#6366f1', now(), now()) \
+             RETURNING id"
+        ))
+        .bind(member_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    keep_by_hand(&app, &client, "tr_cash").await;
+
+    let csv = export(&[
+        "2025-11-10T10:00:00Z,2025-11-10,PEA,TRADING,BUY,ETF,World ETF,CW8,2,500,-1000.00,0,0,EUR,,,,,trade-1",
+        "2025-11-11T10:00:00Z,2025-11-11,DEFAULT,CASH,CARD,,,,,,-10.00,0,0,EUR,,,,Coffee,card-1",
+    ]);
+    let path = format!("/api/tr/accounts/{}/transactions/import-csv", ids[1]);
+    let response = upload(&client, &path, &csv).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let legs: Vec<(i64, String)> =
+        picsou::db::query_as("SELECT account_id, external_id FROM \"transaction\"")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(legs, vec![(ids[1], "trade-1_inv".to_owned())]);
+    assert_left_alone(&app, "tr_cash").await;
+}

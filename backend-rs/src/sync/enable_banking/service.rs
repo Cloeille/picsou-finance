@@ -1068,7 +1068,10 @@ async fn match_account(
         if !deleted_uid && let Some(iban) = iban {
             existing =
                 accounts::find_by_iban_currency_and_member(&mut *conn, iban, currency, member_id)
-                    .await?;
+                    .await?
+                    // Converted by the member, an account of this connector stays theirs under its
+                    // new uid. One another connector imported says nothing about this account.
+                    .filter(|a| !a.is_kept_by_hand() || a.requisition_id.is_some());
         }
         let deleted_iban = match (&existing, iban) {
             (None, Some(iban)) if !deleted_uid => {

@@ -149,9 +149,9 @@ fn tag(
 }
 
 impl Write<'_> {
-    /// The account's upserted rows, or nothing when the user deleted it or keeps it by hand. The provider label is
-    /// rewritten on every sync; a logo is set on a new account and only filled on one that has
-    /// none.
+    /// The account's upserted rows, or nothing when the user deleted it or keeps it by hand. The
+    /// provider label is rewritten on every sync; a logo is set on a new account and only filled on
+    /// one that has none.
     async fn upsert_account(
         &mut self,
         conn: &mut DbHandle<'_>,
@@ -330,6 +330,7 @@ impl Write<'_> {
                 self.member_id,
             )
             .await?
+            .filter(|a| !a.is_kept_by_hand())
             .map(|a| a.id)),
             [only] if !only.iban_ambiguous => Ok(self.saved.get(&only.external_id).map(|a| a.id)),
             _ => Ok(None),

@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::adapter::{EXTERNAL_ID_PEA, TrAccountData};
+use super::adapter::{EXTERNAL_ID_CASH, EXTERNAL_ID_PEA, TrAccountData};
 use super::sync::{PROVIDER, upsert_account};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
@@ -288,25 +288,31 @@ fn leg(
 /// transaction. TRADING rows: a cash leg on TR Cash and its mirror on the PEA, the securities or
 /// the crypto account, both booked under the `investissement` transfer category so trades do not
 /// count as spending or income and show as investment contributions/withdrawals. Other rows: one
-/// uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs.
+/// uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs. A TR Cash the
+/// member keeps by hand receives no leg; the others still get theirs.
 pub async fn import_transactions(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     csv: &str,
     member_id: i64,
 ) -> AppResult<ImportResult> {
-    let tr_accounts: Vec<Account> = accounts::find_all_by_member(&mut *conn, member_id)
-        .await?
+    let member_accounts = accounts::find_all_by_member(&mut *conn, member_id).await?;
+    // Found by its id: the conversion can change the provider too.
+    let cash_kept_by_hand = member_accounts
+        .iter()
+        .any(|a| a.external_account_id.as_deref() == Some(EXTERNAL_ID_CASH) && a.is_kept_by_hand());
+    let tr_accounts: Vec<Account> = member_accounts
         .into_iter()
         .filter(|a| a.provider.as_deref() == Some(PROVIDER))
         .collect();
     let first_of = |t: AccountType| tr_accounts.iter().find(|a| a.account_type == t);
-    let Some(tr_cash) = first_of(AccountType::Checking) else {
+    let tr_cash = first_of(AccountType::Checking).map(|a| a.id);
+    if tr_cash.is_none() && !cash_kept_by_hand {
         tracing::warn!(
             "TR CSV Import: No CHECKING account (TR Cash) found for member {member_id}. Create TR accounts first by syncing or importing the accounts CSV."
         );
         return Ok(ImportResult::default());
-    };
+    }
     let tr_pea = tr_accounts
         .iter()
         .find(|a| {
@@ -317,8 +323,7 @@ pub async fn import_transactions(
         .map(|a| a.id);
     let tr_titres = first_of(AccountType::CompteTitres).map(|a| a.id);
     let tr_crypto = first_of(AccountType::Crypto).map(|a| a.id);
-    let tr_cash = tr_cash.id;
-    let account_ids: Vec<_> = [Some(tr_cash), tr_pea, tr_titres, tr_crypto]
+    let account_ids: Vec<_> = [tr_cash, tr_pea, tr_titres, tr_crypto]
         .into_iter()
         .flatten()
         .collect();
@@ -416,10 +421,12 @@ pub async fn import_transactions(
             let is_trading = category.eq_ignore_ascii_case("TRADING");
 
             let cash_id = format!("{external_id}_cash");
-            let cash_skipped = !known.entry(tr_cash).or_default().insert(cash_id.clone());
-            if !cash_skipped {
+            let cash_target =
+                tr_cash.filter(|id| known.entry(*id).or_default().insert(cash_id.clone()));
+            let cash_skipped = cash_target.is_none();
+            if let Some(cash_target) = cash_target {
                 let cash_leg = leg(
-                    tr_cash,
+                    cash_target,
                     date,
                     amount,
                     &final_description,
