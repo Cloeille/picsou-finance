@@ -9,6 +9,7 @@ mod institution_logo;
 mod isin_history;
 mod positions;
 mod price_alias_chart;
+mod price_alias_profile;
 mod reads;
 mod realized_pnl;
 mod restore;

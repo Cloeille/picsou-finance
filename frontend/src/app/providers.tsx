@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { picsouTheme } from '@/astryx/picsou'
 import { useDarkTheme } from '@/hooks/use-dark-theme'
 import { astryxLocale } from '@/i18n/astryx'
+import { readAsNewProfile } from '@/features/family/profile-switch'
 import { ACCOUNT_VIEWS } from '@/features/sync/keys'
 import { registerImpersonationResetHandler, registerPricesPendingHandler } from '@/lib/api-client'
 import { createPendingPricesRetry } from '@/lib/pending-prices'
@@ -47,7 +48,7 @@ export function Providers({
 
   useEffect(
     () => registerImpersonationResetHandler(() => {
-      void queryClient.invalidateQueries()
+      readAsNewProfile(queryClient)
     }),
     [queryClient],
   )

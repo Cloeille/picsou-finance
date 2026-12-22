@@ -37,7 +37,8 @@ deadline shared by all the prices the request asks for, counted from the first o
 - The last rate of each currency is kept in memory for seven days and stands in for a slow or
   failed one on a page. It is lost on restart: no rate is stored.
 - During a Yahoo pause (429), a page does not ask Yahoo for a ticker it has a recorded price for.
-  Tickers without one, ISIN lines (justETF comes first) and exchange rates are still asked.
+  Tickers without one, ISIN lines whose Yahoo listing is known (justETF comes first) and exchange
+  rates are still asked.
   `GET /api/prices` asks Yahoo for nothing during a pause: the lines on screen are already priced.
 - A page joins a lookup already in flight, the hourly refresh's included. That refresh publishes
   its tickers all at once, so a page that meets a slow one may wait its full time.

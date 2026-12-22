@@ -34,7 +34,9 @@ aggregations over the `transaction` table sliced by the **pay cycle** and the ca
 cashflow, allocation, recurring-detection and categorisation query in `TransactionRepository`,
 like hidden accounts, and the essential-expense estimator never matches one as the other leg of
 a transfer (it reads every row of the window itself, so it skips them explicitly). They move money inside an investment wrapper (a CORUM Life coupon, fee or
-switch, see [CORUM Life](./corum-life.md#operations)), or repeat on an immediate-debit card a
+switch, see [CORUM Life](./corum-life.md#operations); an IBKR trade; a trade, fee or corporate action
+in a Fortuneo PEA or CTO, whose dividends and cash transfers still count, see
+[Fortuneo](./fortuneo.md#securities-ledger)), or repeat on an immediate-debit card a
 purchase its current account already counts (#667, see
 [Bank sync](./bank-sync.md#account-type-detection)), or are the bank's PayPal Europe debit or
 credit for a PayPal row (#1160, below), and show on their account page only. A

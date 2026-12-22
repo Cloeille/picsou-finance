@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { useAppStore } from '@/stores/app-store'
@@ -539,6 +539,32 @@ describe('BankSyncTab authorized empty session (#752)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
     expect(screen.queryByText('common.labelColon sync.banks.noAccountsShort')).not.toBeInTheDocument()
     expect(screen.queryByText('addAccount.chooseAccounts.title')).not.toBeInTheDocument()
+  })
+
+  it("sends a bank's one-time code once, even when a change of profile starts the page over", async () => {
+    apiPost.mockReturnValue(new Promise(() => {}))
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const CurrentAddress = () => {
+      const { pathname, search } = useLocation()
+      return <output data-testid="address">{pathname + search}</output>
+    }
+    const page = (profile: string) => (
+      <MemoryRouter initialEntries={['/sync/callback?code=eb-code&state=eb-state']}>
+        <QueryClientProvider client={client}>
+          <BankSyncTab key={profile} />
+          <CurrentAddress />
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+    const { rerender } = render(page('A'))
+    const sent = () => apiPost.mock.calls.filter(([url]) => url === '/sync/complete').length
+    await waitFor(() => expect(sent()).toBe(1))
+    rerender(page('B'))
+    // The address goes too: a reload would send the spent code again, for the other member.
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/sync?tab=banks'))
+    expect(sent()).toBe(1)
   })
 
   it('lists the accounts the bank shared once back from it, then goes to Accounts', async () => {

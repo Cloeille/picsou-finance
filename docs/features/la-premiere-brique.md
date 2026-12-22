@@ -78,7 +78,7 @@ terms, a loan to a relative's settlement account, a liability); its loan may the
 loans account's line, as the member made it. The next import migrates them into the loans account, in the same transaction as
 the rest of the import (`migrate_accounts_per_loan`). They are read without a row lock: one the
 member makes manual meanwhile is caught by the guarded `DELETE` (step 5), which rolls the import
-back:
+back.
 
 1. their history, by the import that creates the loans account only, and only that of the old
    accounts hidden as the loans account is (a hidden one counts in no net worth; one restored

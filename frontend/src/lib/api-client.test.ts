@@ -192,6 +192,34 @@ describe('api-client memberId interceptor', () => {
   })
 })
 
+describe('api-client: a save under way when the profile changes', () => {
+  afterEach(() => {
+    useProfileStore.getState().reset()
+    useAuthStore.getState().logout()
+  })
+
+  // From the admin's own profile (null) as from a managed one.
+  it.each([[2], [null]])('is written for the member it was sent for (%s), even sent again after a refresh', async (from) => {
+    useAuthStore.setState({
+      user: { username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' }, isAuthenticated: true,
+    })
+    useProfileStore.getState().setActiveMember(from)
+    const written: unknown[] = []
+    api.defaults.adapter = async (config) => {
+      const answer = { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      if (config.url === '/auth/refresh') {
+        // The switch happens while the session is being renewed.
+        useProfileStore.getState().setActiveMember(3)
+        return answer
+      }
+      written.push((config.params as { memberId?: number } | undefined)?.memberId ?? null)
+      return written.length === 1 ? Promise.reject({ config, response: { status: 401, data: {} } }) : answer
+    }
+    await api.put('/me/profile', { annualGrossIncome: 48000 })
+    expect(written).toEqual([from, from])
+  })
+})
+
 /**
  * The 401 refresh loop is the SSO session's death detector: when the backend refuses the
  * refresh with SSO_REVALIDATE (the re-validation window expired, todo 14), the client must

@@ -366,6 +366,11 @@ class SynthesisParserTest(unittest.TestCase):
                          [(accounts.account_key("10"), "PEA", "1000.3", "0.1")])
         self.assertEqual(unsupported, [])
 
+    def test_the_pea_sum_keeps_every_digit(self):
+        found, _ = accounts.rows({"PLACEMENTS": [self.pea("00052", Decimal("0.01"), "20"),
+                                                 self.pea("00934", Decimal("1e27"), "10")]})
+        self.assertEqual(found[0]["balance"], "1000000000000000000000000000.01")
+
     def test_a_pea_without_cash_account_or_with_several_peas_keeps_its_balance(self):
         found, unsupported = accounts.rows({"PLACEMENTS": [self.pea("00934", 10, "10"), self.pea("00934", 20, "11")]})
         self.assertEqual([(row["balance"], "cashBalance" in row) for row in found], [("10", False), ("20", False)])

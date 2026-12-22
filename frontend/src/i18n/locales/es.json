@@ -585,6 +585,7 @@
       "tier": "Nivel patrimonial",
       "inherit": "Dejar que Picsou decida",
       "inferred": "Detectado automáticamente: {{value}}",
+      "inferredFrom": "Detectado automáticamente a partir de {{source}}: {{value}}",
       "tierHint": "Indíquelo solo si el valor no pertenece al nivel de su cuenta — por ejemplo un ETC de oro o un ETP de bitcoin en una cuenta de valores.",
       "listTitle": "Líneas por clasificar",
       "missing": "Falta: {{fields}}",
@@ -1090,6 +1091,7 @@
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
     "followedPrice": "Cotización de {{target}}",
+    "kindFollowed": "{{kind}} (a partir de {{target}})",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
@@ -1101,6 +1103,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
+      "followed": "Composición de {{target}}",
       "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
@@ -2307,11 +2310,12 @@
       "screen": "Navegador remoto",
       "input": "Entrada de teclado",
       "placeholder": "Escribe aquí",
-      "scrollUp": "Desplazar hacia arriba",
-      "scrollDown": "Desplazar hacia abajo",
       "backspace": "Retroceso",
       "tab": "Tabulador",
       "enter": "Intro",
+      "keyboardOpen": "Mostrar el teclado",
+      "keyboardClose": "Ocultar el teclado",
+      "hintDismiss": "Cerrar la sugerencia",
       "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
       "connecting": "Conectando con la pantalla remota…",
       "reconnecting": "Conexión perdida. Nuevo intento en breve…"
@@ -3369,6 +3373,7 @@
     "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Una acción iniciada antes del cambio de perfil no se ha completado.",
     "dashboard": {
       "title": "Familia",
       "sharedNetWorth": "Patrimonio compartido",

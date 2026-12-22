@@ -132,8 +132,11 @@ impl Market {
                 .expect("the TLS backend the shared client already started"),
             &config.yahoo_quote_page_base_url,
             &config.yahoo_logo_image_base_url,
-            cooldown.clone(),
-            coingecko.clone(),
+            instrument_logos::SharedClients {
+                cooldown: cooldown.clone(),
+                coingecko: coingecko.clone(),
+                openfigi: openfigi.clone(),
+            },
         ));
         let prices = Arc::new(PriceService::new(
             db.clone(),
