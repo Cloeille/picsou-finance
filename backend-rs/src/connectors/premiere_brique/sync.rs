@@ -503,16 +503,16 @@ async fn import_wallet_operations(
     let now = state.clock.now();
     // Every operation's three forms, in one query: a number written under any of them stays
     // as written, whatever operation holds it now.
-    let candidate_keys: Vec<String> = wallet::keys(operations)
+    let candidate_keys: Vec<String> = wallet::keys(operations, &HashMap::new())
         .into_iter()
         .flat_map(|key| [format!("{key}:capital"), format!("{key}:interest"), key])
         .collect();
-    let stored: HashSet<String> =
+    let stored: HashMap<String, String> =
         transactions::stored_external_ids(&mut *conn, member_id, &candidate_keys)
             .await?
             .into_iter()
             .filter(|t| t.account_id == account.id)
-            .map(|t| t.external_id)
+            .map(|t| (t.external_id, t.description))
             .collect();
     let rows = wallet::transactions(operations, instalments, &stored);
     let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;

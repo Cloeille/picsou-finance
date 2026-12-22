@@ -237,13 +237,12 @@ amount and execution instant (in UTC, so the offset the sidecar writes does not 
 when several operations share both, in an order that does not depend on the export's (the
 successful ones first, then kind, project, instalment rank and the sidecar's id): an operation
 already stored is not written again, and a pending or failed one, appearing or changing, moves
-no stored key. When a pending one later succeeds, it may take the number of a stored twin of
-another kind or project (same amount and second). A number written under any of its forms (the
-key, `:capital`, `:interest`) is never written again, whatever operation holds it now, so the
-gross amounts are always right; but the labels, categories and a split repayment's capital and
-interest (so capital income) may then follow the other operation. LPB has shown no pending
-operation so far; hashing the kind, project and rank into the key would settle it, at the price of
-importing a project's whole history again if LPB renames it. A repayment written as
+no stored key. An operation takes back the number its label is stored under, so a pending one that
+later succeeds leaves the number of a stored twin of another kind or project (same amount and
+second) alone, and with it the twin's label, category and split (#1341). A number written under any
+of its forms (the key, `:capital`, `:interest`) is never written again, whatever operation holds it
+now, so the gross amounts are always right, also when LPB reworded a stored twin's label and nothing
+tells the two apart. A repayment written as
 interest only is keyed `<key>:interest`, so a later read tells it from one stored whole. The key
 leaves out the label, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
 an emoji added) does not make the whole history new again (at most it could reorder operations
