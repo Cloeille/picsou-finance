@@ -188,7 +188,7 @@ pub struct AccountPayload {
 }
 
 /// An account the dashboard lists that this sync neither imports nor refreshes: a kind and a
-/// fixed code, never an amount or a label. Only a PER carries its id.
+/// fixed code, never an amount or a label. Only an unreadable account carries its id.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedAccount {
@@ -201,6 +201,38 @@ pub struct SkippedAccount {
 pub struct AccountsResponse {
     pub accounts: Vec<AccountPayload>,
     pub skipped: Vec<SkippedAccount>,
+}
+
+/// What an investment account's own page gives, whichever page it is. That page is authoritative
+/// over the dashboard tile: its total is the figure its positions were reconciled against.
+struct Portfolio {
+    total_eur: Decimal,
+    cash_eur: Decimal,
+    positions: Vec<PositionPayload>,
+    /// Line-valued pages (assurance vie, PER) only.
+    valuation_line_count: Option<usize>,
+}
+
+impl From<accounts_parser::TradingSummary> for Portfolio {
+    fn from(summary: accounts_parser::TradingSummary) -> Self {
+        Self {
+            total_eur: summary.total_eur,
+            cash_eur: summary.cash_eur,
+            positions: summary.positions,
+            valuation_line_count: None,
+        }
+    }
+}
+
+impl From<accounts_parser::LineValuedSummary> for Portfolio {
+    fn from(summary: accounts_parser::LineValuedSummary) -> Self {
+        Self {
+            total_eur: summary.total_eur,
+            cash_eur: summary.cash_eur,
+            positions: summary.positions,
+            valuation_line_count: Some(summary.valuation_line_count),
+        }
+    }
 }
 
 impl AccountPayload {
@@ -1291,7 +1323,7 @@ impl NativeBourso {
         api_url: &str,
         user_hash: &str,
         account_id: &str,
-    ) -> Result<accounts_parser::TradingSummary, NativeError> {
+    ) -> Result<Result<accounts_parser::TradingSummary, AccountsFormatError>, NativeError> {
         validate_path_segment(account_id, "accountId").map_err(format_err)?;
         let url = format!("{api_url}/_user_/_{user_hash}_/trading/accounts/summary/{account_id}");
         let response = session
@@ -1323,20 +1355,16 @@ impl NativeBourso {
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
                 return Err(NativeError::unavailable(status, response.headers()));
             }
-            return Err(NativeError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_FORMAT_CHANGED",
-            ));
+            return Ok(Err(AccountsFormatError::new(
+                FORMAT_CHANGED,
+                format!("Trading summary answered HTTP {}", status.as_u16()),
+            )));
         }
 
         let body = read_text(response).await?;
-        let payload: Value = serde_json::from_str(&body).map_err(|_| {
-            format_err(AccountsFormatError::new(
-                FORMAT_CHANGED,
-                "Trading summary was not JSON",
-            ))
-        })?;
-        parse_trading_summary(&payload, account_id).map_err(format_err)
+        Ok(serde_json::from_str::<Value>(&body)
+            .map_err(|_| AccountsFormatError::new(FORMAT_CHANGED, "Trading summary was not JSON"))
+            .and_then(|payload| parse_trading_summary(&payload, account_id)))
     }
 
     async fn positions_page(
@@ -1384,48 +1412,32 @@ impl NativeBourso {
         &self,
         session: &SessionClient,
         account_href: &str,
-    ) -> Result<accounts_parser::LineValuedSummary, NativeError> {
+    ) -> Result<Result<accounts_parser::LineValuedSummary, AccountsFormatError>, NativeError> {
         let (status, text) = self
             .positions_page(session, account_href, "assurance-vie")
             .await?;
         if status != StatusCode::OK {
-            return Err(NativeError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_FORMAT_CHANGED",
-            ));
+            return Ok(Err(AccountsFormatError::new(
+                FORMAT_CHANGED,
+                format!("Assurance-vie page answered HTTP {}", status.as_u16()),
+            )));
         }
-        parse_life_insurance(&text).map_err(format_err)
+        Ok(parse_life_insurance(&text))
     }
 
-    async fn read_per(
+    async fn fetch_per(
         &self,
         session: &SessionClient,
-        account_id: &str,
         account_href: &str,
-    ) -> Result<Result<accounts_parser::LineValuedSummary, &'static str>, NativeError> {
+    ) -> Result<Result<accounts_parser::LineValuedSummary, AccountsFormatError>, NativeError> {
         let (status, text) = self.positions_page(session, account_href, "PER").await?;
-        let short = &account_id[..account_id.len().min(8)];
         if status != StatusCode::OK {
-            tracing::warn!(
-                "BoursoBank: PER {short}… unreadable, skipped (UPSTREAM_FORMAT_CHANGED: PER page answered HTTP {})",
-                status.as_u16()
-            );
-            return Ok(Err("UPSTREAM_FORMAT_CHANGED"));
+            return Ok(Err(AccountsFormatError::new(
+                FORMAT_CHANGED,
+                format!("PER page answered HTTP {}", status.as_u16()),
+            )));
         }
-        match parse_per(&text).and_then(|plan| {
-            guard_symbol_collisions(&plan.positions)?;
-            Ok(plan)
-        }) {
-            Ok(plan) => Ok(Ok(plan)),
-            Err(exc) => {
-                tracing::warn!(
-                    "BoursoBank: PER {short}… unreadable, skipped ({}: {})",
-                    exc.code,
-                    exc.message
-                );
-                Ok(Err(exc.code))
-            }
-        }
+        Ok(parse_per(&text))
     }
 
     async fn fetch_iban(
@@ -1624,7 +1636,7 @@ impl NativeBourso {
 
         let mut payloads: Vec<AccountPayload> = Vec::with_capacity(accounts.len());
         let mut history_pending: Vec<(usize, String)> = Vec::new();
-        let mut unreadable_per: usize = 0;
+        let mut unreadable: usize = 0;
 
         for account in accounts {
             let mut entry = AccountPayload {
@@ -1641,52 +1653,69 @@ impl NativeBourso {
                 snapshot_complete: true,
             };
 
-            match account.kind {
-                AccountKind::AssuranceVie => {
-                    let contract = self.fetch_life_insurance(session, &account.href).await?;
-                    guard_symbol_collisions(&contract.positions).map_err(format_err)?;
-                    entry.balance_eur = contract.total_eur;
-                    entry.cash_balance = Some(contract.cash_eur);
-                    entry.positions = contract.positions;
-                    entry.valuation_line_count = Some(contract.valuation_line_count);
-                }
-                AccountKind::Per => {
-                    let plan = match self.read_per(session, &account.id, &account.href).await? {
-                        Ok(plan) => plan,
-                        Err(reason) => {
-                            unreadable_per += 1;
-                            skipped.push(SkippedAccount {
-                                kind: "PER_UNREADABLE",
-                                reason,
-                                external_id: Some(entry.external_id),
-                            });
-                            continue;
-                        }
-                    };
-                    entry.balance_eur = plan.total_eur;
-                    entry.cash_balance = Some(plan.cash_eur);
-                    entry.positions = plan.positions;
-                    entry.valuation_line_count = Some(plan.valuation_line_count);
-                }
-                _ if account.section == "trading" => {
-                    let summary = self
-                        .fetch_trading_account(session, &api_url, &user_hash, &account.id)
-                        .await?;
-                    guard_symbol_collisions(&summary.positions).map_err(format_err)?;
-                    entry.balance_eur = summary.total_eur;
-                    entry.cash_balance = Some(summary.cash_eur);
-                    entry.positions = summary.positions;
-                }
+            // Each investment account is read and reconciled from a page of its own. An unusable
+            // one -- unexpected status, shape or reconciliation -- skips that account rather than
+            // failing every other (#1174); the backend keeps its last synced values. An expired
+            // session or an outage is the outer error and still ends the sync: those are not
+            // about this page.
+            let portfolio = match account.kind {
+                AccountKind::AssuranceVie => self
+                    .fetch_life_insurance(session, &account.href)
+                    .await?
+                    .map(Portfolio::from),
+                AccountKind::Per => self
+                    .fetch_per(session, &account.href)
+                    .await?
+                    .map(Portfolio::from),
+                _ if account.section == "trading" => self
+                    .fetch_trading_account(session, &api_url, &user_hash, &account.id)
+                    .await?
+                    .map(Portfolio::from),
                 _ => {
                     history_pending.push((payloads.len(), account.href));
+                    payloads.push(entry);
+                    continue;
+                }
+            };
+            let portfolio = portfolio.and_then(|portfolio| {
+                guard_symbol_collisions(&portfolio.positions)?;
+                Ok(portfolio)
+            });
+            match portfolio {
+                Ok(portfolio) => {
+                    entry.balance_eur = portfolio.total_eur;
+                    entry.cash_balance = Some(portfolio.cash_eur);
+                    entry.positions = portfolio.positions;
+                    entry.valuation_line_count = portfolio.valuation_line_count;
+                }
+                Err(exc) => {
+                    let short = &account.id[..account.id.len().min(8)];
+                    // The message carries the failing check, never an amount.
+                    tracing::warn!(
+                        "BoursoBank: {:?} {short}… unreadable, skipped ({}: {})",
+                        account.kind,
+                        exc.code,
+                        exc.message
+                    );
+                    unreadable += 1;
+                    skipped.push(SkippedAccount {
+                        kind: if account.kind == AccountKind::Per {
+                            "PER_UNREADABLE"
+                        } else {
+                            "ACCOUNT_UNREADABLE"
+                        },
+                        reason: exc.code,
+                        external_id: Some(entry.external_id),
+                    });
+                    continue;
                 }
             }
             payloads.push(entry);
         }
 
-        if unreadable_per > 0 {
+        if unreadable > 0 {
             tracing::warn!(
-                "BoursoBank: skipped {unreadable_per} unreadable PER(s); they keep their last synced values"
+                "BoursoBank: skipped {unreadable} unreadable account(s); they keep their last synced values"
             );
         }
 

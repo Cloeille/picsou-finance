@@ -378,8 +378,10 @@ Refusals:
 
 ### Fail-closed rules
 
-A partial read must never overwrite a correct portfolio. In order of how likely
-each is to bite:
+A partial read must never overwrite a correct portfolio. The checks on an investment account's own
+page (reconciliation, currencies, layout) refuse **that account**: it is [skipped](#skipped-accounts)
+and keeps its last values while the others sync (#1174). The dashboard checks, and every check the
+backend makes again, refuse the whole sync. In order of how likely each is to bite:
 
 - **Reconciliation**, in the sidecar *and* again in `BoursoSyncService`:
   `total ≈ cash + valuation` and `Σ position.amount ≈ valuation`, tolerance
@@ -751,11 +753,12 @@ Positions come from the server-rendered `/compte/per/<id>/positions` (`parse_per
 - `valuationLineCount` is the number of lines over all compartments, pending ones included. The
   backend accepts `PER` with the assurance-vie checks: line count required, per-line allowance.
 
-**An unreadable PER is skipped, not fatal.** Only one live layout backs this reader, so a page
+**An unreadable PER is skipped, not fatal**, and since #1174 so is every other investment account
+(PEA, securities account, assurance vie): each is read from a page of its own. A page
 that answers another status than 200, does not parse (an amount out of range included), or does
 not reconcile drops this one
-account from the response: the other accounts still sync, the PER keeps its last stored values,
-and the sidecar logs the failing check and a count of skipped PERs, never an amount. A failed
+account from the response: the other accounts still sync, the skipped one keeps its last stored values,
+and the sidecar logs the failing check and a count of skipped accounts, never an amount. A failed
 reconciliation names the page's shape: which compartment of how many, the number of lines and of
 pending payments, and the gap as a ratio. This
 follows ADR [Provisional kinds per bank](../decisions/2026-11-07-provisional-kinds-per-bank.md).
@@ -764,31 +767,32 @@ as on every other account: they say nothing about the page. A reporter saw the S
 reconciliation fail now and then with a gap of a few percent, then pass on the next sync; the
 check stays strict, and such a sync now only leaves the PER stale. The logged shape is there to
 explain that gap when it shows up again; three live syncs in a row (2026-11-21) did not hit it. The Sync tab
-lists the skipped PER (see below).
+lists the skipped account (see below).
 
 ### Skipped accounts
 
-A **skipped account** is one the dashboard lists that the sync neither imports nor refreshes. Two
+A **skipped account** is one the dashboard lists that the sync neither imports nor refreshes. Three
 kinds are reported (#632); loans, insurance and children's accounts are out of scope by rule and
 are not:
 
 | `kind` | `reason` | `externalId` |
 |---|---|---|
 | `PER_UNREADABLE` | the code that skipped it: `UPSTREAM_FORMAT_CHANGED` (status or layout), `PORTFOLIO_INCOMPLETE` (reconciliation), `INVALID_DATA` | `bourso_<id>` |
+| `ACCOUNT_UNREADABLE` | same codes, for a PEA, a securities account or an assurance vie | `bourso_<id>` |
 | `THIRD_PARTY` | `OUT_OF_SCOPE` | none |
 
 - Both sidecars (Python and the native port) answer `POST /accounts` with
   `{accounts, skipped}`, never an amount or a label. The backend still accepts the bare account
   list of an older sidecar image, read as nothing skipped.
-- A response whose only account is an unreadable PER is a successful sync: the PER keeps its
-  values. With no account and no skipped PER, the sync fails `PORTFOLIO_INCOMPLETE` as before (the
-  sidecar refuses a dashboard without an own account, so third-party ones alone mean a misread). An unknown kind, a
-  PER without an id or more than 100 entries refuse the sync (`INVALID_DATA`).
+- A response whose only account is an unreadable one is a successful sync: that account keeps its
+  values. With no account and no unreadable one, the sync fails `PORTFOLIO_INCOMPLETE` as before (the
+  sidecar refuses a dashboard without an own account, so third-party ones alone mean a misread). An unknown kind, an
+  unreadable account without an id or more than 100 entries refuse the sync (`INVALID_DATA`).
 - A successful sync stores the list in `sidecar_session.skipped_accounts` (V159), replacing the
   previous one; a failed sync leaves it, a disconnect deletes it with the session.
 - `GET /api/bourso/status` returns `skipped`, each entry `{kind, reason, accountName,
-  lastSyncedAt}`: a PER is named from the member's own account, looked up when the status is read,
-  and its BoursoBank id never reaches the browser. `accountName` is `null` when the PER is not in
+  lastSyncedAt}`: an unreadable account is named from the member's own account, looked up when the status is read,
+  and its BoursoBank id never reaches the browser. `accountName` is `null` when it is not in
   Picsou.
 - While the session is active and its last sync succeeded, the Sync tab adds the count to the success line and lists each
-  PER ("… shows the values from <date>") and one line counting the other banks' accounts.
+  unreadable account ("… shows the values from <date>") and one line counting the other banks' accounts.

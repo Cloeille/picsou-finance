@@ -1242,9 +1242,9 @@ export interface RevolutWebviewCancelResponse {
 
 /** An account the last BoursoBank sync listed but did not import or refresh (#632). */
 export interface BoursoSkippedAccount {
-  kind: 'PER_UNREADABLE' | 'THIRD_PARTY'
+  kind: 'PER_UNREADABLE' | 'ACCOUNT_UNREADABLE' | 'THIRD_PARTY'
   reason: string
-  /** The member's own account a skipped PER keeps stale; `null` when it is not in Picsou. */
+  /** The member's own account an unreadable one keeps stale; `null` when it is not in Picsou. */
   accountName: string | null
   lastSyncedAt: string | null
 }

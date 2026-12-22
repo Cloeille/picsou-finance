@@ -782,6 +782,10 @@ async fn every_invalid_snapshot_is_refused_whole() {
             json!({ "accounts": [checking("1")], "skipped": [{ "kind": "PER_UNREADABLE", "reason": "INVALID_DATA" }] }),
             "INVALID_DATA",
         ),
+        (
+            json!({ "accounts": [checking("1")], "skipped": [{ "kind": "ACCOUNT_UNREADABLE", "reason": "INVALID_DATA" }] }),
+            "INVALID_DATA",
+        ),
     ];
     for (body, code) in cases {
         let (app, _, _, after, _sidecar) = synced(body.clone()).await;
@@ -879,15 +883,78 @@ async fn a_skipped_per_keeps_its_values_and_is_named_in_the_status() {
 }
 
 #[tokio::test]
-async fn a_sync_whose_only_account_is_an_unreadable_per_succeeds() {
-    let (app, _, _, after, _sidecar) = synced(json!({
-        "accounts": [],
-        "skipped": [{ "kind": "PER_UNREADABLE", "reason": "PORTFOLIO_INCOMPLETE", "externalId": "bourso_per-1" }]
-    }))
+async fn a_sync_whose_only_account_is_unreadable_succeeds() {
+    for kind in ["PER_UNREADABLE", "ACCOUNT_UNREADABLE"] {
+        let (app, _, _, after, _sidecar) = synced(json!({
+            "accounts": [],
+            "skipped": [{ "kind": kind, "reason": "PORTFOLIO_INCOMPLETE", "externalId": "bourso_per-1" }]
+        }))
+        .await;
+        assert_eq!(after["syncStatus"], "SUCCESS", "{kind}");
+        assert_eq!(after["skipped"].as_array().unwrap().len(), 1, "{kind}");
+        assert_eq!(
+            count(&app, "SELECT count(*) FROM account").await,
+            0,
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_life_contract_keeps_its_values_while_the_other_accounts_sync() {
+    let contract = life(
+        vec![position(Some("IE00BYX2JD69"), "1rASUSW", "10", "1000")],
+        "1000",
+        "0",
+        Some(1),
+    );
+    let contract_id = format!("bourso_{}", contract["externalId"].as_str().unwrap());
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("1000"), contract])))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "accounts": [checking("1100")],
+            "skipped": [
+                { "kind": "ACCOUNT_UNREADABLE", "reason": "UPSTREAM_FORMAT_CHANGED", "externalId": contract_id }
+            ]
+        }),
+    )
     .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+
+    let after = status(&client).await;
     assert_eq!(after["syncStatus"], "SUCCESS");
-    assert_eq!(after["skipped"].as_array().unwrap().len(), 1);
-    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+    let skipped = &after["skipped"][0];
+    assert_eq!(skipped["kind"], "ACCOUNT_UNREADABLE");
+    assert_eq!(skipped["reason"], "UPSTREAM_FORMAT_CHANGED");
+    let (name, balance): (String, Decimal) = picsou::db::query_as(
+        "SELECT name, current_balance FROM account WHERE type = 'ASSURANCE_VIE'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(skipped["accountName"], json!(name));
+    assert_eq!(balance, d("1000"));
+    assert_eq!(count(&app, "SELECT count(*) FROM account_holding").await, 1);
+    let checking_balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE type = 'CHECKING'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(checking_balance, d("1100"));
 }
 
 #[tokio::test]
