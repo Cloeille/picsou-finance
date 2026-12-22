@@ -506,7 +506,7 @@ fn iban_of(details: Option<&AccountDetails>) -> Option<String> {
 }
 
 /// ISO 4217 `XXX` means "no currency" (Boursorama sends it on cards): treat it as absent.
-fn real_currency(currency: Option<&str>) -> Option<String> {
+pub(super) fn real_currency(currency: Option<&str>) -> Option<String> {
     first_non_blank(&[currency]).filter(|value| !eq_ignore_case(NO_CURRENCY, value))
 }
 
