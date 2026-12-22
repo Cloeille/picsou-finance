@@ -21,6 +21,7 @@ mod fortuneo;
 mod lbp;
 mod natixis;
 mod premiere_brique;
+mod removal;
 mod revolut;
 mod sidecar;
 mod sofidy;

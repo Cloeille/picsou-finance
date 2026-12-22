@@ -231,7 +231,7 @@ async fn completing_another_members_login_is_an_expired_attempt() {
 }
 
 #[tokio::test]
-async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
+async fn a_disconnect_drops_the_pending_login_and_its_credentials() {
     let sidecar = MockServer::start().await;
     answer(
         &sidecar,
@@ -255,7 +255,7 @@ async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
         .await;
 
     let cleared = client.delete("/api/bourso/session").send().await;
-    client
+    let completed = client
         .post("/api/bourso/auth/complete")
         .json(&json!({ "processId": "bourso-p-3" }))
         .send()
@@ -263,7 +263,9 @@ async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
     settle(&app).await;
 
     assert_eq!(cleared.status, 204);
-    assert!(session_of(&app, BANK, member_id).await.is_some());
+    // The removal comes last: the login it interrupted does not bring the connection back (#1350).
+    assert_eq!(completed.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(session_of(&app, BANK, member_id).await.is_none());
     assert!(stored_credentials(&app, member_id).await.is_none());
 }
 

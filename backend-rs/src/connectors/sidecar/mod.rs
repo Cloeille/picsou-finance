@@ -12,6 +12,7 @@ pub mod pending;
 pub mod plans;
 pub mod portfolio;
 pub mod remote_view;
+pub mod removals;
 pub mod savings;
 pub mod session;
 pub mod template;
