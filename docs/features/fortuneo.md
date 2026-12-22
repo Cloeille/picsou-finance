@@ -214,7 +214,8 @@ but leave the budget and its list to categorise. The type decides
 
 Dividends must not be neutral: the dividend views read the type and would keep them,
 but the dividend classifier, which files them under capital income, skips neutral
-rows. Current and savings accounts never have a neutral row.
+rows. This rule never marks a row of a current or savings account; the PayPal copies
+of a current account (see [Budget](./budget.md)) keep their own flag.
 
 Rows imported before this rule are corrected by the next sync that returns them with
 stable ids; no migration is needed. That correction never takes a row filed by hand out of the
