@@ -148,8 +148,8 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
 
-Every other connector leaves alone an account it imported that the member converted to an SCPI or a
-peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
+Every other connector but Finary, which writes only where the member maps each import, leaves alone an
+account it imported that the member converted to an SCPI or a peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
 holding, transaction or snapshot on it. The type decides, not `is_manual` alone, which accounts
 synced since an old version can still carry. Such an account does not stand for another one that
 shares its IBAN: it is matched last, and a sidecar connector that finds no other by IBAN gives the bank's

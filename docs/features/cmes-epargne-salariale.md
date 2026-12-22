@@ -150,8 +150,9 @@ The session table allows one CMES login per member, so this only happens on a ch
 Imported accounts are found by their `cmes_` external id, since the member can edit the provider.
 A plan that a complete fetch no longer lists (closed or transferred) is closed at zero, unless the
 member converted its account to a manual one: balance 0, holdings removed, a zero snapshot for the
-day. A manual account is left alone while CMES still lists its plan too, and a plan listed under a new
-identifier does not inherit it: it gets an account of its own. A closed account is not soft-deleted,
+day. One converted to an SCPI or a peer loan is left alone while CMES still lists its plan too (of
+another type, it is synced again and stops being manual), and a plan listed under a new identifier
+does not inherit it: it gets an account of its own. A closed account is not soft-deleted,
 since a soft-deleted account reads as removed by the user and is never imported again; a plan that
 reappears is updated normally. Only complete fetches get there: an empty list or a plan flagged
 incomplete fails the sync first.

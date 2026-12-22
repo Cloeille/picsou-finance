@@ -179,8 +179,9 @@ spending. The rows stay visible on the account page and in exports.
   old accounts close.
 - **A plan at 0 €** (an empty PERCO) is still listed and gets an account at 0. A
   plan Natixis stops listing is closed at zero, as with CMES, whatever provider label
-  the member gave it. An account the member converted to a manual one is left alone,
-  listed or not: its balance, funds and operations stay as they set them.
+  the member gave it. An account the member converted to an SCPI or a peer loan is left
+  alone, listed or not: its balance, funds and operations stay as they set them. A manual one of
+  another type is not closed, but synced again while Natixis lists its plan.
 - **A login slot is reserved before Natixis sends the code.** A full pending store
   (16 attempts) refuses the login before any code goes out. `POST /cancel
   {processId}` frees an abandoned attempt at once; the backend calls it when a

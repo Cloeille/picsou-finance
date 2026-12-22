@@ -922,4 +922,9 @@ async fn a_contract_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
 
     assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
     assert_left_alone(&y.app, &external_id).await;
+
+    // The only contract is one kept by hand: signing in again still connects.
+    let again = connect(&client, "alice@example.com", "pw").await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text());
+    assert_left_alone(&y.app, &external_id).await;
 }
