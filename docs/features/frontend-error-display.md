@@ -83,15 +83,16 @@ bug report as « Code de l'erreur : 502. », and only a three-digit `?code=`: th
 anyone's to write, so other text in it is never shown. A signed-in member sees the page inside
 the app; a visitor sees it in a card under the wordmark (`ErrorLayout` with `PublicPage`). A
 render crash anywhere shows `ErrorBoundary`'s card with « Recharger la page ». Inside a page the router
-catches the crash first, so every top-level route carries `RouteError.tsx` as its `errorElement`, which
-shows the same card.
+catches the crash first, so the routes carry `RouteError.tsx` as their `errorElement`: a page of the app
+shows the message inside the shell, whose menu still works (the telemetry runtime, which reports the
+crash, lives there too), and the pages outside it show the same card.
 
 A lazy file that does not load (often an old tab after an update of the server) first reloads the page by
-itself (`lib/chunk-reload.ts`). If it fails again within a minute, the card says that a part of Picsou did
-not load and suggests clearing the site's cache or turning off extensions (#1402). Only that minute re-arms
-the automatic reload, never another file that loads: a page whose own file loads while a nested one keeps
-failing would otherwise reload forever. The button of the card always reloads, whatever `sessionStorage`
-holds.
+itself (`lib/chunk-reload.ts`). If it fails again, the message says that a part of Picsou did not load and
+suggests clearing the site's cache or turning off extensions (#1402). The automatic reload happens at most
+once every 10 minutes per tab (its time is kept in `sessionStorage`), longer than a browser waits for a file.
+Another file that loads never re-arms it: a page whose own file loads while a nested one keeps failing would
+otherwise reload forever. The button always reloads, whatever `sessionStorage` holds.
 
 ### Direct bank connector failures
 

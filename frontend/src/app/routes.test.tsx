@@ -31,7 +31,11 @@ vi.mock('@/components/layout/AppLayout', () => ({
   ),
 }))
 
-const { crash } = vi.hoisted(() => ({ crash: vi.fn() }))
+const { crash, captureException } = vi.hoisted(() => ({ crash: vi.fn(), captureException: vi.fn() }))
+vi.mock('@/lib/telemetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/telemetry')>()),
+  captureException,
+}))
 vi.mock('@/pages/goals/GoalsPage', () => ({ GoalsPage: () => crash() }))
 
 const { router } = await import('./routes')
@@ -114,23 +118,30 @@ describe('a page that crashes', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     useAuthStore.setState({ user: USER, isAuthenticated: true })
+    // Skips the setup check, which would wait for a backend.
+    useAppStore.setState({ demoMode: true })
   })
   afterEach(() => {
     cleanup()
+    useAppStore.setState({ demoMode: false })
     vi.restoreAllMocks()
   })
 
   it.each([
-    ['a chunk that never loads', new TypeError('Importing a module script failed.'), 'error.chunkDesc'],
-    ['any other failure', new Error('boom'), 'error.crashDesc'],
-  ])('offers to reload after %s', async (_, error, description) => {
+    ['a chunk that never loads', new TypeError('Importing a module script failed.'), 'error.chunkDesc', 0],
+    ['any other failure', new Error('boom'), 'error.crashDesc', 1],
+  ])('offers to reload after %s, inside the app shell', async (_, error, description, reports) => {
     crash.mockImplementation(() => { throw error })
+    captureException.mockReset()
 
     await renderAt('/goals')
 
-    expect(await screen.findByRole('heading', { name: 'error.crashTitle' })).toBeInTheDocument()
-    expect(screen.getByText(description)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'error.reload' })).toBeInTheDocument()
+    // The shell must stay: the runtime that sends the report lives in it.
+    const shell = within(screen.getByTestId('app-shell'))
+    expect(await shell.findByRole('heading', { name: 'error.crashTitle' })).toBeInTheDocument()
+    expect(shell.getByText(description)).toBeInTheDocument()
+    expect(shell.getByRole('button', { name: 'error.reload' })).toBeInTheDocument()
+    expect(captureException.mock.calls).toEqual(Array(reports).fill([error]))
   })
 })
 
@@ -140,7 +151,8 @@ describe('Budget routes', () => {
   // addresses stay reachable from bookmarks and from links in older release notes.
   it('sends the former tab addresses to where their content now lives', () => {
     const app = router.routes.find((route) => route.path === '/')
-    const budget = app?.children?.find((child) => child.path === 'budget')
+    const pages = app?.children?.flatMap((child) => child.children ?? [])
+    const budget = pages?.find((child) => child.path === 'budget')
     const redirects = Object.fromEntries(
       (budget?.children ?? [])
         .filter((child) => isValidElement(child.element) && child.element.type === KeepHashRedirect)

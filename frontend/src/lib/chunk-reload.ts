@@ -1,9 +1,12 @@
 import { lazy, type ComponentType } from 'react'
 
 const RELOAD_KEY = 'picsou:chunk-reload-attempted'
-/** A chunk that fails again this soon after a reload was not stale: reloading does not bring it back. */
-const RELOAD_COOLDOWN_MS = 60_000
+/** Longer than a browser waits for a file (5 minutes): a reload that ends in the same failure is a loop. */
+const RELOAD_AGAIN_MS = 10 * 60_000
 let speculativePrefetchCount = 0
+/** For a moment after a reload was asked, the page is on its way out: a failure deserves no error screen. */
+const LEAVING_MS = 10_000
+let leavingSince = -Infinity
 
 /**
  * Matches browser-specific dynamic ES module import errors raised after a SPA rebuild replaces
@@ -27,28 +30,36 @@ export function isChunkLoadError(err: unknown): boolean {
 }
 
 /**
- * Reloads the page when a stale lazy chunk fails to load, at most once a minute: past that, the
- * caller lets the error reach the crash screen. Only time re-arms it. A chunk that loads proves
- * nothing about the others, and a page whose own chunk loads while a nested one keeps failing used
- * to reload forever (#1402).
+ * Reloads the page when a lazy chunk fails to load, unless it did so in the last minutes: the caller
+ * then lets the error reach the crash screen. Another chunk that loads does not re-arm it: a page whose
+ * own chunk loads while a nested one keeps failing would reload forever (#1402). Time does, so that a tab
+ * left open recovers from the next update too.
  */
 export function reloadOnceOnChunkError(
   reload: () => void = () => window.location.reload(),
 ): boolean {
   try {
-    const sinceReload = Date.now() - Number(window.sessionStorage.getItem(RELOAD_KEY))
-    if (sinceReload >= 0 && sinceReload < RELOAD_COOLDOWN_MS) return false
-    window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+    const now = Date.now()
+    if (now - Number(window.sessionStorage.getItem(RELOAD_KEY)) < RELOAD_AGAIN_MS) return false
+    window.sessionStorage.setItem(RELOAD_KEY, String(now))
   } catch {
     // Without storage (private mode, restricted WebView) nothing would stop a loop.
     return false
   }
+  leavingSince = Date.now()
   reload()
   return true
 }
 
+/**
+ * Whether the page is reloading, now or already, so that the caller keeps its loading state. The error
+ * may then be anything: Vite's import helper resolves to `undefined` once `vite:preloadError` is
+ * prevented, and reading a page's export from it throws a plain TypeError.
+ */
 export function retryChunkError(error: unknown): boolean {
-  return isChunkLoadError(error) && reloadOnceOnChunkError()
+  // Not for good: a reload the member stops, or that never leaves the page, must not hide what fails next.
+  const leaving = Date.now() - leavingSince < LEAVING_MS
+  return leaving || (isChunkLoadError(error) && reloadOnceOnChunkError())
 }
 
 /**

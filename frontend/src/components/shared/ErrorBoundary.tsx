@@ -15,18 +15,25 @@ interface State {
   hasError: boolean
 }
 
+export function ReloadButton({ className }: { className?: string }) {
+  const { t } = useTranslation()
+  return (
+    <Button
+      label={t('error.reload')}
+      variant="primary"
+      icon={<Icon icon={ArrowsClockwise} />}
+      onClick={() => window.location.reload()}
+      className={className}
+    />
+  )
+}
+
 export function CrashFallback({ description }: { description?: string }) {
   const { t } = useTranslation()
   return (
     <PublicPage>
       <PublicCard title={t('error.crashTitle')} subtitle={description ?? t('error.crashDesc')}>
-        <Button
-          label={t('error.reload')}
-          variant="primary"
-          icon={<Icon icon={ArrowsClockwise} />}
-          onClick={() => window.location.reload()}
-          className="w-full"
-        />
+        <ReloadButton className="w-full" />
       </PublicCard>
     </PublicPage>
   )
