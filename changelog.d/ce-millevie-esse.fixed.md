@@ -1,0 +1,1 @@
+- **Caisse d'Épargne (#1202).** A Millevie Essentielle contract whose number starts with `ESSE` is now imported as a life insurance, with its funds, instead of being listed as not supported.

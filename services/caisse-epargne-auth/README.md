@@ -72,7 +72,7 @@ Supported products, from `productFamilyPFM.code` / `subProductFamilyPFM.code`
 | `3` / `04` | `PEL` (observed live 2026-11-06) | `contractPfmId`; without one, listed in `unsupported` |
 | `3` / `27` | `LEP` (observed live 2026-11-06) | `contractPfmId`; without one, listed in `unsupported` |
 | `4` / `05` | `PER` (complete owned UC + euro-fund detail, total >= 0) | `contract:<contractId.id>` |
-| `4` / `05` | `ASSURANCE_VIE` (same detail; told from a PER by the product code `ESSEN` in `contractId.id`, observed live 2026-11-06: Millevie Essentielle) | `contract:<contractId.id>` |
+| `4` / `05` | `ASSURANCE_VIE` (same detail; told from a PER by the product code `ESSEN` or `ESSE` in `contractId.id`: Millevie Essentielle, observed live 2026-11-06 for `ESSEN`, reported in #1202 for `ESSE`) | `contract:<contractId.id>` |
 | `6` / `12` | `LOAN` (personal loan; balance = outstanding capital, <= 0) | `contract:<contractId.id>` |
 | `6` / `13` | `LOAN` (home loan, "Crédit immobilier"; same balance rule) | `contract:<contractId.id>` |
 | anything else (home insurance `5`, other sub codes) | listed in `unsupported` with `familyCode` and `subFamilyCode`, never imported, never fatal | pfm id, else `contract:<id>` |
@@ -221,7 +221,9 @@ Production refuses a failed PER detail fetch rather than silently returning a ba
 success; legacy omission must not erase holdings in the application.
 
 The assurance vie follows the same chain with its own codes (`ESSEN` in the bank id, `ESS` + `EN` + number
-at the insurer). The routing answer must be for the same product as the bank id. Two differences were
+at the insurer). Another generation has four letters (`ESSE` + 9 digits in the bank id, `ESSE` + 7 digits at the
+insurer, #1202). The insurer's app cuts an id by position, 3 characters, 2, then the rest (read in its public
+bundle, 2026-12-22), so `ESSE1234567` is read as `ESS` / `E1` / `234567`. The routing answer must be for the same product as the bank id. Two differences were
 seen live: its unit lines carry no `dateValeurUniteCompte`, so a line without one takes the contract's
 valuation date (a PER still requires it); and the kind is *provisional* like PEL and LEP, so an
 unreadable one is listed in `unsupported` with a `rejected` reason. The log line

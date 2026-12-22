@@ -155,6 +155,16 @@ class HappyPathTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(str(insurer.requests[2].url).endswith("/load/ESS/EN/246810"))
         self.assertEqual(insurer.requests[2].headers["iw4-product-code"], "ESS")
 
+    async def test_a_four_letter_product_is_cut_by_position_like_the_insurers_app_does(self):
+        insurer = FakeInsurer(routing=lambda _r: httpx.Response(201, json=routing_body(producer="ESSE1234567")))
+
+        result = await fetch(insurer, contract_id="00000     ESSE123456789")
+
+        self.assertEqual(result, RAW_DETAIL)
+        self.assertTrue(str(insurer.requests[1].url).endswith("/clientToken/ESSE1234567"))
+        self.assertTrue(str(insurer.requests[2].url).endswith("/load/ESS/E1/234567"))
+        self.assertEqual(insurer.requests[2].headers["iw4-product-code"], "ESS")
+
     async def test_compact_banque_populaire_perib_contract_id_goes_through_chain(self):
         insurer = FakeInsurer(routing=lambda _r: httpx.Response(201, json=routing_body(producer="PERIB876543")))
 
@@ -169,6 +179,8 @@ class HappyPathTest(unittest.IsolatedAsyncioTestCase):
         for bank_id, producer in (
             ("00000     ESSEN12345678", "PERIC876543"),
             ("00000     PERIC12345678", "ESSEN876543"),
+            ("00000     ESSEN12345678", "ESSE1234567"),
+            ("00000     ESSE123456789", "ESSEN876543"),
             ("PERIB123456789", "PERIC876543"),
         ):
             with self.subTest(bank_id=bank_id, producer=producer):
