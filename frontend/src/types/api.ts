@@ -1104,6 +1104,8 @@ export type TrSessionStatus = SidecarSessionStatusOf<
   {
     /** Phone stored with the session (e.g. `+33 * ** ** ** 78`), `null` when none: reconnect needs it. */
     maskedPhone: string | null
+    /** When the login that stored this session ended, `null` without a session. A sync never moves it. */
+    connectedAt: string | null
   }
 >
 
@@ -1119,6 +1121,8 @@ export interface TrAuthInitResponse {
   flow: TrAuthFlow
   /** How long the member has to confirm in the app. */
   countdownInSeconds: number
+  /** On the clock of the status's `connectedAt`. */
+  startedAt: string
 }
 
 /**

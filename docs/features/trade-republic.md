@@ -41,6 +41,14 @@ failures:
 - If `POST /tr/auth/complete` fails, the confirmation step stays visible and the
   current `processId` is kept so the member can retry (the code, for the `otp` flow)
   without re-entering phone/PIN.
+- If the in-app confirmation gets **no answer from Picsou** (a network error, or a proxy's 502/504/524 without a
+  `detail`), the UI keeps waiting instead of showing an error (#1476). iOS drops the request while the member is
+  in the Trade Republic app on the same phone, and the backend finishes the login regardless.
+  `use-lost-confirmation.ts` reads `GET /api/tr/status` every 3 s, and as soon as the page is visible again,
+  until a new session is active or the backend's 150 s are over. An older session, still active until the new one
+  replaces it, does not count: `connectedAt` in the status must not precede the `startedAt` that `auth/initiate`
+  answered, both on the server's clock. `auth/complete` is never sent again: the attempt
+  is spent. A member who starts over or cancels ends that wait.
 
 ### Session persistence
 
@@ -55,7 +63,7 @@ Sessions live in the shared `sidecar_session` table (bank `TRADE_REPUBLIC`), lik
 - `SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: it is kept but inactive, the member sees "reconnect". Any other failure (`UPSTREAM_UNAVAILABLE`, `RATE_LIMITED`...) leaves it active so the next sync retries.
 - A backend restart turns `QUEUED`/`RUNNING` rows into a retryable failure: `TradeRepublicSyncService` is one of the services `SidecarSyncRecovery` runs at boot.
 
-`POST /api/tr/sync` queues an import and returns the status (throttled per client IP by the shared `syncBuckets`, 10 a minute, like the other sync entry points); `GET /api/tr/status` and `DELETE /api/tr/session` read and delete the row. All of them answer `{isActive, syncStatus, lastSyncStartedAt, lastSyncCompletedAt, lastSyncError, maskedPhone}`, except the delete (204) and the two auth steps.
+`POST /api/tr/sync` queues an import and returns the status (throttled per client IP by the shared `syncBuckets`, 10 a minute, like the other sync entry points); `GET /api/tr/status` and `DELETE /api/tr/session` read and delete the row. All of them answer `{isActive, syncStatus, lastSyncStartedAt, lastSyncCompletedAt, lastSyncError, maskedPhone, connectedAt}`, except the delete (204) and the two auth steps.
 
 ### Data fetching (WebSocket, no sidecar)
 

@@ -308,9 +308,60 @@ async fn initiate_relays_the_flow_and_the_countdown() {
     assert_eq!(response.status, 200);
     assert_eq!(
         response.json(),
-        json!({ "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120 })
+        json!({
+            "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120,
+            "startedAt": "2026-01-15T10:00:00Z"
+        })
     );
     assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+/// A page that lost the answer of `complete` reads the status: only the session of its own login
+/// may look like it, not the one it replaces, whatever its syncs (#1476).
+#[tokio::test]
+async fn the_status_dates_the_session_from_its_login_so_an_older_one_is_told_apart() {
+    let sidecar = MockServer::start().await;
+    fail(&sidecar, "/session", 503, json!({})).await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120 }),
+    )
+    .await;
+    answer(
+        &sidecar,
+        "/complete",
+        json!({ "sessionState": "plain-state" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "plain-state", true, "IDLE").await;
+    let at = |value: &Value, field: &str| {
+        chrono::DateTime::parse_from_rfc3339(value[field].as_str().expect(field)).unwrap()
+    };
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let attempt = client
+        .post("/api/tr/auth/initiate")
+        .json(&json!({ "phoneNumber": "+33612345678", "pin": "1234" }))
+        .send()
+        .await
+        .json();
+    app.clock.advance(std::time::Duration::from_secs(30));
+    let resynced = sync(&app, &client).await;
+    assert_eq!(resynced["isActive"], true);
+    assert!(at(&resynced, "connectedAt") < at(&attempt, "startedAt"));
+
+    let completed = client
+        .post("/api/tr/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    settle(&app).await;
+    let connected = client.get("/api/tr/status").send().await.json();
+    assert!(at(&connected, "connectedAt") >= at(&attempt, "startedAt"));
 }
 
 #[tokio::test]
