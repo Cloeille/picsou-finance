@@ -1,13 +1,17 @@
 import { useMemo, useState, type HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
 import { Table, pixel, proportional, type TableColumn, type TablePlugin } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
+import { Plus } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { SortHeader } from '@/components/shared/SortHeader'
+import { useManualLoanMutations } from '@/features/accounts/hooks'
 import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { signedAmountClass } from '@/lib/money'
@@ -15,6 +19,7 @@ import { cn, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import type { CrowdfundingLoan } from '@/types/api'
 import { FinishedLoansCard } from './FinishedLoansCard'
 import { LoanSheet } from './LoanSheet'
+import { ManualLoanDialog } from './ManualLoanDialog'
 import { UpcomingInstalmentsCard } from './UpcomingInstalmentsCard'
 import { LOAN_STATE_KEY, isPosition, loanLogoUrl, loanRate, loanState, platformName, type LoanState } from './loan-display'
 import { providerLogoUrl } from '@/lib/provider-logos'
@@ -93,6 +98,10 @@ interface CrowdfundingLoansSectionProps {
   collecting?: CollectingLine[]
   /** The tickers of the account's lines, upper-cased; undefined until they are read. */
   lineTickers?: ReadonlySet<string>
+  /** The account takes loans entered by hand: no connector imports into it. */
+  canRecord?: boolean
+  /** The account's platform, named on the loans entered by hand. */
+  platform?: string | null
 }
 
 
@@ -101,10 +110,13 @@ interface CrowdfundingLoansSectionProps {
  * and no quantity, and its gain is the interest it paid, which a cost-against-value line reads
  * as zero. Running loans come first, the repaid ones in their own card with what they made.
  */
-export function CrowdfundingLoansSection({ accountId, loans, collecting = [], lineTickers }: CrowdfundingLoansSectionProps) {
+export function CrowdfundingLoansSection({ accountId, loans, collecting = [], lineTickers, canRecord = false, platform }: CrowdfundingLoansSectionProps) {
+  const { t } = useTranslation()
   const [selected, setSelected] = useState<number | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
-  if (loans.length === 0) return null
+  const [adding, setAdding] = useState(false)
+  const { create } = useManualLoanMutations(accountId)
+  if (loans.length === 0 && !canRecord) return null
   const select = (loanId: number) => {
     setSelected(loanId)
     setSheetOpen(true)
@@ -112,20 +124,38 @@ export function CrowdfundingLoansSection({ accountId, loans, collecting = [], li
   // A running loan is a position when the account holds its line: the lines make the value.
   const running = loans.filter(loan => isPosition(loan, lineTickers))
   const finished = loans.filter(loan => loan.repaid)
+  const onAdd = canRecord ? () => setAdding(true) : undefined
   return (
     <>
-      {running.length + collecting.length > 0 && (
-        <RunningLoansCard rows={[...running.map(loanRow), ...collecting.map(collectingRow)]} onSelect={select} />
+      {running.length + collecting.length > 0 ? (
+        <RunningLoansCard rows={[...running.map(loanRow), ...collecting.map(collectingRow)]} onSelect={select} onAdd={onAdd} platform={platform} />
+      ) : canRecord && (
+        // Nothing running yet: the place to record the first loan, or the next one.
+        <Card padding={5}>
+          <div className="flex flex-col items-start gap-3">
+            <Heading level={2}>{t('crowdfunding.positions.title')}</Heading>
+            <Text type="supporting" color="secondary">{t('crowdfunding.manual.emptyHint')}</Text>
+            <Button label={t('crowdfunding.manual.add')} variant="primary" icon={<Icon icon={Plus} />} onClick={() => setAdding(true)} />
+          </div>
+        </Card>
       )}
-      {running.length > 0 && <UpcomingInstalmentsCard accountId={accountId} loans={running} onSelectLoan={select} />}
+      {running.length > 0 && <UpcomingInstalmentsCard accountId={accountId} loans={running} onSelectLoan={select} platform={platform} />}
       {/* Every figure is gross: the note is written once, on the first card shown. */}
       <FinishedLoansCard loans={finished} showGrossNote={running.length + collecting.length === 0} onSelect={select} />
-      <LoanSheet accountId={accountId} loanId={selected} open={sheetOpen} onClose={() => setSheetOpen(false)} />
+      <LoanSheet accountId={accountId} loanId={selected} open={sheetOpen} onClose={() => setSheetOpen(false)} platform={platform} canRecord={canRecord} />
+      {canRecord && (
+        <ManualLoanDialog
+          open={adding}
+          onOpenChange={setAdding}
+          onSubmit={(data) => create.mutateAsync(data)}
+          loading={create.isPending}
+        />
+      )}
     </>
   )
 }
 
-function RunningLoansCard({ rows: positions, onSelect }: { rows: PositionRow[]; onSelect: (loanId: number) => void }) {
+function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows: PositionRow[]; onSelect: (loanId: number) => void; onAdd?: () => void; platform?: string | null }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const dayMonth = (iso: string) => toDate(iso).toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })
@@ -189,7 +219,7 @@ function RunningLoansCard({ rows: positions, onSelect }: { rows: PositionRow[]; 
           <div className="flex min-w-0 items-center gap-3">
             <HoldingLogo
               logoUrl={loan ? loanLogoUrl(loan) : COLLECTING_LOGO}
-              ticker={loan ? platformName(loan) : COLLECTING_PLATFORM}
+              ticker={loan ? platformName(loan, platform) : COLLECTING_PLATFORM}
               name={row.name}
             />
             <div className="min-w-0">
@@ -279,7 +309,15 @@ function RunningLoansCard({ rows: positions, onSelect }: { rows: PositionRow[]; 
           <Heading level={2}>{t('crowdfunding.positions.title')}</Heading>
           <Text type="supporting" color="secondary" className="mt-1 block">{t('crowdfunding.grossNote')}</Text>
         </div>
-        {lateCount > 0 && <Badge variant="error" label={t('crowdfunding.lateCount', { count: lateCount })} />}
+        <div className="flex items-center gap-2">
+          {lateCount > 0 && <Badge variant="error" label={t('crowdfunding.lateCount', { count: lateCount })} />}
+          {onAdd && (
+            // "Add" beside the title says enough; the accessible name says what is added.
+            <Button label={t('crowdfunding.manual.add')} variant="primary" size="sm" icon={<Icon icon={Plus} />} onClick={onAdd}>
+              {t('common.add')}
+            </Button>
+          )}
+        </div>
       </div>
       {/* The Table reaches the card's edges by itself and pads its first and last cells by the
           card's padding, so the names line up with the heading above. */}

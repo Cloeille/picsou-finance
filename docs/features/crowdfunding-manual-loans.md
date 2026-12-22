@@ -55,12 +55,26 @@ repayments read them like any other loan. No migration: `provider` carries no CH
   value or its history**: the account's value stays the one the member types.
 - A manual loan has no line in the account (`ticker` absent).
 
+### Interface
+
+- The account page offers **Add** beside the running loans, or a card to record the first loan,
+  only where the backend accepts one: a manual `CROWDFUNDING` account (its platform name is no connector), never
+  synced, whose loans are all `MANUAL` (`canRecordLoans` in `AccountDetailPage`). The account's
+  lines, if the member typed any, stay in the holdings table.
+- The loan's sheet shows the accrued interest under the interest, says it is not in the account's
+  value, shows what fell due as paid, offers **Paid early** on the first instalment owed and
+  **Undo early payment** on the last one paid before its due date, and has **Edit** and
+  **Delete** at its foot. It sends no payment date: the server dates it.
+- The edit form fills the bonus from the instalments (the loan's `bonusEur` counts paid ones only).
+
 ### Key files
 
 - `backend-rs/src/ledger/crowdfunding_schedule.rs` — schedule generation (pure, unit tested)
 - `backend-rs/src/ledger/crowdfunding_loans.rs` — `save_manual`, `delete_manual`, `has_imported`
 - `backend-rs/src/accounts/crowdfunding_manual.rs` — the write routes, account checks, validation
 - `backend-rs/src/accounts/crowdfunding_loans.rs` — the read side, `accrued_interest`
+- `frontend/src/components/crowdfunding/ManualLoanDialog.tsx` — the terms form
+- `frontend/src/components/crowdfunding/LoanSheet.tsx` — accrued interest, mark paid, edit, delete
 
 ### API
 
@@ -105,6 +119,8 @@ Another member's account answers 404, as every account route does.
 - `tests/integration/accounts/crowdfunding_manual.rs` — create, accrued interest, mark paid in
   order, edit keeping the paid instalments, finished loan, delete, refused accounts, another
   member, validation; both engines
+- `LoanSheet.test.tsx`, `CrowdfundingLoansSection.test.tsx` — the manual loan's actions, and none on
+  an imported loan or in an imported account
 
 ## Links
 

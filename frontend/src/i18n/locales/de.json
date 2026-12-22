@@ -3941,6 +3941,42 @@
       "error": "Die Rückzahlungen konnten nicht gelesen werden.",
       "interestSince": "Zinsen seit {{month}}",
       "partial": "unvollständig: ein Betrag fehlt"
+    },
+    "manual": {
+      "add": "Darlehen erfassen",
+      "addHint": "Picsou erstellt den Tilgungsplan aus den Konditionen; Sie markieren die Raten als bezahlt, sobald sie eingehen.",
+      "edit": "Darlehen bearbeiten",
+      "editHint": "Bezahlte Raten bleiben erhalten; die noch offenen werden aus den neuen Konditionen neu berechnet.",
+      "emptyHint": "Für diese Plattform gibt es keinen Connector: Erfassen Sie jedes Darlehen von Hand, um Tilgungsplan und Zinsen zu verfolgen. Der Kontowert bleibt der, den Sie eingeben.",
+      "fields": {
+        "name": "Projekt",
+        "ratePercent": "Jahreszins (%)",
+        "startOn": "Beginn",
+        "repayment": "Rückzahlung",
+        "bonus": "Bonus der Plattform"
+      },
+      "repayment": {
+        "BULLET": "Endfällig",
+        "MONTHLY": "Monatlich",
+        "MONTHLY_INTEREST": "Monatliche Zinsen"
+      },
+      "validation": {
+        "name": "Geben Sie den Projektnamen ein.",
+        "nameTooLong": "Höchstens {{max}} Zeichen.",
+        "invested": "Geben Sie einen Betrag über 0 ein.",
+        "rate": "Geben Sie einen Zins zwischen 0 und 100 ein.",
+        "startOn": "Geben Sie das Anfangsdatum ein.",
+        "maturityOn": "Geben Sie das Fälligkeitsdatum ein.",
+        "maturityAfterStart": "Die Fälligkeit liegt nach dem Beginn.",
+        "bonus": "Der Bonus kann nicht negativ sein."
+      },
+      "accrued": "Aufgelaufene Zinsen",
+      "accruedHint": "Seit der letzten Zahlung bis heute. Nicht im Kontowert enthalten.",
+      "markPaid": "Vorzeitig bezahlt",
+      "markUnpaid": "Vorzeitige Zahlung aufheben",
+      "deleteTitle": "Dieses Darlehen löschen?",
+      "deleteConfirm": "„{{name}}“ und sein Tilgungsplan werden gelöscht.",
+      "repaymentHint": "Endfällig: alles am Ende. Monatlich: Tilgung und Zinsen jeden Monat. Monatliche Zinsen: Zinsen jeden Monat, Tilgung am Ende."
     }
   },
   "property": {
