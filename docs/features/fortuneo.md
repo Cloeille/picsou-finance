@@ -209,7 +209,7 @@ but leave the budget and its list to categorise. The type decides
 |---|---|
 | `BUY`, `SELL`, `FEE` (financial-transaction tax) | no |
 | Untyped, and it names an instrument, moves a quantity or has a zero amount (corporate action, exchange, compensation) | no |
-| `DIVIDEND` (its cancellation too, so the pair nets to zero), `INTEREST` | yes, as income |
+| `DIVIDEND`, `INTEREST` | yes, as income. A dividend's cancellation counts too, so the total nets to zero, but it is not filed under capital income automatically |
 | `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (a custody fee under a label the sidecar does not know would be one) | yes: it may be a cash transfer, and transfer pairing, which skips neutral rows, must be able to match it with the current account |
 
 Dividends must not be neutral: the dividend views read the type and would keep them,
@@ -218,7 +218,8 @@ rows. Current and savings accounts never have a neutral row.
 
 Rows imported before this rule are corrected by the next sync that returns them with
 stable ids; no migration is needed. That correction never takes a row filed by hand out of the
-budget and never clears a flag the rule itself did not set. Manual rows are never read. A row
+budget and never clears a flag the rule itself did not set; filing an operation already left out does not
+bring it back. Manual rows are never read. A row
 imported again (the id-less 90-day fallback, or a new provider id) is a new row: it gets the rule
 afresh and, as before, keeps only a dividend's category.
 

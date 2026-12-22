@@ -1430,6 +1430,8 @@ async fn detected_inflow_ranks_neutral_purchases_without_counting_them_as_contri
         set_provider(&app, broker, provider).await;
         // Larger, and fed by larger deposits: only the broker's purchases put it first.
         let other = simple(&app, alice, "COMPTE_TITRES", "5000").await;
+        // An employer's payment is a neutral purchase too, but not the member's cash.
+        let pee = simple(&app, alice, "EMPLOYEE_SAVINGS", "9000").await;
         for month in ["2025-10", "2025-11", "2025-12"] {
             sql(
                 &app,
@@ -1437,6 +1439,7 @@ async fn detected_inflow_ranks_neutral_purchases_without_counting_them_as_contri
                     "INSERT INTO \"transaction\" (account_id, date, description, amount, tx_type, ticker, budget_neutral) VALUES \
                      ({broker}, '{month}-05', 'Wire', 100, 'DEPOSIT', NULL, false), \
                      ({broker}, '{month}-07', 'Buy', -100, 'BUY', 'ETFW', true), \
+                     ({pee}, '{month}-05', 'Payment', -900, 'BUY', 'FCPE', true), \
                      ({other}, '{month}-05', 'Wire', 150, 'DEPOSIT', NULL, false)"
                 ),
             )

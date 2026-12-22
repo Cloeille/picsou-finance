@@ -731,9 +731,12 @@ async fn a_cash_account_keeps_every_row_in_the_budget() {
     let ledger = securities_ledger(s.today(), true);
     let rows: Vec<Value> = ledger.iter().map(|(row, _)| row.clone()).collect();
 
-    s.sync(json!([checking("250", rows)])).await;
+    let after = s.sync(json!([checking("250", rows)])).await;
 
-    assert!(neutral_flags(&s).await.iter().all(|(_, neutral)| !neutral));
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let flags = neutral_flags(&s).await;
+    assert_eq!(flags.len(), ledger.len());
+    assert!(flags.iter().all(|(_, neutral)| !neutral));
 }
 
 #[tokio::test]
