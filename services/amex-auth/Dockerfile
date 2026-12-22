@@ -42,7 +42,7 @@ RUN groupadd -r amex && useradd -r -g amex -m -d /home/amex amex \
     && chown -R amex:amex /app /data /home/amex
 USER amex
 
-COPY --chown=amex:amex main.py hardening.py remote.py relogin.py rfb.py a11y.py a11y_scan.py display.py firefox_profile.py session.py ./
+COPY --chown=amex:amex main.py remote.py relogin.py rfb.py a11y.py a11y_scan.py session.py ./
 
 ENV AMEX_PROFILES_DIR=/data/profiles
 VOLUME /data

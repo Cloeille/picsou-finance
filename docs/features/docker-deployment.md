@@ -158,6 +158,10 @@ and `euro_information/testing.py`). CI mounts the helpers read-only for image te
 they are absent from published images. The shared packages (`picsou_sidecar`,
 `euro_information`) live in the `python` base, so `chromium`, `camoufox` and every
 sidecar built on them get them.
+`picsou_sidecar.remote_browser` is the Firefox-over-VNC login shared by the sidecars whose
+login refuses an automated browser (Xvnc and Firefox processes, profile readers, attempts and
+the `/remote/*` router; each service supplies a `Bank` and its own Firefox policy file). It needs
+Firefox and Xvnc in the sidecar's own image, not in the base: see [AMEX](amex-sidecar.md).
 
 The publish workflow pushes `sidecar-python`, `sidecar-chromium` and
 `sidecar-camoufox` first, then passes their immutable digests to the sidecar

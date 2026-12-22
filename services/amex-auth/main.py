@@ -21,10 +21,10 @@ from typing import Any, Literal
 import httpx
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app, upstream_unavailable
+from picsou_sidecar.remote_browser import hardening
 from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-import hardening
 import remote
 from session import (
     ACCOUNT_TOKEN_HEADER,
