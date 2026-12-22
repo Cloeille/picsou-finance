@@ -659,6 +659,25 @@ fn apply_existing_update(
     }
 }
 
+/// Totals leave a pocket out because its wallet carries the sum. A wallet the member keeps by hand no
+/// longer does: its pockets count on their own.
+async fn detach_pockets(
+    conn: &mut DbHandle<'_>,
+    wallet_id: i64,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE account SET parent_account_id = NULL, updated_at = $3 \
+         WHERE parent_account_id = $1 AND provider = $2",
+    )
+    .bind(wallet_id)
+    .bind(PROVIDER)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Dedups a wallet against the Enable Banking sub-account of the same IBAN and currency, and never
 /// resurrects an account the member deleted. Returns the account id, None when skipped.
 async fn upsert_account(
@@ -674,9 +693,9 @@ async fn upsert_account(
     let now = state.clock.now();
     let existing = find_active_account(&mut *conn, data, member_id).await?;
     let account = match existing {
-        // Its pockets still hang from it.
         Some(account) if accounts::kept_by_hand(&account, PROVIDER) => {
-            return Ok(Some(account.id));
+            detach_pockets(&mut *conn, account.id, now).await?;
+            return Ok(None);
         }
         Some(mut account) => {
             apply_existing_update(&mut account, data, &currency, parent_account_id, now);

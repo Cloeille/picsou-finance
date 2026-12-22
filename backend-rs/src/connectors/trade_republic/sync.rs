@@ -13,7 +13,8 @@ use serde::Serialize;
 use std::sync::LazyLock;
 
 use super::adapter::{
-    self, EXTERNAL_ID_CRYPTO, EXTERNAL_ID_PEA, EXTERNAL_ID_SECURITIES, TrAccountData,
+    self, EXTERNAL_ID_CASH, EXTERNAL_ID_CRYPTO, EXTERNAL_ID_PEA, EXTERNAL_ID_SECURITIES,
+    TrAccountData,
 };
 use super::csv;
 use crate::AppState;
@@ -286,22 +287,36 @@ async fn fetch_transactions_csv(state: &AppState, job: &SyncJob) -> JobResult<Op
 }
 
 /// The newest imported TR Cash entry minus a safety overlap, three years back for a first import,
-/// never further back than one export reaches.
+/// never further back than one export reaches. A TR Cash the member keeps by hand receives no entry
+/// any more: the newest one of all their Trade Republic accounts then stands for it.
 async fn transactions_window_start(
     state: &AppState,
     member_id: i64,
     today: NaiveDate,
 ) -> sqlx::Result<NaiveDate> {
-    let cash = accounts::find_all_by_member(&state.db, member_id)
-        .await?
-        .into_iter()
-        .find(|a| {
-            a.provider.as_deref() == Some(PROVIDER) && a.account_type == AccountType::Checking
-        });
-    let latest = match cash {
-        Some(account) => transactions::latest_synced_date(&state.db, account.id).await?,
-        None => None,
+    let member_accounts = accounts::find_all_by_member(&state.db, member_id).await?;
+    let of_provider = |a: &&Account| a.provider.as_deref() == Some(PROVIDER);
+    // Found by its id: the conversion can change the provider too.
+    let cash_kept_by_hand = member_accounts.iter().find(|a| {
+        a.external_account_id.as_deref() == Some(EXTERNAL_ID_CASH) && a.is_kept_by_hand()
+    });
+    let read: Vec<&Account> = match cash_kept_by_hand {
+        Some(cash) => member_accounts
+            .iter()
+            .filter(of_provider)
+            .chain([cash])
+            .collect(),
+        None => member_accounts
+            .iter()
+            .filter(of_provider)
+            .find(|a| a.account_type == AccountType::Checking)
+            .into_iter()
+            .collect(),
     };
+    let mut latest = None;
+    for account in read {
+        latest = latest.max(transactions::latest_synced_date(&state.db, account.id).await?);
+    }
     let start = match latest {
         Some(latest) => latest - chrono::Days::new(OVERLAP_DAYS),
         None => today

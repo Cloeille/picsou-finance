@@ -103,15 +103,24 @@ async fn resync_matches_a_rotated_uid_by_iban_and_currency() {
     assert_eq!(attempted, Some(b.app.state.clock.now()));
 }
 
-/// A member's account converted to a peer loan keeps its IBAN and is in EUR. Enable Banking brings
-/// the bank's account beside one another connector imported, and none beside one of its own, whose
-/// uid the bank changed at the renewed consent.
+/// A member's account converted to a peer loan keeps its IBAN, and becomes one in EUR. The bank's
+/// account is found behind it under a rotated uid, and none is brought when it is the only one with
+/// that IBAN, though deleting the connection cleared its requisition.
 #[tokio::test]
-async fn an_account_converted_by_the_member_stands_only_for_the_one_enable_banking_brought() {
-    for (own, expected) in [(false, vec!["old", "uid-new"]), (true, vec!["old"])] {
+async fn an_account_converted_by_the_member_is_left_alone_and_hides_no_other_of_its_iban() {
+    for (other, expected) in [(true, vec!["old", "uid-new"]), (false, vec!["old"])] {
         let b = bank().await;
-        let converted = insert_account(&b, "old", Some("FR7611111111111111111111111"), false).await;
-        let id = requisition(
+        let iban = Some("FR7611111111111111111111111");
+        let converted = insert_account(&b, "old", iban, false).await;
+        picsou::db::query("UPDATE account SET type = 'PEER_LOAN', is_manual = true WHERE id = $1")
+            .bind(converted)
+            .execute(&b.app.state.db)
+            .await
+            .unwrap();
+        if other {
+            insert_account(&b, "uid-old", iban, false).await;
+        }
+        requisition(
             &b.app,
             b.member_id,
             "sess-1",
@@ -120,39 +129,22 @@ async fn an_account_converted_by_the_member_stands_only_for_the_one_enable_banki
             None,
         )
         .await;
-        picsou::db::query(
-            "UPDATE account SET type = 'PEER_LOAN', is_manual = true, requisition_id = $2 WHERE id = $1",
-        )
-        .bind(converted)
-        .bind(own.then_some(id))
-        .execute(&b.app.state.db)
-        .await
-        .unwrap();
-        session(
-            &b.server,
-            "sess-1",
-            "uid-new",
-            "FR7611111111111111111111111",
-            "77.70",
-        )
-        .await;
+        session(&b.server, "sess-1", "uid-new", iban.unwrap(), "77.70").await;
         no_transactions(&b.server).await;
         empty_catalog(&b.server).await;
+
         let result = resync_all_reporting(&b.app.state, b.member_id).await;
+
         assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
-        let ids: Vec<String> =
-            picsou::db::query_scalar("SELECT external_account_id FROM account ORDER BY id")
-                .fetch_all(&b.app.state.db)
-                .await
-                .unwrap();
-        assert_eq!(ids, expected, "own={own}");
-        let balance: rust_decimal::Decimal =
-            picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
-                .bind(converted)
-                .fetch_one(&b.app.state.db)
-                .await
-                .unwrap();
-        assert_eq!(balance, rust_decimal::Decimal::ONE);
+        let accounts: Vec<(String, rust_decimal::Decimal)> = picsou::db::query_as(
+            "SELECT external_account_id, current_balance FROM account ORDER BY id",
+        )
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+        let ids: Vec<&str> = accounts.iter().map(|a| a.0.as_str()).collect();
+        assert_eq!(ids, expected);
+        assert_eq!(accounts[0].1, rust_decimal::Decimal::ONE);
     }
 }
 

@@ -16,8 +16,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, assert_left_alone, count, d, fail, keep_by_hand, member,
-    session_of, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, edit_account, fail, keep_by_hand,
+    member, session_of, settle,
 };
 
 const URL: &str = "TR_AUTH_URL";
@@ -943,8 +943,15 @@ async fn an_emptied_portfolio_clears_the_holdings_and_an_empty_titres_is_never_c
     assert!(account(&app, member_id, "tr_cash").await.is_some());
 }
 
+/// Also once the member keeps TR Cash by hand, which then receives no entry any more.
 #[tokio::test]
 async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_newest_entry() {
+    for kept_by_hand in [false, true] {
+        check_export_window(kept_by_hand).await;
+    }
+}
+
+async fn check_export_window(kept_by_hand: bool) {
     let sidecar = MockServer::start().await;
     mount_session(&sidecar, default_owner()).await;
     let today = picsou::testing::epoch().date_naive();
@@ -972,6 +979,9 @@ async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_new
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
 
     sync(&app, &client).await;
+    if kept_by_hand {
+        edit_account(&app, &client, "tr_cash", "PEER_LOAN", Some("Jane Doe")).await;
+    }
     let second = sync(&app, &client).await;
 
     assert_eq!(second["syncStatus"], "SUCCESS");

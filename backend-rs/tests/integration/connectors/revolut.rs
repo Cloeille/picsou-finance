@@ -1021,6 +1021,62 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
     );
 }
 
+/// Totals leave a pocket out because its wallet carries the sum, which a converted wallet does not.
+#[tokio::test]
+async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let import = async |pockets: &[&str]| {
+        let mut answer = vec![json!({
+            "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
+            "balance": n("100.00"), "currency": "EUR", "transactions": []
+        })];
+        answer.extend(pockets.iter().map(|id| {
+            json!({
+                "externalId": id, "name": id, "type": "CHECKING", "balance": n("50.00"),
+                "currency": "EUR", "parentExternalId": "wallet-1", "transactions": []
+            })
+        }));
+        let ids: Vec<_> = answer.iter().map(|a| a["externalId"].clone()).collect();
+        mount_sync(&sidecar, Value::Array(answer)).await;
+        discover(
+            &app,
+            &client,
+            json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+        )
+        .await;
+        let confirmed = client
+            .post("/api/revolut/sync/confirm")
+            .json(&json!({ "selectedExternalIds": ids, "remember": false, "voluntary": false }))
+            .send()
+            .await;
+        assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+    };
+    let nested = async || {
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE parent_account_id IS NOT NULL",
+        )
+        .await
+    };
+    import(&["pocket-1"]).await;
+    assert_eq!(nested().await, 1);
+    keep_by_hand(&app, &client, "wallet-1").await;
+
+    import(&["pocket-1", "pocket-2"]).await;
+
+    assert_eq!(nested().await, 0);
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("pocket-1".into(), d("50")),
+            ("pocket-2".into(), d("50")),
+            ("wallet-1".into(), d("7")),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of_the_same_iban() {
     let wallet = |id: &str, currency: &str, balance: &str| {
