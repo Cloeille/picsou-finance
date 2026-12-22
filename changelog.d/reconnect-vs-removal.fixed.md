@@ -1,1 +1,1 @@
-Wise, SimpleFIN and the crypto exchanges: a connection removed while it is being connected again stays removed, and a sync that was running stops updating its accounts.
+- **Removing Wise, SimpleFIN or a crypto exchange while it connects (#1524).** The connection no longer comes back when the provider answers late, and a sync that was running stops writing. Deleting its last account during a sync no longer fails from time to time.
