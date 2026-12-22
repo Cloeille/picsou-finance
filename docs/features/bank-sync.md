@@ -411,6 +411,27 @@ PostgreSQL V171 and SQLite V18 initialise the new column on
 An earlier success is unknown if a later failure already replaced it.
 A disconnected or replaced session takes its own history with it.
 
+#### Removing a connection while its connector works
+
+Disconnecting, or deleting the last account of a connection, wins over a login the bank is
+still answering or that waits for a code: that login ends with `AUTH_ATTEMPT_EXPIRED` and stores
+nothing.
+`connectors/sidecar/removals.rs` counts the removals per bank and member; `SyncTemplate::sign_in`
+reads the count before the bank is asked and `replace_and_queue` compares it last, just before the
+commit. When the bank asks for a code, `wait_for_code` keeps that first count for the request that
+brings the code. DEGIRO, which has its own table, uses the same count and answers without an error
+code. A removal records itself before its `DELETE`, never between that comparison and the commit
+(`Removals::storing`): either the login stores nothing, or the `DELETE` finds what it stored. BNP
+Paribas, La Banque Postale, Crédit Mutuel, CIC and Natixis keep a login attempt between two requests
+and drop that attempt instead.
+
+A sync locks its connection's row, then writes the accounts. Some lock the family member before
+both: Yomoni, Louve, Interactive Brokers, and the connectors built with
+`SyncTemplate::new(.., true)`. An account deletion takes the same locks in the same order
+(`ConnectionRemoval::lock_connection`, `ledger/locks.rs`), otherwise PostgreSQL ends one of the
+two as a deadlock. Connections made with a token (Wise, SimpleFIN, the crypto exchanges) have
+neither guard yet while the member connects them again.
+
 #### Starting an employee savings connector
 
 Run `make new-connector NAME=example-savings` from the repository root.

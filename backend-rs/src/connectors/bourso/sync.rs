@@ -16,6 +16,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::connectors::sidecar::pending::{Pending, PendingLogins};
+use crate::connectors::sidecar::removals::SignIn;
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
@@ -335,6 +336,7 @@ pub async fn initiate_auth(
     password: &str,
     member_id: i64,
 ) -> AppResult<AuthInitResponse> {
+    let sign_in = template().sign_in(state, member_id);
     let result = sidecar_initiate(state, customer_id, password).await?;
     if !result.mfa_required {
         let session_state = result
@@ -350,10 +352,12 @@ pub async fn initiate_auth(
             state,
             session_state,
             member_id,
+            sign_in,
             Some((customer_id, password)),
         )
         .await?;
     } else if let Some(process_id) = &result.process_id {
+        template().wait_for_code(state, member_id, Some(process_id), sign_in);
         let now = state.clock.now();
         let logins = pending(state);
         logins.evict_expired(now);
@@ -381,6 +385,7 @@ pub async fn complete_auth(
     process_id: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
+    let sign_in = template().resume_sign_in(state, member_id, process_id);
     // The sidecar forbids unknown fields but declares "code", so it carries an explicit null.
     let response: SidecarSessionState = client(state)
         .post(
@@ -419,6 +424,7 @@ pub async fn complete_auth(
         state,
         plain_state,
         member_id,
+        sign_in,
         valid
             .as_ref()
             .map(|c| (c.login.as_str(), c.password.as_str())),
@@ -436,6 +442,7 @@ async fn store_session_and_queue(
     state: &AppState,
     plain_state: String,
     member_id: i64,
+    sign_in: SignIn,
     credentials: Option<(&str, &str)>,
 ) -> AppResult<SessionStatusResponse> {
     let encrypted = credentials
@@ -446,7 +453,7 @@ async fn store_session_and_queue(
         })
         .transpose()?;
     let session = template()
-        .replace_and_queue(state, member_id, plain_state, false, |session| {
+        .replace_and_queue(state, member_id, sign_in, plain_state, false, |session| {
             session.encrypted_credentials = encrypted;
             Ok(())
         })

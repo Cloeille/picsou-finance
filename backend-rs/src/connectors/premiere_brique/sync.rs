@@ -1,7 +1,6 @@
 //! The La Première Brique login, the queued import and how its answer becomes accounts.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::db::DbHandle;
@@ -60,33 +59,6 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(300);
 const NO_SESSION: &str = "La Première Brique opened no session";
 
-/// Per member, how many times the connection was removed: a sign-in that started before a removal
-/// must not store its session after it (the sidecar call can take a minute, reCAPTCHA included).
-static GENERATIONS: LazyLock<Mutex<HashMap<(usize, i64), u64>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn generation_key(state: &AppState, member_id: i64) -> (usize, i64) {
-    (std::ptr::from_ref(&state.connectors) as usize, member_id)
-}
-
-fn generations() -> MutexGuard<'static, HashMap<(usize, i64), u64>> {
-    GENERATIONS.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn generation(state: &AppState, member_id: i64) -> u64 {
-    generations()
-        .get(&generation_key(state, member_id))
-        .copied()
-        .unwrap_or(0)
-}
-
-/// Voids any sign-in in flight for the member: called when the session or the connection goes.
-pub fn forget_member(state: &AppState, member_id: i64) {
-    *generations()
-        .entry(generation_key(state, member_id))
-        .or_insert(0) += 1;
-}
-
 fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
 }
@@ -107,7 +79,7 @@ pub async fn authenticate(
     password: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
-    let started = generation(state, member_id);
+    let sign_in = template().sign_in(state, member_id);
     let result: crate::connectors::sidecar::SidecarInitiate = client(state)
         .post(
             "/initiate",
@@ -123,7 +95,8 @@ pub async fn authenticate(
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    if generation(state, member_id) != started {
+    let removals = &state.connectors.removals;
+    if removals.removed_since(sign_in, BANK.as_str(), member_id) {
         return Err(error(
             SidecarErrorCode::SessionExpired,
             "The La Première Brique connection was removed during the sign-in",
@@ -168,7 +141,6 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionSt
 }
 
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    forget_member(state, member_id);
     template().clear(state, member_id).await
 }
 

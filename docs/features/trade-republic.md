@@ -50,7 +50,7 @@ Sessions live in the shared `sidecar_session` table (bank `TRADE_REPUBLIC`), lik
 
 `TradeRepublicSyncService` builds a `SidecarSyncTemplate` with a `Strategy`:
 
-- `completeAuth()` calls `/complete`, then `insertQueued` stores the encrypted `sessionState` (AES-256-GCM through `CryptoEncryption`, see [encryption-at-rest.md](./encryption-at-rest.md)), lifts the soft-delete tombstones on the member's TR accounts in the same transaction (excluding legacy duplicate `tr_pea_<n>` accounts with `n >= 2`, which remain deleted across reconnects), and queues the first import on the `tradeRepublicSyncExecutor` single-worker executor. It returns a `SessionStatusResponse` straight away. A Disconnect clicked during the in-app wait bumps a per-member generation, so the login that finishes afterwards stores nothing and answers `AUTH_ATTEMPT_EXPIRED` (the fence CIC and CMES use).
+- `completeAuth()` calls `/complete`, then `insertQueued` stores the encrypted `sessionState` (AES-256-GCM through `CryptoEncryption`, see [encryption-at-rest.md](./encryption-at-rest.md)), lifts the soft-delete tombstones on the member's TR accounts in the same transaction (excluding legacy duplicate `tr_pea_<n>` accounts with `n >= 2`, which remain deleted across reconnects), and queues the first import on the `tradeRepublicSyncExecutor` single-worker executor. It returns a `SessionStatusResponse` straight away. A Disconnect clicked since `initiateAuth()`, during the in-app wait too, wins: the login that finishes afterwards stores nothing and answers `AUTH_ATTEMPT_EXPIRED` (see [bank-sync.md](./bank-sync.md#removing-a-connection-while-its-connector-works)).
 - A job runs in three short transactions fenced on the session row. `fetch` calls `/session`, reads the portfolio over the WebSocket and resolves every ISIN to its ticker through OpenFIGI, then fetches the CSV export through `/transactions`, all outside any transaction. `commit` runs `upsertAccount` for each account inside the job's transaction, with no network call while it holds the session row lock. `afterCommit` imports the export's transactions in a transaction of its own.
 - `SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: it is kept but inactive, the member sees "reconnect". Any other failure (`UPSTREAM_UNAVAILABLE`, `RATE_LIMITED`...) leaves it active so the next sync retries.
 - A backend restart turns `QUEUED`/`RUNNING` rows into a retryable failure: `TradeRepublicSyncService` is one of the services `SidecarSyncRecovery` runs at boot.
@@ -203,7 +203,7 @@ Member confirms in the TR app (or types the 4-digit code)
 TRController.completeAuth() --> TRSyncService.completeAuth()
         |                         sidecar POST /complete (processId, tan|null)  [blocks <= 150 s]
         |                         <-- sessionState
-        |                         generation fence, then SidecarSyncTemplate.insertQueued (store + lift tombstones + queue)
+        |                         removal check, then SidecarSyncTemplate.insertQueued (store + lift tombstones + queue)
         |                         <-- SessionStatusResponse
         v
   tradeRepublicSyncExecutor, SidecarSyncTemplate:

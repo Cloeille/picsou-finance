@@ -333,18 +333,28 @@ pub async fn delete_account_with_impact(
         };
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
+        Some(ConnectionKind::Fortuneo) => Some(LockedConnection::Fortuneo),
+        Some(ConnectionKind::Ibkr) => Some(LockedConnection::Ibkr),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::PremiereBrique) => Some(LockedConnection::PremiereBrique),
         Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
-        // Serialize with a running CORUM or Louve sync, then read its links again.
+        // Serialize with a running sync that locks the member first, then read its links again.
         state
             .ledger
             .connection_locks
             .lock_member_for_account_deletion(&mut tx.as_handle(), locked, member_id)
             .await?;
         links = scpi_links(&mut tx, member_id).await?;
+    }
+    if let Some(connection) = &connection {
+        state
+            .accounts
+            .connections
+            .lock_connection(&mut tx.as_handle(), connection, member_id)
+            .await?;
     }
     soft_delete(
         &mut tx.as_handle(),
