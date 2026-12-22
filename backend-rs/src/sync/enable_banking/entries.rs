@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use super::wire::{lenient_string, parse_big_decimal, truncate_utf16};
-use crate::ledger::bank_import::TransactionData;
+use crate::ledger::bank_import::{NO_DATE, TransactionData};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 
 /// transaction.description is VARCHAR(255) and category VARCHAR(100).
@@ -133,12 +133,13 @@ fn is_booked(item: &TransactionItem) -> bool {
 /// reference and come back booked once settled).
 pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<TransactionData> {
     let mut result = Vec::new();
+    let mut unusable = 0;
     for item in items.unwrap_or_default().into_iter().flatten() {
         if !is_booked(&item) {
             continue;
         }
         let (Some(date), Some(amount)) = (transaction_date(&item), signed_amount(&item)) else {
-            tracing::debug!("Skipping an Enable Banking entry without a usable date or amount");
+            unusable += 1;
             continue;
         };
         result.push(TransactionData {
@@ -154,6 +155,11 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
             category: category(&item).map(|c| truncate_utf16(&c, MAX_CATEGORY_LENGTH)),
         });
     }
+    if unusable > 0 {
+        tracing::warn!(
+            "Enable Banking: {unusable} booked entries without a usable date or amount were left out"
+        );
+    }
     result
 }
 
@@ -168,6 +174,7 @@ fn parse_date(raw: &Option<String>) -> Option<NaiveDate> {
     raw.as_deref()
         .filter(|raw| !java_is_blank(raw))
         .and_then(|raw| NaiveDate::parse_from_str(java_trim(raw), "%Y-%m-%d").ok())
+        .filter(|day| *day > NO_DATE)
 }
 
 /// Negative is money out. The magnitude is taken before the indicator applies: some ASPSPs sign
@@ -325,6 +332,24 @@ mod tests {
         assert_eq!(rows[0].date, NaiveDate::from_ymd_opt(2026, 1, 3));
         assert_eq!(rows[0].description.as_deref(), Some("Virement"));
         assert_eq!(rows[0].category.as_deref(), Some("Virement"));
+    }
+
+    #[test]
+    fn a_date_the_bank_left_out_as_the_epoch_falls_back_to_the_next_one() {
+        let rows = map(json!([
+            {"transaction_amount": {"amount": "1"}, "booking_date": "1970-01-01", "value_date": "2026-01-03"},
+            {"transaction_amount": {"amount": "1"}, "booking_date": "1970-01-01", "value_date": "1970-01-01",
+             "transaction_date": "2026-01-04"},
+            {"transaction_amount": {"amount": "1"}, "booking_date": "1970-01-01"}
+        ]));
+        let dates: Vec<_> = rows.iter().map(|row| row.date).collect();
+        assert_eq!(
+            dates,
+            [
+                NaiveDate::from_ymd_opt(2026, 1, 3),
+                NaiveDate::from_ymd_opt(2026, 1, 4)
+            ]
+        );
     }
 
     #[test]

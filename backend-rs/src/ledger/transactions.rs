@@ -110,6 +110,7 @@ pub async fn find_synced_by_accounts<'e>(
 /// an older connector may have persisted the original id in either column.
 #[derive(DbFromRow)]
 pub(super) struct StoredMovement {
+    pub id: i64,
     pub date: NaiveDate,
     pub amount: Decimal,
     pub description: String,
@@ -123,13 +124,49 @@ pub(super) async fn synced_for_import<'e>(
     from: Option<NaiveDate>,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT id, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
     )
     .bind(account_id)
     .bind(from)
     .fetch_all(db)
     .await
+}
+
+/// The synced rows of one day, oldest first.
+pub(super) async fn synced_on<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+) -> sqlx::Result<Vec<StoredMovement>> {
+    crate::db::query_as(
+        "SELECT id, date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND date = $2 ORDER BY id",
+    )
+    .bind(account_id)
+    .bind(date)
+    .fetch_all(db)
+    .await
+}
+
+/// Moves a synced row to the day its bank entry really has, under that entry's dedup key.
+pub(super) async fn set_synced_date<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    date: NaiveDate,
+    external_transaction_id: Option<&str>,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE \"transaction\" SET date = $2, external_transaction_id = $3, updated_at = $4 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(date)
+    .bind(external_transaction_id)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Rows of the accounts dated within [from, to], oldest first.
