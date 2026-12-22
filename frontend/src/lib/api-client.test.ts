@@ -175,6 +175,51 @@ describe('api-client memberId interceptor', () => {
   })
 })
 
+describe('api-client 5xx redirect', () => {
+  const original = window.location
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { value: original, configurable: true })
+  })
+
+  async function hrefAfterA504On(pathname: string, url = '/accounts', params = {}) {
+    Object.defineProperty(window, 'location', {
+      value: { href: pathname, pathname, search: '' },
+      configurable: true,
+      writable: true,
+    })
+    api.defaults.adapter = async (config) => Promise.reject({ config, response: { status: 504, data: '' } })
+    await expect(api.get(url, { params })).rejects.toMatchObject({ response: { status: 504 } })
+    return window.location.href
+  }
+
+  it.each(['/', '/accounts', '/accounts/12', '/analysis'])('keeps %s, which offers its own retry', async (path) => {
+    expect(await hrefAfterA504On(path)).toBe(path)
+  })
+
+  it.each([
+    '/dashboard', '/accounts/12', '/accounts/holdings', '/accounts/12/holdings', '/prices',
+    '/history', '/history/pnl', '/analysis/pyramid', '/analysis/diversification',
+  ])('keeps the page when %s fails', async (url) => {
+    expect(await hrefAfterA504On('/accounts', url)).toBe('/accounts')
+  })
+
+  it.each(['/accounts/12/transactions', '/accounts/12/loan-summary', '/sync/status', '/prices/CW8/history'])(
+    'still opens the error page when %s fails, which no block would tell',
+    async (url) => {
+      expect(await hrefAfterA504On('/accounts/12', url)).toBe('/error/500?code=504')
+    },
+  )
+
+  it('still opens the error page when the list of the add-account dialog fails', async () => {
+    expect(await hrefAfterA504On('/accounts', '/accounts', { includeHidden: true })).toBe('/error/500?code=504')
+  })
+
+  it.each(['/budget', '/accounts/12/other', '/settings'])('still leaves %s for the error page', async (path) => {
+    expect(await hrefAfterA504On(path)).toBe('/error/500?code=504')
+  })
+})
+
 /**
  * The 401 refresh loop is the SSO session's death detector: when the backend refuses the
  * refresh with SSO_REVALIDATE (the re-validation window expired, todo 14), the client must

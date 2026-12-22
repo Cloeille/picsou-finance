@@ -106,6 +106,20 @@ function refreshesOn401(url: string | undefined): boolean {
   return !UNAUTHENTICATED_AUTH_PATH.test(url) && !CREDENTIAL_CHECK_AUTH_PATH.test(url)
 }
 
+// The home page, Accounts, one account and Analysis say themselves that their priced figures
+// failed, with a retry: a 5xx on one of those reads (a proxy cutting a slow answer, say) keeps
+// the page. `/prices` is the one said by no block: without it, the lines keep the prices they came
+// with. Any other read still opens the error page, since nothing there would tell its failure.
+const PAGE_WITH_RETRY = /^\/(?:accounts(?:\/[^/]+)?|analysis)?\/?$/
+const READ_WITH_RETRY =
+  /^\/(?:dashboard|accounts(?:\/\d+)?(?:\/holdings)?|prices|history(?:\/pnl)?|analysis\/(?:pyramid|diversification))$/
+
+function retriedInPlace(config: { url?: string; params?: { includeHidden?: boolean } } | undefined): boolean {
+  // The list with hidden accounts feeds the add-account dialog, which does not show its failure.
+  if (config?.params?.includeHidden) return false
+  return PAGE_WITH_RETRY.test(window.location.pathname) && READ_WITH_RETRY.test(config?.url ?? '')
+}
+
 export function isSetupRequiredResponse(status: number | undefined, data: unknown): boolean {
   if (status !== 503) return false
   if (typeof data === 'string') return data.includes('setup_required')
@@ -187,6 +201,7 @@ api.interceptors.response.use(
       error.response?.status < 600 &&
       error.config?.method === 'get' &&
       !error.config?.skipGlobalErrorRedirect &&
+      !retriedInPlace(error.config) &&
       !onErrorPage
     ) {
       window.location.href = '/error/500?code=' + error.response.status

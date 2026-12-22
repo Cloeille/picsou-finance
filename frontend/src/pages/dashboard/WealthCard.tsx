@@ -8,6 +8,9 @@ import { Text } from '@astryxdesign/core/Text'
 import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { PeriodChange } from '@/components/shared/PeriodChange'
 import { ValueChart } from '@/components/shared/ValueChart'
+import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { useHistory } from '@/features/history/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { historyMonths, pointsInRange, type Period } from '@/lib/periods'
@@ -37,7 +40,7 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
   // The dashboard payload carries twelve months of net worth. Only everything, or another mode,
   // needs `/api/history`; up to a year, net worth switches period without a request.
   const remote = mode !== 'net' || range === 'ALL'
-  const { data: remoteHistory } = useHistory(ids, historyMonths(range), false, remote)
+  const { data: remoteHistory, isError: historyFailed, refetch: refetchHistory } = useHistory(ids, historyMonths(range), false, remote)
   const points = useMemo(() => {
     // `useHistory` stays idle on an empty selection (financial mode without any investment):
     // that is an empty curve, not one still loading.
@@ -85,9 +88,15 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
 
         {/* Grows from a zero basis: its own content never sets the card's height, only the
             row does, and 220 px is the least the curve gets. */}
+        {remote && historyFailed && points != null && <RefreshFailed key={`${mode}-${historyMonths(range)}`} onRetry={() => refetchHistory()} />}
         <div className="flex min-h-[220px] flex-1 basis-0 flex-col">
-          {points == null ? (
-            <Skeleton height="100%" />
+          {points == null && historyFailed ? (
+            <ErrorState title={t('common.error')} onRetry={() => void refetchHistory()} />
+          ) : points == null ? (
+            <>
+              <SlowLoadingNotice key={`${mode}-${historyMonths(range)}`} />
+              <Skeleton height="100%" />
+            </>
           ) : points.length < 2 ? (
             <div className="flex flex-1 items-center justify-center">
               <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>

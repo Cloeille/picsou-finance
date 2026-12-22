@@ -5,7 +5,10 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { FactRow, FactTable } from '@/components/shared/FactTable'
+import { ErrorState } from '@/components/shared/ErrorState'
 import { PeriodChange } from '@/components/shared/PeriodChange'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { ValueChart } from '@/components/shared/ValueChart'
 import { useMoney } from '@/hooks/use-money'
 import { signedAmountClass } from '@/lib/money'
@@ -34,6 +37,8 @@ interface AccountsSummaryCardProps {
   value: number
   /** The same amount over time, oldest first, in the sign shown; null while it loads. */
   history: readonly { date: string; total: number }[] | null
+  /** Reads the history again, given when that failed: said over the curve, or in its place. */
+  onRetryHistory?: () => unknown
   /** A debt or a loan to a relative going down is repayment, not a loss: its change is not coloured. */
   neutralChange?: boolean
   /** The selection's own figures (its gain, a property's debt and equity), in that order. */
@@ -72,6 +77,7 @@ export function AccountsSummaryCard({
   label,
   value,
   history,
+  onRetryHistory,
   neutralChange = false,
   facts = [],
   footnote,
@@ -134,8 +140,15 @@ export function AccountsSummaryCard({
           </SegmentedControl>
         )}
 
-        {showsCurve && secondView && view === 'second' ? secondView.render(period) : !showsCurve ? null : points == null ? (
-          <Skeleton height={220} />
+        {showsCurve && onRetryHistory && points != null && <RefreshFailed onRetry={onRetryHistory} />}
+
+        {showsCurve && secondView && view === 'second' ? secondView.render(period) : !showsCurve ? null : onRetryHistory && points == null ? (
+          <ErrorState title={t('common.error')} onRetry={() => void onRetryHistory()} />
+        ) : points == null ? (
+          <div>
+            <SlowLoadingNotice />
+            <Skeleton height={220} />
+          </div>
         ) : points.length < 2 ? (
           <div className="flex h-[220px] items-center justify-center">
             <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>

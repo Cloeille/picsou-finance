@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type {
   Account,
   PeerLoanOverviewEntry,
@@ -10,6 +10,7 @@ import type {
   RealEstateSummary,
 } from '@/types/api'
 import type { NetWorthPoint } from '@/features/history/api'
+import { SLOW_AFTER_MS } from '@/components/shared/SlowLoadingNotice'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
 
@@ -230,6 +231,44 @@ function split(rows: Array<[string, Record<string, number>]>): NetWorthPoint[] {
     accounts: Object.fromEntries(Object.entries(totals).map(([id, total]) => [id, { total, invested: total, pnl: 0 }])),
   }))
 }
+
+describe('AccountsPage - a failed read', () => {
+  const accounts = [{ ...investmentAccount(1, 'PEA', 1000), name: 'Mon PEA' }]
+
+  it('keeps the accounts already read when a refresh fails, beside a retry', () => {
+    const refetch = vi.fn()
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false, isError: true, refetch })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+    render(<AccountsPage />)
+    expect(screen.getAllByText('Mon PEA').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the page is still loading beside its placeholders', () => {
+    vi.useFakeTimers()
+    try {
+      useAccounts.mockReturnValue({ data: undefined, isLoading: true })
+      useHistory.mockReturnValue({ data: undefined, isLoading: false })
+      render(<AccountsPage />)
+      act(() => vi.advanceTimersByTime(SLOW_AFTER_MS))
+      expect(screen.getByText('common.slowLoading.slow')).toBeInTheDocument()
+    } finally {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(TODAY)
+    }
+  })
+
+  it('offers a retry when the history fails, rather than saying there is none', () => {
+    const refetch = vi.fn()
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch })
+    render(<AccountsPage />)
+    expect(screen.queryByText('dashboard.noHistoryForRange')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('AccountsPage - unrealised gain', () => {
   beforeEach(() => {

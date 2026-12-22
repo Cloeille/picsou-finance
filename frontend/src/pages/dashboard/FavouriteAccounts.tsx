@@ -7,6 +7,7 @@ import { usePnl } from '@/features/dashboard/hooks'
 import { orderAccountsForList } from '@/features/accounts/display'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
@@ -37,7 +38,9 @@ export function FavouriteAccounts({ holdingAccountIds, pnlFromDate, range }: Pro
   return (
     // The columns follow the page's width, like the cards above, not the window's: the menu
     // takes 15rem of it from 1024 px.
-    <section aria-label={t('dashboard.favouriteAccounts')} className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @min-[65rem]:grid-cols-3">
+    <section aria-label={t('dashboard.favouriteAccounts')} className="flex flex-col gap-4">
+      {isError && <RefreshFailed onRetry={() => refetch()} />}
+      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @min-[65rem]:grid-cols-3">
       {pinned.map(account => (
         <FavouriteAccountCard
           key={account.id}
@@ -47,6 +50,7 @@ export function FavouriteAccounts({ holdingAccountIds, pnlFromDate, range }: Pro
           range={range}
         />
       ))}
+      </div>
     </section>
   )
 }
@@ -63,7 +67,7 @@ function FavouriteAccountCard({
   range: Period
 }) {
   const { t } = useTranslation()
-  const { data: pnlData, isLoading: isPnlLoading } = usePnl(withPerformance ? [account.id] : [], pnlFromDate)
+  const { data: pnlData, isLoading: isPnlLoading, isError: pnlFailed } = usePnl(withPerformance ? [account.id] : [], pnlFromDate)
   const allTime = pnlFromDate === undefined
   const pnl = allTime ? (pnlData?.pnl ?? null) : (pnlData?.rangePnl ?? null)
   const pnlPct = allTime ? (pnlData?.pnlPercent ?? null) : (pnlData?.rangePnlPercent ?? null)
@@ -93,7 +97,7 @@ function FavouriteAccountCard({
             <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
             {isPnlLoading ? (
               <Skeleton height={16} width={96} />
-            ) : pnl != null ? (
+            ) : pnl != null && !pnlFailed ? (
               <>
                 {pnl >= 0
                   ? <TrendUp className={cn('shrink-0', pnlColor || 'text-muted-foreground')} size={16} />
@@ -109,7 +113,7 @@ function FavouriteAccountCard({
                 <span className="text-muted-foreground">{t(`dashboard.periodChange.${range}`)}</span>
               </>
             ) : (
-              <span className="font-medium text-muted-foreground">{t('goals.noData')}</span>
+              <span className="font-medium text-muted-foreground">{t(pnlFailed ? 'common.error' : 'goals.noData')}</span>
             )}
           </div>
         )}

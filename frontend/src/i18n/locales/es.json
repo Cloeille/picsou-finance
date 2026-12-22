@@ -2,6 +2,12 @@
   "common": {
     "actions": "Acciones",
     "loading": "Cargando…",
+    "refreshFailed": "La actualización ha fallado: estas cifras pueden no estar al día.",
+    "slowLoading": {
+      "slow": "Sigue cargando…",
+      "long": "Está tardando más de lo habitual…",
+      "longAnswering": "Está tardando más de lo habitual, pero Picsou sigue respondiendo."
+    },
     "add": "Añadir",
     "save": "Guardar",
     "cancel": "Cancelar",

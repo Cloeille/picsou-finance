@@ -19,6 +19,8 @@ import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -126,7 +128,7 @@ export function AccountsPage() {
 
   // All non-pocket IDs for history query (split mode for per-account breakdown; full history so ALL reaches past 12 months)
   const allAccountIds = useMemo(() => nonPocketAccounts.map((a) => a.id), [nonPocketAccounts])
-  const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
+  const { data: historyData, isLoading: isHistoryLoading, isError: historyFailed, refetch: refetchHistory } = useHistory(allAccountIds, 1200, true)
 
   const filteredNonPockets = useMemo(
     () => filter === 'ALL' ? nonPocketAccounts : nonPocketAccounts.filter((a) => ASSET_GROUP_OF[a.type] === filter),
@@ -222,7 +224,7 @@ export function AccountsPage() {
   // Under Debts both read as what is owed.
   const isDebtFilter = filter === 'DEBTS'
   const summaryHistory = useMemo<NetWorthPoint[] | null>(() => {
-    if (!historyData) return isHistoryLoading ? null : []
+    if (!historyData) return isHistoryLoading || historyFailed ? null : []
     const ids = filteredNonPockets.map((a) => String(a.id))
     return historyData
       .filter((point) => point.accounts)
@@ -230,7 +232,7 @@ export function AccountsPage() {
         const total = ids.reduce((sum, id) => sum + (point.accounts![id]?.total ?? 0), 0)
         return { ...point, total: isDebtFilter ? -total : total }
       })
-  }, [historyData, isHistoryLoading, filteredNonPockets, isDebtFilter])
+  }, [historyData, isHistoryLoading, historyFailed, filteredNonPockets, isDebtFilter])
   const isReceivables = filter === 'RECEIVABLES'
   const summaryLabel =
     filter === 'ALL'
@@ -372,6 +374,7 @@ export function AccountsPage() {
             label={summaryLabel}
             value={isDebtFilter ? -totalBalance : totalBalance}
             history={summaryHistory}
+            onRetryHistory={historyFailed ? () => refetchHistory() : undefined}
             neutralChange={isDebtFilter || isReceivables}
             facts={summaryFacts}
             footnote={summaryFootnote}
@@ -379,16 +382,21 @@ export function AccountsPage() {
           />
         )}
 
-        {isAccountsError ? (
+        {/* A failed refresh says so above the accounts already read, as on the home page. */}
+        {isAccountsError && accounts && <RefreshFailed onRetry={() => refetchAccounts()} />}
+        {isAccountsError && !accounts ? (
           <ErrorState title={t('common.error')} onRetry={() => void refetchAccounts()} />
         ) : isLoading ? (
-          <Card padding={5}>
-            <div className="space-y-4" aria-hidden>
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} height={40} />
-              ))}
-            </div>
-          </Card>
+          <div>
+            <SlowLoadingNotice />
+            <Card padding={5}>
+              <div className="space-y-4" aria-hidden>
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} height={40} />
+                ))}
+              </div>
+            </Card>
+          </div>
         ) : filteredNonPockets.length === 0 ? (
           <Card padding={5}>
             {onlyClosedLoans ? (
@@ -438,7 +446,7 @@ export function AccountsPage() {
 
         {/* What the tab's accounts hold, line by line. It renders nothing on a tab whose accounts
             hold no position (current accounts, property). */}
-        {!isAccountsError && !isLoading && <PositionsCard accountIds={positionAccountIds} />}
+        {accounts && !isLoading && <PositionsCard accountIds={positionAccountIds} />}
       </div>
 
       {showPropertyModal && (

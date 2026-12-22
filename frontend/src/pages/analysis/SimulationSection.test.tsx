@@ -34,12 +34,13 @@ const goal = (overrides: Partial<GoalProgress>): GoalProgress => ({
 })
 const goalsQuery = vi.hoisted(() => ({
   isError: false,
+  keepsData: false,
   refetch: (() => {}) as () => void,
   data: [] as GoalProgress[],
 }))
 vi.mock('@/features/goals/hooks', () => ({
   useGoals: () => (goalsQuery.isError
-    ? { data: undefined, isError: true, refetch: goalsQuery.refetch }
+    ? { data: goalsQuery.keepsData ? goalsQuery.data : undefined, isError: true, refetch: goalsQuery.refetch }
     : { data: goalsQuery.data, isError: false, refetch: goalsQuery.refetch }),
 }))
 
@@ -76,8 +77,17 @@ describe('SimulationSection', () => {
     plan.monthly = 1000
     netWorth.value = 112000
     goalsQuery.isError = false
+    goalsQuery.keepsData = false
     goalsQuery.data = [goal({})]
     useAppStore.setState({ hideAmounts: false })
+  })
+
+  it('keeps its result when a refresh fails, and says so', () => {
+    goalsQuery.isError = true
+    goalsQuery.keepsData = true
+    render(<SimulationSection pyramid={pyramid} />)
+    expect(screen.getByText('common.refreshFailed')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.error')).not.toBeInTheDocument()
   })
 
   it('offers a retry instead of reporting no goals when the goals fail to load', () => {

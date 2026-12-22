@@ -114,7 +114,10 @@ through. Those formatters read the status and detail through `getErrorStatus(err
 The shared Axios client redirects ordinary GET 5xx errors to `/error/500`. Use
 `skipGlobalErrorRedirect: true` only for queries whose failure is expected to be
 shown inline by the current surface (for example bank institution search inside
-the add-account modal).
+the add-account modal). The priced figures of the home page, Accounts, one account and Analysis
+keep their page too, with a retry in place: see
+[Pages that keep their place on a 5xx](../features/frontend-error-display.md#pages-that-keep-their-place-on-a-5xx)
+before adding a read to one of these pages.
 
 ### Backend message language
 

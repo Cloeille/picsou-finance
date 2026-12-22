@@ -4,6 +4,7 @@ import { authKeys } from '@/features/auth/hooks'
 import { SETUP_STATUS_KEY } from '@/features/setup/hooks'
 import { isInsideDesktopShell } from '@/features/desktop/shell'
 import { getErrorStatus } from '@/lib/errors'
+import { answersHealthCheck } from '@/lib/server-health'
 import { useAppStore } from '@/stores/app-store'
 import { useConnectivityStore } from '@/stores/connectivity-store'
 import { useTranslation } from 'react-i18next'
@@ -24,8 +25,7 @@ export function ConnectionGuard({ children }: { children: ReactNode }) {
   const checkHealth = useCallback(async () => {
     setChecking(true)
     try {
-      const res = await fetch('/actuator/health', { signal: AbortSignal.timeout(5000) })
-      if (res.ok) {
+      if (await answersHealthCheck()) {
         if (queryClient) {
           if (queryClient.getQueryState(SETUP_STATUS_KEY)?.status === 'error') {
             queryClient.removeQueries({ queryKey: SETUP_STATUS_KEY, exact: true })

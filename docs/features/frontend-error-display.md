@@ -1,6 +1,6 @@
 # Feature: Frontend Error Display (`formatApiError` / `safeBackendMessage`)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -72,6 +72,31 @@ when it is scoped to a self-contained UI surface that can display the error
 inline. The first use is bank institution search inside `AddAccountModal`: an
 Enable Banking connector failure is actionable in the modal and should not tear
 down the Accounts page.
+
+### Pages that keep their place on a 5xx
+
+On the home page, Accounts, one account and Analysis, a 5xx on a read of priced figures
+(`READ_WITH_RETRY` in `lib/api-client.ts`: dashboard, accounts, holdings, prices, history, pyramid,
+diversification) does not redirect: its block shows `ErrorState` with a retry when it has
+nothing to show, or keeps the figures it had under a `RefreshFailed` line. Live `/prices` are the
+exception: without them the lines silently keep the prices they came with, and their date. An open account page also
+stays under that line when a refresh answers 404: a form may be open on it. The positions card is
+not shown on a tab whose last read had no line, even when its refresh failed: the first positions
+of a new account then wait for the next read, two minutes later at most. A reverse proxy that cuts a slow answer (504) therefore costs one block,
+not the page. Every other read there still redirects, because its block would hide the failure (a
+loan without its schedule shows the whole loan as owed), and so does the account list the
+add-account dialog asks for (`includeHidden`). A favourite's performance only says it failed: it is
+read again with the period or the page. Add a read to the list only once its
+block handles `isError`.
+
+### A load that lasts
+
+`components/shared/SlowLoadingNotice.tsx` goes beside the placeholders of those pages. It says
+nothing for 3 s, then that the page is still loading; after 10 s, that this is longer than usual.
+It adds that Picsou still responds only while `/actuator/health` does, asked again every 15 s.
+A failed check only takes that back: it may be queued behind the page's own requests. The notice
+is a `role="status"` region, mounted empty and outside `aria-busy` so that a screen reader
+announces each change.
 
 ### Error pages and the crash screen
 

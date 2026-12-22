@@ -1,0 +1,1 @@
+- **Slow pages say so.** When the home page, Accounts, an account or Analysis takes more than a few seconds, a line says it is still loading, then whether Picsou still responds.

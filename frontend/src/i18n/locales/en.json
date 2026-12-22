@@ -2,6 +2,12 @@
   "common": {
     "actions": "Actions",
     "loading": "Loading…",
+    "refreshFailed": "The refresh failed: these figures may be out of date.",
+    "slowLoading": {
+      "slow": "Still loading…",
+      "long": "This is taking longer than usual…",
+      "longAnswering": "This is taking longer than usual, but Picsou is still responding."
+    },
     "add": "Add",
     "save": "Save",
     "cancel": "Cancel",

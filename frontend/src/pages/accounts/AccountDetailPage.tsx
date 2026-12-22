@@ -30,6 +30,8 @@ import { MonthEndBalanceModal } from '@/components/shared/MonthEndBalanceModal'
 import { useAppStore } from '@/stores/app-store'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { buildBackState } from '@/lib/back-navigation'
 import { LoanDetailSection } from '@/components/loan/LoanDetailSection'
 import { PeerLoanDetailSection } from '@/components/peer-loan/PeerLoanDetailSection'
@@ -96,7 +98,7 @@ export function AccountDetailPage() {
 
   const { data: account, isLoading, isError, error, refetch } = useAccount(accountId)
   const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
-  const { data: accounts } = useAccounts()
+  const { data: accounts, isError: accountsFailed, refetch: refetchAccounts } = useAccounts()
   const updateAccount = useUpdateAccount()
   const updateDebt = useUpdateDebtMetadata()
   const deleteAccount = useDeleteAccount()
@@ -109,7 +111,7 @@ export function AccountDetailPage() {
   const loans = Array.isArray(loansQuery.data) ? loansQuery.data : []
   const showLoans = isCrowdfunding && (loansQuery.isLoading || loans.length > 0)
   const showGenericHoldings = showHoldings && !showLoans
-  const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
+  const { data: holdings, isError: holdingsFailed, refetch: refetchHoldings } = useHoldingsWithLivePrices(accountId, showHoldings)
   const { data: positions } = useAccountPositions(accountId, showGenericHoldings)
   // Lines no running loan stands for still count in the account's value: a subscription still in
   // collection joins the positions, any other line stays under "Other lines", a repaid loan's
@@ -134,7 +136,7 @@ export function AccountDetailPage() {
   const assignRepayment = useAssignPeerLoanRepayment()
   const openLoans = useOpenPeerLoans()
   // The whole history, as on the Accounts page: the card's period then filters what is loaded.
-  const { data: pnlData, isLoading: isPnlLoading } = useHistory(hasValidAccountId ? [accountId] : [], 1200)
+  const { data: pnlData, isLoading: isPnlLoading, isError: historyFailed, refetch: refetchHistory } = useHistory(hasValidAccountId ? [accountId] : [], 1200)
   const pinItem = usePinToDashboardItem({ id: accountId, dashboardPinned: account?.dashboardPinned })
   // A property's figures under its value are its line of the real-estate summary: the share and
   // the loans weighed the same way as on the Accounts page. Its section reads the same query.
@@ -318,8 +320,8 @@ export function AccountDetailPage() {
   // The figure's curve: the account's own line of the history the Accounts page draws. Loading,
   // it is null; once loaded, an account without readings has an empty one.
   const valueHistory = useMemo(
-    () => (pnlData ? pnlData.map((p) => ({ date: p.date, total: p.total })) : isPnlLoading ? null : []),
-    [pnlData, isPnlLoading],
+    () => (pnlData ? pnlData.map((p) => ({ date: p.date, total: p.total })) : isPnlLoading || historyFailed ? null : []),
+    [pnlData, isPnlLoading, historyFailed],
   )
 
   if (!account && !isLoading) {
@@ -340,6 +342,19 @@ export function AccountDetailPage() {
   const template = account ? accountTemplate(account.type) : null
   const isLoan = template === 'loan'
   const isPeerLoan = template === 'peerLoan'
+  // Reads whose own block does not say they failed. Some kept figures from before, an account
+  // deleted elsewhere included: the page stays, since a form may be open on it.
+  const outdatedReads = [
+    isError && refetch,
+    accountsFailed && accounts && refetchAccounts,
+    holdingsFailed && holdings && refetchHoldings,
+  ].filter((read) => typeof read === 'function')
+  // The others left something out: the accounts a loan's forms link it to, a crowdfunding account's
+  // lines beside its loans.
+  const missingReads = [
+    accountsFailed && !accounts && (isLoan || isPeerLoan) && refetchAccounts,
+    holdingsFailed && !holdings && showLoans && refetchHoldings,
+  ].filter((read) => typeof read === 'function')
   const isRealEstate = template === 'property'
   // A house has no ledger worth reading: what moves its value is the estimate, not transactions;
   // nor has a loan, whose schedule says more than its monthly debits, nor a loan to a relative,
@@ -551,11 +566,19 @@ export function AccountDetailPage() {
         )}
       />
 
+      {outdatedReads.length > 0 && (
+        <RefreshFailed key={accountId} onRetry={() => Promise.all(outdatedReads.map((read) => read()))} />
+      )}
+      {missingReads.length > 0 && (
+        <ErrorState title={t('common.error')} onRetry={() => missingReads.forEach((read) => void read())} />
+      )}
+
       {/* A loan waits for its schedule: its balance alone is the whole loan's, and would jump to
           the member's share once the schedule answers. A loan to a relative waits for its terms,
           which say whether there is anything to sum up. */}
       {(isLoading && !account) || (isLoan && isLoanLoading) || (isPeerLoan && isPeerLoanLoading) ? (
         <Card padding={5}>
+          <SlowLoadingNotice key={accountId} />
           <div className="flex flex-col gap-3">
             <Skeleton width={96} height={16} />
             <Skeleton width={224} height={40} />
@@ -570,6 +593,7 @@ export function AccountDetailPage() {
           label={summary.label}
           value={summary.value}
           history={valueHistory}
+          onRetryHistory={historyFailed ? () => refetchHistory() : undefined}
           facts={summary.facts}
           footnote={'footnote' in summary ? summary.footnote : undefined}
           showsCurve={summary.showsCurve}
@@ -623,6 +647,7 @@ export function AccountDetailPage() {
         <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
       ) : (
         <Card padding={5}>
+          <SlowLoadingNotice />
           <Skeleton height={128} />
         </Card>
       ))}
@@ -665,7 +690,9 @@ export function AccountDetailPage() {
           )
         ) : (
           <Card padding={5}>
-            <Skeleton height={128} />
+            {holdingsFailed
+              ? <ErrorState title={t('common.error')} onRetry={() => void refetchHoldings()} />
+              : <><SlowLoadingNotice /><Skeleton height={128} /></>}
           </Card>
         )
       )}

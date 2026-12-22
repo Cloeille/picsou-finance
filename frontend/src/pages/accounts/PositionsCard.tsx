@@ -13,6 +13,8 @@ import { signedAmountClass } from '@/lib/money'
 import { cn, FRESHNESS_TEXT_CLASS, formatDate, formatPercent, formatQuantity } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { ASSET_GROUP_OF } from '@/features/accounts/asset-groups'
@@ -75,6 +77,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
   if (isLoading) {
     return (
       <Card padding={5}>
+        <SlowLoadingNotice />
         <div className="space-y-4" aria-busy>
           <Skeleton width={120} height={24} />
           {Array.from({ length: 3 }).map((_, index) => (
@@ -87,7 +90,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
 
   // Shown rather than hidden: an empty card would read as "nothing held", the wrong conclusion
   // when the positions could not be loaded.
-  if (isError) {
+  if (isError && !data) {
     return (
       <Card padding={5}>
         <Heading level={2}>{t('accounts.positions.title')}</Heading>
@@ -100,6 +103,8 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
 
   return (
     <Card padding={5}>
+      {/* The lines below were read before: they stay, and the card says the refresh failed. */}
+      {isError && <RefreshFailed onRetry={() => refetch()} />}
       <List
         className="picsou-list-ends-card"
         density="compact"

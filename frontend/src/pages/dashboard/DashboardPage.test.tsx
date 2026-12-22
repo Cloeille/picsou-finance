@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { dashboardApi } from '@/features/dashboard/api'
 import { createQueryClient } from '@/lib/query-client'
+import { SLOW_AFTER_MS } from '@/components/shared/SlowLoadingNotice'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -213,6 +214,37 @@ describe('DashboardPage wealth modes', () => {
     fireEvent.click(radio('dashboard.modes.financial'))
     const financial = allocationSpy.mock.calls.at(-1)?.[0] as { items: { accountId: number }[] }
     expect(financial.items.map((d) => d.accountId)).toEqual([1, 4])
+  })
+
+  it('says the page is still loading beside its placeholders', () => {
+    vi.useFakeTimers()
+    try {
+      hooks.useDashboard.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() })
+      renderDashboard()
+      act(() => vi.advanceTimersByTime(SLOW_AFTER_MS))
+      expect(screen.getByText('common.slowLoading.slow')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the longer curve of a failed refresh, and says so', () => {
+    const refetch = vi.fn()
+    hooks.useHistory.mockReturnValue({ data: [], isError: true, refetch })
+    renderDashboard()
+    fireEvent.click(radio('dashboard.periods.ALL'))
+    expect(screen.getByText('common.refreshFailed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a retry when the longer history fails, instead of a placeholder that never ends', () => {
+    const refetch = vi.fn()
+    hooks.useHistory.mockReturnValue({ data: undefined, isError: true, refetch })
+    renderDashboard()
+    fireEvent.click(radio('dashboard.periods.ALL'))
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
   })
 
   it('draws an empty curve, not a loading one, when the mode counts no account', () => {
