@@ -1986,9 +1986,16 @@ async fn a_pending_repayment_of_another_project_at_the_same_second_is_not_counte
     ];
     answer(&sidecar, "/portfolio", read(done, "20")).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    let rows = wallet_transactions(&app).await;
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(total(rows), d("20.00"));
+    // Each under its own name: the one stored first keeps its number.
+    let mut rows = wallet_transactions(&app).await;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("REPAYMENT a".to_owned(), d("10.00")),
+            ("REPAYMENT b".to_owned(), d("10.00")),
+        ]
+    );
 }
 
 #[tokio::test]
