@@ -16,6 +16,7 @@ const NEW_SESSION = { isActive: true, connectedAt: '2026-01-15T10:01:00Z' }
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.setSystemTime(new Date('2026-01-15T10:00:00Z'))
   onConnected.mockReset()
   get.mockReset().mockResolvedValue({ data: { isActive: false } })
   post.mockReset()
@@ -71,7 +72,7 @@ it('asks again when the network is not back yet on a return past the wait', asyn
   await confirmInApp(Promise.reject(new Error('Network Error')))
   get.mockRejectedValue(new Error('Network Error'))
   // Suspended meanwhile: the clock moves, no timer runs.
-  vi.setSystemTime(Date.now() + 200_000)
+  vi.setSystemTime(new Date('2026-01-15T10:03:20Z'))
   await vi.advanceTimersByTimeAsync(6_000)
   expect(onConnected).not.toHaveBeenCalled()
   expect(screen.getByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
