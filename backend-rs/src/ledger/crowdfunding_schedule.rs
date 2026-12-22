@@ -57,6 +57,8 @@ pub enum ScheduleError {
     MonthlyTooShort,
     /// The new terms put an instalment still owed on or before one already paid.
     DueBeforePaid,
+    /// The amount invested is not a whole number of cents.
+    InvestedNotWholeCents,
 }
 
 impl ScheduleError {
@@ -74,6 +76,7 @@ impl ScheduleError {
             Self::DueBeforePaid => {
                 "The new dates put an instalment still owed before one already paid"
             }
+            Self::InvestedNotWholeCents => "The amount invested must be a whole number of cents",
         }
     }
 }
@@ -116,6 +119,10 @@ pub fn generate(
     terms: &Terms,
     paid: &[InstalmentRecord],
 ) -> Result<Vec<InstalmentRecord>, ScheduleError> {
+    // The capital parts are rounded to the cent: a fraction of a cent would not add up.
+    if terms.invested_eur != scale(terms.invested_eur) {
+        return Err(ScheduleError::InvestedNotWholeCents);
+    }
     let dates = due_dates(terms)?;
     let repaid: Decimal = paid.iter().filter_map(|line| line.capital_eur).sum();
     if repaid > terms.invested_eur {
@@ -146,14 +153,15 @@ pub fn generate(
         line.number = Some(first_number + i32::try_from(offset).unwrap_or(i32::MAX - 1));
         schedule.push(line);
     }
+    // The bonus is paid once: what a paid instalment already carried is not paid again.
+    let bonus_paid: Decimal = paid.iter().filter_map(|line| line.bonus_eur).sum();
+    let bonus = scale(terms.bonus_eur) - bonus_paid;
     if let Some(last) = schedule.last_mut()
-        && terms.bonus_eur > Decimal::ZERO
+        && bonus > Decimal::ZERO
         && !last.paid
     {
-        last.bonus_eur = Some(scale(terms.bonus_eur));
-        last.amount_eur = last
-            .amount_eur
-            .map(|amount| amount + scale(terms.bonus_eur));
+        last.bonus_eur = Some(bonus);
+        last.amount_eur = last.amount_eur.map(|amount| amount + bonus);
     }
     Ok(schedule)
 }
@@ -509,6 +517,42 @@ mod tests {
         assert_eq!(edited[0], kept[0]);
         assert_eq!(edited[1].capital_owed_before_eur, Some(d("100.00")));
         assert_eq!(capital(&edited), d("100"));
+    }
+
+    #[test]
+    fn a_bonus_already_paid_is_not_paid_again_when_the_loan_grows() {
+        let mut before = terms(Repayment::Monthly, "100", "0", "2026-01-01", "2026-04-01");
+        before.bonus_eur = d("10");
+        let kept: Vec<_> = generate(&before, &[])
+            .unwrap()
+            .into_iter()
+            .map(|line| {
+                let on = line.due_on.unwrap().to_string();
+                paid(line, &on)
+            })
+            .collect();
+
+        let mut bigger = terms(Repayment::Monthly, "200", "0", "2026-01-01", "2026-05-01");
+        bigger.bonus_eur = d("10");
+        let schedule = generate(&bigger, &kept).unwrap();
+        let bonus: Decimal = schedule.iter().filter_map(|line| line.bonus_eur).sum();
+        assert_eq!(bonus, d("10"));
+        assert_eq!(schedule.last().unwrap().bonus_eur, None);
+    }
+
+    #[test]
+    fn an_amount_with_a_fraction_of_a_cent_is_refused() {
+        for repayment in [
+            Repayment::Bullet,
+            Repayment::Monthly,
+            Repayment::MonthlyInterest,
+        ] {
+            let odd = terms(repayment, "100.005", "5", "2026-01-01", "2027-01-01");
+            assert_eq!(
+                generate(&odd, &[]),
+                Err(ScheduleError::InvestedNotWholeCents)
+            );
+        }
     }
 
     #[test]
