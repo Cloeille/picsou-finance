@@ -105,7 +105,7 @@ Documentation lives in `docs/` and is written in **English**:
      `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
      (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
      `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
-     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
+     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Run `make docs-index`. Merge that commit to `main`.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
@@ -164,7 +164,8 @@ the checklist below.
 7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
    fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
    only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
-   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+   the other types the reviewer checks it. Do not edit the tables of
+   [`docs/INDEX.md`](docs/INDEX.md): each release rewrites them from the header of each note.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and

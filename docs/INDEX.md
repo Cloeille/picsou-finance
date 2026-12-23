@@ -5,6 +5,9 @@
 >
 > This file is the entry point for technical documentation.
 > Read it first to know where to find information.
+>
+> Each release rewrites the tables below from the header of each note. Do not edit them: run
+> `make docs-index` to see the notes merged since.
 
 ## Architecture
 
