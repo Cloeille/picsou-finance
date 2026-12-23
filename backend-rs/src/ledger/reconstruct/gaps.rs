@@ -33,7 +33,7 @@ pub struct UnpricedLine {
 /// the trades against the stored prices, asks no provider and writes nothing. Anchored as the
 /// rebuild after a price alias is ([`super::rebuild_securities_history`]), on the latest stored
 /// day: a line that following a price settles here is one that rebuild draws, but on the days
-/// a held line, or the instrument it follows, still has no price.
+/// a held line has neither a price of its own nor one from the instrument it follows.
 pub async fn unpriced_lines(
     conn: &mut DbHandle<'_>,
     account: &Account,

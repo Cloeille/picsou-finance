@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Card } from '@astryxdesign/core/Card'
@@ -6,12 +6,16 @@ import { Text } from '@astryxdesign/core/Text'
 import { HoldingPriceAliasField } from '@/components/shared/HoldingPriceAliasField'
 import { useAccountHistoryGaps } from '@/features/accounts/hooks'
 import { formatDate } from '@/lib/utils'
+import type { HistoryGap } from '@/types/api'
 
 interface HistoryGapsNoticeProps {
   accountId: number
   /** The owner only: a co-owner can neither set an alias nor read one of a line sold since. */
   canFollow: boolean
 }
+
+/** The ticker tells apart two lines of one name (a share before and after a change of ISIN). */
+const nameOf = (gap: HistoryGap) => (gap.name ? `${gap.name} (${gap.ticker})` : gap.ticker)
 
 /**
  * Why a synced securities account's curve starts or resumes late (#1513): a day on which one held
@@ -23,6 +27,7 @@ interface HistoryGapsNoticeProps {
  */
 export function HistoryGapsNotice({ accountId, canFollow }: HistoryGapsNoticeProps) {
   const { t } = useTranslation()
+  const id = useId()
   const { data: gaps } = useAccountHistoryGaps(accountId)
   // One alias field per line, however many periods it blocks, by ticker with its name.
   const [lines, setLines] = useState<Array<{ ticker: string; name: string }>>([])
@@ -31,7 +36,7 @@ export function HistoryGapsNotice({ accountId, canFollow }: HistoryGapsNoticePro
     // Adjusting state while rendering: React re-renders at once, before painting.
     setLines([...lines, ...unseen
       .filter((gap, index) => unseen.findIndex(other => other.ticker === gap.ticker) === index)
-      .map(gap => ({ ticker: gap.ticker, name: gap.name ?? gap.ticker }))])
+      .map(gap => ({ ticker: gap.ticker, name: nameOf(gap) }))])
   }
   const open = gaps ?? []
   if (open.length === 0 && (!canFollow || lines.length === 0)) return null
@@ -54,7 +59,7 @@ export function HistoryGapsNotice({ accountId, canFollow }: HistoryGapsNoticePro
             <li key={`${gap.ticker}-${gap.from}`}>
               <Text>
                 {t('accounts.historyGaps.line', {
-                  name: gap.name ? `${gap.name} (${gap.ticker})` : gap.ticker,
+                  name: nameOf(gap),
                   from: formatDate(gap.from),
                   to: formatDate(gap.to),
                 })}
@@ -66,9 +71,9 @@ export function HistoryGapsNotice({ accountId, canFollow }: HistoryGapsNoticePro
         {canFollow && (
           <>
             <Text type="supporting" color="secondary">{t('accounts.historyGaps.help')}</Text>
-            {lines.map(line => (
-              <div key={line.ticker} className="flex flex-col gap-1">
-                <Text weight="medium">{line.name}</Text>
+            {lines.map((line, index) => (
+              <div key={line.ticker} role="group" aria-labelledby={`${id}-${index}`} className="flex flex-col gap-1">
+                <Text id={`${id}-${index}`} weight="medium">{line.name}</Text>
                 <HoldingPriceAliasField accountId={accountId} ticker={line.ticker} open />
               </div>
             ))}

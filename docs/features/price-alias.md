@@ -84,8 +84,9 @@ sync day.
   if longer, and a daily one hides until then the days it shares with a blocking line; a line sold
   on a Monday and not priced since the Friday can be named for that weekend if no other line was
   held; the days a rarely priced fund leaves undrawn stay empty once the other lines are settled,
-  and the fund is not named (nor is a line made to follow such a fund). The message shown to the
-  owner then says that no long period without a price is left to report, and that a day on which a
+  and the fund is not named (nor is a line made to follow such a fund, unless it once had daily
+  prices of its own and the fund's are more than 45 days apart). The message shown to the owner
+  then says that no long period without a price is left to report, and that a day on which a
   held line has no price stays empty; after a reload, or for a co-owner, nothing is shown.
   Every blocking line of a day is named, so following one price never leaves the curve empty for
   another blocking line without a word. The account page shows them under the summary with why the curve starts

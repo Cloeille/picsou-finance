@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import type { HistoryGap } from '@/types/api'
 import { HistoryGapsNotice } from './HistoryGapsNotice'
 
@@ -54,6 +54,9 @@ describe('HistoryGapsNotice', () => {
     expect(screen.getByText('accounts.historyGaps.line GONE2 | on 2025-10-01 | on 2025-11-27')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(screen.getAllByTestId('alias-field').map(field => field.textContent)).toEqual(['GONE1', 'GONE2'])
+    // The fields share their labels: each group says which line it is for.
+    expect(within(screen.getByRole('group', { name: 'Gone One SA (GONE1)' })).getByTestId('alias-field')).toHaveTextContent('GONE1')
+    expect(within(screen.getByRole('group', { name: 'GONE2' })).getByTestId('alias-field')).toHaveTextContent('GONE2')
   })
 
   it('names the lines to a co-owner without offering a price to follow', () => {
