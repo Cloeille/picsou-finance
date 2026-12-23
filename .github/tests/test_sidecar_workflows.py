@@ -831,16 +831,48 @@ def _gate(needs):
 
 
 class CiJobSelectionTest(unittest.TestCase):
-    def test_only_a_pull_requests_stale_run_is_cancelled(self):
+    def test_only_a_pull_requests_stale_run_is_cancelled_and_main_pushes_wait_in_line(self):
+        def group(expression, event, ref, run, number=""):
+            github = {"workflow": "W", "event_name": event, "ref": ref, "run_id": run,
+                      "event": {"pull_request": {"number": number}}}
+            return _eval_gha_lines(expression, {"github": github})
+
+        main, release, tag = "refs/heads/main", "refs/heads/release/1.3", "refs/tags/1.3.12"
         for path in (CI_WORKFLOW, CODEQL_WORKFLOW):
             with self.subTest(workflow=path.name):
                 concurrency = _load(path)["concurrency"]
-                self.assertEqual(
-                    concurrency["group"],
-                    "${{ github.workflow }}-${{ github.event_name == 'pull_request'"
-                    " && github.event.pull_request.number || github.run_id }}",
-                )
                 self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+                key = concurrency["group"]
+                self.assertEqual(group(key, "pull_request", "refs/pull/7/merge", 1, 7), ["W-7"])
+                # One run of main at a time: the nightly images follow the order of the commits.
+                self.assertEqual(group(key, "push", main, 1), ["W-main"])
+                self.assertEqual(group(key, "push", main, 2), ["W-main"])
+                # A shared group would let a newer run replace one of these while it waits.
+                for event, ref in [("push", release), ("push", tag), ("schedule", main)]:
+                    self.assertEqual(group(key, event, ref, 3), ["W-3"])
+
+    def test_the_nightly_run_selects_macos_alone_and_a_push_to_main_skips_it(self):
+        workflow = _load(CI_WORKFLOW)
+        self.assertEqual(len(workflow.get("on", workflow.get(True))["schedule"]), 1)
+        jobs = workflow["jobs"]
+        env = next(step for step in jobs[SELECTOR]["steps"] if step.get("id") == "sidecars")["env"]
+
+        def running(event, ref, ref_type="branch"):
+            github = {"event_name": event, "ref": ref, "ref_type": ref_type}
+            ctx = {"github": github, "steps": {"filter": {"outcome": "skipped", "outputs": {"sidecar_count": 0}}}}
+            changes = "".join(_eval_gha_lines(env["CHANGES"], ctx)) or "[]"
+            every = _eval_gha_expr(jobs[SELECTOR]["outputs"]["all"][3:-2], ctx)
+            selection = _select_sidecars([], every=every, changes=json.loads(changes))
+            outputs = {"all": json.dumps(every), "jobs": selection["jobs"]}
+            ctx["needs"] = {"changes": {"outputs": outputs}}
+            return {name for name in _selectable(jobs) if _eval_gha_expr(jobs[name]["if"], ctx)}
+
+        self.assertEqual(running("schedule", "refs/heads/main"), {"desktop-macos"})
+        self.assertEqual(running("push", "refs/heads/main"), _selectable(jobs) - {"desktop-macos"})
+        self.assertEqual(running("push", "refs/heads/release/1.3"), _selectable(jobs))
+        self.assertEqual(running("push", "refs/tags/1.3.12", "tag"), _selectable(jobs) - DESKTOP_JOBS)
+        # The nightly run is not a push: it publishes no image.
+        self.assertTrue(jobs[PUBLISH]["if"].startswith("github.event_name == 'push' && "))
 
     def test_codeql_selection_fails_open(self):
         # Every way the file list can be missing or too big for an env var must analyse all languages.
@@ -860,7 +892,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = _load(CI_WORKFLOW)["jobs"]
         outputs = jobs[SELECTOR]["outputs"]
         self.assertEqual(outputs, {
-            "all": "${{ steps.filter.outcome == 'skipped' }}",
+            "all": "${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped' }}",
             "wide": "${{ steps.filter.outcome == 'skipped' || "
                     "(contains(fromJSON(steps.sidecars.outputs.jobs), 'backend-rs') && "
                     "contains(fromJSON(steps.sidecars.outputs.jobs), 'sidecar')) }}",
@@ -877,8 +909,9 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertEqual(_filter_step(jobs)["with"]["list-files"], "json")
         sidecars = next(step for step in jobs[SELECTOR]["steps"] if step.get("id") == "sidecars")
         self.assertEqual(sidecars["env"], {
-            "ALL": "${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}",
-            "CHANGES": "${{ steps.filter.outputs.changes }}",
+            "ALL": "${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped'"
+                   " || steps.filter.outputs.sidecar_count >= 1000 }}",
+            "CHANGES": "${{ github.event_name == 'schedule' && '[\"desktop-macos\"]' || steps.filter.outputs.changes }}",
             "FILES": "${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}",
             "DRAFT": "${{ github.event.pull_request.draft == true }}",
         })
@@ -913,7 +946,9 @@ class CiJobSelectionTest(unittest.TestCase):
                     "needs.changes.outputs.all == 'true' || "
                     f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')"
                 )
-                expected_if = f"github.ref_type != 'tag' && ({selected})" if name in DESKTOP_JOBS else selected
+                not_a_main_push = "(github.event_name != 'push' || github.ref != 'refs/heads/main') && "
+                macos = not_a_main_push if name == "desktop-macos" else ""
+                expected_if = f"github.ref_type != 'tag' && {macos}({selected})" if name in DESKTOP_JOBS else selected
                 self.assertEqual(jobs[name]["if"], expected_if)
 
     def test_only_a_full_run_reports_the_required_check(self):
@@ -1271,7 +1306,7 @@ class CiJobSelectionTest(unittest.TestCase):
             _run_commands(jobs["ci-ok"]),
         )
 
-    def test_rust_caches_are_saved_by_branch_pushes_only(self):
+    def test_no_pull_request_or_tag_saves_a_rust_cache(self):
         # A cache saved by a pull request is visible to that pull request alone and counts
         # against the repository's 10 GB.
         steps = [(name, step) for name, job in _load(CI_WORKFLOW)["jobs"].items()
@@ -1280,7 +1315,9 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertEqual({name for name, _ in steps}, {"backend-rs", "desktop", "desktop-windows", "desktop-macos"})
         for name, step in steps:
             with self.subTest(job=name):
-                self.assertIn("github.event_name == 'push' && github.ref_type == 'branch'", step["with"]["save-if"])
+                # The desktop jobs also save from the nightly run, the only one of main that builds macOS.
+                saved_by = "github.event_name != 'pull_request'" if name in DESKTOP_JOBS else "github.event_name == 'push'"
+                self.assertIn(f"{saved_by} && github.ref_type == 'branch'", step["with"]["save-if"])
 
     def test_the_demo_playwright_suite_runs_once(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
@@ -1352,7 +1389,7 @@ class CiJobSelectionTest(unittest.TestCase):
                 self.assertNotIn("restore-keys", save_step["with"])
                 self.assertEqual(restore_step["with"]["restore-keys"], "bun-${{ runner.os }}-")
 
-    def test_desktop_ci_jobs_save_cargo_registry_cache_on_branch_pushes_only(self):
+    def test_no_pull_request_or_tag_saves_the_desktop_cargo_registry_cache(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
         expected_path = "~/.cargo/registry/index\n~/.cargo/registry/cache\n"
         expected_key = "cargo-registry-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}"
@@ -1374,13 +1411,13 @@ class CiJobSelectionTest(unittest.TestCase):
                 self.assertLess(lookup_idx, build_idx)
                 self.assertLess(build_idx, save_idx)
                 self.assertTrue(lookup_step["uses"].startswith("actions/cache/restore@"))
-                self.assertEqual(lookup_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertEqual(lookup_step["if"], "github.event_name != 'pull_request' && github.ref_type == 'branch'")
                 self.assertIs(lookup_step["with"]["lookup-only"], True)
                 self.assertEqual(lookup_step["with"]["path"], expected_path)
                 self.assertEqual(lookup_step["with"]["key"], expected_key)
                 self.assertEqual(
                     save_step["if"],
-                    "github.event_name == 'push' && github.ref_type == 'branch' "
+                    "github.event_name != 'pull_request' && github.ref_type == 'branch' "
                     "&& steps.cargo-registry-cache.outputs.cache-hit != 'true'",
                 )
                 self.assertEqual(save_step["with"]["path"], expected_path)

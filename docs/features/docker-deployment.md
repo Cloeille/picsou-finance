@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -646,6 +646,10 @@ lint/typecheck/unit, Playwright e2e, every sidecar's image tests, the Compose si
 and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow on a successful `push` to `main` or a
 version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
+
+Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
+keeps its place, so `nightly` never goes back to an older commit, and a commit merged in a burst may
+have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
 
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
