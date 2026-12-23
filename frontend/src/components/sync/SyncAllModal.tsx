@@ -281,7 +281,7 @@ interface SyncAllModalProps {
 
 /**
  * Every provider connection with its status, synced in place from one dialog. A row that needs its
- * own form (Finary, an expired session, Revolut without remembered credentials) opens its Sync
+ * own form (Finary, an expired session, Revolut without an active Desktop session) opens its Sync
  * tab instead, and a row spins while its server-side job is queued or running.
  */
 export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAllModalProps) {
@@ -316,9 +316,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     || trStatus?.lastSyncCompletedAt != null
   const hasTrAccount = (accounts?.some(a => a.provider === 'Trade Republic') ?? false) || hasTrSession
   // Same "keep visible across soft-delete" rule as TR — see comment above.
-  // Remembered credentials play the role expiresAt played for TR: they mean
-  // a Revolut connection exists even if every synced account was soft-deleted.
-  const hasRevolutSession = revolutStatus?.connected === true || revolutStatus?.remembered === true
+  // The session row plays the role expiresAt played for TR: it means a Revolut connection
+  // exists even if every synced account was soft-deleted.
+  const hasRevolutSession = revolutStatus?.connected === true
   const hasRevolutAccount = (accounts?.some(a => a.provider === 'Revolut') ?? false) || hasRevolutSession
   const revolutReady = isRevolutReady(revolutStatus)
 
@@ -674,7 +674,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         // stays on until the discover → confirm effect below finishes or fails.
         clearRowError()
         prevRevolutRunningRef.current = undefined
-        startRevolutMutation.mutate({}, {
+        startRevolutMutation.mutate(undefined, {
           onSuccess: () => {
             // The hook caches the start response before this callback. Arm the transition
             // explicitly so a discovery that already finished is handled on the next effect.
@@ -713,9 +713,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   ])
 
   // Revolut discovery job finished: surface its error, or confirm everything
-  // it found. Keep `remember` true only when credentials are already remembered (server mode),
-  // so a desktop WebView session stays `remember_credentials = FALSE` just like RevolutTab's
-  // quick sync. voluntary=false keeps accounts the user deleted from coming back.
+  // it found. voluntary=false keeps accounts the user deleted from coming back.
   useEffect(() => {
     const running = revolutProgress.data?.running
     if (revolutPolling && prevRevolutRunningRef.current === true && running === false) {
@@ -735,7 +733,6 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         confirmRevolutMutation.mutate(
           {
             selectedExternalIds: data.discovered.map(d => d.externalId),
-            remember: revolutStatus?.remembered === true,
             voluntary: false,
           },
           {

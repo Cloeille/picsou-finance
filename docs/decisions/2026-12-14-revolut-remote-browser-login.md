@@ -143,6 +143,10 @@ session is gone a few minutes after the last login, so it almost always ends in 
   credentials, and the scheduler stops calling the sidecar (it reports `NeedsReauth` when a session
   exists). `RevolutTab` shows
   `RemoteBrowserView`, and the phone and passcode form goes away.
+- PR 4 (cleanup, done): the request fields (`phoneNumber`, `passcode`, `allowLogin`, `remember`), the
+  `remembered` status field and the stored-credentials code are deleted from the backend, the
+  frontend and the sidecar's compat comment. The columns stay in the schema, unread and unwritten.
+  The scheduled sync reports `NeedsReauth` for a connected member on Picsou Desktop too.
 - `docs/features/revolut-sidecar.md` is rewritten in PR 2 and PR 3. This ADR becomes Active with
   PR 2.
 - Issues #241, #1152, #1176, #1206, #1231 and #1240 close with PR 3.

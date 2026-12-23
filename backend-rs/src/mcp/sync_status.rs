@@ -62,27 +62,21 @@ fn push_reader(lines: &mut Vec<String>, source: &str, result: Result<Vec<String>
 }
 
 async fn revolut(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Error> {
-    let row: Option<(bool, Option<DateTime<Utc>>)> = crate::db::query_as(
-        "SELECT remember_credentials, last_synced_at FROM revolut_session \
-         WHERE member_id = $1 ORDER BY id LIMIT 1",
+    let row: Option<(Option<DateTime<Utc>>,)> = crate::db::query_as(
+        "SELECT last_synced_at FROM revolut_session WHERE member_id = $1 ORDER BY id LIMIT 1",
     )
     .bind(member_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((remembered, last_synced_at)) = row else {
+    let Some((last_synced_at,)) = row else {
         return Ok(vec![line("revolut", "NOT_CONNECTED", None, false, None)]);
-    };
-    let detail = if crate::connectors::revolut::remote_login(state) {
-        Some("sign in from the Sync page to refresh")
-    } else {
-        (!remembered).then_some("credentials not remembered")
     };
     Ok(vec![line(
         "revolut",
         "CONNECTED",
         last_synced_at,
         false,
-        detail,
+        Some("sign in from the Sync page to refresh"),
     )])
 }
 

@@ -47,12 +47,6 @@ class SyncRoutesTest(unittest.TestCase):
             self.assertEqual((other.status_code, other.json()), (401, {"error": "SESSION_EXPIRED"}))
             self.assertIsNotNone(remote.attempts.take_snapshot("member-42"))
 
-    def test_sync_ignores_the_former_login_fields(self):
-        remote.attempts.store_snapshot("member-42", SNAPSHOT)
-        body = {"memberId": "42", "phoneNumber": "+33600000000", "passcode": "000000", "allowLogin": False}
-        with self.client() as client:
-            self.assertEqual(client.post("/sync", headers=self.headers, json=body).json(), SNAPSHOT)
-
     def test_sync_rejects_a_body_without_member_id_with_400(self):
         with self.client() as client:
             self.assertEqual(client.post("/sync", headers=self.headers, json={}).status_code, 400)

@@ -42,7 +42,6 @@ def _profile_key(member_id: str) -> str:
 
 
 class SyncRequest(BaseModel):
-    # Fields of the former login form (phone, passcode, allowLogin) are accepted and ignored.
     memberId: str
 
 

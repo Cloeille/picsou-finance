@@ -1,6 +1,6 @@
 //! RevolutController (track T6): a manual sync is a background discovery the frontend polls for
 //! live progress (phase, approval countdown, accounts found); the member then picks the accounts
-//! to import and confirms. The scheduler's unattended resync imports everything at once.
+//! to import and confirms. The scheduler never harvests: a sign-in is always interactive.
 
 mod adapter;
 pub mod progress;
@@ -67,20 +67,8 @@ const POOL: Pool = Pool {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SyncRequest {
-    phone_number: Option<String>,
-    passcode: Option<String>,
-}
-
-impl Validate for SyncRequest {
-    fn validate(&self, _: &mut Errors) {}
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ConfirmSyncRequest {
     selected_external_ids: Option<Vec<Option<String>>>,
-    remember: Option<bool>,
     voluntary: Option<bool>,
 }
 
@@ -88,21 +76,17 @@ impl Validate for ConfirmSyncRequest {
     fn validate(&self, _: &mut Errors) {}
 }
 
-/// Starts a discovery in the background (blank credentials fall back to the remembered ones) and
-/// answers 202 with its progress; a discovery already running is only reported.
-async fn sync_now(
-    State(state): State<AppState>,
-    auth: Auth,
-    ip: ClientIp,
-    Json(req): Json<SyncRequest>,
-) -> AppResult<Response> {
+/// Starts a discovery of the harvest the member's interactive login left in the sidecar, in the
+/// background, and answers 202 with its progress; a discovery already running is only reported.
+/// The request body, if any, is ignored.
+async fn sync_now(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> AppResult<Response> {
     consume(&state, &policies::REVOLUT_AUTH, &ip, RATE_LIMITED)?;
     let member_id = auth.member_id;
     let progress = &state.connectors.seams.revolut_progress;
     if progress.start_if_idle(member_id, state.clock.now()) {
         let task_state = state.clone();
         let submitted = state.connectors.jobs.submit("REVOLUT", POOL, async move {
-            sync::discover(&task_state, member_id, req.phone_number, req.passcode).await;
+            sync::discover(&task_state, member_id).await;
         });
         if submitted.is_err() {
             tracing::warn!("Revolut sync executor refused a job (member={member_id})");
@@ -130,8 +114,7 @@ async fn sync_progress(
     )
 }
 
-/// Persists the selection of the last discovery; `remember` stores the credentials, `voluntary`
-/// (an explicit Add-account) lifts the selected accounts' soft-delete tombstones.
+/// Persists the selection of the last discovery; `voluntary` (an explicit Add-account) lifts the selected accounts' soft-delete tombstones.
 async fn confirm_sync(
     State(state): State<AppState>,
     auth: Auth,
@@ -141,7 +124,6 @@ async fn confirm_sync(
         &state,
         auth.member_id,
         &req.selected_external_ids.unwrap_or_default(),
-        req.remember.unwrap_or(false),
         req.voluntary.unwrap_or(false),
     )
     .await?;
