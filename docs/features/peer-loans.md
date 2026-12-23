@@ -127,8 +127,9 @@ Edge cases:
   the alternative is accepting the label and letting the calculator apply it to
   capital anyway.)
 - a zero rate short-circuits the interest branch and the whole payment amortises;
-- the linked cash account must be in EUR, because the principal and the ledger are EUR
-  figures that are never converted a second time;
+- the linked cash account must be in EUR, and so must the transaction a loan or a repayment is
+  made from (a bank can send a euro account a row in another currency), because the principal
+  and the ledger are EUR figures that are never converted a second time;
 - a repayment date cannot be in the future: the ledger records completed payments, and the
   forecast belongs to `planned_*`; it cannot predate 1900 either, the lower bound of the
   lending date, because the date seeds the snapshot repair and the curve (add, edit and

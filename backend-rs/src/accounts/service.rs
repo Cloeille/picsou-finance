@@ -514,7 +514,7 @@ pub async fn update(
 
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     let name_changed = req.name() != account.name;
     let previous_type = account.account_type;
     let previous_currency = account.currency.clone();
@@ -541,10 +541,9 @@ pub async fn update(
     if account.is_manual {
         match account.provider.as_deref().filter(|p| !p.trim().is_empty()) {
             None => account.logo_url = None,
+            // Same bank as `existing`: keep its logo, as a save this one waited for may have changed both.
             Some(_) => {
-                if let Some(logo_url) = resolved_logo {
-                    account.logo_url = logo_url;
-                }
+                account.logo_url = resolved_logo.unwrap_or_else(|| existing.logo_url.clone());
             }
         }
     }
@@ -626,9 +625,13 @@ pub async fn update(
     {
         let old = account.current_balance;
         let new_balance = signed_balance(account.account_type, typed);
-        account.current_balance = new_balance;
-        // Only a figure that changed is a statement: the form resends the balance it opened with.
-        if new_balance != old {
+        // Only a figure that changed is a statement: the form resends the balance it opened with,
+        // which an entry this save waited for may have moved since.
+        let resent = new_balance == existing.current_balance;
+        if !resent {
+            account.current_balance = new_balance;
+        }
+        if !resent && new_balance != old {
             let snap = valuation::upsert_snapshot_from_native(
                 &mut tx.as_handle(),
                 &ctx,
@@ -816,7 +819,7 @@ pub async fn set_hidden(
 ) -> AppResult<axum::Json<AccountResponse>> {
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     account.hidden = req.hidden;
     let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
     account.updated_at = saved.updated_at;
@@ -995,7 +998,7 @@ pub async fn add_snapshot(
         .await;
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     if account.account_type == AccountType::PeerLoan {
         return Err(AppError::BadRequest(
             "A peer loan's balance comes from its repayment ledger, not a manual snapshot"

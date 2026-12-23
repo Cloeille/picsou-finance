@@ -15,7 +15,7 @@ use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{
     Account, AccountType, ValuationConfidence, ValuationMode, ValuationStatus,
 };
-use crate::ledger::{access, accounts, valuation};
+use crate::ledger::{access, accounts, members, valuation};
 use crate::market::cerema::{PropertyKind, ValuationInput, ValuationResult};
 use crate::market::geocoding;
 use crate::market::insee::YearMonth;
@@ -611,6 +611,8 @@ async fn estimate_for(
     // Whatever the mode: it is read again below, and may have become ESTIMATED meanwhile.
     valuation::prefetch_for(&mut state.db.pool_handle(), prices, account, today).await?;
     let mut tx = state.db.begin().await?;
+    members::lock_shared(&mut tx, metadata.member_id).await?;
+    accounts::lock(&mut tx, account.id).await?;
     if let Some(geo) = &geocode_update {
         persist_geocode(&mut tx.as_handle(), &metadata, geo, now).await?;
     }
@@ -704,6 +706,7 @@ async fn finish_failed(
         valuation::prefetch_for(&mut state.db.pool_handle(), prices, account, today).await?;
     }
     let mut tx = state.db.begin().await?;
+    accounts::lock(&mut tx, account.id).await?;
     if let Some(geo) = geocode_update {
         persist_geocode(&mut tx.as_handle(), metadata, geo, state.clock.now()).await?;
     }

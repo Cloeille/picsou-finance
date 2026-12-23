@@ -26,6 +26,23 @@ pub async fn find_by_id_and_account<'e>(
         .await
 }
 
+/// [`find_by_id_and_account`] for a request that rewrites the row: it stays locked until the
+/// transaction ends. Taken before the account's lock, as an import changes rows, then balances.
+pub async fn lock_by_id_and_account<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// A transaction on any account the member owns.
 pub async fn find_by_id_and_member<'e>(
     db: impl DbExec<'e>,
@@ -115,6 +132,7 @@ pub(super) struct StoredMovement {
     pub description: String,
     pub external_id: Option<String>,
     pub external_transaction_id: Option<String>,
+    pub native_currency: String,
 }
 
 pub(super) async fn synced_for_import<'e>(
@@ -123,7 +141,8 @@ pub(super) async fn synced_for_import<'e>(
     from: Option<NaiveDate>,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT date, amount, description, external_id, external_transaction_id, native_currency \
+         FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
     )
     .bind(account_id)
@@ -501,12 +520,13 @@ pub async fn earliest_synced_date<'e>(
 
 /// Leaves an immediate-debit card's synced rows out of every budget (#667): the current account
 /// it draws on carries each purchase too, and that line is the one counted. `drawn_on` are the
-/// current accounts this sync wrote that may be that account. Only the card's rows dated from
-/// the day all of them hold synced rows are left out: the card's own account is one of them, and
-/// any older purchase may have no copy there, so it stays the only trace. Every other synced row
-/// of the card counts again, so the rows come back once no such account remains (deleted here,
-/// taken over by hand). Manual rows are the member's own and keep counting. Nothing else sets the
-/// flag on such a card. Returns the date rows are left out from, None when none are.
+/// current accounts this sync wrote, in the card's currency, that may be that account. Only the
+/// card's rows dated from the day all of them hold synced rows are left out: the card's own
+/// account is one of them, and any older purchase may have no copy there, so it stays the only
+/// trace. Every other synced row of the card counts again, so the rows come back once no such
+/// account remains (deleted here, taken over by hand). Manual rows are the member's own and keep
+/// counting. Nothing else sets the flag on such a card. Returns the date rows are left out from,
+/// None when none are.
 pub async fn leave_card_copies_out_of_budget(
     conn: &mut DbHandle<'_>,
     account: &Account,
