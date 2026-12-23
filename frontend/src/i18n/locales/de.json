@@ -2611,12 +2611,6 @@
       "noSession": "Keine Sitzung",
       "sessionActive": "Sitzung aktiv",
       "scope": "Importiert Girokonten, Sparprodukte, Depots (PEA, Wertpapierdepot) mit ihren Positionen, Lebensversicherung (nur Saldo) und Kredite, soweit die Website der Bank sie anzeigt. Produkte, die Picsou nicht kennt, werden aufgelistet, nie geraten.",
-      "notice": {
-        "neverStored": "Dein Passwort wird nie gespeichert: Du klickst es auf der Tastatur der Bank, die unten angezeigt wird.",
-        "noRetry": "Es gibt nur einen Versuch. Ein falsches Passwort zählt für das Limit der Bank und nichts wird automatisch wiederholt.",
-        "lockRisk": "Zu viele falsche Versuche können Deinen Zugang bei der Bank sperren.",
-        "unverified": "Noch nicht an einem echten Konto geprüft: Die Anmeldeseite wurde geprüft, die Zwei-Faktor-Anmeldung und der Import folgen dem Open-Source-Modul woob."
-      },
       "approvalPrompt": "Bestätige die Anmeldung in der mobilen App Deiner Bank.",
       "approvalHint": "Diese Seite wartet auf Deine Bestätigung und importiert dann Deine Konten. Wenn keine Benachrichtigung erscheint, prüfe das mit Clé Digitale verknüpfte Gerät oder öffne die Banking-App unter Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Verbleibende Zeit:",
@@ -2686,7 +2680,8 @@
     "keypad": {
       "incomplete": "Gib alle Ziffern ein, bevor du bestätigst."
     },
-    "fileMissing": "Wähle zuerst eine Datei."
+    "fileMissing": "Wähle zuerst eine Datei.",
+    "unverifiedConnector": "Dieser Connector wurde noch nicht an einem echten Konto geprüft. Vergleiche Deine Salden mit denen auf der Website der Bank."
   },
   "settings": {
     "install": {

@@ -113,6 +113,8 @@ copying hooks. For a standard provider:
    in all four locales. For a custom challenge, reuse `ConnectorField`, `ConnectorSubmit`
    and `ConnectorSessionActions` from `components/sync/ConnectorControls.tsx` around it.
    Keep the bank's keypad positions and pending challenge in the component.
+   Pass `unverified` while nobody has run the connector on a real account
+   ([rule 9](../../CONTRIBUTING.md#before-you-open-a-pull-request)): the panel then says so.
 6. In `components/sync/SyncAllModal.tsx`, add the icon and one unconditional
    `useSidecarRow('<id>', 'Display name')` call. Supply a third argument if the
    account provider differs from the display name. The connector slug is the tab id.

@@ -2996,12 +2996,6 @@
       "noSession": "No session",
       "sessionActive": "Session active",
       "scope": "Imports current accounts, savings, securities accounts (PEA, securities account) with their positions, life insurance (balance only) and loans, as far as the bank's site exposes them. Products Picsou does not recognise are listed, never guessed.",
-      "notice": {
-        "neverStored": "Your password is never stored: you click it on the bank's own keypad, shown below.",
-        "noRetry": "Only one attempt is made. A wrong password counts against the bank's limit and nothing is retried automatically.",
-        "lockRisk": "Too many wrong attempts can lock your access at the bank.",
-        "unverified": "Not yet verified against a real account: the login page was checked, but the second factor and the data import follow the open-source woob module."
-      },
       "approvalPrompt": "Approve the sign-in in your bank's mobile app.",
       "approvalHint": "This page waits for your approval, then imports your accounts. If no notification appears, check which device is paired with Clé Digitale or open the bank app under Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Time left:",
@@ -3071,7 +3065,8 @@
     "keypad": {
       "incomplete": "Enter every digit before confirming."
     },
-    "fileMissing": "Choose a file first."
+    "fileMissing": "Choose a file first.",
+    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site."
   },
   "settings": {
     "install": {
