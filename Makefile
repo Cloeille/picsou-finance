@@ -6,7 +6,7 @@ SIDECARS := $(patsubst services/%/Dockerfile,%,$(wildcard services/*-auth/Docker
 REMOTE   ?= origin
 PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
-.PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
+.PHONY: help changelog prepare-release dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
         test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
         new-migration new-connector
 
@@ -30,6 +30,7 @@ help:
 	@echo "make test-repo [TEST=pattern]  the repository checks in .github/tests (docs, workflows, conventions; needs PyYAML)"
 	@echo "make build [SERVICES=...]      the app and sidecar images, through Compose"
 	@echo "make changelog VERSION=x.y.z   move changelog.d/ and [Unreleased] into a [x.y.z] section"
+	@echo "make prepare-release [VERSION=x.y.z]  the release commit: changelog, versions, What's New to fill in"
 	@echo "make release VERSION=x.y.z     check CHANGELOG.md, tag, push the tag (CI publishes)"
 
 # --- dev ---------------------------------------------------------------------
@@ -202,6 +203,9 @@ SEMVER_PRE := ($(SEMVER_N)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)
 changelog:
 	@test -n "$(VERSION)" || { echo "usage: make changelog VERSION=x.y.z"; exit 1; }
 	python3 .github/scripts/changelog.py release $(VERSION) $$(date +%F)
+
+prepare-release:
+	$(PYTHON) .github/scripts/prepare_release.py $(VERSION)
 
 release:
 	@echo "$(VERSION)" | grep -Eq "^$(SEMVER_N)\.$(SEMVER_N)\.$(SEMVER_N)(-$(SEMVER_PRE)(\.$(SEMVER_PRE))*)?$$" \
