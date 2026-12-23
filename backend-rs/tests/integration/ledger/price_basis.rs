@@ -1,0 +1,280 @@
+//! A closed holding is valued on the basis of the prices it was traded at (#1515): the price
+//! source restates its past prices for later splits and rights issues, a ledger does not.
+
+use picsou::db::AsDbHandle;
+use picsou::ledger::model::{Account, AccountType, TransactionType};
+use picsou::ledger::reconstruct::{self, reconstruct};
+use picsou::testing::TestApp;
+use rust_decimal::Decimal;
+
+use super::manual_ledger::{FakePrices, d};
+use super::reconstruct::{
+    anchor, app, days_ago, follow, hold_today, insert_account, movement, now, price,
+    reconstructed_row, snapshots_of, synced_account, today, trade,
+};
+
+use TransactionType::{Buy, Sell};
+
+/// A synced PEA worth `balance` today.
+async fn pea(app: &TestApp, member: i64, balance: &str) -> Account {
+    let account = synced_account(member, "PEA", AccountType::Pea, "EUR");
+    let pea = insert_account(app, &account).await;
+    anchor(app, pea.id, today(), balance).await;
+    pea
+}
+
+/// The stored prices of `ticker`, one per day: the first `first` days ago, the last yesterday.
+async fn stored(app: &TestApp, ticker: &str, first: u64, prices: &[&str]) {
+    assert_eq!(prices.len() as u64, first);
+    for (day, eur) in (1..=first).rev().zip(prices) {
+        price(app, ticker, days_ago(day), eur).await;
+    }
+}
+
+/// 10 KEPT bought at 80 `first` days ago, still held and worth 80 every day: the 800 of the
+/// account today.
+async fn kept_line(app: &TestApp, pea: &Account, first: u64) {
+    stored(app, "KEPT", first, &vec!["80"; first as usize]).await;
+    trade(app, pea.id, days_ago(first), Buy, "KEPT", "10", "80").await;
+    hold_today(app, pea.id, "KEPT", "10").await;
+}
+
+/// The history the reconstruction draws, as (days ago, balance, invested).
+async fn history(app: &TestApp, pea: &Account, balance: &str) -> Vec<(u64, Decimal, Decimal)> {
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        pea,
+        &prices,
+        d(balance),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    drawn(app, pea).await
+}
+
+async fn drawn(app: &TestApp, pea: &Account) -> Vec<(u64, Decimal, Decimal)> {
+    let ago = |date: &str| (0..30).find(|n| days_ago(*n).to_string() == date).unwrap();
+    snapshots_of(app, pea.id)
+        .await
+        .into_iter()
+        .map(|(date, balance, invested)| (ago(&date), balance, invested))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_line_sold_before_a_rights_issue_the_source_never_lists_keeps_what_it_was_worth() {
+    // ACME traded around 2.00, then was sold. Since then a reverse split and a rights issue
+    // multiplied its past prices by 25 at the source, which lists the first one only. The prices
+    // paid are the proof: 50 against 2.00, 55 against 2.20, 52.50 against 2.00 on a rough day.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 6).await;
+    stored(&app, "ACME", 6, &["50", "51", "55", "54", "52.5", "52"]).await;
+    trade(&app, pea.id, days_ago(6), Buy, "ACME", "100", "2").await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "100", "2.2").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "200", "2").await;
+
+    // 100 shares at 2.00 then 2.04, 200 at 2.20 then 2.16: never 100 shares at 50.
+    assert_eq!(
+        history(&app, &pea, "800").await,
+        vec![
+            (6, d("1000"), d("1000")),
+            (5, d("1004"), d("1000")),
+            (4, d("1240"), d("1220")),
+            (3, d("1232"), d("1220")),
+            (2, d("800"), d("800")),
+            (1, d("800"), d("800")),
+            (0, d("800"), d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_line_traded_at_its_stored_prices_is_valued_at_them() {
+    // Bought at 100 on a day that closed at 104, sold at 110 on a day that closed at 108: the
+    // stored prices are those of the trades, and stay as they are.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 4).await;
+    stored(&app, "ACME", 4, &["104", "106", "108", "109"]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "10", "100").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "10", "110").await;
+
+    assert_eq!(
+        history(&app, &pea, "800").await,
+        vec![
+            (4, d("1840"), d("1800")),
+            (3, d("1860"), d("1800")),
+            (2, d("800"), d("800")),
+            (1, d("800"), d("800")),
+            (0, d("800"), d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn orders_that_contradict_each_other_leave_their_days_out_and_what_was_drawn_stays() {
+    // Bought 10 at 100 before a 10-for-1 split the ledger never shows, sold 100 at 11 after it.
+    // The source shows 10 on the day of the purchase: one order says a tenth, the other the same
+    // price. No single basis values these days.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 5).await;
+    stored(&app, "ACME", 5, &["10", "10", "10.5", "11", "11"]).await;
+    trade(&app, pea.id, days_ago(5), Buy, "ACME", "10", "100").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "100", "11").await;
+    // An earlier reconstruction drew one of these days.
+    reconstructed_row(&app, pea.id, days_ago(4), "1800").await;
+
+    let left_out = vec![
+        (4, d("1800"), d("1800")),
+        (2, d("800"), d("800")),
+        (1, d("800"), d("800")),
+        (0, d("800"), d("800")),
+    ];
+    assert_eq!(history(&app, &pea, "800").await, left_out);
+
+    // A rebuild removes the days the replay no longer draws, but not these: nothing says the
+    // figure they hold is worse than none.
+    reconstruct::rebuild_securities_history(&app.state, member, "ACME")
+        .await
+        .unwrap();
+    assert_eq!(drawn(&app, &pea).await, left_out);
+}
+
+#[tokio::test]
+async fn a_fraction_of_a_share_left_keeps_the_holding_open_and_its_prices_as_they_are() {
+    // What is still held is valued at today's prices, whatever was paid: 0.0002 share is held.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800.02").await;
+    kept_line(&app, &pea, 4).await;
+    hold_today(&app, pea.id, "ACME", "0.0002").await;
+    stored(&app, "ACME", 4, &["100", "100", "100", "100"]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "3", "4").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "2.9998", "4").await;
+
+    assert_eq!(
+        history(&app, &pea, "800.02").await,
+        vec![
+            (4, d("1100"), d("812")),
+            (3, d("1100"), d("812")),
+            (2, d("800.02"), d("800.0008")),
+            (1, d("800.02"), d("800.0008")),
+            (0, d("800.02"), d("800.02")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_holding_a_conversion_ends_is_valued_on_the_basis_of_its_only_order() {
+    // 250 OLD bought at 4.00, exchanged for 10 NEW. The source restated OLD since: 100 on the
+    // day it was bought at 4.00. One order, but no session moves a price 25 times.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "1000").await;
+    stored(&app, "OLD", 4, &["100", "100", "100", "100"]).await;
+    stored(&app, "NEW", 4, &["100", "100", "100", "100"]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "OLD", "250", "4").await;
+    movement(&app, pea.id, days_ago(2), None, "OLD", "250").await;
+    movement(&app, pea.id, days_ago(2), None, "NEW", "10").await;
+
+    assert_eq!(
+        history(&app, &pea, "1000").await,
+        vec![
+            (4, d("1000"), d("1000")),
+            (3, d("1000"), d("1000")),
+            // The new line is held: at its stored prices.
+            (2, d("1000"), d("1000")),
+            (1, d("1000"), d("1000")),
+            (0, d("1000"), d("1000")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_split_under_the_same_ticker_ends_the_holding_of_before() {
+    // 20 shares bought around 100, a 4-for-1 split reported as two movements under the same
+    // ticker, then 80 sold at 27. The source divided the prices of before by 4. Taken as one
+    // holding, its orders would contradict each other and every day would be left out.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 5).await;
+    stored(&app, "ACME", 5, &["25", "26", "26", "27", "27"]).await;
+    trade(&app, pea.id, days_ago(5), Buy, "ACME", "10", "100").await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "10", "104").await;
+    movement(&app, pea.id, days_ago(3), None, "ACME", "20").await;
+    movement(&app, pea.id, days_ago(3), None, "ACME", "80").await;
+    trade(&app, pea.id, days_ago(1), Sell, "ACME", "80", "27").await;
+
+    let history = history(&app, &pea, "800").await;
+    // Before the split: 10 shares at 100, then 20 at 104.
+    assert_eq!(
+        history[..2],
+        [(5, d("1800"), d("1800")), (4, d("2880"), d("2840"))]
+    );
+    // From the split on, the days are drawn as they were: the replay does not see it.
+    let days: Vec<u64> = history.iter().map(|(day, _, _)| *day).collect();
+    assert_eq!(days, [5, 4, 3, 2, 1, 0]);
+}
+
+#[tokio::test]
+async fn shares_already_taken_off_for_a_reverse_split_keep_their_stored_prices() {
+    // 250 shares bought at 4.00, a 1-for-25 reverse split under the same ticker, the 10 new
+    // shares sold at 100. The account reports holdings, so the replay already counts 10 shares
+    // on every day, at the restated prices: dividing them by 25 as well would be once too many.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 5).await;
+    stored(&app, "ACME", 5, &["100", "100", "100", "100", "100"]).await;
+    trade(&app, pea.id, days_ago(5), Buy, "ACME", "250", "4").await;
+    movement(&app, pea.id, days_ago(3), None, "ACME", "250").await;
+    movement(&app, pea.id, days_ago(3), None, "ACME", "10").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "10", "100").await;
+
+    let balances: Vec<(u64, Decimal)> = history(&app, &pea, "800")
+        .await
+        .into_iter()
+        .map(|(day, balance, _)| (day, balance))
+        .collect();
+    assert_eq!(
+        balances,
+        vec![
+            (5, d("1800")),
+            (4, d("1800")),
+            (3, d("1800")),
+            (2, d("800")),
+            (1, d("800")),
+            (0, d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_line_that_follows_another_is_judged_on_the_prices_it_is_valued_with() {
+    // LINE has no price of its own and follows REF, which the account also holds. LINE was
+    // traded at 4.00 where REF shows 100: its days are valued at what it traded at, REF's are not
+    // touched.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "200").await;
+    stored(&app, "REF", 4, &["100", "100", "100", "100"]).await;
+    follow(&app, member, "LINE", "REF").await;
+    trade(&app, pea.id, days_ago(4), Buy, "REF", "2", "100").await;
+    trade(&app, pea.id, days_ago(4), Buy, "LINE", "250", "4").await;
+    trade(&app, pea.id, days_ago(2), Sell, "LINE", "250", "4").await;
+
+    assert_eq!(
+        history(&app, &pea, "200").await,
+        vec![
+            (4, d("1200"), d("1200")),
+            (3, d("1200"), d("1200")),
+            (2, d("200"), d("200")),
+            (1, d("200"), d("200")),
+            (0, d("200"), d("200")),
+        ]
+    );
+}

@@ -20,25 +20,30 @@ use rust_decimal::Decimal;
 
 use super::manual_ledger::{FakePrices, d};
 
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 1, 15).unwrap()
 }
 
-fn now() -> DateTime<Utc> {
+pub(super) fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap()
 }
 
-fn days_ago(n: u64) -> NaiveDate {
+pub(super) fn days_ago(n: u64) -> NaiveDate {
     today().checked_sub_days(Days::new(n)).unwrap()
 }
 
-async fn app() -> (TestApp, i64) {
+pub(super) async fn app() -> (TestApp, i64) {
     let app = TestApp::builder().spawn().await;
     let (_, member) = app.create_member("alice", "pw-alice-123").await;
     (app, member)
 }
 
-fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) -> NewAccount {
+pub(super) fn synced_account(
+    member: i64,
+    name: &str,
+    kind: AccountType,
+    currency: &str,
+) -> NewAccount {
     let mut account = NewAccount::new(member, name, kind);
     account.is_manual = false;
     account.currency = currency.to_owned();
@@ -50,7 +55,7 @@ fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) ->
     account
 }
 
-async fn insert_account(app: &TestApp, account: &NewAccount) -> Account {
+pub(super) async fn insert_account(app: &TestApp, account: &NewAccount) -> Account {
     accounts::insert(&app.state.db, account, now())
         .await
         .unwrap()
@@ -71,7 +76,7 @@ async fn book_synced(
         .unwrap();
 }
 
-async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+pub(super) async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     snapshots::insert(
         &app.state.db,
         &NewSnapshot::derived(account_id, date, d(eur), d(eur)),
@@ -81,7 +86,10 @@ async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     .unwrap();
 }
 
-async fn snapshots_of(app: &TestApp, account_id: i64) -> Vec<(String, Decimal, Decimal)> {
+pub(super) async fn snapshots_of(
+    app: &TestApp,
+    account_id: i64,
+) -> Vec<(String, Decimal, Decimal)> {
     picsou::db::query_as(
         "SELECT date::text, balance, invested_amount FROM balance_snapshot \
          WHERE account_id = $1 ORDER BY date",
@@ -615,7 +623,7 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
     );
 }
 
-async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+pub(super) async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
     picsou::db::query(
         "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
     )
@@ -627,7 +635,7 @@ async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
     .unwrap();
 }
 
-async fn trade(
+pub(super) async fn trade(
     app: &TestApp,
     account_id: i64,
     date: NaiveDate,
@@ -1888,7 +1896,7 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
 
 /// A synced row: a trade when `kind` is set, else an untyped zero-amount conversion movement
 /// (`type = "Echange"`, as Fortuneo reports exchanges).
-async fn movement(
+pub(super) async fn movement(
     app: &TestApp,
     account_id: i64,
     date: NaiveDate,
@@ -2033,14 +2041,15 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
     .await;
     movement(&app, pea.id, days_ago(499), None, "OLD", "5").await;
     movement(&app, pea.id, days_ago(499), None, "NEW", "5").await;
-    // Sold two days later: held, and priced, only until then.
-    movement(
+    // Sold two days later, at the price of the day: held, and priced, only until then.
+    trade(
         &app,
         pea.id,
         days_ago(497),
-        Some(TransactionType::Sell),
+        TransactionType::Sell,
         "NEW",
         "5",
+        "20",
     )
     .await;
     let prices = FakePrices::with(&[]);
@@ -2472,7 +2481,7 @@ async fn rebuild(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
     snapshots_of(app, pea.id).await
 }
 
-async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, quantity: &str) {
+pub(super) async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, quantity: &str) {
     picsou::ledger::holdings::insert(
         &app.state.db,
         account_id,
@@ -2607,7 +2616,9 @@ async fn a_later_conversion_into_the_same_line_counts_in_its_holding() {
         price(&app, "NEW", days_ago(day), "30").await;
     }
     let history = rebuild(&app, &pea).await;
-    assert_eq!(value_on(&history, 22), Some(d("120")), "5 MID and KEPT");
+    // KEPT is gone since, and was bought at 10 on a day stored at 20: its only order says its
+    // stored prices are on another basis, so it counts at 10 (`price_basis`).
+    assert_eq!(value_on(&history, 22), Some(d("110")), "5 MID and KEPT");
     assert_eq!(value_on(&history, 17), Some(d("140")), "7 MID");
     assert_eq!(value_on(&history, 2), Some(d("210")), "7 NEW");
 }
@@ -3173,13 +3184,15 @@ async fn a_conversion_whose_destination_is_later_fully_sold_keeps_both_legs() {
     }
     labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "OLD", "5").await;
     labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "NEW", "5").await;
-    movement(
+    // At the price of the day.
+    trade(
         &app,
         pea.id,
         days_ago(5),
-        Some(TransactionType::Sell),
+        TransactionType::Sell,
         "NEW",
         "5",
+        "20",
     )
     .await;
     hold_today(&app, pea.id, "KEPT", "1").await;
@@ -3306,7 +3319,7 @@ async fn pea_holding_an_unquoted_line(app: &TestApp, member: i64) -> Account {
     .unwrap();
     pea
 }
-async fn follow(app: &TestApp, member: i64, ticker: &str, target: &str) {
+pub(super) async fn follow(app: &TestApp, member: i64, ticker: &str, target: &str) {
     picsou::db::query("INSERT INTO price_alias (member_id, ticker, target) VALUES ($1, $2, $3)")
         .bind(member)
         .bind(ticker)
@@ -3789,7 +3802,7 @@ async fn bank_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
 }
 
 /// A DERIVED row a reconstruction wrote, after its day.
-async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+pub(super) async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     snapshots::insert(
         &app.state.db,
         &NewSnapshot::derived(account_id, date, d(eur), d(eur)),

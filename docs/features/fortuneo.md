@@ -333,6 +333,41 @@ it understates rather than invents value. Shares held beyond the replay (a
 transfer in) are left alone, and an account that reports no holdings is replayed
 as before, unless its cash is known: none then means none.
 
+The prices the replay values a past day with are the stored ones, and the source
+restates them for every later split, reverse split and rights issue, without
+listing all of them, while the ledger keeps the shares and the prices as they
+were traded. The price paid is the proof of the basis: for a holding that is
+closed (the replayed shares back to zero, by a sale or a conversion, or a split
+reported as shares out and in under the same ticker), each purchase or sale in
+euros with a stored price of its day gives a ratio, stored over paid
+(`ledger/price_basis.rs`). A line bought at 2.00
+on a day the source now shows at 50.00, because of a rights issue it never
+listed, gives 25; when the orders of the holding agree, its days are valued at
+the stored price divided by their median ratio, so 100 shares are worth 200 that
+day, not 5,000. The stored prices are not modified, and the invested amount,
+which never came from them, does not change.
+
+| Orders with a stored price of their day | Median ratio | Outcome |
+|---|---|---|
+| none | — | stored prices |
+| one | within 2/3 and 3/2 | stored prices |
+| one | beyond | stored prices divided by the ratio |
+| several | within 0.8 and 1.25, each order within 1.8 times | stored prices |
+| several | within 0.8 and 1.25, one order further | days left out |
+| several | outside, each order within 3/2 of it | stored prices divided by the median |
+| several | outside, one order further | days left out |
+
+A day left out is a day the replay does not draw: its orders contradict each
+other, most likely a split in the middle of the holding. A figure an earlier
+reconstruction drew on such a day stays, even through a rebuild. Three cases
+keep their stored prices: the holding still open (what is held is valued on
+today's basis, and a fraction of a share left is held), a line whose shares the
+holdings anchor already takes off (it is valued on today's basis on purpose),
+and an order in another currency (its ratio would mix in the exchange rate). A
+holding valued on another basis, or left out, is logged in one line with its
+ticker, dates and ratio, at info level by a rebuild and at debug level by the
+replay after a sync.
+
 What the replay cannot price joins the history at today's figure, so the history
 meets today's live point instead of stepping up to it on the sync day. A line
 held today that has never been priced, at any date and under its ticker or its
@@ -562,6 +597,8 @@ They must be deleted after diagnosis and must not be attached to public issues.
   orchestration and persistence.
 - `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
+- `backend-rs/src/ledger/price_basis.rs` — the basis of the
+  stored prices of a closed holding, from the prices it was traded at.
 - `frontend/src/components/sync/FortuneoPanel.tsx` — configures the shared
   `SidecarSessionPanel` with Fortuneo’s six-digit code and investor-profile guidance.
 - `frontend/src/pages/sync/FortuneoTab.tsx` — dedicated sync page.
