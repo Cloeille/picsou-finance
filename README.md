@@ -24,7 +24,7 @@ Picsou is a personal finance dashboard. It shows your bank accounts, investments
 
 - **Your data on your computer.** Picsou stores it in a local database on your machine. No online account is needed.
 - **Your banks in the app.** The bank connections run inside the app. Some of them use a browser component of about 150 MB, which the app downloads once in the background after the first launch.
-- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu.
+- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu. To try the next version early, turn on **Nightly versions** in **Settings > System**.
 - **First launch.** The installers are not signed yet, so macOS Gatekeeper or Windows SmartScreen asks you to confirm the first launch. The [opening guide](docs/features/desktop-app.md#opening-the-unsigned-desktop-app-macos-gatekeeper--windows-smartscreen) shows each step.
 
 Use the download buttons above for macOS on Apple Silicon (Intel Macs are not supported), Windows 64-bit, or Linux x86_64 (AppImage).

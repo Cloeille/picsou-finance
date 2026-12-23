@@ -2,10 +2,12 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import {
   checkDesktopUpdate,
+  getDesktopNightly,
   getDesktopUpdateStatus,
   hasDesktopUpdaterBridge,
   installDesktopUpdate,
   listenDesktopUpdateStatus,
+  setDesktopNightly,
   type DesktopUpdateStatus,
 } from '@/features/desktop/updater'
 
@@ -18,10 +20,15 @@ interface DesktopUpdateState {
   checking: boolean
   installing: boolean
   error: string | null
+  /** Whether nightly builds are offered; null until read, and in a build without them. */
+  nightly: boolean | null
   applyStatus: (status: DesktopUpdateStatus) => void
   syncInitialStatus: () => Promise<void>
   checkForUpdates: () => Promise<void>
   installUpdate: () => Promise<void>
+  loadNightly: () => Promise<void>
+  /** Resolves to false when the choice could not be saved. */
+  setNightly: (nightly: boolean) => Promise<boolean>
   reset: () => void
 }
 
@@ -34,6 +41,7 @@ const INITIAL_STATE = {
   checking: false,
   installing: false,
   error: null as string | null,
+  nightly: null as boolean | null,
 }
 
 let initialSyncInFlight: Promise<void> | null = null
@@ -132,6 +140,28 @@ export const useDesktopUpdateStore = create<DesktopUpdateState>()((set, get) => 
         set({ installing: false })
       }
     }
+  },
+  loadNightly: async () => {
+    const epoch = resetEpoch
+    try {
+      const nightly = await getDesktopNightly()
+      if (epoch === resetEpoch) set({ nightly })
+    } catch {
+      // The switch stays hidden: nothing to choose without knowing the current channel.
+    }
+  },
+  setNightly: async (nightly) => {
+    const previous = get().nightly
+    set({ nightly })
+    try {
+      await setDesktopNightly(nightly)
+    } catch {
+      set({ nightly: previous })
+      return false
+    }
+    // The channel just chosen may have another version to offer.
+    await get().checkForUpdates()
+    return true
   },
   reset: () => {
     initialSyncInFlight = null
