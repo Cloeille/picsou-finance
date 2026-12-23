@@ -1172,10 +1172,7 @@ async fn an_older_client_sending_the_former_login_fields_stores_nothing() {
         .await,
         0
     );
-    assert_eq!(
-        count(&app, "SELECT count(*) FROM revolut_session").await,
-        1
-    );
+    assert_eq!(count(&app, "SELECT count(*) FROM revolut_session").await, 1);
 }
 
 #[tokio::test]
@@ -1225,8 +1222,7 @@ async fn sync_without_a_revolut_login_on_this_install_never_calls_out() {
     let progress = discover(&app, &client).await;
     assert_eq!(progress["done"], true, "{progress}");
     assert_eq!(
-        progress["error"],
-        "Revolut sign-in is not available on this install.",
+        progress["error"], "Revolut sign-in is not available on this install.",
         "{progress}"
     );
 }
