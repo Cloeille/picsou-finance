@@ -1,0 +1,1 @@
+- **Net worth curve (#1300).** An account last updated before the curve begins now counts at its last known value, instead of zero until its next update.

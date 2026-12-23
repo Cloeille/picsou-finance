@@ -20,6 +20,7 @@ use picsou::native_sidecars::linxea::{
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tracing_subscriber::fmt::MakeWriter;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -52,6 +53,8 @@ struct Upstream {
     /// The code check's answer, in place of the normal one.
     verify_answer: Option<(u16, Value)>,
     expire_during_verification: Option<Arc<FixedClock>>,
+    /// Told that the code check started; its answer then takes a moment.
+    verification_started: Option<Arc<Notify>>,
     /// The status of the code request, in place of 200.
     send_code_status: u16,
     /// How long every operations page takes.
@@ -73,6 +76,7 @@ impl Default for Upstream {
             contract_pages: Vec::new(),
             verify_answer: None,
             expire_during_verification: None,
+            verification_started: None,
             send_code_status: 200,
             operations_delay: Duration::ZERO,
         }
@@ -173,9 +177,16 @@ impl Respond for FakeLinxea {
                 }
                 let sent: Value = serde_json::from_str(&body).unwrap();
                 if sent["code"] != CODE || sent["rememberDevice"] != true {
-                    return ResponseTemplate::new(200).set_body_json(
+                    let refused = ResponseTemplate::new(200).set_body_json(
                         json!({ "verified": false, "remainingAttempts": st.remaining_attempts }),
                     );
+                    return match st.verification_started.take() {
+                        Some(started) => {
+                            started.notify_one();
+                            refused.set_delay(Duration::from_millis(300))
+                        }
+                        None => refused,
+                    };
                 }
                 ResponseTemplate::new(200)
                     .insert_header("set-cookie", format!("{DEVICE_COOKIE}=device-value; path=/"))
@@ -570,6 +581,33 @@ async fn a_wrong_code_reports_expiry_if_the_attempt_elapsed_during_verification(
             json!({ "processId": login["processId"], "code": code }),
         )
         .await;
+        assert_eq!(
+            response.unwrap_err(),
+            (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED".to_owned())
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_login_cancelled_while_a_wrong_code_is_checked_accepts_no_other_code() {
+    let (_server, sidecar, state) = linxea().await;
+    let login = start_login(&sidecar).await.unwrap();
+    let started = Arc::new(Notify::new());
+    state.lock().unwrap().verification_started = Some(started.clone());
+    let cancel = async {
+        started.notified().await;
+        let body = json!({ "processId": login["processId"] });
+        sidecar
+            .call_raw(Method::POST, "/cancel", Some(body))
+            .await
+            .unwrap()
+    };
+    let wrong = json!({ "processId": login["processId"], "code": "000000" });
+    let (wrong, cancelled) = tokio::join!(post(&sidecar, "/complete", wrong), cancel);
+    assert_eq!(cancelled.status, StatusCode::NO_CONTENT);
+    let right = json!({ "processId": login["processId"], "code": CODE });
+    let right = post(&sidecar, "/complete", right).await;
+    for response in [wrong, right] {
         assert_eq!(
             response.unwrap_err(),
             (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED".to_owned())

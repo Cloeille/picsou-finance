@@ -74,6 +74,10 @@ pub struct Instalment {
     pub capital_eur: Option<Decimal>,
 }
 
+/// What a split repayment's capital line adds to its label.
+const CAPITAL_SUFFIX: &str = " (capital)";
+/// Between a withholding's label and that of the repayment it was taken on.
+const REPAYMENT_SEPARATOR: &str = " · ";
 /// How far a repayment may be from its instalment's amount and still take it, when it is the only
 /// line of its project and rank (a rounding: a live account had one, on an extended instalment).
 /// A repayment paid in two parts is far more than this from its line.
@@ -167,14 +171,16 @@ fn failed(op: &WalletOperation) -> bool {
 /// the kind, the project, the instalment rank and the sidecar's id. Successful operations hold
 /// the numbers 1..k, so a pending or failed one, appearing or changing, never moves a stored
 /// key. A number written under any of its forms (`#n`, `#n:capital`, `#n:interest`) is never
-/// written again, whatever operation holds it now, so the gross amounts are always right. Limit:
-/// a pending operation that later succeeds with the same amount and second as one already stored
-/// may take its number; the labels, categories and capital / interest split (so capital income)
-/// may then follow the other operation. LPB has shown no pending operation so far; hashing the
-/// kind, project and rank would settle it, at the price of a full re-import on a project rename.
-/// The label is not hashed: a reworded one changes no key (at most, it could
-/// reorder operations sharing an amount and a second).
-pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
+/// written again, whatever operation holds it now, so the gross amounts are always right.
+///
+/// `stored` holds the description of each transaction already written, by key: an operation takes
+/// back the number its label is stored under, so one that was pending beside it and succeeds later
+/// gets a number of its own, whatever that order says. The label is not hashed: a reworded one
+/// changes no key (at most, it leaves operations sharing an amount and a second in that order).
+pub(super) fn keys(
+    operations: &[WalletOperation],
+    stored: &HashMap<String, String>,
+) -> Vec<String> {
     let content = |op: &WalletOperation| {
         format!(
             "{}|{}",
@@ -208,11 +214,48 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
                 op.operation_id.clone(),
             )
         });
-        for (number, index) in members.into_iter().enumerate() {
-            keys[index] = sha256_hex(&format!("{content}|{}", number + 1))[..24].to_owned();
+        let mut numbers: Vec<String> = (1..=members.len())
+            .map(|number| sha256_hex(&format!("{content}|{number}"))[..24].to_owned())
+            .collect();
+        numbers.retain(|key| {
+            let Some(label) = stored_label(stored, key) else {
+                return true;
+            };
+            let own = members.iter().position(|&i| {
+                let op = &operations[i];
+                op.succeeded && is_label_of(op, label)
+            });
+            if let Some(at) = own {
+                keys[members.remove(at)].clone_from(key);
+            }
+            own.is_none()
+        });
+        for (key, index) in numbers.into_iter().zip(members) {
+            keys[index] = key;
         }
     }
     keys
+}
+
+/// The description a number is stored under, in any of its forms, without what a split adds.
+fn stored_label<'a>(stored: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+    stored
+        .get(key)
+        .or_else(|| stored.get(&format!("{key}:interest")))
+        .map(String::as_str)
+        .or_else(|| {
+            let capital = stored.get(&format!("{key}:capital"))?;
+            Some(capital.strip_suffix(CAPITAL_SUFFIX).unwrap_or(capital))
+        })
+}
+
+/// Whether `stored` is the description this operation was written with: its label, followed for a
+/// withholding by the repayment it was taken on.
+fn is_label_of(op: &WalletOperation, stored: &str) -> bool {
+    let label = display_name_or(&op.label, super::sync::PROVIDER);
+    stored
+        .strip_prefix(&label)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(REPAYMENT_SEPARATOR))
 }
 
 /// The sidecar import's category hint: a move to or from the bank (`TRANSFER`) or a loan
@@ -300,18 +343,18 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
     repayment_of
 }
 
-/// The transactions the successful operations make. `stored` holds the keys of the transactions
-/// already written: a repayment stored whole is not split later, one stored split is not written
-/// whole.
+/// The transactions the successful operations make. `stored` holds the keys and descriptions of the
+/// transactions already written: a repayment stored whole is not split later, one stored split is
+/// not written whole.
 pub fn transactions(
     operations: &[WalletOperation],
     instalments: &[Instalment],
-    stored: &HashSet<String>,
+    stored: &HashMap<String, String>,
 ) -> Vec<SidecarTransaction> {
     let mut schedule = Schedule::new(instalments);
     let mut keyed: Vec<(&WalletOperation, String)> = operations
         .iter()
-        .zip(keys(operations))
+        .zip(keys(operations, stored))
         .filter(|(op, _)| !failed(op))
         .collect();
     keyed.sort_by(|a, b| chronological(&a.0, &b.0));
@@ -340,20 +383,20 @@ pub fn transactions(
         if !op.succeeded || op.kind != "REPAYMENT" {
             continue;
         }
-        let allocated = stored.contains(&format!("{key}:capital"))
-            || stored.contains(&format!("{key}:interest"));
+        let allocated = stored.contains_key(&format!("{key}:capital"))
+            || stored.contains_key(&format!("{key}:interest"));
         if allocated {
             // Reserved: the line it took then, rounding included, whatever `alone` says now.
             schedule.take_capital(op, false, true);
         }
-        if allocated || stored.contains(key) {
+        if allocated || stored.contains_key(key) {
             settled.insert(index);
         }
     }
     // A withholding's label names the repayment it was taken on.
     let description_of = |index: usize, label: &str| match repayment_of.get(&index) {
         Some(&r) => format!(
-            "{label} · {}",
+            "{label}{REPAYMENT_SEPARATOR}{}",
             display_name_or(&live[r].label, super::sync::PROVIDER)
         ),
         None => label.to_owned(),
@@ -368,7 +411,7 @@ pub fn transactions(
         // operations sharing a number share an amount), so nothing is ever counted twice.
         let capital_key = format!("{key}:capital");
         let interest_key = format!("{key}:interest");
-        if stored.contains(&capital_key) || stored.contains(&interest_key) {
+        if stored.contains_key(&capital_key) || stored.contains_key(&interest_key) {
             continue;
         }
         let label = display_name_or(&op.label, super::sync::PROVIDER);
@@ -399,7 +442,7 @@ pub fn transactions(
                     rows.push(row(
                         capital_key,
                         op,
-                        format!("{label} (capital)"),
+                        format!("{label}{CAPITAL_SUFFIX}"),
                         capital,
                         Some("LOAN"),
                     ));
@@ -427,6 +470,23 @@ pub fn transactions(
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    /// The keys on a first import.
+    fn keys(ops: &[WalletOperation]) -> Vec<String> {
+        super::keys(ops, &HashMap::new())
+    }
+
+    /// The rows as the next import finds them stored.
+    fn written(rows: &[SidecarTransaction]) -> HashMap<String, String> {
+        rows.iter()
+            .map(|r| {
+                (
+                    r.external_id.clone().unwrap(),
+                    r.description.clone().unwrap(),
+                )
+            })
+            .collect()
+    }
 
     fn op(id: &str, kind: &str, amount: &str, at: &str) -> WalletOperation {
         WalletOperation {
@@ -483,8 +543,8 @@ mod tests {
             .collect()
     }
 
-    fn none() -> HashSet<String> {
-        HashSet::new()
+    fn none() -> HashMap<String, String> {
+        HashMap::new()
     }
 
     #[test]
@@ -693,7 +753,7 @@ mod tests {
         };
         let ops = [repayment("rep", "10.00", "2026-11-24T08:35:26+01:00")];
         // Stored whole by an earlier read, before the schedule had it: it stays whole.
-        let stored: HashSet<String> = keys(&ops).into_iter().collect();
+        let stored = keys(&ops).into_iter().map(|k| (k, String::new())).collect();
         assert_eq!(
             ids_and_amounts(
                 &transactions(&ops, &[instalment("10.00", "8.00")], &stored),
@@ -734,7 +794,7 @@ mod tests {
             instalment_number: Some(7),
             ..op("rep", "REPAYMENT", "10.00", "2026-11-24T08:35:26+01:00")
         }];
-        let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
+        let stored = [(format!("{}:capital", keys(&ops)[0]), String::new())].into();
         assert!(transactions(&ops, &[], &stored).is_empty());
         // Nor when the schedule now says interest only: no interest line on top of the capital.
         assert!(transactions(&ops, &[line(7, "10.00", "0")], &stored).is_empty());
@@ -921,6 +981,45 @@ mod tests {
     }
 
     #[test]
+    fn a_twin_that_succeeds_later_leaves_the_stored_one_its_number() {
+        let of = |id: &str, kind: &str, project: &str, succeeded: bool| WalletOperation {
+            project: Some(project.to_owned()),
+            instalment_number: Some(3),
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..op(id, kind, "10.00", "2026-11-24T08:35:26+01:00")
+        };
+        let split = |project: &str, capital: &str| Instalment {
+            project: project.to_owned(),
+            ..line(3, "10.00", capital)
+        };
+        // Each sorts before the stored one: another project, then another kind.
+        for late in ["REPAYMENT", "GIFT_CODE"] {
+            for stored_capital in ["0", "6", "10"] {
+                let schedule = [split("Projet A", "8"), split("Projet B", stored_capital)];
+                let read = |succeeded| {
+                    [
+                        of("a", late, "Projet A", succeeded),
+                        of("b", "REPAYMENT", "Projet B", true),
+                    ]
+                };
+                let stored = written(&transactions(&read(false), &schedule, &none()));
+                let new: Vec<String> = transactions(&read(true), &schedule, &stored)
+                    .into_iter()
+                    .filter(|r| !stored.contains_key(r.external_id.as_ref().unwrap()))
+                    .map(|r| r.description.unwrap())
+                    .collect();
+                let expected = if late == "REPAYMENT" {
+                    vec!["REPAYMENT a (capital)", "REPAYMENT a"]
+                } else {
+                    vec!["GIFT_CODE a"]
+                };
+                assert_eq!(new, expected, "{late} beside a capital of {stored_capital}");
+            }
+        }
+    }
+
+    #[test]
     fn a_stored_split_keeps_its_line_from_an_earlier_repayment_that_succeeds_later() {
         let r2 = |succeeded: bool| WalletOperation {
             succeeded,
@@ -942,7 +1041,7 @@ mod tests {
                 ("r1".into(), "0.70".into())
             ]
         );
-        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let stored = written(&rows);
         // r2 succeeds and comes first in time: r1 keeps its line, r2 is written whole.
         let second = [r2(true), r1];
         let rows = transactions(&second, &schedule, &stored);
@@ -962,7 +1061,7 @@ mod tests {
                 ..ranked("rep2", 7, "22.43")
             },
         ];
-        let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
+        let stored = [(format!("{}:capital", keys(&ops)[0]), String::new())].into();
         let rows = transactions(&ops, &[line(7, "22.43", "21.73")], &stored);
         // The line went to rep1: rep2 is written whole, a move from the loan.
         assert_eq!(
@@ -981,7 +1080,7 @@ mod tests {
         };
         let ops = [first, second];
         // rep1 took the only line of rank 9 by rounding, when it was alone there.
-        let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
+        let stored = [(format!("{}:capital", keys(&ops)[0]), String::new())].into();
         let rows = transactions(&ops, &[line(9, "25.75", "24.00")], &stored);
         // rep2, for the line's exact amount, finds it taken: written whole, not split again.
         assert_eq!(
@@ -1028,7 +1127,7 @@ mod tests {
         let alone = [first.clone()];
         let rows = transactions(&alone, &schedule, &none());
         assert_eq!(rows[0].kind.as_deref(), Some("INCOME"));
-        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let stored = written(&rows);
         // rep2 for the line's exact amount: the line is rep1's, so rep2 is written whole.
         let ops = [first, second];
         let rows = transactions(&ops, &schedule, &stored);
@@ -1058,7 +1157,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("w".into(), Some("LOAN".into()))]
         );
-        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let stored = written(&rows);
         // n, for the interest-only line's exact amount, takes it: w held none.
         let ops = [whole, exact];
         let rows = transactions(&ops, &schedule, &stored);
@@ -1145,14 +1244,14 @@ mod tests {
         // The repayment is stored as interest only while the gift code is pending.
         let first = [gift(false), repayment.clone()];
         let rows = transactions(&first, &schedule, &none());
-        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let stored = written(&rows);
         let written: Decimal = rows.iter().filter_map(|r| r.amount).sum();
         assert_eq!(written, Decimal::from_str("9.99").unwrap());
         // The gift code goes through: only its own 9.99 may be new.
         let second = [gift(true), repayment];
         let new: Decimal = transactions(&second, &schedule, &stored)
             .iter()
-            .filter(|r| !stored.contains(r.external_id.as_ref().unwrap()))
+            .filter(|r| !stored.contains_key(r.external_id.as_ref().unwrap()))
             .filter_map(|r| r.amount)
             .sum();
         assert_eq!(new, Decimal::from_str("9.99").unwrap());
@@ -1171,11 +1270,11 @@ mod tests {
         let first = [other(false), repayment.clone()];
         let rows = transactions(&first, &schedule, &none());
         assert_eq!(rows.len(), 1);
-        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let stored = written(&rows);
         let second = [other(true), repayment];
         let new: Decimal = transactions(&second, &schedule, &stored)
             .iter()
-            .filter(|r| !stored.contains(r.external_id.as_ref().unwrap()))
+            .filter(|r| !stored.contains_key(r.external_id.as_ref().unwrap()))
             .filter_map(|r| r.amount)
             .sum();
         assert_eq!(new, Decimal::from_str("50.00").unwrap());

@@ -1,0 +1,1 @@
+- **Picsou no longer stays blank when a file fails to load after an update (#1402).** The page reloads once by itself. If that does not help, a clear screen lets you reload and says what to try, instead of a bare technical error or a page that reloads in a loop.

@@ -414,6 +414,63 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     )
   })
 
+  it('keeps waiting when the phone drops the request, until the session says it is connected', async () => {
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/tr/auth/initiate') {
+        return Promise.resolve({
+          data: { processId: 'process-123', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      }
+      return Promise.reject(new Error('Network Error'))
+    })
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(screen.getByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+
+      trStatus = { ...TR_NO_SESSION, isActive: true, syncStatus: 'RUNNING', connectedAt: '2026-07-08T08:01:00Z' }
+      await vi.advanceTimersByTimeAsync(3_000)
+      await waitFor(() => expect(screen.queryByText('sync.tr.appConfirmPrompt')).not.toBeInTheDocument())
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+      expect(apiPost.mock.calls.filter(([url]) => url === '/tr/auth/complete')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves a new attempt alone when the wait of the abandoned one is over', async () => {
+    const answers = [
+      { processId: 'process-1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+      { processId: 'process-2', flow: 'otp', countdownInSeconds: 120, startedAt: '2026-07-08T08:01:00Z' },
+    ]
+    apiPost.mockImplementation((url: string) => url === '/tr/auth/initiate'
+      ? Promise.resolve({ data: answers.shift() })
+      : Promise.reject(new Error('Network Error')))
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+
+      await openTrFormAndFillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByLabelText('sync.tr.tan')).toBeInTheDocument()
+
+      await vi.advanceTimersByTimeAsync(170_000)
+      expect(screen.getByLabelText('sync.tr.tan')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('moves to the TAN step without an error message when initiation succeeds', async () => {
     apiPost.mockResolvedValue({ data: { processId: 'process-123', flow: 'otp', countdownInSeconds: 120 } })
 

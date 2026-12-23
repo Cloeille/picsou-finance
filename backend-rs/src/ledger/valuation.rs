@@ -10,6 +10,7 @@ use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
+use super::bank_import::fits_ledger_amount;
 use super::decimal::{HALF_UP, divide, jmul, set_scale};
 use super::liabilities;
 use super::model::{
@@ -169,7 +170,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
             .unwrap_or(&[]);
         if lines.is_empty() {
             if account.provider_invested_eur.is_some()
-                && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+                && account.is_synced_insurer_contract_with_cost_basis()
             {
                 continue;
             }
@@ -314,10 +315,11 @@ async fn valuation_with_holdings(
     let currency = account.currency.as_str();
     let ticker = account.ticker.as_deref();
     if holdings.is_empty() {
-        // A CORUM Life contract keeps its own cost basis without lines too; both figures are
-        // the EUR amounts CORUM reported, so an edited account currency must not convert one.
+        // A CORUM Life, Yomoni or Linxea contract keeps its own cost basis without lines too; both
+        // figures are the EUR amounts the insurer reported, so an edited account currency must not
+        // convert one.
         if let Some(invested) = account.provider_invested_eur
-            && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+            && account.is_synced_insurer_contract_with_cost_basis()
         {
             return Valuation::plain(account.current_balance, invested);
         }
@@ -952,6 +954,51 @@ pub async fn upsert_snapshot(
 ) -> sqlx::Result<BalanceSnapshot> {
     let invested = invested_amount(&mut *conn, ctx.prices, account, ctx.today).await?;
     snapshots::upsert(conn, account.id, balance_eur, invested, date, ctx.now).await
+}
+
+/// Warms the prices [`refresh_today_point`] reads, before the transaction it runs in opens.
+pub async fn prefetch_for(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let needs = needs_of(conn, account).await?;
+    prices.prefetch(&needs, today).await;
+    Ok(())
+}
+
+/// Brings today's DERIVED point, written before the account's value changed, to what the daily job
+/// would record now; it would stay on the curve as a one-day spike. A day without a point is left
+/// to that job, a MANUAL one to the member. Without a EUR rate the point stays too: `to_eur` would
+/// put an unconverted amount over a converted one.
+pub async fn refresh_today_point(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let has_rate = match account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+        Some(ticker) => prices.quote(ticker, false, today).await.is_some(),
+        None if account.currency.eq_ignore_ascii_case("EUR") => true,
+        None => prices.fx_rate_eur(&account.currency).await.is_some(),
+    };
+    if !has_rate {
+        return Ok(());
+    }
+    let v = valuation(&mut *conn, prices, account, today).await?;
+    if !v.any_priced {
+        return Ok(());
+    }
+    // Loan terms that never repay can grow past the column: the form still saves, the point stays.
+    if !fits_ledger_amount(v.live_eur) || !fits_ledger_amount(v.invested_eur) {
+        tracing::warn!(
+            "Account {} is worth more than a balance can hold -- today's point is left as it was",
+            account.id
+        );
+        return Ok(());
+    }
+    snapshots::update_derived_amounts(conn, account.id, today, v.live_eur, v.invested_eur).await
 }
 
 /// AccountService.upsertSnapshotFromNative: converts a balance in the account's currency to EUR

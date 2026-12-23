@@ -509,7 +509,7 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS: default the 6 pure-HTTP bank connectors to `native://<service>`.
+    /// APP_NATIVE_SIDECARS: default the 5 pure-HTTP bank connectors to `native://<service>`.
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
@@ -687,8 +687,11 @@ pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "cmes-auth",
     "degiro-auth",
     "natixis-auth",
-    "sofidy-auth",
 ];
+
+/// Sidecars that exist only in-process (no container, no row in sidecars.tsv), with the URL
+/// variable that may still point them elsewhere (tests point it at a wiremock sidecar).
+pub const NATIVE_ONLY_SIDECAR_SERVICES: &[(&str, &str)] = &[("linxea-auth", "LINXEA_AUTH_URL")];
 
 /// Sidecar compose service name, its URL variable, the production default and the dev default:
 /// the rows of sidecars.tsv, which the Helm chart check and the workflow tests read too.
@@ -912,6 +915,12 @@ impl Config {
                 };
                 (name, value)
             })
+            .chain(NATIVE_ONLY_SIDECAR_SERVICES.iter().map(|(name, var)| {
+                let value = env
+                    .get(var)
+                    .map_or_else(|| format!("native://{name}"), str::to_owned);
+                (*name, value)
+            }))
             .collect();
 
         let log_file = Self::log_file_of(env);
@@ -1181,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn native_sidecars_flag_defaults_off_and_opts_in_the_six_http_banks() {
+    fn native_sidecars_flag_defaults_off_and_opts_in_the_five_http_banks() {
         let off = Config::load(&base_env()).unwrap();
         assert!(!off.native_sidecars);
         assert_eq!(
@@ -1219,6 +1228,22 @@ mod tests {
         assert_eq!(
             overridden.sidecar_url("cic-auth"),
             Some("native://cic-auth")
+        );
+    }
+
+    #[test]
+    fn sofidy_runs_natively_unless_a_url_is_set() {
+        let default = Config::load(&base_env()).unwrap();
+        assert_eq!(
+            default.sidecar_url("sofidy-auth"),
+            Some("native://sofidy-auth")
+        );
+
+        let mut env = base_env();
+        env.set("SOFIDY_AUTH_URL", "http://sofidy-auth:8001");
+        assert_eq!(
+            Config::load(&env).unwrap().sidecar_url("sofidy-auth"),
+            Some("http://sofidy-auth:8001")
         );
     }
 

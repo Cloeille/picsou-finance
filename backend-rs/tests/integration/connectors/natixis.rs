@@ -7,8 +7,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, count, d, n, seed_relabelled, session_of, settle,
-    store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, count, d, n, seed_relabelled,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "NATIXIS_AUTH_URL";
@@ -826,4 +826,16 @@ async fn a_relabelled_plan_keeps_its_operations() {
         vec![("natixis_op-gone".into(), "natixis_gone".into())],
         "an operation of a plan the member relabelled still lands on its account"
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        positions(json!([operation("op-1", "BUY", "2024-07-01")])),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/natixis", &sidecar, "natixis_pee").await;
 }

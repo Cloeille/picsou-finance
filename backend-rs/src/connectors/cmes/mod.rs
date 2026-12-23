@@ -687,7 +687,8 @@ impl SyncStrategy for Strategy {
 }
 
 /// Accounts a plan inherits from an earlier identifier: its own id with the saver number,
-/// or one of its legacy ids matched by label too.
+/// or one of its legacy ids matched by label too. One the member keeps by hand is theirs, whatever
+/// id the plan has now: the plan gets an account of its own.
 fn inherited_accounts(
     prepared: &[PreparedPlan],
     imported: &[Account],
@@ -698,7 +699,7 @@ fn inherited_accounts(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if current.contains(external_id) {
+        if account.is_kept_by_hand() || current.contains(external_id) {
             continue;
         }
         let Ok(found) = claimant(prepared, external_id, &account.name) else {
@@ -851,6 +852,12 @@ async fn upsert(
             .await?)
     {
         tracing::info!("CMES skipped a soft-deleted account (member={member_id})");
+        return Ok(false);
+    }
+    if existing
+        .as_ref()
+        .is_some_and(|account| accounts::kept_by_hand(account, PROVIDER))
+    {
         return Ok(false);
     }
     let used_inherited = existing.is_none() && inherited.is_some();

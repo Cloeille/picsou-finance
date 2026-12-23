@@ -50,9 +50,9 @@ services:
       # trusted forwarded-address peer.
       PICSOU_PROXY_IP: ${PICSOU_PROXY_IP:-172.30.253.2}
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-      # Optional: set APP_NATIVE_SIDECARS=true in docker/.env to run the 6 pure-HTTP
-      # connectors (bourso, cic, cmes, degiro, natixis, sofidy) natively in-process
-      # without spinning up their Python sidecar containers.
+      # Optional: set APP_NATIVE_SIDECARS=true in docker/.env to run the 5 pure-HTTP
+      # connectors (bourso, cic, cmes, degiro, natixis) natively in-process without
+      # spinning up their Python sidecar containers. Sofidy runs in-process by default.
       APP_NATIVE_SIDECARS: ${APP_NATIVE_SIDECARS:-false}
     healthcheck:
       test: ["CMD", "/usr/local/bin/picsou", "healthcheck"]
@@ -136,7 +136,7 @@ services:
   # `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["amex", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "sofidy", "all-connectors"]
+    profiles: ["amex", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "all-connectors"]
     build:
       context: ../services/base
       target: python
@@ -187,7 +187,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -262,7 +262,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -390,25 +390,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
-  sofidy-auth:
-    image: ghcr.io/cloeille/picsou-finance/sofidy-auth:latest
-    profiles: ["sofidy", "all-connectors"]
-    build:
-      context: ../services/sofidy-auth
-      dockerfile: Dockerfile
-      args:
-        SIDECAR_BASE: sidecar-python
-      additional_contexts:
-        sidecar-python: service:sidecar-python
-    restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -426,7 +408,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:

@@ -1,0 +1,1 @@
+- **Confirming Trade Republic on the same phone no longer shows an error (#1476).** When the phone drops the connection while you are in the Trade Republic app, Picsou keeps checking and shows the account as connected as soon as the login went through.

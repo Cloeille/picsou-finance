@@ -235,6 +235,10 @@ async fn apply_fund(
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(mut position) = linked {
+        let account = accounts::find_by_id(&mut *conn, position.account_id).await?;
+        if account.is_some_and(|a| a.account_type != AccountType::Scpi) {
+            return Ok(Outcome::Ignored);
+        }
         let status = apply(conn, &mut position, fund, member_id, now).await?;
         claimed.insert(position.account_id);
         return Ok(if status == "PRICE_INCOMPLETE" {

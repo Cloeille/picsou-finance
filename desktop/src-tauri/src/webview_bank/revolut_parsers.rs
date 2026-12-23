@@ -1,4 +1,4 @@
-//! Pure parsers for Revolut retail API JSON (1:1 port of `services/revolut-auth/main.py`).
+//! Pure parsers for Revolut retail API JSON (1:1 port of `services/revolut-auth/harvest.py`).
 //!
 //! No I/O and no browser here: `revolut.rs` fetches, these functions turn responses into the
 //! normalized harvest shape `backend-rs/src/connectors/revolut/adapter.rs` expects. All monetary

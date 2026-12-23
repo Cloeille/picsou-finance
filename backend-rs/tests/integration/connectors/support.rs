@@ -324,3 +324,75 @@ pub async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
     .await
     .expect("balances")
 }
+
+/// After a sync wrote `external_id`, the member converts it to an account they keep by hand: a
+/// peer loan worth 7 EUR. What that sync wrote on it is cleared, so anything a later one writes shows.
+pub async fn keep_by_hand(app: &TestApp, client: &Client, external_id: &str) {
+    edit_account(app, client, external_id, "PEER_LOAN", Some("Jane Doe")).await;
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        picsou::db::query(&format!(
+            "DELETE FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("cleared");
+    }
+    picsou::db::query("UPDATE account SET current_balance = 7 WHERE external_account_id = $1")
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("valued by hand");
+}
+
+/// A sync wrote nothing on the account `keep_by_hand` converted, though its bank still lists it.
+pub async fn assert_left_alone(app: &TestApp, external_id: &str) {
+    let account: (String, bool, Decimal) = picsou::db::query_as(
+        "SELECT type::text, is_manual, current_balance FROM account WHERE external_account_id = $1",
+    )
+    .bind(external_id)
+    .fetch_one(&app.state.db)
+    .await
+    .expect("the one account of this external id");
+    assert_eq!(
+        account,
+        ("PEER_LOAN".to_owned(), true, d("7")),
+        "{external_id}"
+    );
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        let written: i64 = picsou::db::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .fetch_one(&app.state.db)
+        .await
+        .expect("rows");
+        assert_eq!(written, 0, "{table} of {external_id}");
+    }
+}
+
+/// Two imports of the same answer around a conversion: the second succeeds and leaves the
+/// converted account alone.
+pub async fn check_kept_by_hand(
+    bank: SidecarBank,
+    url: &str,
+    base: &str,
+    sidecar: &MockServer,
+    external_id: &str,
+) {
+    let app = app_with_sidecar(url, sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let first = sync_stored(&app, &client, bank, member_id, base).await;
+    assert_eq!(first["syncStatus"], "SUCCESS", "{first}");
+    keep_by_hand(&app, &client, external_id).await;
+
+    let queued = client.post(&format!("{base}/sync")).send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+
+    let second = client.get(&format!("{base}/status")).send().await.json();
+    assert_eq!(second["syncStatus"], "SUCCESS", "{second}");
+    assert_left_alone(&app, external_id).await;
+}

@@ -8,7 +8,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, member, n, seed_relabelled, session_of, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, check_kept_by_hand, count, d, keep_by_hand,
+    member, n, seed_relabelled, session_of, settle,
 };
 
 const URL: &str = "CMES_AUTH_URL";
@@ -1484,4 +1485,37 @@ async fn unreadable_credentials_are_read_from_no_site() {
         "SESSION_EXPIRED"
     );
     assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/positions", json!([plan("pee", &[], "100")])).await;
+    check_kept_by_hand(BANK, URL, "/api/cmes", &sidecar, "cmes_pee").await;
+}
+
+#[tokio::test]
+async fn a_plan_does_not_inherit_the_account_the_member_keeps_by_hand() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!([plan("pee-new", &["pee-old"], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_account(&app, member_id, "cmes_pee-old", "PEE — ACME", false).await;
+    keep_by_hand(&app, &client, "cmes_pee-old").await;
+
+    login(&sidecar, &app, &client).await;
+
+    assert_left_alone(&app, "cmes_pee-old").await;
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("cmes_pee-old".into(), d("7")),
+            ("cmes_pee-new".into(), d("100")),
+        ]
+    );
 }

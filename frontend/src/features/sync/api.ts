@@ -160,6 +160,12 @@ export const trApi = {
   getSessionStatus: () =>
     api.get<TrSessionStatus>('/tr/status').then(r => r.data),
 
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getSessionStatusWithin: (timeoutMs: number) =>
+    api
+      .get<TrSessionStatus>('/tr/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
+
   importCsv: (file: File) => {
     const form = new FormData()
     form.append('file', file)

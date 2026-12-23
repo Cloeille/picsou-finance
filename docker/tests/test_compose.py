@@ -200,7 +200,9 @@ class ComposeHardeningTest(unittest.TestCase):
                     block = service_block(name, compose_file)
                     # amex-auth is on the python base but runs a whole Firefox and Xvnc.
                     browserless = "SIDECAR_BASE: sidecar-python" in block and name != "amex-auth"
-                    expected_mem = "256m" if browserless else "1g"
+                    # Camoufox alone was measured between 1.2 and 1.8 GiB (#1254).
+                    camoufox = "SIDECAR_BASE: sidecar-camoufox" in block
+                    expected_mem = "256m" if browserless else "2g" if camoufox else "1g"
                     with self.subTest(service=name):
                         self.assertRegex(block, rf"(?m)^    mem_limit: {expected_mem}$")
                         self.assertRegex(block, r'(?m)^    cap_drop: \["ALL"\]$')

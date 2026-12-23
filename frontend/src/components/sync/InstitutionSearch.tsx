@@ -15,6 +15,8 @@ import { extractErrorMessage, formatApiError, getErrorCode, getErrorDetail } fro
 import { useBankCountries, useSearchInstitutions } from '@/features/sync/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
+import type { Institution } from '@/types/api'
+import { formatCountryName } from '@/lib/utils'
 import { settingsPath } from '@/pages/settings/settings-paths'
 
 function isEnableBankingNotConfigured(err: unknown): boolean {
@@ -25,6 +27,11 @@ function isEnableBankingNotConfigured(err: unknown): boolean {
     detail.includes('Enable Banking private key is missing')
   )
 }
+
+/** Where N26 shares its Spaces: its France entry gives the same customer the main account alone,
+    without a word (#921). Not said of the other countries, whose entries nobody has compared. */
+const N26_SPACES_COUNTRY = 'DE'
+const N26_WITHOUT_SPACES = 'N26::FR::personal'
 
 interface InstitutionSearchProps {
   onConnect: (institutionId: string, institutionName: string) => void
@@ -81,6 +88,14 @@ export function InstitutionSearch({ onConnect, connecting, layout, initialQuery 
   } = useSearchInstitutions(searchQuery.trim(), country)
 
   const searchEnabled = searchQuery.trim().length >= 2
+
+  function describe(inst: Institution) {
+    if (inst.psuType === 'business') return <span>{t('sync.banks.proDescription')}</span>
+    if (inst.id === N26_WITHOUT_SPACES && countries?.includes(N26_SPACES_COUNTRY)) {
+      return <span>{t('sync.banks.n26SpacesDescription', { country: formatCountryName(N26_SPACES_COUNTRY) })}</span>
+    }
+    return undefined
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -153,7 +168,7 @@ export function InstitutionSearch({ onConnect, connecting, layout, initialQuery 
               label={<span>{inst.name}</span>}
               // Said in words rather than as a "Pro" badge whose meaning sat in a hover title,
               // which a touch screen never shows: the same bank often comes twice, once a side.
-              description={inst.psuType === 'business' ? <span>{t('sync.banks.proDescription')}</span> : undefined}
+              description={describe(inst)}
               startContent={<SourceDisc><InstitutionLogo logoUrl={inst.logoUrl} /></SourceDisc>}
               endContent={modal
                 ? <CaretRight data-slot="source-arrow" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

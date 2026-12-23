@@ -3,6 +3,7 @@
 
 mod gate;
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use gate::CognitoGate;
 use std::time::Duration;
 
@@ -900,4 +901,30 @@ async fn terminal_refresh_failure_invalidates_an_inflight_success() {
         y.connection_row(member_id).await.unwrap().2,
         "REAUTH_REQUIRED"
     );
+}
+
+#[tokio::test]
+async fn a_contract_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let y = Yomoni::start().await;
+    let (_, client) = y.member("alice").await;
+    y.stub_login("id-1", "refresh-1").await;
+    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
+    assert_eq!(
+        connect(&client, "alice@example.com", "pw").await.status,
+        StatusCode::OK
+    );
+    let external_id = format!("yomoni_life_{CONTRACT_ID}");
+    keep_by_hand(&y.app, &client, &external_id).await;
+    y.stub_refresh("refresh-1", "id-1").await;
+
+    let synced = client.post("/api/yomoni/sync").send().await;
+
+    assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
+    assert_left_alone(&y.app, &external_id).await;
+
+    // The only contract is one kept by hand: signing in again still connects.
+    let again = connect(&client, "alice@example.com", "pw").await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text());
+    assert_left_alone(&y.app, &external_id).await;
 }

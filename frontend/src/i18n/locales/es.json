@@ -585,6 +585,7 @@
       "tier": "Nivel patrimonial",
       "inherit": "Dejar que Picsou decida",
       "inferred": "Detectado automáticamente: {{value}}",
+      "inferredFrom": "Detectado automáticamente a partir de {{source}}: {{value}}",
       "tierHint": "Indíquelo solo si el valor no pertenece al nivel de su cuenta — por ejemplo un ETC de oro o un ETP de bitcoin en una cuenta de valores.",
       "listTitle": "Líneas por clasificar",
       "missing": "Falta: {{fields}}",
@@ -1090,6 +1091,7 @@
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
     "followedPrice": "Cotización de {{target}}",
+    "kindFollowed": "{{kind}} (a partir de {{target}})",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
@@ -1101,6 +1103,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
+      "followed": "Composición de {{target}}",
       "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
@@ -1464,6 +1467,7 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proDescription": "Cuentas de empresa",
+      "n26SpacesDescription": "Solo la cuenta principal. Para tener también tus Espacios, elige el país {{country}}.",
       "add": "Añadir un banco",
       "noAccountsShort": "El banco no compartió ninguna cuenta con Picsou. Vuelva a conectarse y marque las cuentas que compartir en la pantalla de su banco."
     },
@@ -1913,8 +1917,9 @@
         "count_one": "{{count}} cuenta omitida, detalle abajo.",
         "count_other": "{{count}} cuentas omitidas, detalle abajo.",
         "title": "Omitidas en la última sincronización",
-        "per": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
+        "account": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
         "perNew": "No se pudo leer un PER; aún no está en Picsou.",
+        "accountNew": "No se pudo leer una cuenta de inversión; aún no está en Picsou.",
         "thirdParty_one": "{{count}} cuenta de otro banco agregada por BoursoBank no se importa; conecte ese banco directamente.",
         "thirdParty_other": "{{count}} cuentas de otros bancos agregadas por BoursoBank no se importan; conecte esos bancos directamente."
       },
@@ -2308,11 +2313,12 @@
       "screen": "Navegador remoto",
       "input": "Entrada de teclado",
       "placeholder": "Escribe aquí",
-      "scrollUp": "Desplazar hacia arriba",
-      "scrollDown": "Desplazar hacia abajo",
       "backspace": "Retroceso",
       "tab": "Tabulador",
       "enter": "Intro",
+      "keyboardOpen": "Mostrar el teclado",
+      "keyboardClose": "Ocultar el teclado",
+      "hintDismiss": "Cerrar la sugerencia",
       "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
       "connecting": "Conectando con la pantalla remota…",
       "reconnecting": "Conexión perdida. Nuevo intento en breve…"
@@ -3362,6 +3368,7 @@
     "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
     "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
+    "chunkDesc": "No se ha podido cargar una parte de Picsou. Recarga la página. Si este mensaje vuelve a aparecer, borra la caché del sitio en tu navegador o desactiva sus extensiones.",
     "reload": "Recargar página",
     "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
     "notFoundTitle": "Página no encontrada",
@@ -3370,6 +3377,7 @@
     "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Una acción iniciada antes del cambio de perfil no se ha completado.",
     "dashboard": {
       "title": "Familia",
       "sharedNetWorth": "Patrimonio compartido",

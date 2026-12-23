@@ -34,7 +34,9 @@ aggregations over the `transaction` table sliced by the **pay cycle** and the ca
 cashflow, allocation, recurring-detection and categorisation query in `TransactionRepository`,
 like hidden accounts, and the essential-expense estimator never matches one as the other leg of
 a transfer (it reads every row of the window itself, so it skips them explicitly). They move money inside an investment wrapper (a CORUM Life coupon, fee or
-switch, see [CORUM Life](./corum-life.md#operations)), or repeat on an immediate-debit card a
+switch, see [CORUM Life](./corum-life.md#operations); an IBKR trade; a trade, fee or corporate action
+in a Fortuneo PEA or CTO, whose dividends and cash transfers still count, see
+[Fortuneo](./fortuneo.md#securities-ledger)), or repeat on an immediate-debit card a
 purchase its current account already counts (#667, see
 [Bank sync](./bank-sync.md#account-type-detection)), or are the bank's PayPal Europe debit or
 credit for a PayPal row (#1160, below), and show on their account page only. A
@@ -240,9 +242,13 @@ left untouched.
 
 - **`MerchantNormalizer`** (`backend-rs/src/ledger/merchants.rs`) — a **pure, static,
   Spring-free** class, the single piece of intelligence behind clean names *and* brand matching.
-  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`)
-  before stripping the payment-processor wrapper (`PAYPAL *…`, `SUMUP *…` — keep what follows the
-  last `*`) so a masked PAN's final `*` is not mistaken for a processor separator, then removes
+  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`, `CB*1234`)
+  before reading the name around a `*`, so a masked PAN's final `*` is not mistaken for a separator.
+  Behind a payment processor, a reseller or an acquirer (`PAYPAL *…`, `SUMUP *…`, `ADEO*…`: the
+  `PROCESSOR_CODES` list, and any lone word of up to three letters, as in `WL *…`) it keeps what
+  follows the last `*`. SumUp is one of them on purpose: its name would merge thousands of small
+  shops. Behind any other name it keeps that name (`ANTHROPIC* CLAU` → `Anthropic`, #959): what
+  follows is a reference or a cut-off name. It then removes
   leading transaction-type noise (`CB`, `ACHAT`, `PRLV SEPA`, `VIREMENT`…), card/reference digit
   runs, date fragments and stray punctuation, drops known glued processor prefixes (such as
   Lemonway's `LMW` in `LMWSNCF CONNECT`) when they start the first word and are immediately
