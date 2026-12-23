@@ -394,3 +394,65 @@ async fn the_viewers_own_alias_decides_a_ticker_held_on_several_owners_accounts(
         [("basic-materials".to_owned(), "1500.00".to_owned())]
     );
 }
+
+#[tokio::test]
+async fn the_viewers_alias_decides_even_when_their_own_line_has_no_value() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, _) = signed_in(&app, "bob").await;
+    let shared = simple(&app, bob, "PEA", "0").await;
+    share(&app, shared, bob, "50").await;
+    share(&app, shared, alice, "50").await;
+    let own = simple(&app, alice, "PEA", "0").await;
+    holding(&app, shared, LOYALTY, "10", None).await;
+    // No quote anywhere: Alice's line counts for nothing, Bob's for the bank's value.
+    holding(&app, own, LOYALTY, "10", None).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE account_holding SET provider_value_eur = 1000 WHERE account_id = {shared}; \
+             INSERT INTO security_profile (ticker, asset_type, sector_key, country_key, status, created_at, updated_at) VALUES \
+             ('{ORDINARY}', 'STOCK', 'basic-materials', 'FR', 'OK', now(), now()), \
+             ('OTHER', 'STOCK', 'energy', 'US', 'OK', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, bob, LOYALTY, "OTHER").await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        slices(&body["sectors"]),
+        [("basic-materials".to_owned(), "500.00".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn an_alias_that_outlived_the_viewers_line_leaves_a_co_owners_line_alone() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, _) = signed_in(&app, "bob").await;
+    let shared = simple(&app, bob, "PEA", "0").await;
+    share(&app, shared, bob, "50").await;
+    share(&app, shared, alice, "50").await;
+    holding(&app, shared, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "100").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, sector_key, country_key, status, created_at, updated_at) VALUES \
+             ('{ORDINARY}', 'STOCK', 'basic-materials', 'FR', 'OK', now(), now()), \
+             ('OTHER', 'STOCK', 'energy', 'US', 'OK', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, bob, LOYALTY, "OTHER").await;
+    // Alice sold her line: she could neither see nor remove this alias from Bob's.
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        slices(&body["sectors"]),
+        [("energy".to_owned(), "500.00".to_owned())]
+    );
+}
