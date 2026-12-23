@@ -392,8 +392,13 @@ fn candidates(
     for ((expense, _), groups) in payees {
         let merged = (groups.len() > 1).then(|| {
             let mut all = groups.concat();
-            all.retain(|t| !is_transfer(t));
             all.sort_by_key(|t| (t.date, t.id));
+            all
+        });
+        // The latest payment decides for the payee: older transfers may show no other leg.
+        let merged = merged.filter(|all| !all.last().is_some_and(is_transfer));
+        let merged = merged.map(|mut all| {
+            all.retain(|t| !is_transfer(t));
             all
         });
         let alone: Vec<(Candidate, Vec<Transaction>)> = groups
@@ -445,11 +450,6 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         .map(|a| a.id)
         .collect();
     let transfers = internal_transfers(&transactions, &categories, &loans);
-    let payees: HashSet<String> = transactions
-        .iter()
-        .filter_map(payee_label)
-        .map(|payee| recurring::label_key(&payee))
-        .collect();
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
     let candidates = candidates(transactions, &transfers);
@@ -460,12 +460,18 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let mut conn = state.db.begin().await?;
     let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
     let mut labels: HashSet<String> = series.keys().cloned().collect();
-    let existing = assign(&mut series, &candidates, &payees, today);
+    let existing = assign(&mut series, &candidates, today);
     for ((candidate, group), existing) in candidates.iter().zip(existing) {
         // One label is one series: a second candidate cannot start another under the same name.
         if existing.is_none() && !labels.insert(recurring::label_key(&candidate.label)) {
             continue;
         }
+        // What the member typed already counts this payment: they decide which one to keep.
+        let suggested = existing
+            .as_ref()
+            .is_none_or(|s| s.status == RecurringStatus::Suggested);
+        let auto_confirm =
+            suggested && candidate.auto_confirm && !take_typed(&mut series, candidate, today);
         if upsert(
             state,
             &mut conn.as_handle(),
@@ -473,6 +479,7 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
             member_id,
             candidate,
             group,
+            auto_confirm,
         )
         .await?
         {
@@ -485,14 +492,13 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 
 /// The series each candidate continues; one series goes to one candidate at most. In order: the one
 /// with its label its payments are linked to, the one they are linked to, the one with its label and
-/// direction, and one typed by hand under a name no payment bears, while the payments go on. The
-/// links come before the label because the label may be another payee's: the member can rename a
-/// series, and both directions of one payee share a name. Payments that ended still give way to a
-/// payee with that label, which could not be listed otherwise.
+/// direction, and the one with its label typed by hand with the wrong sign. The links come before the
+/// label because the label may be another payee's: the member can rename a series, and both directions
+/// of one payee share a name. Payments that ended still give way to a payee with that label, which
+/// could not be listed otherwise.
 fn assign(
     series: &mut HashMap<String, Series>,
     candidates: &[(Candidate, Vec<Transaction>)],
-    payees: &HashSet<String>,
     today: NaiveDate,
 ) -> Vec<Option<Series>> {
     type Take<'a> =
@@ -511,11 +517,10 @@ fn assign(
         &|series, c, group| continued(series, group, |label| !(ended(c) && labels.contains(label))),
         &|series, c, _| labelled(series, c, |s| same_direction(s, c)),
         &|series, c, _| {
-            let typed = series
-                .iter()
-                .filter(|(label, s)| !ended(c) && !payees.contains(*label) && typed_alike(s, c));
-            let label = typed.min_by_key(|(_, s)| s.id)?.0.clone();
-            series.remove(&label)
+            labelled(series, c, |s| {
+                let typed = Some(s.expected_amount.abs());
+                s.confidence.is_none() && !is_price_change(typed, c.expected_amount.abs())
+            })
         },
     ];
     let mut existing = vec![None; candidates.len()];
@@ -547,9 +552,24 @@ fn same_direction(s: &Series, c: &Candidate) -> bool {
     s.expected_amount.is_sign_negative() == c.expected_amount.is_sign_negative()
 }
 
-/// Whether the member typed this payment by hand under another name: never detected, same direction,
-/// cadence and amount, and due the same day give or take [`TYPED_DUE_DAYS`].
-fn typed_alike(s: &Series, c: &Candidate) -> bool {
+/// Takes a series the member typed by hand that looks like this payment under another name, so that
+/// each holds back one payment at most: the one typed for this payee first, then the closest amount.
+fn take_typed(series: &mut HashMap<String, Series>, c: &Candidate, today: NaiveDate) -> bool {
+    let label = series
+        .iter()
+        .filter(|(_, s)| typed_alike(s, c, today))
+        .min_by_key(|(_, s)| {
+            let gap = (s.expected_amount - c.expected_amount).abs();
+            (s.counterparty.is_none(), gap, s.id)
+        })
+        .map(|(label, _)| label.clone());
+    label.is_some_and(|label| series.remove(&label).is_some())
+}
+
+/// Never detected, not for another counterparty, same direction, cadence and amount, due the same
+/// day give or take [`TYPED_DUE_DAYS`] when the member typed one, and both still going on.
+fn typed_alike(s: &Series, c: &Candidate, today: NaiveDate) -> bool {
+    let stale = |due: NaiveDate| recurring::is_stale(Some(due), Some(today), c.cadence);
     let same_day = |typed: NaiveDate| {
         let (mut early, late) = (typed.min(c.next_due), typed.max(c.next_due));
         while (late - early).num_days() > TYPED_DUE_DAYS {
@@ -557,12 +577,20 @@ fn typed_alike(s: &Series, c: &Candidate) -> bool {
         }
         (early - late).num_days() <= TYPED_DUE_DAYS
     };
+    let same_payee = |typed: &String| {
+        let key = |name: &str| merchants::match_key(&merchants::normalize(Some(name), None));
+        let (typed, found) = (key(typed), key(&c.label));
+        found.contains(&typed) || typed.contains(&found)
+    };
     s.confidence.is_none()
         && s.status == RecurringStatus::Confirmed
         && s.cadence == c.cadence
         && same_direction(s, c)
         && !is_price_change(Some(s.expected_amount), c.expected_amount)
-        && s.next_due_date.is_some_and(same_day)
+        && s.counterparty.as_ref().is_none_or(same_payee)
+        && !stale(c.next_due)
+        && s.next_due_date
+            .is_none_or(|due| !stale(due) && same_day(due))
 }
 
 /// Takes the series the group's payments already belong to, when it bears another label: the member
@@ -590,6 +618,7 @@ async fn upsert(
     member_id: i64,
     c: &Candidate,
     group: &[Transaction],
+    auto_confirm: bool,
 ) -> AppResult<bool> {
     if let Some(ignored) = existing
         .as_ref()
@@ -638,7 +667,7 @@ async fn upsert(
     series.cadence = c.cadence;
     series.last_seen_date = Some(c.last_seen);
     series.next_due_date = Some(c.next_due);
-    if series.status == RecurringStatus::Suggested && c.auto_confirm {
+    if auto_confirm {
         series.status = RecurringStatus::Confirmed;
         series.auto_confirmed = true;
     }

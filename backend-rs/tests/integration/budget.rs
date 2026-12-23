@@ -1722,33 +1722,47 @@ async fn a_series_that_ended_leaves_its_label_to_the_payee_who_bears_it() {
 }
 
 impl Ctx {
-    /// Three payments whose reference changes every time, and from one account to the other.
-    async fn changing(&self, account: &Account, amount: &str, payee: &str, dates: [&str; 3]) {
-        for (i, date) in dates.into_iter().enumerate() {
+    /// Payments whose reference changes every time, and from one account to the other.
+    async fn changing(&self, account: &Account, amount: &str, payee: &str, dates: &[&str]) {
+        for (i, date) in dates.iter().enumerate() {
             let text = format!("VIR SEPA {payee} Réf AB{}00{i}", account.id);
             self.described(account, amount, &[(date, text.as_str())])
                 .await;
         }
     }
 
-    async fn typed(&self, label: &str, amount: i64, due: &str) -> i64 {
-        let typed = json!({"label": label, "expectedAmount": amount, "cadence": "MONTHLY", "nextDueDate": due});
+    async fn typed(
+        &self,
+        label: &str,
+        counterparty: Option<&str>,
+        amount: i64,
+        due: impl Into<Option<&str>>,
+    ) {
+        let due = due.into();
+        let typed = json!({"label": label, "counterparty": counterparty, "expectedAmount": amount, "cadence": "MONTHLY", "nextDueDate": due});
         let r = self.client.post("/api/recurring").json(&typed).send().await;
         assert_eq!(r.status, 201, "{}", r.text());
-        r.json()["id"].as_i64().unwrap()
     }
 
-    async fn expected_amounts(&self) -> Vec<(i64, String)> {
-        let list = self.get("/api/recurring").await;
-        let mut amounts: Vec<_> = list
+    /// What the next 30 days count, by label.
+    async fn dues(&self) -> Vec<(String, String)> {
+        let calendar = self.get("/api/recurring/calendar?horizonDays=30").await;
+        let mut dues: Vec<_> = calendar
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| (s["id"].as_i64().unwrap(), num(&s["expectedAmount"])))
+            .map(|o| {
+                let label = o["label"].as_str().unwrap().to_owned();
+                (label, num(&o["expectedAmount"]))
+            })
             .collect();
-        amounts.sort();
-        amounts
+        dues.sort();
+        dues
     }
+}
+
+fn due(label: &str, amount: &str) -> (String, String) {
+    (label.to_owned(), amount.to_owned())
 }
 
 /// A first import is detected before its transfers are categorised, so the other leg is enough; an
@@ -1762,9 +1776,9 @@ async fn a_transfer_between_own_accounts_is_not_joined_into_an_income() {
         let savings = c.account("Savings", AccountType::Savings).await;
         let own = c.category("Own accounts", "TRANSFER", None).await;
         if sent.is_some() {
-            c.changing(&checking, "-300", "JANE EXAMPLE", dates).await;
+            c.changing(&checking, "-300", "JANE EXAMPLE", &dates).await;
         }
-        c.changing(&savings, "300", "JANE EXAMPLE", dates).await;
+        c.changing(&savings, "300", "JANE EXAMPLE", &dates).await;
         for (account, filed) in [(&checking, sent == Some(true)), (&savings, received)] {
             if filed {
                 picsou::db::query(
@@ -1781,6 +1795,26 @@ async fn a_transfer_between_own_accounts_is_not_joined_into_an_income() {
     }
 }
 
+/// The account the money used to leave is gone, so only the last transfers show their other leg.
+#[tokio::test]
+async fn a_transfer_older_than_the_other_account_is_not_an_income() {
+    let c = ctx().await;
+    let checking = c.account("New bank", AccountType::Checking).await;
+    let savings = c.account("Savings", AccountType::Savings).await;
+    let dates = [
+        "2025-08-02",
+        "2025-09-02",
+        "2025-10-02",
+        "2025-11-02",
+        "2025-12-02",
+        "2026-01-02",
+    ];
+    c.changing(&savings, "300", "JANE EXAMPLE", &dates).await;
+    c.changing(&checking, "-300", "JANE EXAMPLE", &dates[4..])
+        .await;
+    assert_eq!(c.detected().await, []);
+}
+
 /// Neither the loan's side of a repayment nor a transfer of the same amount makes a bill a transfer.
 #[tokio::test]
 async fn a_bill_is_not_a_transfer_because_of_an_equal_amount_elsewhere() {
@@ -1790,8 +1824,9 @@ async fn a_bill_is_not_a_transfer_because_of_an_equal_amount_elsewhere() {
     let savings = c.account("Savings", AccountType::Savings).await;
     let own = c.category("Own accounts", "TRANSFER", None).await;
     let dates = ["2025-11-02", "2025-12-02", "2026-01-02"];
-    c.changing(&checking, "-900", "EXAMPLE LENDER", dates).await;
-    c.changing(&checking, "-50", "EXAMPLE POWER", dates).await;
+    c.changing(&checking, "-900", "EXAMPLE LENDER", &dates)
+        .await;
+    c.changing(&checking, "-50", "EXAMPLE POWER", &dates).await;
     for (i, date) in dates.into_iter().enumerate() {
         c.tx(&loan, date, "900", &format!("Repayment {i}"), None)
             .await;
@@ -1803,64 +1838,90 @@ async fn a_bill_is_not_a_transfer_because_of_an_equal_amount_elsewhere() {
     assert!(labels.contains(&"Example Power".to_owned()), "{labels:?}");
 }
 
-/// The detected payments continue what the member typed under another name, in place of a second one.
+/// The typed series counts until the member chooses; one that differs, or ended, holds nothing back.
 #[tokio::test]
-async fn a_salary_typed_by_hand_is_not_counted_twice_once_it_is_detected() {
-    let c = ctx().await;
-    let checking = c.account("Checking", AccountType::Checking).await;
-    let salary = c.typed("Salaire", 2000, "2025-11-28").await;
-    // Each differs from the salary by one thing: amount, day, direction.
-    let bonus = c.typed("Bonus", 300, "2026-01-27").await;
-    let rent = c.typed("Rent received", 2000, "2026-01-10").await;
-    let loan = c.typed("Loan", -2000, "2026-01-27").await;
-    let dates = ["2025-10-27", "2025-11-27", "2025-12-27"];
-    c.changing(&checking, "2010", "ACME PAYROLL", dates).await;
-    for _ in 0..2 {
-        c.detected().await;
-        assert_eq!(
-            c.expected_amounts().await,
-            [
-                (salary, "2010.00".to_owned()),
-                (bonus, "300.00".to_owned()),
-                (rent, "2000.00".to_owned()),
-                (loan, "-2000.00".to_owned()),
-            ]
-        );
+async fn a_payment_that_looks_like_a_typed_series_is_only_suggested() {
+    for (counterparty, amount, next, status) in [
+        (None, 2000, Some("2025-11-28"), "SUGGESTED"),
+        (None, 2000, None, "SUGGESTED"),
+        (Some("Acmé"), 2000, Some("2026-01-27"), "SUGGESTED"),
+        (
+            Some("Other Employer"),
+            2000,
+            Some("2026-01-27"),
+            "CONFIRMED",
+        ),
+        (None, 300, Some("2026-01-27"), "CONFIRMED"),
+        (None, -2000, Some("2026-01-27"), "CONFIRMED"),
+        (None, 2000, Some("2026-01-10"), "CONFIRMED"),
+        (None, 2000, Some("2024-06-27"), "CONFIRMED"),
+    ] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        c.typed("Salaire", counterparty, amount, next).await;
+        let dates = ["2025-10-27", "2025-11-27", "2025-12-27"];
+        c.changing(&checking, "2010", "ACME PAYROLL", &dates).await;
+        for _ in 0..2 {
+            let series = c.detected().await;
+            let found: Vec<_> = series
+                .iter()
+                .map(|s| (s.1.as_str(), s.2.as_str()))
+                .collect();
+            assert_eq!(
+                found,
+                [("Salaire", "CONFIRMED"), ("Acme Payroll", status)],
+                "{counterparty:?} {amount} {next:?}"
+            );
+        }
+        let counted = c.dues().await.iter().any(|d| d.0 == "Acme Payroll");
+        assert_eq!(counted, status == "CONFIRMED");
     }
-    assert_eq!(c.linked(salary, "ACME PAYROLL").await, 3);
-}
-
-/// Neither payments that ended nor another payee's take what the member typed.
-#[tokio::test]
-async fn a_series_typed_by_hand_is_not_taken_by_other_payments() {
-    let c = ctx().await;
-    let checking = c.account("Checking", AccountType::Checking).await;
-    let salary = c.typed("Salaire", 2000, "2026-01-27").await;
-    let ended = ["2025-05-27", "2025-06-27", "2025-07-27"];
-    c.changing(&checking, "2000", "OLD PAYROLL", ended).await;
-    let music = c.typed("Example Music", -13, "2026-02-05").await;
-    c.tx(&checking, "2026-01-05", "-13", "Example Music", None)
-        .await;
-    for date in ["2025-11-03", "2025-12-03", "2026-01-03"] {
-        c.tx(&checking, date, "-13", "Example Video", None).await;
-    }
-    let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
-    assert_eq!(
-        labels,
-        ["Salaire", "Example Music", "Example Video", "Old Payroll"]
-    );
-    assert_eq!(c.linked(salary, "").await + c.linked(music, "").await, 0);
 }
 
 #[tokio::test]
-async fn an_expense_typed_by_hand_does_not_become_an_income() {
+async fn series_typed_by_hand_keep_their_amounts_and_hold_back_one_payment_each() {
     let c = ctx().await;
     let checking = c.account("Checking", AccountType::Checking).await;
-    let id = c.typed("Ann Example", -200, "2026-01-20").await;
-    let dates = ["2025-11-01", "2025-12-01", "2026-01-01"];
-    c.changing(&checking, "500", "ANN EXAMPLE", dates).await;
+    c.typed("Internet", None, -30, "2026-02-05").await;
+    c.typed("Mobile", None, -29, "2026-02-05").await;
+    let dates = ["2025-11-05", "2025-12-05", "2026-01-05"];
+    c.changing(&checking, "-29", "EXAMPLE MOBILE", &dates).await;
+    c.changing(&checking, "-30", "EXAMPLE FIBRE", &dates).await;
     c.detected().await;
-    assert_eq!(c.expected_amounts().await, [(id, "-200.00".to_owned())]);
+    let typed = [due("Internet", "-30.00"), due("Mobile", "-29.00")];
+    assert_eq!(c.dues().await, typed);
+
+    c.changing(&checking, "-30", "EXAMPLE GYM", &dates).await;
+    c.detected().await;
+    let dues = c.dues().await;
+    assert_eq!(dues[0], due("Example Gym", "-30.00"));
+    assert_eq!(dues[1..], typed);
+
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    c.typed("Music", None, -11, "2026-02-05").await;
+    c.typed("Streaming", Some("EXAMPLE VIDEO"), -11, "2026-02-05")
+        .await;
+    c.changing(&checking, "-11", "EXAMPLE VIDEO", &dates).await;
+    c.changing(&checking, "-11", "EXAMPLE MUSIC", &dates).await;
+    c.detected().await;
+    let typed = [due("Music", "-11.00"), due("Streaming", "-11.00")];
+    assert_eq!(c.dues().await, typed);
+}
+
+/// The form opens on "expense": the same name and amount say it is a salary, another amount does not.
+#[tokio::test]
+async fn a_typed_sign_is_put_right_only_by_payments_of_the_same_amount() {
+    for (received, expected) in [("2000", "2000.00"), ("500", "-2000.00")] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        c.typed("Acme Payroll", None, -2000, "2026-01-27").await;
+        let dates = ["2025-10-27", "2025-11-27", "2025-12-27"];
+        c.changing(&checking, received, "ACME PAYROLL", &dates)
+            .await;
+        c.detected().await;
+        assert_eq!(c.dues().await, [due("Acme Payroll", expected)]);
+    }
 }
 
 #[tokio::test]
