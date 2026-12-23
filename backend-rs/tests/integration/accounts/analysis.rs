@@ -3044,3 +3044,24 @@ async fn analysis_endpoints_never_fetch_crypto_logos_and_batch_property_debts() 
     assert_eq!(proj["years"], 10);
     assert_eq!(num(&proj["monthlyInflowEur"]), "400.00");
 }
+
+/// 50 dollars received have nothing in common with 50 euros spent but the digits.
+#[tokio::test]
+async fn a_credit_in_another_currency_is_not_the_other_leg_of_a_transfer() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let euros = simple(&app, alice, "CHECKING", "0").await;
+    let dollars = simple(&app, alice, "CHECKING", "0").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO transaction (account_id, date, description, amount, native_currency) VALUES \
+             ({euros}, '2025-12-10', 'Courses', -50, 'EUR'), \
+             ({dollars}, '2025-12-11', 'Refund', 50, 'USD')"
+        ),
+    )
+    .await;
+    let estimate = get_json(&client, "/api/analysis/essential-expenses/estimate").await;
+    assert_eq!(estimate["excludedTransferCount"], 0, "{estimate}");
+    assert_eq!(num(&estimate["estimate"]), "50.00");
+}
