@@ -29,7 +29,7 @@ the help does not carry:
 - After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
   (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
-- `make changelog` and `make release` are for maintainers (see [Releases](#releases)).
+- `make changelog`, `make prepare-release` and `make release` are for maintainers (see [Releases](#releases)).
 
 To run a bank connector's sidecar against `make dev`, see `backend-rs/src/sidecars.tsv` for its port and
 start it from `services/<name>/` with `APP_SIDECAR_API_KEY=<same key as the backend> uvicorn main:app --port <port>`
@@ -92,6 +92,7 @@ Documentation lives in `docs/` and is written in **English**:
   your diff against `origin/main`.
 - **Keep `main` releasable.** Only complete slices merge, with no feature-flag framework. A change
   that needs several pull requests keeps its later parts in draft until they are ready to ship.
+- **One release a week**, unless a security or data-loss fix cannot wait.
 - **Version numbers.** Every release bumps the patch number (`1.3.2`, `1.3.3`, …). A minor bump
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
@@ -103,12 +104,12 @@ Documentation lives in `docs/` and is written in **English**:
   actions, and `pip`, which holds the browsers that sign in to the banks.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
-  2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
-     still under `[Unreleased]` into a new `## [x.y.z]` section (leaving an empty
-     `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
-     (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
-     `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
-     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Run `make docs-index`. Merge that commit to `main`.
+  2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)
+     (or `make prepare-release` locally; the version defaults to the next patch). It moves the
+     `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, refreshes
+     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its
+     summary links the next two actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
+     `frontend/src/lib/whats-new-latest.ts`), then open the pull request. Merge it.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
