@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -771,6 +771,11 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   deduped case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
+- **A recurring series follows its transactions out of the budget.** The list, the calendar and the
+  activity feed leave out a series whose every linked transaction is budget-neutral or in a hidden
+  or deleted account (`recurring::COUNTED`): a second connection's copy would otherwise count the
+  same salary twice. Computed on read, so showing the account again brings the series back. A series
+  no transaction is linked to counts. Typing the label of a series left out replaces it.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes

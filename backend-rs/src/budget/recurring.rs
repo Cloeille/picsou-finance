@@ -119,14 +119,22 @@ impl Series {
     }
 }
 
-/// The member's series, optionally of one status, soonest due first (nulls last).
+/// A series without linked transactions, or with one the budget counts. A series whose
+/// every transaction sits in a hidden or deleted account, or is budget-neutral, is left out like
+/// those transactions: often a second connection's copy of a series already listed.
+const COUNTED: &str = "(NOT EXISTS (SELECT 1 FROM \"transaction\" t WHERE t.recurring_series_id = s.id) \
+    OR EXISTS (SELECT 1 FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL \
+    WHERE t.recurring_series_id = s.id AND a.hidden = false AND t.budget_neutral = false))";
+
+/// The member's series the budget counts (see [`COUNTED`]), optionally of one status, soonest due
+/// first (nulls last).
 pub async fn series_of_member<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
     status: Option<RecurringStatus>,
 ) -> sqlx::Result<Vec<Series>> {
     crate::db::query_as::<Series>(&format!(
-        "{SELECT} WHERE s.member_id = $1 AND ($2::recurring_status IS NULL OR s.status = $2) ORDER BY s.next_due_date ASC NULLS LAST"
+        "{SELECT} WHERE s.member_id = $1 AND ($2::recurring_status IS NULL OR s.status = $2) AND {COUNTED} ORDER BY s.next_due_date ASC NULLS LAST"
     ))
     .bind(member_id)
     .bind(status)
@@ -594,6 +602,25 @@ impl RecurringSeriesRequest {
     }
 }
 
+/// Saves what the member typed. A series left out of the list (see [`COUNTED`]) that holds the same
+/// label gives way to it: the label is unique per member, and nothing on screen would explain a
+/// refusal.
+async fn save_typed(state: &AppState, member_id: i64, s: &Series) -> AppResult<i64> {
+    let mut tx = state.db.begin().await?;
+    crate::db::query(&format!(
+        "DELETE FROM recurring_series AS s WHERE s.member_id = $1 AND s.id <> $2 \
+         AND lower(s.label) = lower($3) AND NOT {COUNTED}"
+    ))
+    .bind(member_id)
+    .bind(s.id)
+    .bind(&s.label)
+    .execute(&mut tx)
+    .await?;
+    let id = save(&mut tx, member_id, s, state.clock.now()).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 pub async fn create(
     State(state): State<AppState>,
     auth: Auth,
@@ -621,7 +648,7 @@ pub async fn create(
         auto_confirmed: false,
     };
     req.apply(&state, auth.member_id, &mut s).await?;
-    s.id = save(&state.db, auth.member_id, &s, state.clock.now()).await?;
+    s.id = save_typed(&state, auth.member_id, &s).await?;
     Ok((StatusCode::CREATED, axum::Json(response(&s, None))))
 }
 
@@ -633,7 +660,7 @@ pub async fn update(
 ) -> AppResult<axum::Json<RecurringSeriesResponse>> {
     let mut s = require_series(&state, id, auth.member_id).await?;
     req.apply(&state, auth.member_id, &mut s).await?;
-    save(&state.db, auth.member_id, &s, state.clock.now()).await?;
+    save_typed(&state, auth.member_id, &s).await?;
     Ok(axum::Json(response(&s, None)))
 }
 

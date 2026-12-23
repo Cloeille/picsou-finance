@@ -1370,6 +1370,95 @@ async fn detection_falls_back_to_description_without_merchant_label_or_counterpa
     assert_eq!(bob.get("/api/recurring").send().await.json(), json!([]));
 }
 
+/// Two connections to one bank import the same salary under two labels; one copy leaves the budget.
+#[tokio::test]
+async fn a_series_seen_only_in_an_uncounted_copy_leaves_the_recurring_totals() {
+    let c = ctx().await;
+    let copy = c.account("Copy", AccountType::Checking).await;
+    let kept = c.account("Kept", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        c.tx(&copy, date, "3000", "ACME", None).await;
+        c.tx(&copy, date, "-30", "GYM", None).await;
+        c.tx(&kept, date, "3000", "ACME SALARY", None).await;
+    }
+    let manual = c
+        .client
+        .post("/api/recurring")
+        .json(&json!({"label": "Rent", "expectedAmount": -700, "cadence": "MONTHLY", "nextDueDate": "2026-02-01"}))
+        .send()
+        .await;
+    assert_eq!(manual.status, 201, "{}", manual.text());
+    let rent = manual.json()["id"].as_i64().unwrap();
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 3}));
+
+    let labels = async |path: &str| -> Vec<String> {
+        let mut labels: Vec<String> = c
+            .get(path)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["label"].as_str().unwrap().to_owned())
+            .collect();
+        labels.sort();
+        labels
+    };
+    let set = async |sql: &str| {
+        picsou::db::query(sql)
+            .bind(copy.id)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+    };
+
+    for (out, back) in [
+        (
+            "UPDATE account SET hidden = true WHERE id = $1",
+            "UPDATE account SET hidden = false WHERE id = $1",
+        ),
+        (
+            "UPDATE account SET deleted_at = '2026-01-10 00:00:00' WHERE id = $1",
+            "UPDATE account SET deleted_at = NULL WHERE id = $1",
+        ),
+        (
+            "UPDATE \"transaction\" SET budget_neutral = true WHERE account_id = $1",
+            "UPDATE \"transaction\" SET budget_neutral = false WHERE account_id = $1",
+        ),
+    ] {
+        set(out).await;
+        for path in ["/api/recurring", "/api/recurring/calendar?horizonDays=30"] {
+            assert_eq!(
+                labels(path).await,
+                ["ACME SALARY", "Rent"],
+                "{path} after {out}"
+            );
+        }
+        assert_eq!(labels("/api/recurring/activity").await, ["ACME SALARY"]);
+        set(back).await;
+        assert_eq!(
+            labels("/api/recurring").await,
+            ["ACME", "ACME SALARY", "GYM", "Rent"],
+            "{back}"
+        );
+    }
+
+    // The label of a series left out is free again, for a new series and for a renamed one.
+    set("UPDATE account SET hidden = true WHERE id = $1").await;
+    let typed = |label: &str| json!({"label": label, "expectedAmount": 10, "cadence": "MONTHLY", "nextDueDate": "2026-02-01"});
+    let added = c.client.post("/api/recurring").json(&typed("Acme"));
+    assert_eq!(added.send().await.status, 201);
+    let renamed = c
+        .client
+        .put(&format!("/api/recurring/{rent}"))
+        .json(&typed("Gym"));
+    assert_eq!(renamed.send().await.status, 200);
+    assert_eq!(
+        labels("/api/recurring").await,
+        ["ACME SALARY", "Acme", "Gym"]
+    );
+}
+
 #[tokio::test]
 async fn recurring_label_matching_is_unicode_case_insensitive() {
     let c = ctx().await;
