@@ -169,7 +169,7 @@ export function RevolutTab() {
       ) : webviewSupported && !webviewInProgress ? (
         <ConnectorSection>
           <Text color="secondary">{t('sync.revolut.webview.hint')}</Text>
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button
               label={webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
               icon={<Icon icon={Bank} />}

@@ -72,8 +72,9 @@ after the login.
   for outbound traffic. The chart adds a NetworkPolicy egress rule (DNS and public HTTPS only, private,
   link-local, CGNAT and loopback ranges blocked; `networkPolicy.revolutEgress`, same keys as
   `amexEgress`).
-- **Attempt deadline.** While the sidecar reports `FETCHING` the backend extends the attempt deadline,
-  and the UI shows the fetching state instead of the remote view.
+- **Attempt deadline.** On the first `FETCHING` poll the backend extends the attempt deadline once, by
+  960 s (the sidecar's 900 s harvest bound plus a minute), and the UI shows the fetching state
+  instead of the remote view.
 - **Profiles.** Profiles live under the existing `revolut_profiles` volume, keyed `member-{id}`. The
   first reconcile deletes the old Camoufox profiles, which are named by the bare member id.
 - **Desktop** keeps its WebView bridge and does not ship this image.
@@ -120,8 +121,8 @@ session is gone a few minutes after the last login, so it almost always ends in 
 
 - Every Revolut import needs the member: they open the remote view, sign in, and approve in the
   Revolut app. The daily sync never refreshes Revolut.
-- The HTTP client must renew the token itself. One renewal from httpx was measured. A whole harvest
-  after Firefox has stopped was not, and it gets verified live before the sidecar change merges.
+- Firefox stays open for the whole harvest, so the page keeps renewing the 280 s token: the session
+  dies when Firefox stops, and the HTTP client never renews it with `PUT /api/retail/token`.
 - One attempt at a time per sidecar, as for AMEX, within the 1g memory limit and a 512m `/dev/shm`.
 - The profile on the volume keeps Revolut's device cookies (`revo_device_id`, a year) and SSO cookies
   (90 days). They skip the phone step, not the approval. The same directory modes, Firefox policy,

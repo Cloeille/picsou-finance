@@ -89,8 +89,8 @@ struct PendingWebview {
     member_id: i64,
     deadline: DateTime<Utc>,
     generation: u64,
-    /// Set on the first `FETCHING` poll: later polls never push the deadline past it.
-    harvest_deadline: Option<DateTime<Utc>>,
+    /// Set on the first `FETCHING` poll, which extends the deadline once: later polls never move it.
+    harvest_extended: bool,
 }
 
 #[derive(Default)]
@@ -152,9 +152,9 @@ impl WebviewLogins {
     fn extend_deadline(&self, process_id: &str, member_id: i64, until: DateTime<Utc>) {
         if let Some(pending) = self.maps().pending.get_mut(process_id)
             && pending.member_id == member_id
-            && pending.harvest_deadline.is_none()
+            && !pending.harvest_extended
         {
-            pending.harvest_deadline = Some(until);
+            pending.harvest_extended = true;
             pending.deadline = pending.deadline.max(until);
         }
     }
@@ -1074,7 +1074,7 @@ pub async fn start_webview(
                                 REMOTE_ATTEMPT_SECONDS
                             }),
                         generation,
-                        harvest_deadline: None,
+                        harvest_extended: false,
                     },
                 );
                 Ok(())
