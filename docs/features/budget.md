@@ -242,9 +242,13 @@ left untouched.
 
 - **`MerchantNormalizer`** (`backend-rs/src/ledger/merchants.rs`) — a **pure, static,
   Spring-free** class, the single piece of intelligence behind clean names *and* brand matching.
-  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`)
-  before stripping the payment-processor wrapper (`PAYPAL *…`, `SUMUP *…` — keep what follows the
-  last `*`) so a masked PAN's final `*` is not mistaken for a processor separator, then removes
+  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`, `CB*1234`)
+  before reading the name around a `*`, so a masked PAN's final `*` is not mistaken for a separator.
+  Behind a payment processor, a reseller or an acquirer (`PAYPAL *…`, `SUMUP *…`, `ADEO*…`: the
+  `PROCESSOR_CODES` list, and any lone word of up to three letters, as in `WL *…`) it keeps what
+  follows the last `*`. SumUp is one of them on purpose: its name would merge thousands of small
+  shops. Behind any other name it keeps that name (`ANTHROPIC* CLAU` → `Anthropic`, #959): what
+  follows is a reference or a cut-off name. It then removes
   leading transaction-type noise (`CB`, `ACHAT`, `PRLV SEPA`, `VIREMENT`…), card/reference digit
   runs, date fragments and stray punctuation, drops known glued processor prefixes (such as
   Lemonway's `LMW` in `LMWSNCF CONNECT`) when they start the first word and are immediately
