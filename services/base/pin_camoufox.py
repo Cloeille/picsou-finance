@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from camoufox import pkgman
 from camoufox.addons import DefaultAddons, confirm_paths, get_addon_path
 from camoufox.pkgman import CamoufoxFetcher, Version, unzip, webdl
 
@@ -23,6 +24,11 @@ PINNED_ADDONS = {
         '5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a',
     ),
 }
+
+# Camoufox ships the fonts of the three systems it can imitate. Every sidecar launches with os='linux',
+# which gives Firefox the Linux font list only, so these two folders are never shown to a page. They
+# are over two thirds of the installed browser.
+UNUSED_FONTS = ('macos', 'windows')
 
 
 def verify_sha256(stream, expected_sha256, label):
@@ -96,8 +102,19 @@ def download_addons(addons=None):
             raise
 
 
+def drop_unused_fonts():
+    fonts = pkgman.INSTALL_DIR / 'fonts'
+    if not any((fonts / 'linux').glob('*')):
+        raise FileNotFoundError(f'No Linux fonts in {fonts}: the layout of the Camoufox archive changed')
+    for system in UNUSED_FONTS:
+        # A missing folder raises: a new Camoufox that renames it must not bring the fonts back unseen.
+        shutil.rmtree(fonts / system)
+
+
 def install():
     Pinned().install()
+    # In the same image layer as the download: a later deletion would not make the image smaller.
+    drop_unused_fonts()
     download_addons()
 
 
