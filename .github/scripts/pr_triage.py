@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 AUTHOR, TESTER, MAINTAINER, QUEUE, READY = (
     "waiting: author", "waiting: live check", "waiting: maintainer", "waiting: queue", "ready to merge")
@@ -176,6 +177,19 @@ def open_pulls(repo):
     return [pr for page in pages for pr in page["data"]["repository"]["pullRequests"]["nodes"]]
 
 
+def settled_pulls(repo):
+    """The external pull requests, read again until GitHub says which ones conflict.
+
+    After a merge into the base, `mergeable` is UNKNOWN until someone asks: the first read only starts
+    the computation, so its answer would hide every conflict.
+    """
+    for wait in (10, 20, 40, 0):
+        pulls = [pr for pr in open_pulls(repo) if is_external_human(pr)]
+        if not wait or all(pr["isDraft"] or pr["mergeable"] != "UNKNOWN" for pr in pulls):
+            return pulls
+        time.sleep(wait)
+
+
 def has_agreed_issue(repo, pr):
     if any(AWAITING_GO not in names(issue["labels"]) for issue in pr["closingIssuesReferences"]["nodes"]):
         return True
@@ -204,7 +218,7 @@ def back_to_draft(repo, pr, write):
 def main():
     repo = os.environ["REPO"]
     write = (lambda *args: None) if os.environ.get("DRY_RUN") else gh
-    pulls = [pr for pr in open_pulls(repo) if is_external_human(pr)]
+    pulls = settled_pulls(repo)
     decisions = {}
     for pr in pulls:
         agreed = pr["isDraft"] or not is_feature(pr) or has_agreed_issue(repo, pr)
@@ -216,6 +230,9 @@ def main():
     wanted = queue(decisions)
     for pr in pulls:
         number, have = pr["number"], names(pr["labels"]) & LABELS
+        if not pr["isDraft"] and pr["mergeable"] == "UNKNOWN" and wanted[number] != AUTHOR:
+            print(f"#{number}: conflicts still unknown, left as it is until the next run")
+            continue
         want = {wanted[number]} - {None}
         print(f"#{number}: {wanted[number]}" + ("" if have == want else f" (was {', '.join(sorted(have)) or 'nothing'})"))
         for label in want - have:

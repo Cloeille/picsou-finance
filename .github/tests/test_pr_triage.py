@@ -136,14 +136,16 @@ class AgreedIssueTest(unittest.TestCase):
 
 
 class SweepTest(unittest.TestCase):
-    def sweep(self, *pulls, marked=False):
-        calls = []
+    def sweep(self, *pulls, marked=False, later=()):
+        """`later`: what the reads after the first one answer, the last one for good."""
+        calls, reads = [], [list(pulls), *later]
 
         def gh(*args):
             calls.append(args)
             return "1\n" if marked and args[-1].startswith(".[]") else ""
 
-        with (mock.patch.object(triage, "open_pulls", return_value=list(pulls)), mock.patch.object(triage, "gh", gh),
+        with (mock.patch.object(triage, "open_pulls", lambda repo: reads.pop(0) if len(reads) > 1 else reads[0]),
+              mock.patch.object(triage, "gh", gh), mock.patch.object(triage.time, "sleep"),
               mock.patch.dict("os.environ", {"REPO": "o/r"}), mock.patch("builtins.print")):
             triage.main()
         return [" ".join(args) for args in calls]
@@ -155,6 +157,17 @@ class SweepTest(unittest.TestCase):
             "api --method DELETE repos/o/r/issues/1/labels/waiting:%20author",
         ])
         self.assertEqual(self.sweep(pull(labels=nodes({"name": triage.MAINTAINER}))), [])
+
+    def test_it_reads_again_until_the_conflicts_are_known(self):
+        # GitHub answers UNKNOWN to the first read that follows a merge into the base.
+        unknown = pull(mergeable="UNKNOWN")
+        self.assertEqual(self.sweep(unknown, later=[[unknown], [pull(mergeable="CONFLICTING")]]),
+                         ["api --method POST repos/o/r/issues/1/labels -f labels[]=waiting: author"])
+        # Never known: the label of the last run stays.
+        self.assertEqual(self.sweep(pull(mergeable="UNKNOWN", labels=nodes({"name": triage.AUTHOR}))), [])
+        # A red check needs no answer on conflicts.
+        self.assertEqual(self.sweep(pull(mergeable="UNKNOWN", checks=[check("ci-ok", "FAILURE")])),
+                         ["api --method POST repos/o/r/issues/1/labels -f labels[]=waiting: author"])
 
     def test_it_never_touches_maintainers_bots_or_a_deleted_account(self):
         self.assertEqual(self.sweep(
