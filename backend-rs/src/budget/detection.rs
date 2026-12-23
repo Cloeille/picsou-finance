@@ -428,8 +428,9 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 /// The series each candidate continues; one series goes to one candidate at most. A series goes to
 /// payments already linked to it, those under its label first, else to the candidate with its label.
 /// The links come first because the label may be another payee's: the member can rename a series, and
-/// both directions of one payee share a name. Payments that ended give way to a candidate with the
-/// label, which could not be listed otherwise.
+/// both directions of one payee share a name. For the same reason a label goes to the direction of its
+/// series first. Payments that ended give way to a candidate with the label, which could not be listed
+/// otherwise.
 fn assign(
     series: &mut HashMap<String, Series>,
     candidates: &[(Candidate, Vec<Transaction>)],
@@ -437,27 +438,31 @@ fn assign(
 ) -> Vec<Option<Series>> {
     type Take<'a> =
         &'a dyn Fn(&mut HashMap<String, Series>, &Candidate, &[Transaction]) -> Option<Series>;
-    let labelled: Take = &|series, c, _| series.remove(&recurring::label_key(&c.label));
-    let labelled_and_linked: Take = &|series, c, group| {
-        let id = series.get(&recurring::label_key(&c.label))?.id;
-        let linked = group.iter().any(|t| t.recurring_series_id == Some(id));
-        if linked {
-            labelled(series, c, group)
-        } else {
-            None
-        }
-    };
-    let linked: Take = &|series, _, group| continued(series, group);
-    let linked_and_running: Take = &|series, c, group| {
-        let ended = recurring::is_stale(Some(c.next_due), Some(today), c.cadence);
-        if ended {
-            None
-        } else {
-            linked(series, c, group)
-        }
-    };
+    let rules: [Take; 5] = [
+        &|series, c, group| {
+            labelled(series, c, |s| {
+                group.iter().any(|t| t.recurring_series_id == Some(s.id))
+            })
+        },
+        &|series, c, group| {
+            let ended = recurring::is_stale(Some(c.next_due), Some(today), c.cadence);
+            if ended {
+                None
+            } else {
+                continued(series, group)
+            }
+        },
+        &|series, c, _| {
+            let expense = c.expected_amount.is_sign_negative();
+            labelled(series, c, |s| {
+                s.expected_amount.is_sign_negative() == expense
+            })
+        },
+        &|series, c, _| labelled(series, c, |_| true),
+        &|series, _, group| continued(series, group),
+    ];
     let mut existing = vec![None; candidates.len()];
-    for take in [labelled_and_linked, linked_and_running, labelled, linked] {
+    for take in rules {
         for (slot, (c, group)) in existing.iter_mut().zip(candidates) {
             if slot.is_none() {
                 *slot = take(series, c, group);
@@ -465,6 +470,20 @@ fn assign(
         }
     }
     existing
+}
+
+/// Takes the series with the candidate's label when it fits.
+fn labelled(
+    series: &mut HashMap<String, Series>,
+    c: &Candidate,
+    fits: impl Fn(&Series) -> bool,
+) -> Option<Series> {
+    let key = recurring::label_key(&c.label);
+    if fits(series.get(&key)?) {
+        series.remove(&key)
+    } else {
+        None
+    }
 }
 
 /// Takes the series the group's payments already belong to, when it bears another label: the member

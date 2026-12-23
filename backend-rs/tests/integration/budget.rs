@@ -1600,7 +1600,13 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     );
     monthly("JANE EXAMPLE", "-200", tenth).await;
     monthly("KIM EXAMPLE", "-200", tenth).await;
-    assert_eq!(c.detected().await.len(), 2);
+    // Typed by hand, so no payment is linked to it: it goes to the direction it was typed with.
+    let typed = json!({"label": "Ann Example", "expectedAmount": -200, "cadence": "MONTHLY", "nextDueDate": "2026-01-10"});
+    let r = c.client.post("/api/recurring").json(&typed).send().await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(c.detected().await.len(), 3);
+    monthly("ANN EXAMPLE", "-200", tenth).await;
+    monthly("ANN EXAMPLE", "500", first).await;
     // This income has no reference, so it is regular alone.
     let income = first.map(|date| (date, "VIR SEPA KIM EXAMPLE"));
     c.described(&checking, "500", &income).await;
@@ -1614,7 +1620,13 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
     assert_eq!(
         labels,
-        ["Jane Example", "Kim Example", "Lee Example", "John Sample"]
+        [
+            "Ann Example",
+            "Jane Example",
+            "Kim Example",
+            "Lee Example",
+            "John Sample"
+        ]
     );
     let mut amounts: Vec<(String, String)> = c
         .get("/api/recurring")
@@ -1627,7 +1639,7 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     amounts.sort();
     assert_eq!(
         amounts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(),
-        ["-200.00", "500.00", "-200.00", "-200.00"]
+        ["-200.00", "-200.00", "500.00", "-200.00", "-200.00"]
     );
 }
 
