@@ -457,14 +457,17 @@ the securities history and returns it as `cashMovements`.
   (a trade Fortuneo renamed counts as one, since its row is stored anew). Such a day keeps
   its figure when it cannot be drawn, or when shares it held have left since without a
   trade (a reverse split) and the replay, which only knows today's count, values it
-  otherwise. No day is ever removed.
+  otherwise. Later syncs look at it again: once the replay's securities are, to the cent,
+  the whole figure the day kept, it gets its cash. One whose securities are wrong too
+  keeps its figure until its price is back and its cash changes again. No day is ever
+  removed.
 
 What one sync does to each past day (`ledger::reconstruct::sweep`):
 
 | Past day | Its cash becomes known | Its known cash changes | Its cash does not change | Page not read |
 |---|---|---|---|---|
-| Drawn by a reconstruction | moved by the cash | drawn again, or keeps its figure, with a warning | left alone | left alone |
-| Same, a trade up to that day stored since | drawn again, or keeps its figure, with a warning | same | left alone | left alone |
+| Drawn by a reconstruction | moved by the cash | drawn again, or keeps its figure, with a warning | left alone; one kept without its cash gets it when the replay agrees | left alone |
+| Same, a trade up to that day stored since | drawn again even when that cash is zero, or keeps its figure, with a warning | same | same | left alone |
 | No row yet | drawn when every held line has a price | same | same | waits when the cash is known, else drawn without cash |
 | Nothing held, proven by the ledger | worth its cash | same | same | as "no row yet" |
 | Nothing held, not proven | no row; one already drawn follows the lines above | same | same | same |

@@ -161,27 +161,34 @@ pub enum Redrawn {
     },
 }
 
-/// Brings the days a reconstruction drew before `as_of` from the cash they were drawn with to the
-/// one now known (`cash`: before, after), where the two differ.
+/// Draws the past days of a securities account whose cash is known (`cash`: before this read,
+/// after), from one replay: the holes are filled, and the days a reconstruction drew are brought to
+/// the cash now known.
 ///
 /// - The day's cash was not known: its securities are right as they were drawn, so it moves by the
-///   difference, on value and basis alike. Nothing is replayed from today's holdings, and no price
-///   is needed. Except when a trade up to that day was stored after it was drawn: its shares are
-///   not in the row, or the row is another import's total (a Finary import replaces the ledger,
-///   which the next sync stores again).
+///   cash, on value and basis alike. No price is needed. Except when a trade up to that day was
+///   stored after it was drawn: its shares are not in the row, or the row is another import's total
+///   (a Finary import replaces the ledger, which the next sync stores again).
 /// - The day's cash was known and changed: a movement was posted late, moved or withdrawn, and
 ///   shares may have moved with it.
 ///
-/// In both exceptions the day is replayed from the ledger. It keeps its figure if it cannot be, or
-/// if shares it held have left since without a trade and the replay values it otherwise. No
-/// row is removed; a day before the first trade, a point a sync wrote on its own day and a MANUAL
-/// row are not touched. Returns how many changed.
-async fn correct_drawn_cash(
+/// In both exceptions the day takes the replay's figures. It keeps its own if the replay has none,
+/// or if shares it held have left since without a trade and the replay values it otherwise.
+///
+/// - The day's cash was known and did not change: the row is left alone, unless it is one of those
+///   kept without their cash, which shows when the replay's securities are, to the cent, the whole
+///   row, value and basis. It then gets its cash.
+///
+/// No row is removed; a day before the first trade, a point a sync wrote on its own day and a MANUAL
+/// row are not touched. Returns how many days were written.
+#[allow(clippy::too_many_arguments)]
+async fn draw_with_cash(
     conn: &mut DbHandle<'_>,
     account: &Account,
     prices: &dyn PriceRead,
     ledger: &[Transaction],
     as_of: NaiveDate,
+    now: DateTime<Utc>,
     zone: Tz,
     (before, after): (&CashByDay, &CashByDay),
 ) -> AppResult<usize> {
@@ -197,43 +204,50 @@ async fn correct_drawn_cash(
     let Some(from) = trades.iter().map(|tx| tx.date).min() else {
         return Ok(0);
     };
-    let change = |day: NaiveDate| cash_history::on(after, day) - cash_history::on(before, day);
-    let drawn: Vec<_> =
-        snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
-            .await?
-            .into_iter()
-            .filter(|row| is_drawn(row, zone) && !change(row.date).is_zero())
-            .collect();
-    let to_replay = |row: &super::model::BalanceSnapshot| {
-        before.range(..=row.date).next().is_some()
-            || trades
-                .iter()
-                .any(|tx| tx.date <= row.date && tx.created_at > row.created_at)
-    };
-    let replay = if drawn.iter().any(to_replay) {
-        securities(conn, account, prices, ledger, as_of, zone, after, true).await?
-    } else {
-        Replay::default()
-    };
+    let replay = securities(conn, account, prices, ledger, as_of, zone, after, true).await?;
     let replayed: HashMap<NaiveDate, &NewSnapshot> =
         replay.days.iter().map(|day| (day.date, day)).collect();
-    // Shares gone since without a trade are taken off every past day: a replay that then values the
-    // day's securities otherwise than they were drawn may be the one that is wrong. The row counts
-    // the cash known before, or none when an earlier read had to keep it.
-    let trusted = |row: &super::model::BalanceSnapshot, day: &NewSnapshot| {
-        let securities = day.balance - cash_history::on(after, row.date);
-        !replay.trimmed.contains(&row.date)
-            || securities == row.balance - cash_history::on(before, row.date)
-            || securities == row.balance
-    };
+    let stored =
+        snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
+            .await?;
+    let known = |cash: &CashByDay, day: NaiveDate| cash.range(..=day).next().is_some();
     let (mut corrected, mut kept) = (0, 0);
-    for row in &drawn {
-        let (balance, invested) = if !to_replay(row) {
-            let change = change(row.date);
-            (row.balance + change, row.invested_amount + change)
-        } else if let Some(day) = replayed.get(&row.date).filter(|day| trusted(row, day)) {
-            (day.balance, day.invested_amount)
+    for row in stored
+        .iter()
+        .filter(|row| is_drawn(row, zone) && known(after, row.date))
+    {
+        let (was, is) = (
+            cash_history::on(before, row.date),
+            cash_history::on(after, row.date),
+        );
+        let day = replayed.get(&row.date);
+        let without_cash = day.is_some_and(|day| {
+            day.balance - is == row.balance && day.invested_amount - is == row.invested_amount
+        });
+        let was_known = known(before, row.date);
+        let late_trade = || {
+            trades
+                .iter()
+                .any(|tx| tx.date <= row.date && tx.created_at > row.created_at)
+        };
+        let figures = if was_known && was == is {
+            if !without_cash {
+                continue;
+            }
+            day.map(|day| (day.balance, day.invested_amount))
+        } else if was_known || late_trade() {
+            // Shares gone since without a trade are taken off every past day: a replay that then
+            // values the day's securities otherwise than they were drawn may be the wrong one.
+            day.filter(|day| {
+                !replay.trimmed.contains(&row.date)
+                    || day.balance - is == row.balance
+                    || day.balance - is == row.balance - was
+            })
+            .map(|day| (day.balance, day.invested_amount))
         } else {
+            Some((row.balance + is, row.invested_amount + is))
+        };
+        let Some((balance, invested)) = figures else {
             kept += 1;
             continue;
         };
@@ -245,11 +259,18 @@ async fn correct_drawn_cash(
     if kept > 0 {
         tracing::warn!(
             "{kept} past day(s) of account {} could not be drawn again after a late operation, and \
-             keep their balance",
+             keep their balance until a replay agrees with it",
             account.id
         );
     }
-    Ok(corrected)
+    let taken: HashSet<NaiveDate> = stored.iter().map(|row| row.date).collect();
+    let holes: Vec<NewSnapshot> = replay
+        .days
+        .iter()
+        .filter(|day| !taken.contains(&day.date))
+        .cloned()
+        .collect();
+    Ok(corrected + persist(conn, account, &holes, now).await?)
 }
 
 /// Whether a reconstruction drew a day of the account before `as_of`: a row
@@ -489,7 +510,7 @@ pub async fn reconstruct_accounts(
 /// [`reconstruct_accounts`] for a provider that gives the cash of a securities account day by day.
 /// `read` holds what this sync read for each account; `None` means its cash was asked and not
 /// read. The cash is stored in the account's savepoint, with the days drawn from it: those already
-/// drawn are corrected ([`correct_drawn_cash`]) and the holes are filled. An account whose cash is
+/// drawn are corrected ([`draw_with_cash`]) and the holes are filled. An account whose cash is
 /// known but was not read this time is left alone: its holes would be drawn with an outdated cash.
 pub async fn reconstruct_accounts_with_cash(
     state: &AppState,
@@ -644,25 +665,32 @@ async fn sweep(
                 return Ok(None);
             };
             let cash = cash_history::merged(stored_cash, read_cash);
-            let mut corrected = 0;
-            if cash != *stored_cash {
-                corrected = correct_drawn_cash(
+            let ledger = ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]);
+            if !cash.is_empty()
+                && matches!(
+                    account.account_type,
+                    AccountType::Pea | AccountType::CompteTitres
+                )
+            {
+                let written = draw_with_cash(
                     &mut savepoint.as_handle(),
                     account,
                     &prices,
-                    ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]),
+                    ledger,
                     anchor.date,
+                    now,
                     zone,
                     (stored_cash, &cash),
                 )
                 .await?;
                 cash_history::store(&mut savepoint.as_handle(), account.id, read_cash).await?;
+                return Ok(Some(written));
             }
             reconstruct_with_ledger(
                 &mut savepoint.as_handle(),
                 account,
                 &prices,
-                ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]),
+                ledger,
                 anchor.balance,
                 anchor.date,
                 now,
@@ -670,7 +698,7 @@ async fn sweep(
                 &cash,
             )
             .await
-            .map(|filled| Some(corrected + filled))
+            .map(Some)
         }
         .await;
         match outcome {
