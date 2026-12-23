@@ -894,6 +894,26 @@ class NightlyChannelTest(unittest.TestCase):
         self.assertTrue(calls)
         self.assertEqual([call for call in calls if " create " in call], [])
 
+    def test_the_desktop_app_is_built_from_the_commit_of_the_images(self):
+        workflow = _load(NIGHTLY_WORKFLOW)["jobs"]
+        desktop, publish = workflow["desktop"], workflow["publish"]
+        self.assertEqual(desktop["needs"], "publish")
+        self.assertEqual(desktop["uses"], "./.github/workflows/desktop-release.yml")
+        self.assertEqual(desktop["with"], {
+            "tag": "nightly",
+            "ref": "${{ needs.publish.outputs.sha }}",
+            "version": "${{ needs.publish.outputs.version }}",
+        })
+        self.assertEqual(publish["outputs"], {
+            "sha": "${{ steps.commit.outputs.sha }}", "version": "${{ steps.version.outputs.version }}"})
+        called = _load(ROOT / desktop["uses"])
+        call = called.get("on", called.get(True))["workflow_call"]
+        self.assertEqual(set(call["inputs"]), set(desktop["with"]))
+        self.assertEqual(set(call["secrets"]), set(desktop["secrets"]))
+        # The version is named before an image moves: a failure there leaves the previous nightly whole.
+        names = [step.get("id") or step.get("name") for step in publish["steps"]]
+        self.assertLess(names.index("version"), names.index("Point nightly at that commit"))
+
     def test_only_a_green_run_of_main_can_become_nightly(self):
         workflow = _load(NIGHTLY_WORKFLOW)
         # No input: an older commit may not know a migration that a nightly install already applied.
