@@ -280,6 +280,13 @@ class HopTest(BankTestCase):
         self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS)  # every balance is still returned
         self.assertEqual(self.bank.paths("/bff/api/context/sso/v1"), [])
 
+    def test_a_malformed_journey_address_keeps_the_balances(self):
+        self.bank.sitemap = [{"id_parcours": "DETAIL-COMPTE-DAV", "url_parcours": "https://["}]
+        body = self.read()
+        self.assertEqual(self.warning(body), dav.UNAVAILABLE)
+        self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS)  # every balance is still returned
+        self.assertEqual(self.bank.paths("/bff/api/context/sso/v1"), [])
+
     def test_a_journey_config_without_client_keeps_the_balances(self):
         self.bank.dav_config = {k: v for k, v in fixtures.DAV_CONFIG.items() if k != "clientId"}
         body = self.read()

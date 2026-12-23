@@ -141,7 +141,10 @@ async def bounded(stage: str, seconds: float, request) -> httpx.Response:
 
 
 def is_bank_url(url: str) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # "https://[": the bank's own data can hold one
+        return False
     host = (parts.hostname or "").lower()
     return parts.scheme == "https" and (host == BANK_DOMAIN or host.endswith("." + BANK_DOMAIN))
 
