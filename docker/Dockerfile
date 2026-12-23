@@ -77,7 +77,7 @@ RUN . /cross.env \
 # One non-root process: the Rust backend serves the SPA and the API on 8080 and is PID 1.
 # A shell and coreutils stay: Compose's data-permissions service runs chown in this image,
 # and the Helm migration job runs the release CLI through sh.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN groupadd --gid 1000 picsou \
     && useradd --uid 1000 --gid 1000 --home-dir /app --no-create-home --shell /usr/sbin/nologin picsou \
