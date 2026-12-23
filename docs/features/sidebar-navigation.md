@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -137,6 +137,10 @@ The dashboard and Budget routes share their JavaScript loaders with the sidebar,
 and Budget tabs. Hover, focus or touch can prepare a page without mounting it or querying
 financial data. Save-Data skips these preloads. The dashboard keeps its existing boot preload.
 Other top-level routes keep their normal React.lazy transitions.
+
+The sign-in page uses the same loader. A visitor without a session lands on it from a full page
+load, where React.lazy kept the fallback on screen for 300 ms after the code had arrived. The boot
+prefetch (`app/boot-prefetch.ts`) also requests its code while the session is being checked.
 
 `app/preloadable.tsx` shares one import per page. A prepared page renders on its first commit.
 On a direct visit, the page displays the delayed `RouteFallback` while the import resolves.

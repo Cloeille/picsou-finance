@@ -123,6 +123,18 @@ export default defineConfig(({ command }) => {
       // A small font subset inlined as a data: URI is refused by the backend's
       // Content-Security-Policy (font-src 'self') and logs an error on every page.
       assetsInlineLimit: (filePath) => (/\.woff2?$/.test(filePath) ? false : undefined),
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            // Every module the entry imports statically goes into one file. The default gives each
+            // set of routes sharing a module its own chunk: about 145 small files, all needed
+            // before the first paint, that a browser fetches six at a time over HTTP/1.1. Lazy
+            // routes keep their own chunks. Keep a single group: split into dependencies and app
+            // code, the two files import each other and the page crashes at startup.
+            groups: [{ name: 'initial', tags: ['$initial'] }],
+          },
+        },
+      },
     },
   }
 })

@@ -143,6 +143,12 @@ Demo mode (`VITE_DEMO_MODE=true`): see `frontend/src/demo/index.ts`.
 
 Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `frontend/src/app/lazy-pages.tsx`.
 
+- `vite.config.ts` puts everything the entry imports statically into one `initial` chunk; each lazy page
+  keeps its own. Without it the build spreads those modules over about 145 files, which a browser fetches
+  six at a time over HTTP/1.1, the protocol of an install without a reverse proxy. Keep a single group:
+  separate groups for dependencies and app code import each other, and the page crashes at startup. The
+  cost: any change to that code makes a returning browser download the whole chunk again after an update.
+  `scripts/bundle-budget.mjs` caps the size of the first load and its number of files.
 - The browser entry point imports `RouterProvider` from `react-router/dom`, which wires in `ReactDOM.flushSync`
   automatically. Use it instead of a custom callback adapter so synchronous router updates preserve the
   callback's return value required by v8.
