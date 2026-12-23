@@ -57,10 +57,10 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [progress.data?.running, isSyncing])
 
-  function startDiscovery(body: { phoneNumber?: string; passcode?: string }) {
+  function startDiscovery() {
     setErrorMsg(null)
     onStart()
-    startSync.mutate(body, {
+    startSync.mutate(undefined, {
       onSuccess: () => setIsSyncing(true),
       onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
     })

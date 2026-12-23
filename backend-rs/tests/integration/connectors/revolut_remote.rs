@@ -223,7 +223,7 @@ async fn docker_status_advertises_the_interactive_login_and_stays_disconnected_w
     let status = client.get("/api/revolut/status").send().await.json();
     assert_eq!(status["webviewLoginSupported"], true);
     assert_eq!(status["remoteLogin"], true);
-    assert_eq!(status["remembered"], false);
+    assert!(status.get("remembered").is_none());
 }
 
 #[tokio::test]
@@ -665,8 +665,8 @@ async fn reconcile_keeps_the_members_with_a_revolut_session_and_nobody_else() {
     let (_, admin_id) = admin(&app).await;
     let (_, without_session) = member(&app, "without-session").await;
     picsou::db::query(
-        "INSERT INTO revolut_session (member_id, credentials_enc, remember_credentials, last_synced_at, created_at, updated_at) \
-         VALUES ($1, NULL, FALSE, NULL, $2, $2)",
+        "INSERT INTO revolut_session (member_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, NULL, $2, $2)",
     )
     .bind(admin_id)
     .bind(app.state.clock.now())

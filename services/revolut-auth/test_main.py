@@ -49,7 +49,7 @@ class SyncRoutesTest(unittest.TestCase):
 
     def test_sync_ignores_the_former_login_fields(self):
         remote.attempts.store_snapshot("member-42", SNAPSHOT)
-        body = {"memberId": "42", "phoneNumber": "+33600000000", "passcode": "000000", "allowLogin": False}
+        body = {"memberId": "42", "phoneNumber": "+336****0000", "passcode": "000000", "allowLogin": False}
         with self.client() as client:
             self.assertEqual(client.post("/sync", headers=self.headers, json=body).json(), SNAPSHOT)
 
