@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -73,6 +73,24 @@ filter applies: an override to a non-equity tier removes it. An unlinked ISIN ha
 lands in the unclassified list. Hidden accounts are not filtered out, as for held lines.
 
 Per ticker, in order: manual override → ETF look-through → single-share profile → unclassified.
+
+**A line that follows another instrument's price** ([price alias](./price-alias.md), #1034) and
+is placed axis by axis: on the sector, and apart on the country, the line's own placement wins (an
+`OK` profile's key or positive slices of that kind); an axis it lacks (no profile, never looked
+up, `NO_DATA`, `FAILED`, or `OK` without that axis) is taken from the instrument it follows, when
+a provider placed that one there. One hop, as for prices. The aliases read are the account owner's, as for the
+valuation, so a co-owner sees the same placement. A ticker held on several accounts is one line
+of the breakdown: the viewer's own alias decides what it follows, else the first co-owner's. An
+axis nothing gives keeps the line's own lookup state (`LOOKUP_FAILED`, `NO_PROFILE` or
+`NO_DATA`). The
+member's own override of the followed instrument is not carried over to the line. The
+classification editor reads the alias on equity accounts only, as the breakdown does. This is still Picsou's own inference: nothing is written to
+`holding_classification`, and the member's override keeps winning field by field. When the
+followed profile is not usable either, the line is reported unclassified with its own lookup
+state. The classification editor's `inferredSectorFrom` and `inferredCountryFrom` name the followed
+instrument on the axis it gave, whose hint reads "Detected automatically from <instrument>". A
+co-owner gets them only for a line the shared account holds, so the owner's other aliases cannot
+be probed.
 
 For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTRY`):
 
@@ -154,8 +172,8 @@ member-owned `accountId` — omitted when the member only co-owns the holding so
 `NO_PROFILE`, `LOOKUP_FAILED`, `NO_DATA`, or `INCOMPLETE_COMPOSITION` when published slices fall
 below the 50 % floor). The headline `coveragePercent` and `unclassifiedValueEur` come from the
 leading axis (higher rounded `classifiedValueEur`, breaking ties by lower `unclassifiedValueEur`,
-defaulting to sectors), matching the frontend's default dialog tab. In the UI, the overall `"X €
-unclassified"` badge and each dimension's badge render only when their amount is > 0 and open
+defaulting to sectors), matching the frontend's default dialog tab. In the UI, each dimension's
+`"X € unclassified"` badge renders only when its amount is > 0 and opens
 `UnclassifiedBreakdownDialog`, where `NO_PROFILE`, `LOOKUP_FAILED`, and `NO_DATA` rows with an
 owned `accountId` offer `"Classify"` (wired to `HoldingClassificationModal`) while
 `INCOMPLETE_COMPOSITION` rows explain that the published composition is partial rather than
@@ -179,14 +197,15 @@ lands in a dozen slices across two axes.
 The tab opens on **one sentence**: the largest named slice of the axis with the lower score
 (« Votre plus forte dépendance : États-Unis, 60 % de vos actions et ETF »), or, once both axes
 score 75 or more, that the holdings are well spread. A share is something a member can weigh;
-"71 out of 100" is not. Under it, what the breakdown covers and the amount it could not place,
-then the **lines to classify**, before any chart, since they are what the member can act on.
-Each is one row with its amount in a column of its own and Classify beside it; a line whose fund
-published only part of its composition says so instead, at body size.
+"71 out of 100" is not. Under it, one row gives the coverage (« Couverture 93 % »), the sentence
+saying what it covers behind its info icon, then the **lines to classify**, before any chart,
+since they are what the member can act on. Each is a row that opens Classify when pressed, with
+its amount in a column of its own and a chevron; a line whose fund published only part of its
+composition says so instead, at body size, and has no chevron.
 
-Each axis then gives its score as « 78 sur 100 » with what the effective count means (« Comme 4,7
-secteurs de même poids ; la note est pleine à partir de 6 »), not "4.7 effective positions / 6
-targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
+Each axis then gives its score as « 78 sur 100 », with what the effective count means behind an
+info icon beside it (« Comme 4,7 secteurs de même poids ; la note est pleine à partir de 6 »), not
+"4.7 effective positions / 6 targeted". The unclassified lines open in a side panel (a sheet on a phone) with one tab per axis.
 
 ### Ways to draw it
 
@@ -239,7 +258,9 @@ discipline as the `Others` remainder in the holding modal and `Valuation.anyPric
 ### Never fetching on the read path
 
 `security_profile` is a durable, global cache; `SchedulerService.refreshSecurityProfiles()` warms
-it weekly, over the held tickers and the [tracked fund](./tracked-fund.md) keys. The breakdown
+it weekly, over the held tickers, the [tracked fund](./tracked-fund.md) keys and the instruments
+[price aliases](./price-alias.md) follow (`profiles::refresh_tickers`, also used by the on-demand
+refresh): a followed instrument nobody holds directly would otherwise never get a profile. The breakdown
 reads rows and nothing else. See the [ADR](../decisions/2026-08-13-persisted-security-profiles.md).
 
 ### Correcting a line by hand
@@ -371,6 +392,10 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   merged with a held line, unclassified while unlinked, left out when overridden out of equity; a
   share held under its ISIN classified from its Yahoo listing, without a chart call; a share
   whose ticker Yahoo does not chart classified by its known ISIN
+- `tests/integration/accounts/price_alias_profile.rs` — a line without a usable profile placed
+  with the one of the instrument it follows, its own profile and the manual override winning,
+  the co-owner reading the owner's alias, the editor naming the source, a followed `NO_DATA`
+  profile leaving the line unclassified, the refresh sets including the followed instruments
 - `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
   know their ISIN, due at once and applied once
 - `DiversificationSection.test.tsx` — the sentence from the axis that leans hardest, the list as

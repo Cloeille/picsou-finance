@@ -1,0 +1,1 @@
+- **Wealth pyramid** now deducts each property’s loans before ranking assets, so a mortgage no longer inflates the concentration warning above 100%.

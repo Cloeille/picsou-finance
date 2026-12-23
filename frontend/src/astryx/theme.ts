@@ -64,6 +64,18 @@ export const picsouTheme = defineTheme({
     '--color-success-muted': ['#0B6B4F1F', '#49C89B29'],
     '--color-on-success-muted': ['#064E3B', '#A7F3D0'],
     '--color-text-success': ['#047857', '#34D399'],
+    // Dark surfaces as DESIGN.md sets them, the same steps as index.css: a dark grey canvas
+    // (oklch 0.22, #1C1C1C), each surface nearer the eye one step lighter: card 0.26, popover
+    // 0.29, muted fill 0.32. The neutral theme had them the other way round, a #262626 page with
+    // #1B1B1B cards sunk into it and a muted fill the card's own colour, so tracks and hovers
+    // vanished on a card. The ink is a soft white: pure white glares on grey. Light mode keeps
+    // the neutral theme's values.
+    '--color-background-surface': ['#FFFFFF', '#1C1C1C'],
+    '--color-background-body': ['#F1F1F1', '#1C1C1C'],
+    '--color-background-card': ['#FFFFFF', '#242424'],
+    '--color-background-popover': ['#FFFFFF', '#2B2B2B'],
+    '--color-background-muted': ['#F1F1F1', '#333333'],
+    '--color-text-primary': ['#000000', '#E8E8E8'],
   },
   icons: picsouIcons,
 })

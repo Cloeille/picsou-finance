@@ -1,4 +1,3 @@
-import type { KeyboardEvent } from 'react'
 import { providerLogoUrl } from '@/lib/provider-logos'
 import { formatPercent } from '@/lib/utils'
 import type { CrowdfundingInstalment, CrowdfundingLoan } from '@/types/api'
@@ -19,17 +18,6 @@ export function platformName(loan: Pick<CrowdfundingLoan, 'provider'>): string {
 /** The loan's platform mark, or null when none ships with the app (its initials stand in). */
 export function loanLogoUrl(loan: Pick<CrowdfundingLoan, 'provider'>): string | null {
   return providerLogoUrl(PLATFORM_NAMES[loan.provider])
-}
-
-/** Enter or Space on a focused row opens it, as a click does. */
-export function activateOnKey(open: () => void) {
-  return (event: KeyboardEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget) return
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      open()
-    }
-  }
 }
 
 /**

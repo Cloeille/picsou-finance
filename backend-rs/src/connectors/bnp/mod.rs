@@ -16,8 +16,8 @@ use regex::Regex;
 use serde_json::Value;
 
 pub use sync::{
-    SessionStatusResponse, evict_expired_pending_logins, recover_interrupted_syncs,
-    resync_reporting,
+    SessionStatusResponse, cancel_webviews, evict_expired_pending_logins, forget_member,
+    recover_interrupted_syncs, resync_reporting, write_lock_owned,
 };
 
 use super::sidecar::keypad::{AnyBody, DeleteResponse, StrictBody, no_store, spend_token};

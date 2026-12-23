@@ -79,6 +79,113 @@ pub async fn reconstruct_with_cash(
     .await
 }
 
+/// Draws the account's securities days again with the cash of each day: for days drawn before
+/// their cash was known (IBKR's Cash Report broken out by day, stored after those days were
+/// drawn), up to the day before `as_of` only. Replayed from the later of `as_of` and the day of
+/// the account's last sync, as a price alias rebuild is: the stored holdings are the positions of
+/// that sync, and an older anchor would leave today's unpriced lines out of every day. Only the
+/// rows a reconstruction wrote are redrawn ([`persist_replacing`]), never removed: the day's own
+/// sync points and MANUAL rows stay as they were, a day the replay no longer draws keeps its row,
+/// and the holes are filled.
+pub async fn redraw_with_cash(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    prices: &dyn PriceRead,
+    as_of: NaiveDate,
+    now: DateTime<Utc>,
+    zone: Tz,
+    cash_by_day: &BTreeMap<NaiveDate, Decimal>,
+) -> AppResult<Redrawn> {
+    if !matches!(
+        account.account_type,
+        AccountType::Pea | AccountType::CompteTitres
+    ) {
+        return Ok(Redrawn::NoReplay);
+    }
+    let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    if ledger.is_empty() {
+        return Ok(Redrawn::NoReplay);
+    }
+    let anchor = account.last_synced_at.map_or(as_of, |synced| {
+        as_of.max(synced.with_timezone(&zone).date_naive())
+    });
+    let mut replay = securities(
+        conn,
+        account,
+        prices,
+        &ledger,
+        anchor,
+        zone,
+        cash_by_day,
+        true,
+    )
+    .await?;
+    if replay.from.is_none() {
+        return Ok(Redrawn::NoReplay);
+    }
+    // Never past `as_of`: a later day could miss its trades.
+    replay.days.retain(|day| day.date < as_of);
+    let (written, undrawn) =
+        persist_replacing(conn, account, &replay, as_of, now, zone, false).await?;
+    Ok(Redrawn::Drawn { written, undrawn })
+}
+
+/// Whether the account's synced ledger holds a purchase dated `as_of` or later, with the ticker
+/// and quantity the replay needs: positions describing an earlier day lack it, and a replay
+/// anchored on them would read it as shares gone. A later sale is counted by the anchor already.
+pub async fn stores_a_purchase_from(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    as_of: NaiveDate,
+) -> AppResult<bool> {
+    let ledger = transactions::find_synced_by_account(&mut *conn, account_id, None).await?;
+    Ok(ledger.iter().any(|tx| {
+        tx.date >= as_of
+            && tx.tx_type == Some(TransactionType::Buy)
+            && tx.ticker.is_some()
+            && tx.quantity.is_some()
+    }))
+}
+
+/// What [`redraw_with_cash`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redrawn {
+    /// No replay could run (not a securities account, no trade the replay accepts, no price).
+    NoReplay,
+    Drawn {
+        /// Snapshots written: drawn again or filled.
+        written: usize,
+        /// Rows a reconstruction wrote on days the replay could not draw, kept as they were.
+        undrawn: usize,
+    },
+}
+
+/// Whether a reconstruction drew a day of the account before `as_of`: a row
+/// [`persist_replacing`] would redraw.
+pub async fn has_drawn_days(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    as_of: NaiveDate,
+    zone: Tz,
+) -> AppResult<bool> {
+    let stored = snapshots::find_by_account_between(
+        &mut *conn,
+        account_id,
+        // NaiveDate::MIN is out of PostgreSQL's range.
+        NaiveDate::from_ymd_opt(1900, 1, 1).expect("a valid date"),
+        as_of - Days::new(1),
+    )
+    .await?;
+    Ok(stored.iter().any(|row| is_drawn(row, zone)))
+}
+
+/// A row a reconstruction wrote: DERIVED and written after its day. A sync's point of the day is
+/// DERIVED too, but written on that day.
+fn is_drawn(row: &super::model::BalanceSnapshot, zone: Tz) -> bool {
+    row.source == super::model::SnapshotSource::Derived
+        && row.created_at.with_timezone(&zone).date_naive() > row.date
+}
+
 /// [`reconstruct_with_cash`] with the synced ledger already fetched: the sweep loads the ledgers
 /// of all its accounts in one query instead of one query per account.
 #[allow(clippy::too_many_arguments)]
@@ -212,8 +319,10 @@ pub async fn rebuild_securities_history(
                 anchor.date,
                 now,
                 state.clock.zone(),
+                true,
             )
             .await
+            .map(|(written, _)| written)
         }
         .await;
         match outcome {
@@ -476,13 +585,22 @@ async fn currency_needs(
         None => {
             // Same affirmative rule as kept_by_member_sweep: Enable Banking rows (requisition
             // id) and the allow-listed id prefixes only — never a user-editable provider
-            // label (#1447).
-            let prefixes: Vec<String> = super::providers::COMPLETE_LEDGER_ID_PREFIXES
+            // label (#1447). Exact prefix comparison via substr, not LIKE: `LIKE ANY` is not
+            // translated for SQLite, and `_` would be a LIKE wildcard.
+            let clauses: Vec<String> = super::providers::COMPLETE_LEDGER_ID_PREFIXES
                 .iter()
-                .map(|p| format!("{p}%"))
+                .enumerate()
+                .map(|(i, _)| {
+                    let p = 3 + i;
+                    format!("substr(a.external_account_id, 1, length(${p})) = ${p}")
+                })
                 .collect();
-            let kept =
-                "AND (a.requisition_id IS NOT NULL OR a.external_account_id LIKE ANY($3))";
+            let prefix_clause = if clauses.is_empty() {
+                "FALSE".to_owned()
+            } else {
+                clauses.join(" OR ")
+            };
+            let kept = format!("AND (a.requisition_id IS NOT NULL OR {prefix_clause})");
             let query = format!(
                 "SELECT DISTINCT a.currency FROM account a \
                  WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
@@ -493,12 +611,13 @@ async fn currency_needs(
                    AND a.type::text = ANY($2) {kept} \
                    AND t.is_manual = false AND t.native_currency IS NOT NULL"
             );
-            crate::db::query_scalar(&query)
+            let mut q = crate::db::query_scalar(&query)
                 .bind(member_id)
-                .bind(&eligible_types)
-                .bind(&prefixes)
-                .fetch_all(&mut *conn)
-                .await?
+                .bind(&eligible_types);
+            for prefix in super::providers::COMPLETE_LEDGER_ID_PREFIXES {
+                q = q.bind(*prefix);
+            }
+            q.fetch_all(&mut *conn).await?
         }
     };
     let mut needs = PriceNeeds::default();
@@ -1695,8 +1814,9 @@ async fn manual_dates(
 /// job write the day they run, so their rows (which count the cash a securities replay does not
 /// see) are the bank's figures and stay, like MANUAL rows. A reconstructed row on a replayed day
 /// takes the new figures; one on a day the replay no longer draws (the line it priced lost its
-/// price) is removed, and the next sync's reconstruction fills it again once it can. A replay that
-/// could not run changes nothing. Returns how many rows were written.
+/// price) is removed when `remove_undrawn`, and the next sync's reconstruction fills it again once
+/// it can, else kept as it was. A replay that could not run changes nothing. Returns how many
+/// rows were written and how many were kept.
 async fn persist_replacing(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -1704,20 +1824,18 @@ async fn persist_replacing(
     as_of: NaiveDate,
     now: DateTime<Utc>,
     zone: Tz,
-) -> AppResult<usize> {
+    remove_undrawn: bool,
+) -> AppResult<(usize, usize)> {
     let Some(from) = replay.from else {
-        return Ok(0);
+        return Ok((0, 0));
     };
     let drawn: HashMap<NaiveDate, &NewSnapshot> = replay.days.iter().map(|s| (s.date, s)).collect();
     let stored =
         snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
             .await?;
     let stored_days: HashSet<NaiveDate> = stored.iter().map(|s| s.date).collect();
-    let (mut written, mut removed) = (0usize, 0usize);
-    for row in stored.iter().filter(|s| {
-        s.source == super::model::SnapshotSource::Derived
-            && s.created_at.with_timezone(&zone).date_naive() > s.date
-    }) {
+    let (mut written, mut removed, mut kept) = (0usize, 0usize, 0usize);
+    for row in stored.iter().filter(|s| is_drawn(s, zone)) {
         match drawn.get(&row.date) {
             Some(snapshot) => {
                 if row.balance != snapshot.balance
@@ -1733,24 +1851,27 @@ async fn persist_replacing(
                     written += 1;
                 }
             }
-            None => {
+            None if remove_undrawn => {
                 snapshots::delete(&mut *conn, row.id).await?;
                 removed += 1;
             }
+            None => kept += 1,
         }
     }
-    for snapshot in replay
+    let missing: Vec<NewSnapshot> = replay
         .days
         .iter()
         .filter(|s| !stored_days.contains(&s.date))
-    {
-        written += snapshots::insert_if_absent(&mut *conn, snapshot, now).await? as usize;
-    }
+        .cloned()
+        .collect();
+    written += snapshots::insert_if_absent_batch(&mut *conn, &missing, now).await? as usize;
     tracing::info!(
-        "Rebuilt {written} balance snapshot(s) from the ledger, removed {removed} it no longer draws (account={})",
+        "Rebuilt {written} balance snapshot(s) from the ledger, {} {} it no longer draws (account={})",
+        if remove_undrawn { "removed" } else { "kept" },
+        if remove_undrawn { removed } else { kept },
         account.id
     );
-    Ok(written)
+    Ok((written, kept))
 }
 
 async fn existing_dates(

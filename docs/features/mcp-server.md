@@ -298,6 +298,16 @@ sessions/credentials as the documented side effect of deleting a connection's la
   daily budget. The store is in-memory, like the other limiters, so a restart
   clears it — it stops an agent loop, it is not a durable PSD2 counter. Trade Republic has no
   last-sync column, so its status line says `lastSync=none`.
+- **A sync outlives the tool call that started it.** `tools/call` is cut after 30 s, and connections
+  sync one after the other, so several banks could take longer: the last one was never read, and a
+  retry started from the first again (#975). The trigger now runs the sync as its own task and
+  answers after 24 s at most, with the usual summary or with « still running ». The server keeps the
+  summary of each member's last triggered sync in memory: `get_sync_status` ends with it (or with
+  « still running »), and so does the answer of a trigger refused by the cooldown, for a key that has
+  `sync:trigger` without `sync:read`. A source shown as `QUEUED` there only got its job: how it ended
+  is in the status of its connection. The run counts once against the cooldown and is not repeated.
+  The 15 minutes run from the start of that sync, on top of the limiter's fixed periods, one of which can end
+  a minute later: asking again meanwhile never starts a second sync over the first one's result.
 - **Sofidy participates in full and broker sync.** It only reads positions with an active
   session. The status tool lists typed bank connectors in member sync order.
 - **Status reflects the last recorded result.** `get_sync_status` does not decrypt
@@ -353,10 +363,6 @@ sessions/credentials as the documented side effect of deleting a connection's la
 - **Status reads do not share a transaction.** `SyncStatusService.describe` suspends a caller's
   transaction with `NOT_SUPPORTED`. Each reader owns its transaction, so one caught database
   failure cannot mark the whole report rollback-only or roll back an unrelated caller's writes.
-- **Sync triggers are still synchronous.** The cooldown token is consumed before the connectors
-  run. A client timeout does not prove that the sync stopped, and a retry can be blocked by the
-  cooldown without receiving the original summary. A background run with a member-scoped run id
-  and readable progress is a separate follow-up; this transport does not provide it yet.
 - **`SyncTools` must be named `@Component("picsouSyncTools")`.** Spring AI's
   `ToolCallbackConverterAutoConfiguration` already defines a bean named `syncTools` (the SYNC server's tool-spec
   list). A `@Component` defaulting to `syncTools` collides with it and aborts the context
@@ -436,7 +442,7 @@ Backend (H2, `make test-backend`):
 - `model/AccessKeyTest` — `isUsable` (revoked / expired / live).
 
 Frontend (`make test-frontend`):
-- `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** asserting the frontend list equals backend `Scopes.ALL`, and a label guard so no scope reaches the consent screen as a raw key.
+- `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** reading `pub const ALL` in `backend-rs/src/identity/scopes.rs` and asserting the frontend list equals it, and a label guard so no scope reaches the consent screen as a raw key.
 - `frontend/src/features/accessKeys/status.test.ts` — `keyStatus` (revoked > expired > active, boundary at "now").
 - `frontend/src/features/accessKeys/snippets.test.ts` — one-command CLI snippets, flag ordering, IPv6 shell quoting, and Claude Desktop JSON preservation.
 - `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — key rows in words with their state's date and named revoke buttons, client tabs wired to their panel, the plain-HTTP warning, group checkboxes (mixed, complete, empty), expiry presets, the one-time secret that Escape cannot close and Done clears, the endpoint copy, the revoke confirmation.

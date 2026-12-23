@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useTranslation } from 'react-i18next'
 import { ClockCounterClockwise } from '@phosphor-icons/react'
 import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
@@ -8,7 +9,6 @@ import { Card } from '@astryxdesign/core/Card'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { Icon } from '@astryxdesign/core/Icon'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Pagination } from '@astryxdesign/core/Pagination'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
@@ -37,32 +37,26 @@ function CallDetails({ call, locale }: { call: AiCallLog; locale: string }) {
   return (
     <div className="flex flex-col gap-4 pb-4">
       {call.error && <Banner status="error" title={t('admin.aiActivity.statusFailed')} description={call.error} />}
-      <MetadataList columns={2}>
-        <MetadataListItem label={t('admin.aiActivity.model')}>{call.model || call.provider}</MetadataListItem>
+      <FactTable>
+        <FactRow label={t('admin.aiActivity.model')} value={call.model || call.provider} />
         {call.chosenSlug && (
-          <MetadataListItem label={t('admin.aiActivity.category')}>
-            {call.confidence != null
+          <FactRow label={t('admin.aiActivity.category')} value={call.confidence != null
               ? t('admin.aiActivity.categoryWithConfidence', {
                   category: call.chosenSlug,
                   confidence: formatPercent(call.confidence * 100, { fractionDigits: 0 }, locale),
                 })
-              : call.chosenSlug}
-          </MetadataListItem>
+              : call.chosenSlug} />
         )}
         {call.promptTokens != null && (
-          <MetadataListItem label={t('admin.aiActivity.tokensSent')}>{formatNumber(call.promptTokens, locale)}</MetadataListItem>
+          <FactRow label={t('admin.aiActivity.tokensSent')} value={formatNumber(call.promptTokens, locale)} />
         )}
         {call.completionTokens != null && (
-          <MetadataListItem label={t('admin.aiActivity.tokensReceived')}>
-            {formatNumber(call.completionTokens, locale)}
-          </MetadataListItem>
+          <FactRow label={t('admin.aiActivity.tokensReceived')} value={formatNumber(call.completionTokens, locale)} />
         )}
         {call.latencyMs != null && (
-          <MetadataListItem label={t('admin.aiActivity.duration')}>
-            {t('admin.aiActivity.seconds', { value: formatDecimal(call.latencyMs / 1000, 1, locale) })}
-          </MetadataListItem>
+          <FactRow label={t('admin.aiActivity.duration')} value={t('admin.aiActivity.seconds', { value: formatDecimal(call.latencyMs / 1000, 1, locale) })} />
         )}
-      </MetadataList>
+      </FactTable>
       {call.prompt && (
         <div className="flex flex-col gap-1.5">
           <Text type="supporting" weight="medium">{t('admin.aiActivity.request')}</Text>
@@ -211,7 +205,7 @@ export function AiActivitySection() {
       <Card padding={5}>
         <CardHeader
           title={t('admin.aiActivity.title')}
-          hint={t('admin.aiActivity.description')}
+          help={t('admin.aiActivity.description')}
           actions={
             <Button
               variant="secondary"

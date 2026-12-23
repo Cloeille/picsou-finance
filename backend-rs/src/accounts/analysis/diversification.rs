@@ -13,6 +13,7 @@ use super::java_hash::hash_order;
 use super::math::{jmin, percent_of, rounded_int, scale2};
 use super::profiles::{self, ProfileSlice};
 use crate::accounts::classification::{HoldingClassification, overrides_of};
+use crate::accounts::price_alias;
 use crate::accounts::tracked_fund;
 use crate::db::AsDbHandle;
 use crate::error::AppResult;
@@ -349,6 +350,19 @@ pub async fn diversification(
         registered_coins(&mut *conn, &all_line_tickers).await?
     };
 
+    // A line without a profile of its own is classified like the instrument whose price it
+    // follows (#1034). Aliases are the owner's, as for the valuation, so a shared account reads
+    // its owner's.
+    let mut aliases: HashMap<i64, HashMap<String, String>> = HashMap::new();
+    for account in &accounts {
+        if WealthTier::of(account.account_type) == WealthTier::Equity
+            && !aliases.contains_key(&account.member_id)
+        {
+            let owned = price_alias::aliases_of(&mut *conn, account.member_id).await?;
+            aliases.insert(account.member_id, owned);
+        }
+    }
+    let mut followed: HashMap<String, String> = HashMap::new();
     let mut value_by_ticker: Vec<(String, Decimal)> = Vec::new();
     let mut origins: HashMap<String, Origin> = HashMap::new();
     let mut total = Decimal::ZERO;
@@ -379,6 +393,19 @@ pub async fn diversification(
                 coins.contains(&ticker),
             ) {
                 continue;
+            }
+            if let Some(target) = aliases
+                .get(&account.member_id)
+                .and_then(|owned| owned.get(&ticker))
+            {
+                // The viewer's own alias wins over a co-owner's, as in the editor of their line.
+                if account.member_id == member_id {
+                    followed.insert(ticker.clone(), target.clone());
+                } else {
+                    followed
+                        .entry(ticker.clone())
+                        .or_insert_with(|| target.clone());
+                }
             }
             match value_by_ticker.iter_mut().find(|(t, _)| *t == ticker) {
                 Some((_, v)) => *v += value,
@@ -430,7 +457,10 @@ pub async fn diversification(
 
     let loaded = profiles::load(
         &mut conn.as_handle(),
-        value_by_ticker.iter().map(|(t, _)| t.as_str()),
+        value_by_ticker
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .chain(followed.values().map(String::as_str)),
     )
     .await?;
     let mut sector_totals = AxisTotals::default();
@@ -468,8 +498,11 @@ pub async fn diversification(
     for (ticker, value) in &value_by_ticker {
         let value = *value;
         let over = overrides.get(ticker);
-        let raw_profile = loaded.get(ticker);
-        let profile_isin = raw_profile.and_then(|p| p.isin.as_deref());
+        // The line's own ISIN names it, even when the followed instrument's profile classifies it.
+        let profile_isin = loaded.get(ticker).and_then(|p| p.isin.as_deref());
+        let line = profiles::for_line(&loaded, ticker, followed.get(ticker).map(String::as_str));
+        let borrowed = line.borrowed();
+        let raw_profile = line.profile;
         let origin = origins.get(ticker);
         let mut placed_sector = false;
         let mut placed_country = false;
@@ -486,7 +519,10 @@ pub async fn diversification(
             country_mixed = true;
             placed_country = true;
         }
-        let Some(profile) = raw_profile.filter(|p| p.was_looked_up()) else {
+        let Some(profile) = raw_profile
+            .as_ref()
+            .filter(|p| borrowed || p.was_looked_up())
+        else {
             if !placed_sector {
                 push_axis_unclassified(
                     &mut sector_unclassified,
@@ -522,8 +558,12 @@ pub async fn diversification(
             }
             continue;
         };
+        // The line's own lookup explains an axis nothing placed, even when the other one was
+        // borrowed from the instrument it follows.
         let missing_reason = if profile.status == "FAILED" {
             UnclassifiedReason::LookupFailed
+        } else if !profile.was_looked_up() {
+            UnclassifiedReason::NoProfile
         } else {
             UnclassifiedReason::NoData
         };
@@ -609,7 +649,7 @@ pub async fn diversification(
                 value,
                 !placed_sector,
                 !placed_country,
-                true,
+                profile.was_looked_up(),
             );
         }
     }

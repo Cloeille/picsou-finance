@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
+import { InfoTip } from '@astryxdesign/core/InfoTip'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -42,7 +43,7 @@ export function FamilyDashboardPage() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col space-y-4">
         {header}
         <Skeleton height={136} />
         <Skeleton height={200} />
@@ -52,7 +53,7 @@ export function FamilyDashboardPage() {
 
   if (isError || !data) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col space-y-4">
         {header}
         <ErrorState message={t('family.dashboard.error')} onRetry={() => void refetch()} />
       </div>
@@ -60,7 +61,7 @@ export function FamilyDashboardPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col space-y-4">
       {header}
       <NetWorthCard total={data.totalSharedNetWorth} accounts={data.sharedAccounts.length} />
       <SharedAccountsCard accounts={data.sharedAccounts} />
@@ -75,13 +76,19 @@ function NetWorthCard({ total, accounts }: { total: number; accounts: number }) 
   return (
     <Card padding={5}>
       <div className="flex min-w-0 flex-col gap-1.5">
-        <Text type="label" color="secondary">{t('family.dashboard.sharedNetWorth')}</Text>
+        {/* What the figure adds up sits behind the info icon, as on the home page's net worth;
+            an empty household keeps its line in view, since it says what to do. */}
+        <div className="flex items-center gap-1.5">
+          <Text type="label" color="secondary">{t('family.dashboard.sharedNetWorth')}</Text>
+          {accounts > 0 && (
+            <InfoTip
+              label={t('family.dashboard.sharedNetWorth')}
+              content={t('family.dashboard.netWorthHint', { count: accounts })}
+            />
+          )}
+        </div>
         <Text type="display-1" weight="semibold" hasTabularNumbers>{money.amount(total)}</Text>
-        <Text color="secondary">
-          {accounts === 0
-            ? t('family.dashboard.netWorthEmpty')
-            : t('family.dashboard.netWorthHint', { count: accounts })}
-        </Text>
+        {accounts === 0 && <Text color="secondary">{t('family.dashboard.netWorthEmpty')}</Text>}
       </div>
     </Card>
   )

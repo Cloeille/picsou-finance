@@ -1,0 +1,1 @@
+- **Enable Banking and SimpleFIN** apply your budget rules to new transactions as they arrive. Previously imported transactions keep their categories.

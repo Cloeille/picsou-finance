@@ -13,7 +13,6 @@ Follow this process:
    - Alternatives: ask me what else was considered if I didn't say
    - Reasoning: why this option won
    - Trade-offs: what we sacrifice
-6. Update docs/INDEX.md — add the decision entry in the table
-7. If it supersedes an existing ADR, update the old one's status to ❌ Superseded
+6. If it supersedes an existing ADR, update the old one's status to ❌ Superseded
 
 Use today's date. Keep it concise.

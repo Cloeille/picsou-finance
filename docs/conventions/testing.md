@@ -57,10 +57,15 @@ async fn a_member_only_sees_their_own_accounts() {
   both.
 - **A test must not depend on another test having run in its process**: CI shards the binary.
 
+When checking captured logs for numeric secrets or amounts, use `.without_time()`
+on the test subscriber. Timestamp digits can match a fixture by chance. Report the
+fixture and the line number. Keep raw log output out of failures in case the
+assertion catches a real leak.
+
 ### Tests that guard a rule
 
 Some tests exist to fail a build that breaks a project rule (`backend-rs/tests/integration/foundation/`,
-`frontend/src/conventions.test.ts`, `frontend/src/design-guardrails.test.ts`,
+`frontend/src/conventions.test.ts`, `frontend/src/*-guardrails.test.ts`,
 `.github/tests/test_repo_conventions.py`). Keep them, and add one when a rule can be checked
 instead of writing the rule down.
 
@@ -92,8 +97,7 @@ with the test-only helpers the image does not ship mounted back in.
 
 The checkout is mounted read-only, so a test must not write next to itself. A test that needs a
 live account or a real login is a script with no `TestCase`. Discovery imports it, so module-level code runs there: keep
-credential reads and every live-account call under `if __name__ == "__main__":`
-(`services/sofidy-auth/test_live_portal.py`). Targets:
+credential reads and every live-account call under `if __name__ == "__main__":`. Targets:
 `test-sidecar` and `test-sidecar-base` in the `Makefile`.
 
 ## Running tests
@@ -110,9 +114,6 @@ credential reads and every live-account call under `if __name__ == "__main__":`
 
 ## Don'ts
 
-- **Never depend on the current date or the system clock**: use the test clock.
-- **Never call a real bank, exchange or price provider** from a test.
-- **Never put real account data in a fixture**: synthetic only.
 - **Never weaken or delete a test to make a change pass.** A test that guards a rule fails for
   a reason: fix the change, or change the rule in the open.
 - **Never assert on a log line or a private function when an observable result exists.**

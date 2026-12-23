@@ -2,11 +2,13 @@
 
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType};
-use picsou::testing::{Client, TestApp, epoch};
+use picsou::testing::{Client, TestApp, UNREACHABLE, epoch};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::native_sidecars_a::euro_info_login::capture_logs;
 
 type TxRow = (String, String, Decimal, Option<String>, Option<String>);
 type HoldingRow = (
@@ -66,7 +68,25 @@ impl Finary {
         }
     }
 
+    /// Stores the credentials. Login signs in first, so this mounts a fallback Clerk sign-in
+    /// that accepts them; a test's own mocks (priority 1) still win over it.
     async fn connect(&self) {
+        for (verb, route, body) in [
+            ("GET", "/v1/environment", json!({})),
+            ("GET", "/v1/client", json!({})),
+            (
+                "POST",
+                "/v1/client/sign_ins",
+                json!({"response": {"id": "sia_0", "status": "complete", "createdSessionId": "sess_0"}}),
+            ),
+        ] {
+            Mock::given(method(verb))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .with_priority(10)
+                .mount(&self.server)
+                .await;
+        }
         let r = self
             .admin
             .post("/api/finary/login")
@@ -404,26 +424,270 @@ async fn check_totp_is_false_without_a_second_factor_and_maps_clerk_failures() {
 
 #[tokio::test]
 async fn an_unreachable_clerk_is_a_bad_gateway() {
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", unused.local_addr().unwrap());
-    drop(unused);
     let app = TestApp::builder()
         .with_admin()
-        .env("FINARY_CLERK_URL", &url)
-        .env("FINARY_API_URL", &url)
+        .env("FINARY_CLERK_URL", UNREACHABLE)
+        .env("FINARY_API_URL", UNREACHABLE)
         .spawn()
         .await;
     let admin = app.login_admin().await;
-    admin
+    let r = admin
         .post("/api/finary/login")
         .json(&json!({"email": "user@example.com", "password": "p"}))
         .send()
         .await;
-    let r = admin.post("/api/finary/api-sync/preview").send().await;
     assert_eq!(r.status, 502);
     assert_eq!(
         r.json()["detail"],
         "Finary service is temporarily unavailable. Please try again later."
+    );
+    assert_eq!(
+        admin.get("/api/finary/status").send().await.json(),
+        json!({"connected": false}),
+        "credentials Finary could not check are not stored"
+    );
+}
+
+/// Clerk's sign-in answers with this status and body; environment and client succeed.
+async fn sign_in_fails(server: &MockServer, status: u16, body: Value) {
+    ok(server, "GET", "/v1/environment", json!({})).await;
+    ok(server, "GET", "/v1/client", json!({})).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/client/sign_ins"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+const INVALID: &str = "Invalid Finary credentials. Please check your email and password.";
+
+fn clerk_error(code: &str) -> Value {
+    json!({"errors": [{"code": code, "message": "synthetic"}]})
+}
+
+#[tokio::test]
+async fn login_with_credentials_finary_refuses_stores_nothing() {
+    let f = Finary::start().await;
+    for (status, body) in [
+        (422, clerk_error("form_password_incorrect")),
+        (422, clerk_error("form_identifier_not_found")),
+        (401, json!({})),
+    ] {
+        f.server.reset().await;
+        sign_in_fails(&f.server, status, body).await;
+        let r = f
+            .admin
+            .post("/api/finary/login")
+            .json(&json!({"email": "user@example.com", "password": "wrong"}))
+            .send()
+            .await;
+        assert_eq!(r.status, 422, "{}", r.text());
+        assert_eq!(r.json()["detail"], INVALID);
+        assert_eq!(
+            f.admin.get("/api/finary/status").send().await.json(),
+            json!({"connected": false}),
+            "the login form stays available after a {status}"
+        );
+    }
+
+    f.server.reset().await;
+    sign_in_fails(&f.server, 422, clerk_error("form_param_missing")).await;
+    let r = f
+        .admin
+        .post("/api/finary/login")
+        .json(&json!({"email": "user@example.com", "password": "p"}))
+        .send()
+        .await;
+    assert_eq!(r.status, 422);
+    assert_eq!(
+        r.json()["detail"],
+        "Finary auth check failed: HTTP 422",
+        "another Clerk error is not reported as wrong credentials"
+    );
+    assert_eq!(f.count("SELECT count(*) FROM finary_session").await, 0);
+}
+
+#[tokio::test]
+async fn login_stores_credentials_that_stop_at_the_second_factor() {
+    let f = Finary::start().await;
+    f.clerk("needs_second_factor").await;
+    f.connect().await;
+    let status = f.admin.get("/api/finary/status").send().await.json();
+    assert_eq!(status["connected"], true);
+    assert_eq!(status["status"], "CONNECTED");
+}
+
+#[tokio::test]
+async fn stored_credentials_finary_now_refuses_are_forgotten() {
+    for route in ["/api/finary/api-sync/preview", "/api/finary/api-sync/auto"] {
+        let f = Finary::start().await;
+        f.connect().await;
+        f.server.reset().await;
+        sign_in_fails(&f.server, 422, clerk_error("form_password_incorrect")).await;
+        let r = f.admin.post(route).send().await;
+        assert_eq!(r.status, 422, "{route}: {}", r.text());
+        assert_eq!(r.json()["detail"], INVALID);
+        assert_eq!(
+            f.admin.get("/api/finary/status").send().await.json(),
+            json!({"connected": false}),
+            "{route} forgets the refused credentials"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_of_replaced_credentials_keeps_the_new_ones() {
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    ok(&f.server, "GET", "/v1/environment", json!({})).await;
+    ok(&f.server, "GET", "/v1/client", json!({})).await;
+    // The sync signs in with the stored password; Finary refuses it, slowly enough for the
+    // member to log in again with a password it accepts in the meantime.
+    Mock::given(method("POST"))
+        .and(path("/v1/client/sign_ins"))
+        .and(body_string_contains("password=synthetic"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(clerk_error("form_password_incorrect"))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&f.server)
+        .await;
+    ok(
+        &f.server,
+        "POST",
+        "/v1/client/sign_ins",
+        json!({"response": {"id": "sia_2", "status": "complete", "createdSessionId": "sess_2"}}),
+    )
+    .await;
+    let sync = async { f.admin.post("/api/finary/api-sync/auto").send().await };
+    let relogin = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        f.admin
+            .post("/api/finary/login")
+            .json(&json!({"email": "user@example.com", "password": "renewed"}))
+            .send()
+            .await
+    };
+    let (synced, relogged) = tokio::join!(sync, relogin);
+    assert_eq!(relogged.status, 200, "{}", relogged.text());
+    assert_eq!(synced.status, 422, "{}", synced.text());
+    let stored: String = picsou::db::query_scalar("SELECT password FROM finary_session")
+        .fetch_one(&f.app.state.db)
+        .await
+        .expect("the renewed credentials survive the stale refusal");
+    assert_eq!(f.app.state.crypto.decrypt(&stored).unwrap(), "renewed");
+}
+
+#[tokio::test]
+async fn a_401_after_the_password_step_keeps_the_session() {
+    // Only the sign-in POST judges the password. A 401 on the second factor (or the session
+    // touch, or the tokens) is about Clerk's sign-in or session: the credentials stay stored.
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    f.clerk("needs_second_factor").await;
+    Mock::given(method("POST"))
+        .and(path("/v1/client/sign_ins/sia_1/attempt_second_factor"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({})))
+        .mount(&f.server)
+        .await;
+    let r = f
+        .admin
+        .post("/api/finary/api-sync/preview?totp=123456")
+        .send()
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert_eq!(r.json()["detail"], INVALID);
+    assert_eq!(
+        f.admin.get("/api/finary/status").send().await.json()["connected"],
+        true,
+        "a refused second factor does not forget the password"
+    );
+}
+
+/// What the server logs of a refused sync, with Clerk's answers to the password then the code.
+async fn refused_sign_in_log(password: ResponseTemplate, code: ResponseTemplate) -> String {
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    ok(&f.server, "GET", "/v1/environment", json!({})).await;
+    ok(&f.server, "GET", "/v1/client", json!({})).await;
+    for (step, answer) in [("", password), ("/sia_1/attempt_second_factor", code)] {
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/client/sign_ins{step}")))
+            .respond_with(answer)
+            .with_priority(1)
+            .mount(&f.server)
+            .await;
+    }
+    let (logs, _capture) = capture_logs();
+    let r = f
+        .admin
+        .post("/api/finary/api-sync/preview?totp=123456")
+        .send()
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    logs.text()
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_logs_clerks_codes_and_nothing_else_of_its_answers() {
+    let asks_for_a_code = || {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"response": {"id": "sia_1", "status": "needs_second_factor"}}))
+    };
+    let refused = |status, code: &str| {
+        ResponseTemplate::new(status).set_body_json(json!({"errors": [
+            {"code": code, "message": "Verification of jane@example.com"},
+            {"code": "Code of jane@example.com"},
+        ]}))
+    };
+    let no_session = |status: &str| {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"response": {"status": status}, "client": {"sessions": []}}))
+    };
+    for (password, code, expected) in [
+        (
+            refused(422, "form_password_incorrect"),
+            no_session("complete"),
+            "(HTTP 422; codes: form_password_incorrect)",
+        ),
+        (
+            asks_for_a_code(),
+            refused(403, "protect_check_required"),
+            "(HTTP 403; codes: protect_check_required)",
+        ),
+        (
+            asks_for_a_code(),
+            no_session("needs_protect_check"),
+            "without a session (status: needs_protect_check)",
+        ),
+        (
+            asks_for_a_code(),
+            no_session("Check of jane@example.com"),
+            "without a session (status: unreadable)",
+        ),
+    ] {
+        let text = refused_sign_in_log(password, code).await;
+        assert!(text.contains(expected), "{expected}: {text}");
+        assert!(!text.contains("jane@example.com"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_sync_for_another_reason_keeps_the_session() {
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    sign_in_fails(&f.server, 422, clerk_error("form_param_missing")).await;
+    let r = f.admin.post("/api/finary/api-sync/auto").send().await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert_eq!(
+        f.admin.get("/api/finary/status").send().await.json()["connected"],
+        true
     );
 }
 
@@ -1140,4 +1404,53 @@ async fn transactions_page_until_a_short_batch() {
         .mount(&f.server)
         .await;
     assert_eq!(f.preview().await["totalTransactionCount"], 201);
+}
+
+#[tokio::test]
+async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_rate() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts(
+        "real_estates",
+        json!([{"id": "re-1", "name": "Flat", "balance": 275000, "currency": {"code": "EUR"}}]),
+    )
+    .await;
+    let flat = f
+        .account("Flat", AccountType::RealEstate, |a| {
+            a.currency = "CHF".into();
+            a.is_manual = true;
+        })
+        .await
+        .id;
+    // Drawn while the flat was in CHF.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
+             VALUES ({flat}, {member}, 240000, '2017-09-18'); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, carried_back) \
+             VALUES ({flat}, '2017-09-18', 252000, 252000, now(), 'DERIVED', TRUE)",
+            member = f.member_id,
+        ))
+        .await
+        .unwrap();
+
+    let preview = f.preview().await;
+    let (status, body) = f
+        .execute(
+            preview["fileToken"].as_str().unwrap(),
+            json!([map_existing("re-1", "real_estates", flat)]),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(f.reload(flat).await.currency, "EUR");
+    let carried: rust_decimal::Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2017-09-18'",
+    )
+    .bind(flat)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, d("240000"));
 }

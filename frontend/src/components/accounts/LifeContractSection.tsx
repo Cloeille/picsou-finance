@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { useWidthTier } from '@/hooks/use-width-tier'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 import type { Account, RecurringCadence } from '@/types/api'
 
@@ -41,7 +40,6 @@ function anniversary(date: string, years: number): string | null {
 export function LifeContractSection({ account }: { account: Account }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const contract = account.contract
   if (!contract) return null
 
@@ -53,30 +51,27 @@ export function LifeContractSection({ account }: { account: Account }) {
     : null
 
   return (
-    // Laid out as the other facts of an account page (a loan, an SCPI): two columns on a phone,
-    // three from a tablet, each label above its value.
+    // Laid out as the other facts of an account page (a loan, an SCPI): one fact a line.
     <Card padding={5}>
       <Heading level={2}>{t('accounts.lifeContract.title')}</Heading>
-      <MetadataList ref={measure} columns={tier === 'narrow' ? 2 : 3} className="mt-4">
+      <FactTable className="mt-4">
         {openedAt && (
-          <MetadataListItem label={t('accounts.lifeContract.openedAt')}>{formatLocalDate(openedAt, locale)}</MetadataListItem>
+          <FactRow label={t('accounts.lifeContract.openedAt')} value={formatLocalDate(openedAt, locale)} />
         )}
         {taxDate && (
-          <MetadataListItem label={t('accounts.lifeContract.taxAdvantageFrom')}>{formatLocalDate(taxDate, locale)}</MetadataListItem>
+          <FactRow label={t('accounts.lifeContract.taxAdvantageFrom')} value={formatLocalDate(taxDate, locale)} />
         )}
         {contract.paidInEur != null && (
-          <MetadataListItem label={t('accounts.lifeContract.paidIn')}><CurrencyDisplay value={contract.paidInEur} /></MetadataListItem>
+          <FactRow label={t('accounts.lifeContract.paidIn')} value={<CurrencyDisplay value={contract.paidInEur} />} />
         )}
         {net != null && (
-          <MetadataListItem label={t('accounts.lifeContract.netInvested')}><CurrencyDisplay value={net} /></MetadataListItem>
+          <FactRow label={t('accounts.lifeContract.netInvested')} value={<CurrencyDisplay value={net} />} />
         )}
         {schedule && (
-          <MetadataListItem label={t('accounts.lifeContract.scheduledPayment')}>
-            <CurrencyDisplay value={schedule.amount} />
-            {t(CADENCE_SUFFIX_KEY[schedule.cadence])}
-          </MetadataListItem>
+          <FactRow label={t('accounts.lifeContract.scheduledPayment')} value={<><CurrencyDisplay value={schedule.amount} />
+            {t(CADENCE_SUFFIX_KEY[schedule.cadence])}</>} />
         )}
-      </MetadataList>
+      </FactTable>
     </Card>
   )
 }

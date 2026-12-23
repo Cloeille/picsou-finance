@@ -507,6 +507,9 @@ async fn write_contract(
     )
     .await?
     {
+        // Counted though nothing is written: a sign-in is refused only when no contract has an
+        // account, and this one has.
+        Some(existing) if accounts::kept_by_hand(&existing, PROVIDER) => return Ok(true),
         Some(existing) => existing,
         None => {
             if accounts::exists_soft_deleted_by_external_id(&mut *conn, &external, member_id)

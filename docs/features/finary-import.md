@@ -1,6 +1,6 @@
 # Feature: Finary Import
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 ## Context
 
@@ -21,6 +21,8 @@ The user exports their Finary data as an xlsx file and uploads it via the API. T
 
 Authenticates directly with Finary via Clerk (their auth provider) and fetches accounts + transactions through the Finary API.
 
+- **Login checks the credentials**: `POST /api/finary/login` runs the Clerk sign-in (environment, client, sign_ins) before it stores anything. Credentials Clerk refuses answer 422 "Invalid Finary credentials…" and leave no session, so the login form stays on screen with the error. A sign-in that stops at `needs_second_factor` has accepted the password: the credentials are stored and the TOTP is asked at preview time. Clerk is unreachable → 502, nothing stored. Before 2026-12-10 login stored unchecked credentials and reported the session as connected, which hid the login form behind a session that could never sync.
+- **Refused credentials are forgotten**: on the password step (POST `sign_ins`) only, a Clerk 401, or a 422 whose error code is `form_password_incorrect` or `form_identifier_not_found`, is `Failure::InvalidCredentials`. A 401 on a later step (second factor, session touch, tokens) is about Clerk's sign-in or session: it still answers 422 "Invalid Finary credentials…" but keeps the stored credentials. When a preview or an auto-sync meets it with stored credentials (password changed on Finary, or saved before login checked them), the session is deleted and the 422 is returned; the frontend re-reads `/api/finary/status` and shows the login form again. Any other failure keeps the session. Clerk's 422 codes are read from the error body, which never reaches the message (it can hold auth material).
 - **Authentication**: `FinaryApiClient.authenticate()` performs a 6-step Clerk OAuth flow: GET environment, GET client, POST sign_ins, (optionally POST TOTP), POST session touch, POST tokens. Returns a JWT for API calls.
 - **TOTP/2FA handling**: When Clerk returns `needs_second_factor`, the backend throws `TotpRequiredException` → HTTP 403. The frontend detects 403 on the preview mutation, shows a TOTP input field, then retries with `?totp={code}` as query parameter.
 - **Preview**: `preview(totp)` authenticates, fetches accounts from all 10 portfolio categories **plus the dedicated `/loans` endpoint** (loans are not exposed as a portfolio category), fetches transactions (paginated, 200 per page), caches everything with a `syncToken`, returns previews.
@@ -244,6 +246,7 @@ POST /api/finary/api-sync/auto
 - **Manual transactions survive Finary re-syncs**: `FinaryPersistenceHelper.importTransactions()` calls `deleteByAccountIdAndIsManualFalse()` instead of `deleteByAccountId()`. Manually-added transactions are preserved across any number of re-syncs.
 - **TOTP is a query parameter**: The TOTP code is sent as `?totp={code}` on the POST preview request. This avoids body parsing complexity but means the code is visible in server access logs.
 - **Preview tokens expire quickly**: XLSX tokens expire after 30 minutes, API sync tokens after 10 minutes. Users must complete the mapping within that window or re-upload.
+- **A valid TOTP can still be refused with a 403 (#899, open)**: Finary turned on Clerk Protect (its public `GET /v1/environment` lists a `protect_config` loader), and clerk-js 6 knows a `protect_check_required` error, a check a browser passes by running Clerk's script. Picsou does not work around such a check. Whether it is the cause is not confirmed: the log now names Clerk's error codes for each refused step (never the body), and the status of a sign-in that ends without a session.
 - **Clerk API version is hardcoded**: The `__clerk_api_version` and `_clerk_js_version` query parameters are hardcoded in `FinaryApiClient`. If Clerk updates, these may need to be updated.
 - **Account name matching is case-insensitive, trimmed, and type-aware**: a Finary `investments` row can map to PEA / CTO / épargne salariale with the same name; `fonds_euro` maps to SAVINGS/livrets, not the CTO of the same label. Two Coinbase wallets of type CRYPTO stay unmatched (ambiguous). After the first successful MAP_EXISTING, `externalAccountId` is written so the next auto-sync skips the wizard.
 - **Transactions are per-category**: API sync fetches transactions only from checkings, savings, investments, and credits categories. Other categories (real estate, cryptos) do not have a transactions endpoint.

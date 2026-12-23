@@ -7,6 +7,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { DialogForm, DialogLayout } from '@/components/shared/DialogForm'
 import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useEssentialExpenseEstimate, useSaveAllocationTargets } from '@/features/analysis/hooks'
 import { useRecurring } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
@@ -192,7 +193,7 @@ function TargetsForm({
     >
       <FormSection title={t('analysis.tiers.SAFETY_NET')}>
         <div className="flex flex-col gap-2">
-          <NumericField
+          <PrivateAmountField
             label={t('analysis.targets.expenses')}
             description={t('analysis.targets.expensesHint')}
             value={expenses}

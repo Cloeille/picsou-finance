@@ -1,6 +1,6 @@
 # credit-agricole-auth - Crédit Agricole sidecar
 
-> Status: **first step of #794, not wired into the app yet.** It logs in and reads the synthesis balances;
+> Status: **not wired into the app yet (#794).** It logs in and reads the synthesis balances;
 > transactions (`detail-dav`) and the backend and frontend wiring come in the next pull requests. See
 > [`docs/features/credit-agricole.md`](../../docs/features/credit-agricole.md) for what was seen live and what
 > comes from the bank's public JavaScript only.
@@ -39,30 +39,56 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   method choice (a device validation after SécuriPass) goes on.
 - Worst-case durations, for the backend's timeouts: `/initiate` 70 s (10 s for a cold `/banks` cache), `/keypad`
   75 s, `/complete` 175 s, `/accounts` 90 s. Each is a hard limit: every bank request, its body included, is cut
-  at what is left of the route's budget. A SécuriPass poll ends with the approval time. A read `/accounts` can do
-  without (the interstitials, the families only listed) comes after the balances and gets at most 10 s of what
-  is left. A failed optional read is skipped; a cookie it sets that cannot be sent back is dropped.
+  at what is left of the route's budget. A SécuriPass poll ends with the approval time. `COMPTES` and `EPARGNE`
+  are read first, then `PLACEMENTS`, tolerantly, with at most 20 s (a hung answer leaves the next reads their
+  time unless the reads before it were slow too); then the reads `/accounts` can do without
+  (the interstitials, the families only listed), each with at most 10 s of what is left. A failed tolerant or
+  optional read is skipped; a cookie it sets that cannot be sent back is dropped.
 - `sessionState`: the customer space's cookies as compact JSON. CA-Connect's session cookie is left out: it could
   open other journeys without the keypad. It lasts about one hour; the bank's keep-alive does not extend it.
-- `accounts[]`: `{externalId, kind, name, balance, currency}`, `balance` a decimal string. Two products, keyed
-  by family and code (seen live):
+- `accounts[]`: `{externalId, kind, family, name, balance, currency, cashBalance?}`, `family` the synthesis family
+  it was read in (`COMPTES`, `EPARGNE` or `PLACEMENTS`), `balance` a decimal string, from the
+  synthesis only (no transactions, no positions). Products are keyed by family and code, kinds named as the BNP
+  sidecar names them (parts sociales as the BPCE sidecars do):
 
-  | family | code | product | `kind` |
-  |---|---|---|---|
-  | `COMPTES` | `00001` | current account | `CURRENT_ACCOUNT` |
-  | `EPARGNE` | `00371` | Livret A | `LIVRET_A` |
+  | family | code | product | `kind` | seen |
+  |---|---|---|---|---|
+  | `COMPTES` | `00001` | current account | `CURRENT_ACCOUNT` | live |
+  | `EPARGNE` | `00371` | Livret A | `LIVRET_A` | live |
+  | `EPARGNE` or `PLACEMENTS` | `00913` | parts sociales | `COOPERATIVE_SHARES` | code posted in #794; family inferred, below |
+  | `EPARGNE` | `00009` | CEL | `CEL` | live |
+  | `PLACEMENTS` | `00011` | PEL | `PEL` | live |
+  | `PLACEMENTS` | `00026` | securities account (balance only) | `COMPTE_TITRES` | live |
+  | `PLACEMENTS` | `00934` | PEA-PME (balance only) | `PEA` | live |
+  | `PLACEMENTS` | `00052` | the PEA's cash account | added to the PEA | live |
 
-  Every other product, parts sociales (`00913`) included, is listed as `unsupported: [{family, codeProduit}]`,
-  without label or amount, until a later pull request maps it. A current account or Livret A that cannot be read (no balance, no currency,
-  no or a repeated account number) is listed the same way rather than failing the others.
+  The PEA-PME's `solde` leaves out its cash account. With one `00934`, one `00052` and no unknown `PLACEMENTS`
+  product (which could be another PEA), the PEA's `balance` is their sum and `cashBalance` the cash. Otherwise
+  (several of either, an unknown placement, a cash account unreadable, in another currency or negative) the PEA
+  is not imported at its securities value alone: it is listed unsupported with its cash account, keeps its last
+  balance (a PEA never imported yet is simply not imported), and `PLACEMENTS` is incomplete. A PEA without a cash
+  account is imported as it is, unless an unknown placement is listed beside it (it could be its cash account under
+  another code); a cash account with no PEA is only listed unsupported.
+
+  Parts sociales: the code was posted in #794 without its family. A live run on #1415 listed them unsupported in
+  `PLACEMENTS` (code not reported), so the (`PLACEMENTS`, `00913`) pair is inferred, never seen; `EPARGNE`, where
+  the first fixture put them, is kept until a live run settles it.
+
+  Every other product is listed as `unsupported: [{family, codeProduit}]`, without label or amount. A mapped
+  product that cannot be read (no balance, no currency, no or a repeated account number) is listed the same way
+  rather than failing the others.
   `externalId` is `n` followed by the first 32 hex characters of the SHA-256 of `credit-agricole:` +
   `numero_compte`, stable across logins by construction (`id_element_contrat` was never shown to be). It is an
   unsalted digest: the number is not stored in clear, but it is short enough to be found again from its digest.
-- `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`) that listed every account; the backend may
-  close a missing account only when its family is in it. A family must answer a list (`[]` included): an empty
-  body or `null` says nothing. A family with a current account or Livret A listed unsupported, or with an item
-  whose product code is unreadable, is incomplete. `listingComplete` is true when both are complete. `CREDITS`,
-  `PLACEMENTS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
+- `completeFamilies`: the imported families (`COMPTES`, `EPARGNE`, `PLACEMENTS`) that listed every account; the
+  backend may close a missing account only when the family it was last read in is in it. Each must answer a list (`[]` included):
+  an empty body or `null` says nothing. Live, a family with no product answers an empty body, so `PLACEMENTS` is
+  never complete for a member without placements; when a member's last placement ends, it stays at its last
+  balance until the member removes it. A family is incomplete when it could not be read (for `PLACEMENTS`, any
+  status but 200, a transport error, a time-out or another shape, none of which fails the call), when one of its
+  mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete. A caller closes accounts per family, from
+  `completeFamilies`, never from `listingComplete`: a member without placements never has a complete listing.
+  `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
   changes neither the balances nor completeness.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`
   when none is or the sequence could not be read. The balances are still returned; the sidecar never

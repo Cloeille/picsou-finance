@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from "@astryxdesign/core/Button"
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
 import { Field } from "@astryxdesign/core/Field"
 import { Icon } from "@astryxdesign/core/Icon"
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
 import { Text } from "@astryxdesign/core/Text"
-import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
-import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -28,7 +26,6 @@ import type { Credentials, PanelProviderId, SecondFactor } from "@/features/sync
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
 import { useSidecarErrors, isLostRequest } from "@/features/sync/sidecar-errors"
 import { getErrorStatus } from "@/lib/errors"
-import { usePortalContainer } from "@/lib/portal-container"
 import type { SidecarAuthInitResponse, SidecarSessionStatus } from "@/types/api"
 
 /**
@@ -109,6 +106,8 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
+  /** Says that nobody has run this connector on a real account yet (CONTRIBUTING.md, rule 9). */
+  unverified?: boolean
   /** An extra login-form choice merged into the initiate payload. */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
@@ -162,6 +161,7 @@ export function SidecarSessionPanel({
   loginIcon: LoginIcon,
   appPush = false,
   otpRetryable = false,
+  unverified = false,
   extraField,
   extraInput,
   rememberCredentials = false,
@@ -174,7 +174,6 @@ export function SidecarSessionPanel({
   remoteViewPath,
 }: SidecarSessionPanelProps) {
   const { t } = useTranslation()
-  const portalContainer = usePortalContainer()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
   const [login, setLogin] = useState("")
   const [password, setPassword] = useState("")
@@ -439,8 +438,7 @@ export function SidecarSessionPanel({
     autoReconnectHandled.current = true
     onAutoReconnectStarted?.()
     if (!connected && canReconnect && authState === "IDLE") startReconnect()
-    // startReconnect is a fresh closure every render; the ref makes this run once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startReconnect is a fresh closure every render; the ref makes this run once
   }, [autoReconnect, status.isLoading, connected, canReconnect, authState, onAutoReconnectStarted])
 
   useEffect(() => {
@@ -453,7 +451,12 @@ export function SidecarSessionPanel({
 
   return (
     <div className="flex flex-col gap-6">
-      <ConnectorStatus connected={connected} activeLabel={t(key("sessionActive"))} scope={t(key("scope"))}>
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t(key("sessionActive"))}
+        scope={t(key("scope"))}
+        unverified={unverified}
+      >
         {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
           <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>
         )}
@@ -557,32 +560,12 @@ export function SidecarSessionPanel({
       )}
 
       {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
-        // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
-        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap; drawn
-        // inside that dialog, as the page behind it is inert.
-        <DialogPrimitive.Root open>
-          <DialogPrimitive.Portal container={portalContainer}>
-            <DialogPrimitive.Content
-              aria-describedby={undefined}
-              onEscapeKeyDown={(event) => event.preventDefault()}
-              className="fixed inset-0 z-50 flex flex-col bg-background"
-            >
-              <div
-                className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
-                style={{ height: HEADER_PX }}
-              >
-                {/* Two lines fit the bar: the instruction is read whole, and Cancel keeps its size. */}
-                <DialogPrimitive.Title className="line-clamp-2 min-w-0 font-heading text-sm font-medium">
-                  {t(key("webview.remoteWaiting"))}
-                </DialogPrimitive.Title>
-                <span className="shrink-0">
-                  <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
-                </span>
-              </div>
-              <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
-            </DialogPrimitive.Content>
-          </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
+        <RemoteLoginDialog
+          processId={webviewProcessId}
+          wsPath={remoteViewPath}
+          title={t(key("webview.remoteWaiting"))}
+          onCancel={cancelWebviewLogin}
+        />
       )}
 
       {!connected && webviewInProgress && !showRemoteView && (

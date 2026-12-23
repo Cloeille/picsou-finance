@@ -155,17 +155,24 @@ describe('AccountGroupList', () => {
     expect(within(row('Account 2')).getByText('400 EUR')).toBeInTheDocument()
   })
 
-  it('warns about a connected account that stopped syncing, and only then', () => {
+  it('says when a connected account last synced, and warns once it stopped (#1421)', () => {
     renderList([
       entry(account(1, 'CHECKING', { isManual: false, lastSyncedAt: daysAgo(3) })),
       entry(account(2, 'CHECKING', { isManual: false, lastSyncedAt: daysAgo(0.1) })),
       // A figure the member types in has no session to lose.
       entry(account(3, 'CHECKING', { isManual: true, lastSyncedAt: daysAgo(30) })),
+      // Connected but never synced: no date to give.
+      entry(account(4, 'CHECKING', { isManual: false, lastSyncedAt: null })),
     ])
 
-    expect(within(row('Account 1')).getByText('accounts.syncStale(time=some days ago)')).toBeInTheDocument()
-    expect(within(row('Account 2')).queryByText(/accounts\.syncStale/)).not.toBeInTheDocument()
-    expect(within(row('Account 3')).queryByText(/accounts\.syncStale/)).not.toBeInTheDocument()
+    const stale = within(row('Account 1')).getByText('accounts.syncedSince(time=some days ago)')
+    expect(stale).toHaveAttribute('data-sync-stale', 'true')
+    // A healthy connected account still says it syncs: without the line it read like a manual one.
+    const fresh = within(row('Account 2')).getByText('accounts.syncedSince(time=some days ago)')
+    expect(fresh).not.toHaveAttribute('data-sync-stale')
+    expect(fresh).toHaveClass('text-muted-foreground')
+    expect(within(row('Account 3')).queryByText(/accounts\.syncedSince/)).not.toBeInTheDocument()
+    expect(within(row('Account 4')).queryByText(/accounts\.syncedSince/)).not.toBeInTheDocument()
   })
 
   it('warns about a property valuation older than two months, on its own monthly scale', () => {

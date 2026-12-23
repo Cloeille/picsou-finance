@@ -13,7 +13,8 @@ use serde::Serialize;
 use std::sync::LazyLock;
 
 use super::adapter::{
-    self, EXTERNAL_ID_CRYPTO, EXTERNAL_ID_PEA, EXTERNAL_ID_SECURITIES, TrAccountData,
+    self, EXTERNAL_ID_CASH, EXTERNAL_ID_CRYPTO, EXTERNAL_ID_PEA, EXTERNAL_ID_SECURITIES,
+    TrAccountData,
 };
 use super::csv;
 use crate::AppState;
@@ -57,6 +58,8 @@ pub struct SessionStatusResponse {
     pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub masked_phone: Option<String>,
+    /// When the member's login stored this session. A sync never moves it.
+    pub connected_at: Option<DateTime<Utc>>,
 }
 
 impl SessionStatusResponse {
@@ -69,6 +72,7 @@ impl SessionStatusResponse {
             last_successful_sync_at: None,
             last_sync_error: None,
             masked_phone: None,
+            connected_at: None,
         }
     }
 }
@@ -80,6 +84,9 @@ pub struct AuthInitResponse {
     pub process_id: Option<String>,
     pub flow: Option<String>,
     pub countdown_in_seconds: Option<i32>,
+    /// On the clock of `connected_at`: a page whose `complete` answer is lost tells by it the
+    /// session this login stored from an older one, which stays active until then (#1476).
+    pub started_at: DateTime<Utc>,
 }
 
 /// What a sync fetched: the accounts, their resolved tickers (so the commit makes no network
@@ -286,22 +293,36 @@ async fn fetch_transactions_csv(state: &AppState, job: &SyncJob) -> JobResult<Op
 }
 
 /// The newest imported TR Cash entry minus a safety overlap, three years back for a first import,
-/// never further back than one export reaches.
+/// never further back than one export reaches. A TR Cash the member keeps by hand receives no entry
+/// any more: the newest one of all their Trade Republic accounts then stands for it.
 async fn transactions_window_start(
     state: &AppState,
     member_id: i64,
     today: NaiveDate,
 ) -> sqlx::Result<NaiveDate> {
-    let cash = accounts::find_all_by_member(&state.db, member_id)
-        .await?
-        .into_iter()
-        .find(|a| {
-            a.provider.as_deref() == Some(PROVIDER) && a.account_type == AccountType::Checking
-        });
-    let latest = match cash {
-        Some(account) => transactions::latest_synced_date(&state.db, account.id).await?,
-        None => None,
+    let member_accounts = accounts::find_all_by_member(&state.db, member_id).await?;
+    let of_provider = |a: &&Account| a.provider.as_deref() == Some(PROVIDER);
+    // Found by its id: the conversion can change the provider too.
+    let cash_kept_by_hand = member_accounts.iter().find(|a| {
+        a.external_account_id.as_deref() == Some(EXTERNAL_ID_CASH) && a.is_kept_by_hand()
+    });
+    let read: Vec<&Account> = match cash_kept_by_hand {
+        Some(cash) => member_accounts
+            .iter()
+            .filter(of_provider)
+            .chain([cash])
+            .collect(),
+        None => member_accounts
+            .iter()
+            .filter(of_provider)
+            .find(|a| a.account_type == AccountType::Checking)
+            .into_iter()
+            .collect(),
     };
+    let mut latest = None;
+    for account in read {
+        latest = latest.max(transactions::latest_synced_date(&state.db, account.id).await?);
+    }
     let start = match latest {
         Some(latest) => latest - chrono::Days::new(OVERLAP_DAYS),
         None => today
@@ -316,12 +337,16 @@ pub async fn initiate_auth(
     state: &AppState,
     phone_number: &str,
     pin: &str,
+    member_id: i64,
 ) -> AppResult<AuthInitResponse> {
+    let sign_in = template().sign_in(state, member_id);
     let result = adapter::initiate_auth(state, phone_number, pin).await?;
+    template().wait_for_code(state, member_id, result.process_id.as_deref(), sign_in);
     Ok(AuthInitResponse {
         process_id: result.process_id,
         flow: result.flow,
         countdown_in_seconds: result.countdown_in_seconds,
+        started_at: state.clock.now(),
     })
 }
 
@@ -333,8 +358,8 @@ pub async fn stored_phone(state: &AppState, member_id: i64) -> AppResult<Option<
         .and_then(|s| phone_of(state, &s)))
 }
 
-/// Waits for the second factor, stores the session and queues the first import. A disconnect
-/// during the (up to two minutes) wait wins over the login.
+/// Waits for the second factor, stores the session and queues the first import. A disconnect since
+/// `initiate_auth` wins over the login, also during the (up to two minutes) wait.
 pub async fn complete_auth(
     state: &AppState,
     process_id: &str,
@@ -342,12 +367,13 @@ pub async fn complete_auth(
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
     let runtime = &state.connectors.trade_republic;
-    let generation = runtime.generation(member_id);
-    let plain_state = adapter::complete_auth(state, process_id, tan).await?;
     let template = template();
+    let sign_in = template.resume_sign_in(state, member_id, process_id);
+    let plain_state = adapter::complete_auth(state, process_id, tan).await?;
     let job = {
         let _guard = runtime.session_write.lock().await;
-        if runtime.generation(member_id) != generation {
+        let removals = &state.connectors.removals;
+        if removals.removed_since(sign_in, BANK.as_str(), member_id) {
             return Err(error(
                 SidecarErrorCode::AuthAttemptExpired,
                 "The Trade Republic connection was removed during the login",
@@ -401,7 +427,6 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     let runtime = &state.connectors.trade_republic;
     let removed = {
         let _guard = runtime.session_write.lock().await;
-        runtime.bump_generation(member_id);
         template().clear(state, member_id).await?
     };
     tracing::info!("Trade Republic session cleared for member {member_id}");
@@ -427,6 +452,7 @@ fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusRespons
         last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         masked_phone: mask_phone(phone_of(state, session).as_deref()),
+        connected_at: Some(session.created_at),
     }
 }
 
@@ -513,6 +539,7 @@ pub async fn upsert_account(
         return Ok(None);
     }
     let account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(mut account) => {
             account.current_balance = data.balance_eur;
             // Null means the pocket is unknown this time: the last known one stays.
@@ -661,8 +688,10 @@ async fn zero_legacy_duplicate_pea_accounts(
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> AppResult<()> {
+    // A concurrent manual takeover must be visible before deleting holdings. Avoid
+    // locking cleared accounts while sync owns the session that deletion may need.
     let candidates =
-        accounts::find_all_by_member_and_external_id_prefix(&mut *conn, member_id, "tr_pea_")
+        accounts::lock_nonempty_synced_accounts(&mut *conn, member_id, "tr_pea_", AccountType::Pea)
             .await?;
     let ctx = SnapshotContext {
         prices: &*state.ledger.prices,
@@ -670,22 +699,10 @@ async fn zero_legacy_duplicate_pea_accounts(
         now: synced_at,
     };
     for account in candidates {
-        if account.is_manual || account.account_type != AccountType::Pea {
-            continue;
-        }
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
         if !is_legacy_duplicate_pea_id(external_id) {
-            continue;
-        }
-        let has_holdings = !holdings::find_by_account(&mut *conn, account.id)
-            .await?
-            .is_empty();
-        if account.current_balance.is_zero()
-            && account.cash_balance.is_none_or(|c| c.is_zero())
-            && !has_holdings
-        {
             continue;
         }
         tracing::info!(

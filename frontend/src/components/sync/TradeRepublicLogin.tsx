@@ -5,8 +5,9 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { Text } from '@astryxdesign/core/Text'
 import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
 import { DeviceMobile } from '@phosphor-icons/react'
-import { useInitiateTrAuth, useCompleteTrAuth, useReconnectTrAuth } from '@/features/sync/hooks'
+import { useInitiateTrAuth, useCompleteTrAuth, useLostTrConfirmation, useReconnectTrAuth } from '@/features/sync/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
+import { isLostConfirmation } from '@/features/sync/use-lost-confirmation'
 import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { extractTypedErrorCode } from '@/lib/connector-report'
@@ -59,12 +60,26 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     onConnected?.()
   }
 
-  function completeLogin(id: string, code?: string) {
+  const watchLostConfirmation = useLostTrConfirmation(authState === 'AWAITING_APP')
+
+  /** With `startedAt`, there is no code: the request stays open until the member confirms in the app. */
+  function completeLogin(id: string, { code, startedAt }: { code?: string; startedAt?: string }) {
     completeMutation.mutate(
       { processId: id, tan: code },
       {
         onSuccess: finishLogin,
         onError: (err: unknown) => {
+          if (startedAt !== undefined && isLostConfirmation(err)) {
+            watchLostConfirmation(startedAt, {
+              onConnected: finishLogin,
+              onTimeout: () => {
+                setErrorMsg(t('sync.tr.errors.appValidationTimeout'), 'APP_VALIDATION_TIMEOUT')
+                setProcessId(null)
+                setAuthState('IDLE')
+              },
+            })
+            return
+          }
           setErrorMsg(formatTrAuthError(err, t), extractTypedErrorCode(err))
           setTan('')
           // A dead attempt (refused, timed out, ...) cannot be completed any more: start over.
@@ -88,7 +103,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
       // Nothing to type: hold the completion request open while the member confirms in the app.
       setCountdown(data.countdownInSeconds)
       setAuthState('AWAITING_APP')
-      completeLogin(data.processId)
+      completeLogin(data.processId, { startedAt: data.startedAt })
       return
     }
     const isAuthenticator = data.flow === 'authenticator'
@@ -123,7 +138,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   function handleTan(e: React.FormEvent) {
     e.preventDefault()
     if (!processId || tan.length !== codeLength) return
-    completeLogin(processId, tan)
+    completeLogin(processId, { code: tan })
   }
 
   // Only dismiss the banner: the mutations' onError handlers already reset

@@ -2,13 +2,16 @@ import { BpceSessionPanel, type BpceRegionOption } from "@/components/sync/BpceS
 import { banquePopulaireApi } from "@/features/sync/api"
 import type { BanquePopulaireRegion } from "@/types/api"
 
-/** The regional banks the login page offers, by their names: proper nouns, the same in every language. */
+/**
+ * The regional banks the login page offers, by their names: proper nouns, the same in every language.
+ * BRED is left out although the page lists it: choosing it leaves for bred.fr, another sign-in this
+ * connector does not know (#1298).
+ */
 const REGIONS = [
   { value: "ALSACE_LORRAINE_CHAMPAGNE", label: "Alsace Lorraine Champagne" },
   { value: "AQUITAINE_CENTRE_ATLANTIQUE", label: "Aquitaine Centre Atlantique" },
   { value: "AUVERGNE_RHONE_ALPES", label: "Auvergne Rhône-Alpes" },
   { value: "BOURGOGNE_FRANCHE_COMTE", label: "Bourgogne Franche-Comté" },
-  { value: "BRED", label: "BRED" },
   { value: "GRAND_OUEST", label: "Grand Ouest" },
   { value: "MEDITERRANEE", label: "Méditerranée" },
   { value: "NORD", label: "Nord" },

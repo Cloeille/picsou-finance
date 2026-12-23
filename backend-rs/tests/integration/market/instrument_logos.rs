@@ -10,7 +10,7 @@ use picsou::market::instrument_logos::{MAX_IMAGE_BYTES, MAX_PAGE_BYTES, Miss};
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const AAPL_PAGE: &str = include_str!("fixtures/yahoo/quote-page-aapl.html");
@@ -721,4 +721,222 @@ async fn the_hourly_price_job_asks_for_no_logo_when_they_are_switched_off() {
 
     assert_eq!(rows(&app).await, []);
     assert!(!requested(&yahoo).await.contains(&PAGE.to_owned()));
+}
+
+/// The admin's line `ticker` follows `target`'s price (#1034).
+async fn follows(app: &TestApp, ticker: &str, target: &str) {
+    picsou::db::query(
+        "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4)",
+    )
+    .bind(admin_member_id(app).await)
+    .bind(ticker)
+    .bind(target)
+    .bind(app.state.clock.now())
+    .execute(&app.state.db)
+    .await
+    .expect("alias");
+}
+
+#[tokio::test]
+async fn due_tickers_include_the_priced_instruments_aliases_follow() {
+    let app = TestApp::with_admin().await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5", "LINE"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    follows(&app, "LINE", "AI.PA").await;
+    // An ISIN line itself is still no symbol; a followed ISIN is resolved at lookup.
+    priced(&app, &["FR0014010OO5", "FR0000120073", "AI.PA"]).await;
+
+    let due = app.state.market.instrument_logos().due_tickers().await;
+
+    assert_eq!(due.expect("due tickers"), ["AI.PA", "FR0000120073"]);
+}
+
+#[tokio::test]
+async fn a_followed_isin_gets_the_mark_of_the_symbol_that_quotes_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains("FR0000120073"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!([{"data": [{"ticker": "AI", "exchCode": "FP", "name": "AIR LIQUIDE SA"}]}]),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains("DE0007164600"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"warning": "No identifier found."}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"chart": {"result": [{"meta": {"currency": "EUR", "regularMarketPrice": 180.5}}]}}),
+        ))
+        .mount(&server)
+        .await;
+    serve(
+        &server,
+        "/quote/AI.PA/",
+        quotes(r#"{"symbol":"AI.PA","logoUrl":"https://s.yimg.com/lg/ai.png"}"#),
+    )
+    .await;
+    serve(&server, "/lg/ai.png", image(&PNG, "image/png")).await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_QUOTE_PAGE_BASE_URL", server.uri())
+        .env("YAHOO_LOGO_IMAGE_BASE_URL", server.uri())
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5", "SAPLINE"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    follows(&app, "SAPLINE", "DE0007164600").await;
+    priced(&app, &["FR0000120073", "DE0007164600"]).await;
+    let now = app.state.clock.now();
+
+    assert_eq!(
+        app.state
+            .market
+            .instrument_logos()
+            .resolve_pending()
+            .await
+            .expect("pass"),
+        1
+    );
+
+    // Stored under the ISIN the line follows; an ISIN nothing quotes is asked again later, and
+    // the pass goes on.
+    assert_eq!(
+        rows(&app).await,
+        [
+            (
+                "DE0007164600".to_owned(),
+                "FAILED".to_owned(),
+                None,
+                None,
+                now,
+                None
+            ),
+            (
+                "FR0000120073".to_owned(),
+                "STORED".to_owned(),
+                Some(PNG.to_vec()),
+                None,
+                now,
+                Some(now)
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_followed_isin_is_neither_resolved_nor_recorded_while_yahoo_pauses() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    priced(&app, &["FR0000120073"]).await;
+    app.state.market.cooldown().arm(Some("60"));
+
+    let logos = app.state.market.instrument_logos();
+    assert_eq!(logos.resolve_pending().await.expect("pass"), 0);
+
+    assert!(rows(&app).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_429_on_yahoos_search_while_resolving_a_followed_isin_records_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"warning": "No identifier found."}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("YAHOO_QUOTE_PAGE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5", "LINE2"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    follows(&app, "LINE2", "FR0000120271").await;
+    priced(&app, &["FR0000120073", "FR0000120271"]).await;
+
+    let logos = app.state.market.instrument_logos();
+    assert_eq!(logos.resolve_pending().await.expect("pass"), 0);
+
+    // The 429 is no verdict: nothing is recorded, the pause is armed, the rest of the batch waits.
+    assert!(rows(&app).await.is_empty());
+    assert!(app.state.market.cooldown().active());
+}
+
+#[tokio::test]
+async fn a_miss_on_a_symbol_yahoo_could_not_verify_leaves_the_followed_isin_for_later() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!([{"data": [{"ticker": "AI", "exchCode": "FP", "name": "AIR LIQUIDE SA"}]}]),
+        ))
+        .mount(&server)
+        .await;
+    // Yahoo cannot confirm the pick (a 503 arms no pause), then has no page for it.
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    serve(&server, "/quote/AI.PA/", ResponseTemplate::new(404)).await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_QUOTE_PAGE_BASE_URL", server.uri())
+        .env("YAHOO_LOGO_IMAGE_BASE_URL", server.uri())
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    holding(&app, AccountType::Pea, &["FR0014010OO5"]).await;
+    follows(&app, "FR0014010OO5", "FR0000120073").await;
+    priced(&app, &["FR0000120073"]).await;
+    let now = app.state.clock.now();
+
+    let logos = app.state.market.instrument_logos();
+    assert_eq!(logos.resolve_pending().await.expect("pass"), 0);
+
+    assert_eq!(
+        rows(&app).await,
+        [(
+            "FR0000120073".to_owned(),
+            "FAILED".to_owned(),
+            None,
+            None,
+            now,
+            None
+        )]
+    );
 }

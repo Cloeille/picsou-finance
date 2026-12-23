@@ -106,6 +106,7 @@ vi.mock('@/features/sync/hooks', () => ({
   useInitiateTrAuth: () => ({ mutate: initiateTrAuth, isPending: false }),
   useReconnectTrAuth: () => ({ mutate: vi.fn(), isPending: false }),
   useCompleteTrAuth: () => ({ mutate: completeTrAuth, isPending: false }),
+  useLostTrConfirmation: () => vi.fn(),
   useAddCryptoExchange: () => ({ mutate: addCryptoExchange, isPending: false }),
   useAddCryptoWallet: () => ({ mutate: vi.fn(), isPending: false }),
   useFinaryConnectionStatus: () => finaryStatus.current,

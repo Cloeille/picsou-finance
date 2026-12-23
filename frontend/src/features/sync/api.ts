@@ -159,6 +159,12 @@ export const trApi = {
   getSessionStatus: () =>
     api.get<TrSessionStatus>('/tr/status').then(r => r.data),
 
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getSessionStatusWithin: (timeoutMs: number) =>
+    api
+      .get<TrSessionStatus>('/tr/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
+
   importCsv: (file: File) => {
     const form = new FormData()
     form.append('file', file)
@@ -440,9 +446,12 @@ export const revolutApi = {
   clearSession: () =>
     api.delete('/revolut/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on app.revolut.com. */
-  startWebview: () =>
-    api.post<RevolutWebviewStartResponse>('/revolut/webview/start').then(r => r.data),
+  /**
+   * Opens the interactive login: the native OS WebView on Picsou Desktop, the sidecar's remote
+   * browser elsewhere (the viewport sizes its screen).
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<RevolutWebviewStartResponse>('/revolut/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api
@@ -575,6 +584,12 @@ export const amexApi = {
       .then(r => r.data),
 
   clearSession: () => api.delete('/amex/session'),
+
+  /** Stores the AMEX login encrypted on the server so an expired session logs in again. */
+  enableAutoReconnect: (login: string, password: string) =>
+    api.put<AmexSessionStatus>('/amex/auto-reconnect', { login, password }).then(r => r.data),
+
+  disableAutoReconnect: () => api.delete<AmexSessionStatus>('/amex/auto-reconnect').then(r => r.data),
 
   /**
    * Opens the AMEX login: a native OS WebView on Picsou Desktop, a remote

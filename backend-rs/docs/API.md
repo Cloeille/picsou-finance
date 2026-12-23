@@ -446,6 +446,10 @@ Errors redirect with `ssoError={CODE}` to the page the flow came from: `/login` 
 ]
 ```
 
+`providerLocked` is present and true when the bank connection determines the provider.
+The account editor shows that bank read-only. Converting to an SCPI or a peer loan
+ends the sync and releases the provider. A loan's lender is a separate field.
+
 `logoUrl` is the bank logo captured from the sync provider's institution catalog (Enable
 Banking only). `logoKey` names a logo bundled with the frontend — set on on-chain wallet
 accounts, whose `provider` is a bare ticker, and settable by a client only on an account
@@ -1908,13 +1912,15 @@ platform gave no payment date), oldest first. Only months with a payment appear,
 one: a line paid ahead of a due date to come counts in the current month (the server's day). A
 scheduled instalment never counts, nor a paid one with neither date; the answer has no period
 limit (the screen filters it). `gainEur` counts interest, bonus and penalty, as `interestEur`
-does.
+does. A paid line the platform gave no capital for, or no interest, bonus nor penalty (its
+`interestEur` unknown), is never counted as 0: its month sets `capitalPartial` or `gainPartial`, and the sum counts the known parts
+only.
 
 **Response `200` — `MonthRepayment[]`:**
 ```json
 [
-  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00 },
-  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00 }
+  { "month": "2025-10", "capitalEur": 500.00, "gainEur": 63.00, "capitalPartial": false, "gainPartial": false },
+  { "month": "2025-11", "capitalEur": 400.00, "gainEur": 55.00, "capitalPartial": false, "gainPartial": false }
 ]
 ```
 

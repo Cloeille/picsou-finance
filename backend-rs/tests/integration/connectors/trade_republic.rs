@@ -15,7 +15,10 @@ use tokio::net::TcpListener;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, session_of, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, edit_account, fail, keep_by_hand,
+    member, session_of, settle,
+};
 
 const URL: &str = "TR_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::TradeRepublic;
@@ -27,7 +30,7 @@ struct TrSocket {
     portfolios: HashMap<String, String>,
     /// instrument answer per ISIN; an absent one answers {"exchangeIds":["LSX"]}.
     instruments: HashMap<String, String>,
-    /// last price per ticker id (ISIN.venue); an absent one answers FORBIDDEN.
+    /// last price, or whole answer, per ticker id (ISIN.venue); an absent one answers FORBIDDEN.
     prices: HashMap<String, String>,
     /// availableCash answer per cash account number, the global one under "".
     cash: HashMap<String, String>,
@@ -70,7 +73,12 @@ impl TrSocket {
                 format!("{id} A {answer}")
             }
             "ticker" => match self.prices.get(sub["id"].as_str()?) {
-                Some(price) => format!(r#"{id} A {{"last":{{"price":"{price}"}}}}"#),
+                Some(answer) if answer.starts_with('{') => format!("{id} A {answer}"),
+                Some(price) => {
+                    let quote = json!({ "price": price });
+                    let ticker = json!({ "bid": quote, "ask": quote, "last": quote });
+                    format!("{id} A {ticker}")
+                }
                 None => format!(r#"{id} E {{"errors":[{{"errorCode":"FORBIDDEN"}}]}}"#),
             },
             _ => return None,
@@ -308,9 +316,66 @@ async fn initiate_relays_the_flow_and_the_countdown() {
     assert_eq!(response.status, 200);
     assert_eq!(
         response.json(),
-        json!({ "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120 })
+        json!({
+            "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120,
+            "startedAt": "2026-01-15T10:00:00Z"
+        })
     );
     assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+/// A page that lost the answer of `complete` reads the status: only the session of its own login
+/// may look like it, not the one it replaces, whatever its syncs (#1476).
+#[tokio::test]
+async fn the_status_dates_the_session_from_its_login_so_an_older_one_is_told_apart() {
+    let sidecar = MockServer::start().await;
+    fail(&sidecar, "/session", 503, json!({})).await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "flow": "confirmInApp", "countdownInSeconds": 120 }),
+    )
+    .await;
+    answer(
+        &sidecar,
+        "/complete",
+        json!({ "sessionState": "plain-state" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "plain-state", true, "IDLE").await;
+    // The fixture leaves the date to the database, which reads the real clock.
+    picsou::db::query("UPDATE sidecar_session SET created_at = $1")
+        .bind(app.state.clock.now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let at = |value: &Value, field: &str| {
+        chrono::DateTime::parse_from_rfc3339(value[field].as_str().expect(field)).unwrap()
+    };
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let attempt = client
+        .post("/api/tr/auth/initiate")
+        .json(&json!({ "phoneNumber": "+33612345678", "pin": "1234" }))
+        .send()
+        .await
+        .json();
+    app.clock.advance(std::time::Duration::from_secs(30));
+    let resynced = sync(&app, &client).await;
+    assert_eq!(resynced["isActive"], true);
+    assert!(at(&resynced, "connectedAt") < at(&attempt, "startedAt"));
+
+    let completed = client
+        .post("/api/tr/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    settle(&app).await;
+    let connected = client.get("/api/tr/status").send().await.json();
+    assert!(at(&connected, "connectedAt") >= at(&attempt, "startedAt"));
 }
 
 #[tokio::test]
@@ -604,6 +669,80 @@ async fn complete_stores_the_session_lifts_tombstones_and_runs_the_first_import(
         )
         .await,
         1
+    );
+}
+
+/// An illiquid bond's placeholder book is no price, and a private fund is quoted on the venue its
+/// instrument answer names. Without one, the read ends without waiting for a price (#1322).
+#[tokio::test]
+async fn a_placeholder_bond_book_is_ignored_and_a_private_fund_is_priced_on_its_venue() {
+    let sidecar = MockServer::start().await;
+    mount_session(&sidecar, default_owner()).await;
+    fail(&sidecar, "/transactions", 503, json!({})).await;
+    let mut socket = securities_socket(
+        r#"A {"categories":[
+            {"categoryType":"bonds","positions":[
+                {"isin":"XS0000000001","netSize":"1000","averageBuyIn":"0.967"},
+                {"isin":"XS0000000002","netSize":"1000","averageBuyIn":"0.9"}]},
+            {"categoryType":"privateMarkets","positions":[
+                {"isin":"LU0000000001","instrumentType":"privateFund","netSize":"10","averageBuyIn":"100"},
+                {"isin":"LU0000000002","instrumentType":"privateFund","netSize":"5","averageBuyIn":"100"}]}
+        ]}"#,
+    );
+    for (isin, answer) in [
+        (
+            "XS0000000001",
+            r#"{"exchangeIds":["LSX"],"bondInfo":{"currency":"EUR"}}"#,
+        ),
+        (
+            "XS0000000002",
+            r#"{"exchangeIds":["LSX"],"bondInfo":{"currency":"EUR"}}"#,
+        ),
+        ("LU0000000001", r#"{"exchangeIds":["APL"]}"#),
+        ("LU0000000002", r#"{"exchangeIds":[]}"#),
+    ] {
+        socket
+            .instruments
+            .insert(isin.to_owned(), answer.to_owned());
+    }
+    for (ticker, answer) in [
+        (
+            "XS0000000001.LSX",
+            r#"{"bid":{"price":"0.75"},"ask":{"price":"2.3"},"last":{"price":"0.75"}}"#,
+        ),
+        (
+            "XS0000000002.LSX",
+            r#"{"bid":{"price":"90"},"ask":{"price":"94"},"last":{"price":"92"}}"#,
+        ),
+        ("LU0000000001.APL", "115.5"),
+        // What a guessed venue would answer.
+        ("LU0000000002.LSX", "1"),
+    ] {
+        socket.prices.insert(ticker.to_owned(), answer.to_owned());
+    }
+    let (app, _) = app(&sidecar, socket).await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "plain-state", true, "IDLE").await;
+
+    let status = sync(&app, &client).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let (securities, _, _, balance, _) = account(&app, member_id, "tr_securities").await.unwrap();
+    // 1000 x 0.967 at cost + 1000 x 0.92 + 10 x 115.5 + 5 x 100 at cost.
+    assert_eq!(balance, d("3542.00"));
+    let prices: Vec<(String, Option<Decimal>)> = holdings(&app, securities)
+        .await
+        .into_iter()
+        .map(|line| (line.0, line.3))
+        .collect();
+    assert_eq!(
+        prices,
+        [
+            ("LU0000000001".to_owned(), Some(d("115.5"))),
+            ("LU0000000002".to_owned(), None),
+            ("XS0000000001".to_owned(), None),
+            ("XS0000000002".to_owned(), Some(d("0.92"))),
+        ]
     );
 }
 
@@ -940,8 +1079,15 @@ async fn an_emptied_portfolio_clears_the_holdings_and_an_empty_titres_is_never_c
     assert!(account(&app, member_id, "tr_cash").await.is_some());
 }
 
+/// Also once the member keeps TR Cash by hand, which then receives no entry any more.
 #[tokio::test]
 async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_newest_entry() {
+    for kept_by_hand in [false, true] {
+        check_export_window(kept_by_hand).await;
+    }
+}
+
+async fn check_export_window(kept_by_hand: bool) {
     let sidecar = MockServer::start().await;
     mount_session(&sidecar, default_owner()).await;
     let today = picsou::testing::epoch().date_naive();
@@ -969,6 +1115,9 @@ async fn the_export_window_starts_three_years_back_then_two_weeks_before_the_new
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
 
     sync(&app, &client).await;
+    if kept_by_hand {
+        edit_account(&app, &client, "tr_cash", "PEER_LOAN", Some("Jane Doe")).await;
+    }
     let second = sync(&app, &client).await;
 
     assert_eq!(second["syncStatus"], "SUCCESS");
@@ -2026,9 +2175,79 @@ async fn sync_zeroes_legacy_duplicate_pea_accounts_preserving_past_snapshots_and
     .unwrap();
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
 
-    let status = sync(&app, &client).await;
-
+    // A member is taking over a fourth duplicate while this same sync clears the third.
+    let taken: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, current_balance, external_account_id, is_manual) \
+         VALUES ($1, 'Fourth', 'PEA', 99, 'tr_pea_4', false) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let mut edit = app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE account SET is_manual = true, external_account_id = NULL WHERE id = $1",
+    )
+    .bind(taken)
+    .execute(&mut edit)
+    .await
+    .unwrap();
+    let status = if app.state.db.is_sqlite() {
+        // SQLite serializes writers before cleanup can read the row.
+        edit.commit().await.unwrap();
+        sync(&app, &client).await
+    } else {
+        let finish_edit = async {
+            // Release the row only once this writer actually blocks the sync.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    // Each poll must see new backends even if sync started after this transaction.
+                    picsou::db::query("SELECT pg_stat_clear_snapshot()")
+                        .execute(&mut edit)
+                        .await
+                        .unwrap();
+                    let blocked: bool = picsou::db::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
+                         AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+                    )
+                    .fetch_one(&mut edit)
+                    .await
+                    .unwrap();
+                    if blocked {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("sync must wait for the pending edit");
+            // Sync has passed the earlier duplicates in id order. Deleting a cleared one
+            // must still be able to lock it, even while the session is held by sync.
+            picsou::db::query("SELECT id FROM account WHERE id = $1 FOR UPDATE NOWAIT")
+                .bind(pea2_id)
+                .execute(&mut edit)
+                .await
+                .expect("an empty duplicate needs no cleanup lock");
+            edit.commit().await.unwrap();
+        };
+        let (status, ()) = tokio::join!(sync(&app, &client), finish_edit);
+        status
+    };
     assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let kept: (bool, Option<String>, Decimal) = picsou::db::query_as(
+        "SELECT is_manual, external_account_id, current_balance FROM account WHERE id = $1",
+    )
+    .bind(taken)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, (true, None, d("99")));
+    assert_eq!(
+        count(
+            &app,
+            &format!("SELECT count(*) FROM balance_snapshot WHERE account_id = {taken}")
+        )
+        .await,
+        0
+    );
     // tr_pea carries all positions, cash pocket, and balance; its existing transaction stays.
     let (_, _, _, pea_balance, pea_cash) = account(&app, member_id, "tr_pea").await.unwrap();
     assert_eq!((pea_balance, pea_cash), (d("1730"), Some(d("80"))));
@@ -2390,4 +2609,129 @@ async fn csv_import_routes_pea_trades_to_canonical_tr_pea_over_older_pea_account
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    mount_session(&sidecar, default_owner()).await;
+    mount_export(&sidecar, &export(&[])).await;
+    let (app, _) = app(
+        &sidecar,
+        securities_socket(
+            r#"A {"categories":[{"categoryType":"stocksAndETFs","positions":[
+                {"isin":"IE0000000001","netSize":"10","averageBuyIn":"10"}]}]}"#,
+        ),
+    )
+    .await;
+    let (client, member_id) = admin(&app).await;
+    store_state(&app, member_id, "state-1", true, "IDLE").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    for external_id in ["tr_cash", "tr_securities"] {
+        keep_by_hand(&app, &client, external_id).await;
+    }
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    for external_id in ["tr_cash", "tr_securities"] {
+        assert_left_alone(&app, external_id).await;
+    }
+}
+
+async fn insert_tr_account(app: &TestApp, member_id: i64, kind: &str, external_id: &str) -> i64 {
+    picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+         external_account_id, is_manual, color, created_at, updated_at) VALUES ($1, $3, $2::account_type, \
+         'Trade Republic', 'EUR', 0, $3, false, '#6366f1', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .bind(kind)
+    .bind(external_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// (external id of the account, external id of the leg), oldest first.
+async fn legs(app: &TestApp) -> Vec<(String, String)> {
+    picsou::db::query_as(
+        "SELECT a.external_account_id, t.external_id FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id ORDER BY t.id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn trades_reach_the_other_accounts_while_tr_cash_is_kept_by_hand() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_tr_account(&app, member_id, "CHECKING", "tr_cash").await;
+    let pea = insert_tr_account(&app, member_id, "PEA", "tr_pea").await;
+    keep_by_hand(&app, &client, "tr_cash").await;
+
+    let csv = export(&[
+        "2025-11-10T10:00:00Z,2025-11-10,PEA,TRADING,BUY,ETF,World ETF,CW8,2,500,-1000.00,0,0,EUR,,,,,trade-1",
+        "2025-11-11T10:00:00Z,2025-11-11,DEFAULT,CASH,CARD,,,,,,-10.00,0,0,EUR,,,,Coffee,card-1",
+    ]);
+    let path = format!("/api/tr/accounts/{pea}/transactions/import-csv");
+    let response = upload(&client, &path, &csv).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(legs(&app).await, [("tr_pea".into(), "trade-1_inv".into())]);
+    assert_left_alone(&app, "tr_cash").await;
+}
+
+/// TR Titres stands in for a crypto account that never existed, and an older PEA for TR PEA: not for
+/// ones the member converted, whose legs would be written there a second time.
+#[tokio::test]
+async fn no_other_account_receives_the_trades_of_one_kept_by_hand() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let cash = insert_tr_account(&app, member_id, "CHECKING", "tr_cash").await;
+    for (kind, external_id) in [
+        ("COMPTE_TITRES", "tr_securities"),
+        ("CRYPTO", "tr_crypto"),
+        ("PEA", "tr_pea_2"),
+        ("PEA", "tr_pea"),
+    ] {
+        insert_tr_account(&app, member_id, kind, external_id).await;
+    }
+    let path = format!("/api/tr/accounts/{cash}/transactions/import-csv");
+    let trades = |n: u32| {
+        [
+            format!(
+                "2025-11-1{n}T10:00:00Z,2025-11-1{n},PEA,TRADING,BUY,ETF,World ETF,CW8,2,500,-1000.00,0,0,EUR,,,,,pea-{n}"
+            ),
+            format!(
+                "2025-11-1{n}T11:00:00Z,2025-11-1{n},CRYPTO,TRADING,BUY,CRYPTO,Bitcoin,BTC,0.01,50000,-500.00,0,0,EUR,,,,,crypto-{n}"
+            ),
+        ]
+    };
+    let import = async |rows: &[String]| {
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let response = upload(&client, &path, &export(&rows)).await;
+        assert_eq!(response.status, 200, "{}", response.text());
+    };
+    import(&trades(1)).await;
+    let mut expected: Vec<(String, String)> = vec![
+        ("tr_cash".into(), "pea-1_cash".into()),
+        ("tr_pea".into(), "pea-1_inv".into()),
+        ("tr_cash".into(), "crypto-1_cash".into()),
+        ("tr_crypto".into(), "crypto-1_inv".into()),
+    ];
+    assert_eq!(legs(&app).await, expected);
+    for external_id in ["tr_pea", "tr_crypto"] {
+        edit_account(&app, &client, external_id, "PEER_LOAN", Some("Jane Doe")).await;
+    }
+
+    import(&[trades(1), trades(2)].concat()).await;
+
+    // The money did leave TR Cash.
+    expected.push(("tr_cash".into(), "pea-2_cash".into()));
+    expected.push(("tr_cash".into(), "crypto-2_cash".into()));
+    assert_eq!(legs(&app).await, expected);
 }

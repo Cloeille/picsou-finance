@@ -1,0 +1,1 @@
+- **Trade Republic (#1322).** An illiquid bond is no longer valued on a placeholder quote, which could show it at 1% of its value: it counts at its purchase price until a real quote is available. Private funds now follow the price Trade Republic publishes.

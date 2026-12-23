@@ -9,6 +9,7 @@ import {
   shouldUseDesktopEnableBankingWindow,
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
+import { isLostConfirmation } from '@/features/sync/use-lost-confirmation'
 import { useNoAccountsMessageKey } from '@/features/sync/use-no-accounts-message'
 import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -52,6 +53,7 @@ import {
   useInitiateTrAuth,
   useReconnectTrAuth,
   useCompleteTrAuth,
+  useLostTrConfirmation,
   useDegiroSessionStatus,
   useSyncDegiro,
   useIbkrStatus,
@@ -345,7 +347,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // last run that broke -- so without `failed` an errored IBKR row would read as healthy.
       type: 'ibkr' as const, name: 'Interactive Brokers', provider: 'Interactive Brokers',
       active: ibkrStatus?.connected ?? false, lastSyncedAt: ibkrStatus?.lastSyncedAt ?? null,
-      failed: ibkrStatus?.status === 'ERROR',
+      failed: ibkrStatus?.status === 'ERROR' || ibkrStatus?.status === 'REAUTH_REQUIRED',
+      // A refused Flex token (expired, revoked or mistyped) only clears with a new one, pasted on the IBKR tab.
+      reauth: ibkrStatus?.status === 'REAUTH_REQUIRED',
     },
     {
       type: 'simplefin' as const, name: 'SimpleFIN', provider: 'SimpleFIN',
@@ -752,7 +756,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     prevRevolutRunningRef.current = running
     // revolutProgress.data/confirmRevolutMutation/t are read through the running dep on purpose
     // (same pattern as RevolutTab) — the mutation object is a fresh one every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [revolutPolling, revolutProgress.data?.running])
 
   const handleSync = useCallback((connection: SyncConnection) => {
@@ -812,7 +816,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // failure has no valid processId, so stay on the phone/PIN step and clear
   // pending state; a complete failure keeps the processId so the user can
   // retry the code without re-entering phone/PIN.
-  function completeTrLogin(processId: string, tan?: string) {
+  const watchLostTrConfirmation = useLostTrConfirmation(trAuthStep === 'app')
+
+  /** With `startedAt`, there is no code: the request stays open until the member confirms in the app. */
+  function completeTrLogin(processId: string, { tan, startedAt }: { tan?: string; startedAt?: string }) {
     completeTrMutation.mutate(
       { processId, tan },
       {
@@ -823,6 +830,17 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           // the existing refetch intervals.
         },
         onError: (err: unknown) => {
+          if (startedAt !== undefined && isLostConfirmation(err)) {
+            watchLostTrConfirmation(startedAt, {
+              onConnected: resetTrAuth,
+              onTimeout: () => {
+                setTrAuthError(t('sync.tr.errors.appValidationTimeout'))
+                setTrProcessId(null)
+                setTrAuthStep('phone')
+              },
+            })
+            return
+          }
           setTrAuthError(formatTrAuthError(err, t))
           setTrTan('')
           setTrTanAttempted(false)
@@ -845,7 +863,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         if (data.flow === 'confirmInApp') {
           setTrCountdown(data.countdownInSeconds)
           setTrAuthStep('app')
-          completeTrLogin(data.processId)
+          completeTrLogin(data.processId, { startedAt: data.startedAt })
           return
         }
         setTrAuthenticator(data.flow === 'authenticator')
@@ -877,7 +895,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       setTrTanAttempted(true)
       return
     }
-    completeTrLogin(trProcessId, trTan)
+    completeTrLogin(trProcessId, { tan: trTan })
   }
 
   function resetTrAuth() {

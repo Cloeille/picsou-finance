@@ -168,6 +168,8 @@ class LaunchTest(unittest.IsolatedAsyncioTestCase):
             opened = await main._open()
         self.addAsyncCleanup(main._close_resources, opened[2], opened[1], opened[0])
         self.assertEqual(camoufox.call_args.kwargs["proxy"]["server"], "http://proxy.internal:3128")
+        # A duration in seconds: the browser refuses the boolean `True` would become (#1206).
+        self.assertIsInstance(camoufox.call_args.kwargs["humanize"], float)
         # The page's own copy of an export is cancelled: the sidecar downloads the file itself.
         self.assertIs(browser.new_context.call_args.kwargs["accept_downloads"], False)
         self.assertIs(opened[2].lpb_guard.context, context)

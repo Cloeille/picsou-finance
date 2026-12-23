@@ -7,7 +7,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { DialogForm } from '@/components/shared/DialogForm'
-import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
 import { editableAmount, localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
@@ -115,7 +115,7 @@ function RepaymentForm({
           status={errorStatus(fieldErrors.paidOn)}
           width="100%"
         />
-        <NumericField
+        <PrivateAmountField
           label={t('peerLoan.fields.amount')}
           value={amount}
           onChange={(value) => { setAmount(value); clearError('amount') }}

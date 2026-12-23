@@ -665,6 +665,10 @@ async fn reconcile_operations(
     )
     .await?
     {
+        // The operations of a plan the member keeps by hand are theirs too: neither added nor removed.
+        if account.is_kept_by_hand() {
+            continue;
+        }
         if let Some(id) = account.external_account_id {
             by_account.insert(id, (account.id, Vec::new()));
         }

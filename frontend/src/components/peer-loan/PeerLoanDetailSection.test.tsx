@@ -108,9 +108,9 @@ function openRowMenu(index = 0) {
   fireEvent.click(button)
 }
 
-/** A term's value: MetadataList renders each as a `dt` then its `dd`. */
+/** A term's value: each fact is a `dt` holding its name, then the `dd` holding its value. */
 function value(label: string) {
-  return screen.getByText(label).nextElementSibling
+  return screen.getByText(label).closest('dt')?.nextElementSibling
 }
 
 beforeAll(() => {

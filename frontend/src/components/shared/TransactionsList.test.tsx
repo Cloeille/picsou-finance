@@ -31,6 +31,7 @@ vi.mock('react-i18next', () => ({
         'accounts.sell': 'Vente',
         'accounts.dividend': 'Dividende',
         'accounts.fee': 'Frais',
+        'accounts.interest': 'Intérêts',
       })[key] ?? key,
     i18n: { language: 'fr', resolvedLanguage: 'fr' },
   }),
@@ -107,6 +108,7 @@ describe('TransactionsList', () => {
     ['SELL', 'Vente'],
     ['DIVIDEND', 'Dividende'],
     ['FEE', 'Frais'],
+    ['INTEREST', 'Intérêts'],
   ] satisfies [NonNullable<Transaction['txType']>, string][])(
     'renders the %s fallback through frontend i18n',
     (txType, label) => {
