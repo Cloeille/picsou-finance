@@ -337,6 +337,12 @@ async fn the_status_dates_the_session_from_its_login_so_an_older_one_is_told_apa
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
     store_state(&app, member_id, "plain-state", true, "IDLE").await;
+    // The fixture leaves the date to the database, which reads the real clock.
+    picsou::db::query("UPDATE sidecar_session SET created_at = $1")
+        .bind(app.state.clock.now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     let at = |value: &Value, field: &str| {
         chrono::DateTime::parse_from_rfc3339(value[field].as_str().expect(field)).unwrap()
     };
