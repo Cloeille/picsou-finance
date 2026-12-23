@@ -1018,10 +1018,11 @@ fn invests_its_balance(has_lines: bool) -> bool {
 ///   amount equal to its balance means "unknown, no gain claimed" (a real cost basis equal to the
 ///   balance to the cent reads the same, so the gain stays 0, never wrong). Without one, it keeps
 ///   the amount its neighbours share: when the points just before and just after, both written
-///   by a sync or the daily job, know the same amount, nothing was paid in or out between them. Otherwise it invests the balance entered and claims
-///   no gain: an older point's amount would miss the deposits made since, and today's cost basis
-///   the purchases made after that day. So does one with a line without a cost basis, whose
-///   stored amounts are stand-ins. Today, it keeps today's cost basis.
+///   by a sync or the daily job, know the same amount, nothing was paid in or out between them.
+///   Otherwise it invests the balance entered and claims no gain: an older point's amount would
+///   miss the deposits made since, and today's cost basis the purchases made after that day. So
+///   does one with a line without a cost basis, whose stored amounts are stand-ins. Today, it
+///   keeps today's cost basis.
 /// - A loan and a peer loan keep their own (the history counts neither's gain).
 ///
 /// Known limits: lines are those held today, so an account that has sold them all invests the
@@ -1062,7 +1063,9 @@ async fn statement_invested(
         return Ok(Some(balance_eur));
     }
     let rows = snapshots::find_by_account(&mut *conn, account.id).await?;
-    let known = |s: &BalanceSnapshot| (s.invested_amount != s.balance).then_some(s.invested_amount);
+    let known = |s: &BalanceSnapshot| {
+        ((s.invested_amount - s.balance).abs() >= Decimal::new(1, 2)).then_some(s.invested_amount)
+    };
     let at = rows.partition_point(|s| s.date < date);
     let same_day = rows.get(at).filter(|s| s.date == date);
     let after = rows.get(at + usize::from(same_day.is_some()));

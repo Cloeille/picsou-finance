@@ -327,3 +327,29 @@ async fn statements_typed_before_this_fix_are_no_neighbours_to_trust() {
         "copying 20000 would spread a loss that never happened"
     );
 }
+
+#[tokio::test]
+async fn an_amount_within_a_cent_of_its_balance_reads_as_unknown() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let pea = account(&app, me, "PEA", "PEA", "2000").await;
+    exec(&app, &format!(
+        "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, created_at, updated_at) \
+         VALUES ({pea}, 'ZZFAKE', 'Fonds inventé', 10, 200, now(), now());\
+         INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+         ({pea}, '2025-06-01', 1000, 1000.0001, now(), 'DERIVED');\
+         INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+         ({pea}, '2025-09-01', 1000.00499999, 1000.00500001, now(), 'DERIVED')"
+    )).await;
+    let client = app.login_admin().await;
+    assert_eq!(
+        enter(&client, pea, 1100, "2025-06-01").await,
+        (d("1100"), d("1100")),
+        "keeping 1000.0001 would show a 99.9999 gain"
+    );
+    // Either side of a half-cent: rounding each to the cent would split them.
+    assert_eq!(
+        enter(&client, pea, 1200, "2025-09-01").await,
+        (d("1200"), d("1200"))
+    );
+}
