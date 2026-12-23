@@ -111,8 +111,10 @@ the path filter did not select it, which a renamed job would never match.
 A draft pull request skips the slowest jobs (`DRAFT_SKIPPED` in `.github/scripts/sidecars.py`:
 image builds, browsers, the sidecar matrix, the macOS and Windows runners) and keeps backend-rs,
 frontend and the quick checks. `ready_for_review` is one of the `pull_request` triggers, so
-marking the draft ready starts the full run. `ci-ok` stays green on the light run, since it
-checks only what the selector picked, and says so in a notice; a draft cannot be merged anyway.
+marking the draft ready starts the full run. On the light run the gate checks only what the
+selector picked, says so in a notice, and reports as `ci-ok-draft` (since 2026-12-23). GitHub reads
+a required check by its name and commit, so a green `ci-ok` from the light run would let the pull
+request merge between "ready for review" and the end of the full run.
 A draft too large for the path filter (3000 files) runs everything, as any such pull request does.
 
 ## Addendum (2026-12-01): drop retired `native-sidecars` and scope slow PR jobs (#1006, #1007, #1009)

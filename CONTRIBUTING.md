@@ -99,6 +99,9 @@ Documentation lives in `docs/` and is written in **English**:
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
   your unmerged file.
 - **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
+- **Dependencies.** Dependabot's minor and patch groups for `bun`, `cargo` and Docker merge by themselves
+  once their CI run is green. A maintainer handles the rest: major and security updates, workflow
+  actions, and `pip`, which holds the browsers that sign in to the banks.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
   2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)

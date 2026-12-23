@@ -839,6 +839,10 @@ jobs:
   # independent checks: neither ships in the images, so their failures must not
   # prevent application images from being published.
   ci-ok:
+    # A draft reports under another name: `ci-ok` is a required check, and GitHub reads a check by
+    # its name and commit. The light run's green would otherwise let a pull request merge as soon
+    # as it is marked ready, before its full run ends.
+    name: ${{ github.event.pull_request.draft && 'ci-ok-draft' || 'ci-ok' }}
     if: always()
     needs: [changes, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, compose-sidecar-build, workflow-inventory]
     runs-on: ubuntu-latest
