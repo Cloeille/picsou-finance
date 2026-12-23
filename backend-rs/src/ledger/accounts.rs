@@ -524,15 +524,20 @@ pub async fn restore_soft_deleted_revolut_account<'e>(
     iban: Option<&str>,
     currency: &str,
 ) -> sqlx::Result<u64> {
+    // Source identity is the revolut_ id prefix, never the user-editable provider label (#1447):
+    // a relabeled account must still restore. Accounts the member keeps by hand stay deleted.
     Ok(crate::db::query(
-        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND provider = 'Revolut' \
-         AND deleted_at IS NOT NULL AND (external_account_id = ANY($2) OR ($3::text IS NOT NULL AND iban = $3 \
+        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND deleted_at IS NOT NULL \
+         AND (provider = 'Revolut' OR substr(external_account_id, 1, length($5)) = $5) \
+         AND NOT (is_manual AND type IN ('SCPI', 'PEER_LOAN')) \
+         AND (external_account_id = ANY($2) OR ($3::text IS NOT NULL AND iban = $3 \
          AND currency = $4))",
     )
     .bind(member_id)
     .bind(external_account_ids)
     .bind(iban)
     .bind(currency)
+    .bind(crate::ledger::providers::REVOLUT_ID_PREFIX)
     .execute(db)
     .await?
     .rows_affected())

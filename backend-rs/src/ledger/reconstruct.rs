@@ -713,10 +713,14 @@ async fn cash(
     };
     // Opening-balance guard: a stored snapshot dated before the first movement must match the
     // implied opening balance (anchor minus every movement), or a movement missing from the
-    // ledger would silently shift every reconstructed day.
-    if let Some(pre) =
-        snapshots::find_latest_on_or_before(&mut *conn, account.id, oldest - Days::new(1), None)
-            .await?
+    // ledger would silently shift every reconstructed day. On a foreign-currency account the
+    // stored snapshot is in EUR at its write-time rate and the implied one at today's rate, so
+    // the comparison is not meaningful: skip the guard there rather than reject a reconciling
+    // ledger on a rate move (#1447 review).
+    if rate.is_none()
+        && let Some(pre) =
+            snapshots::find_latest_on_or_before(&mut *conn, account.id, oldest - Days::new(1), None)
+                .await?
     {
         let total: Decimal = daily_movement.values().map(|f| f.net).sum();
         let implied = to_eur_pre(anchor_walk0 - total, rate);

@@ -4185,3 +4185,48 @@ async fn revolut_accounts_are_member_swept_by_id_prefix_never_by_provider_label(
         "a label-only match keeps no sweep coverage"
     );
 }
+
+#[tokio::test]
+async fn a_foreign_account_with_a_pre_window_snapshot_is_not_rejected_on_a_rate_move() {
+    // The opening-balance guard compares in EUR only for EUR accounts: on a foreign account
+    // the stored pre-window snapshot is in EUR at its write-time rate, so a rate move must not
+    // reject an otherwise reconciling ledger (#1447 review).
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "USD", AccountType::Checking, "USD"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "100").await; // 100 USD at today's 1.0
+    // Pre-window snapshot stored at the old rate 1.2 (100 USD -> 120 EUR)...
+    anchor(&app, account.id, days_ago(10), "120").await;
+    book_synced(&app, account.id, days_ago(3), "10", "USD").await;
+    book_synced(&app, account.id, days_ago(2), "-10", "USD").await;
+
+    // ...while today's rate moved to 1.0: the guard would compare 100 EUR against 120 EUR.
+    let prices = FakePrices::with(&[("USD", "1.0")]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    let created = reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &prices,
+        d("100"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(created, 2, "the rate move must not reject the account");
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            (days_ago(10).to_string(), d("120"), d("120")), // pre-window row kept as it was
+            (days_ago(3).to_string(), d("110"), d("110")),  // 110 USD at today's 1.0
+            (days_ago(2).to_string(), d("100"), d("100")),  // 100 USD
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
