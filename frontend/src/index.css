@@ -150,6 +150,13 @@
     --sidebar-accent-foreground: oklch(0.145 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.471 0.094 166.5);
+    /* Christmas mode (docs/features/christmas-mode.md). White snow on a white page shows by its
+       shade, a pale cold blue kept out of every control. */
+    --snow-flake: oklch(0.83 0.05 250);
+    --snow-top: oklch(0.985 0.006 250);
+    --snow-bottom: oklch(0.9 0.035 250);
+    --gift-deep: oklch(0.471 0.094 166.5);
+    --gift-pale: oklch(0.87 0.07 166);
 }
 
 .dark {
@@ -219,6 +226,11 @@
     --sidebar-accent-foreground: oklch(0.93 0 0);
     --sidebar-border: oklch(1 0 0 / 8%);
     --sidebar-ring: oklch(0.75 0.13 166);
+    --snow-flake: oklch(0.68 0.02 250);
+    --snow-top: oklch(0.95 0.008 250);
+    --snow-bottom: oklch(0.8 0.03 250);
+    --gift-deep: oklch(0.55 0.11 166);
+    --gift-pale: oklch(0.88 0.06 166);
 }
 
 @utility cn-font-heading {
@@ -431,6 +443,157 @@
     .picsou-hover-reveal {
       transition: none;
     }
+  }
+}
+
+/* Christmas mode, in season (docs/features/christmas-mode.md). */
+@layer components {
+  /* The whole window, behind everything: the shell becomes the stacking context whose lowest
+     layer is the snow, and its panels, which repeat the shell's own colour, let it through. */
+  .picsou-snowfall {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .astryx-app-shell:has(.picsou-snowfall) {
+    isolation: isolate;
+  }
+  .astryx-app-shell:has(.picsou-snowfall)
+    :is(.astryx-layout-content, .astryx-app-shell-header, .astryx-app-shell-sidenav, .astryx-side-nav) {
+    background-color: transparent;
+  }
+  .picsou-snowfall > svg {
+    position: absolute;
+    top: 0;
+    fill: none;
+    stroke: var(--snow-flake);
+    stroke-linecap: round;
+    will-change: transform, translate;
+    animation:
+      picsou-snow-fall var(--snow-fall) linear var(--snow-delay) infinite,
+      picsou-snow-sway 5s ease-in-out var(--snow-delay) infinite alternate;
+  }
+  .picsou-snow-top {
+    stop-color: var(--snow-top);
+  }
+  .picsou-snow-bottom {
+    stop-color: var(--snow-bottom);
+  }
+  .picsou-snow-grain {
+    fill: none;
+    stroke: var(--snow-bottom);
+    stroke-width: 1.2;
+    stroke-linecap: round;
+  }
+  /* Each present names its paper and its ribbon (ChristmasGifts.tsx). */
+  .picsou-gift {
+    fill: var(--gift-paper);
+  }
+  .picsou-gift-mound {
+    fill: var(--snow-top);
+  }
+  .picsou-gift-shade {
+    fill: oklch(0 0 0 / 18%);
+  }
+  .picsou-gift-ribbon {
+    fill: var(--gift-ribbon);
+  }
+  .picsou-gift-bow {
+    fill: none;
+    stroke: var(--gift-ribbon);
+    stroke-width: 3;
+    stroke-linejoin: round;
+  }
+  .picsou-gift-inside {
+    fill: color-mix(in oklab, var(--gift-paper) 45%, black);
+  }
+  /* The lid turns on the corner away from the other present, so the two never meet. */
+  .picsou-gift-lid {
+    transform-box: fill-box;
+    transform-origin: bottom var(--gift-hinge);
+    transition: transform 350ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  @media (hover: hover) {
+    .picsou-gift:hover .picsou-gift-lid {
+      transform: rotate(calc(var(--gift-lid) / 6));
+    }
+  }
+  .picsou-gift[aria-pressed='true'] .picsou-gift-lid {
+    transform: rotate(var(--gift-lid));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .picsou-gift-lid {
+      transition: none;
+    }
+  }
+  /* A point at the present's opening: the pieces fly out of it and take no room. */
+  .picsou-confetti {
+    position: absolute;
+    top: 45%;
+    left: var(--gift-opening);
+    pointer-events: none;
+    animation: picsou-confetti-fade 1.6s ease-in forwards;
+  }
+  .picsou-confetti > span {
+    position: absolute;
+    width: 7px;
+    height: 4px;
+    border-radius: 1px;
+    animation:
+      picsou-confetti-drift 1.6s cubic-bezier(0.15, 0.7, 0.4, 1) forwards,
+      picsou-confetti-arc 1.6s forwards;
+  }
+  .picsou-tree-trunk {
+    fill: oklch(0.45 0.035 60);
+  }
+  .picsou-tree-low {
+    fill: var(--gift-deep);
+  }
+  .picsou-tree-mid {
+    fill: color-mix(in oklab, var(--gift-deep) 88%, var(--gift-pale));
+  }
+  .picsou-tree-top {
+    fill: color-mix(in oklab, var(--gift-deep) 76%, var(--gift-pale));
+  }
+  /* In the shade of the snow: plain white would cut the tree's outline out of a white page. */
+  .picsou-tree-snow {
+    fill: color-mix(in oklab, var(--snow-top) 30%, var(--snow-bottom));
+  }
+  .picsou-tree-bauble {
+    fill: var(--gift-pale);
+  }
+}
+/* From just above the window to just below it, whatever its height. */
+@keyframes picsou-snow-fall {
+  from { transform: translate3d(0, -100%, 0); }
+  to { transform: translate3d(0, 100vh, 0); }
+}
+@keyframes picsou-snow-sway {
+  from { translate: calc(var(--snow-sway) * -1) 0; }
+  to { translate: var(--snow-sway) 0; }
+}
+@keyframes picsou-confetti-fade {
+  0%, 65% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes picsou-confetti-drift {
+  from { translate: 0 0; }
+  to { translate: calc(var(--confetti-drift) * var(--confetti-reach)) 0; }
+}
+/* Thrown up fast, then slower and slower to the top, then falling faster and faster. */
+@keyframes picsou-confetti-arc {
+  0% {
+    transform: translateY(0) scale(0.4);
+    animation-timing-function: cubic-bezier(0.15, 0.75, 0.4, 1);
+  }
+  35% {
+    transform: translateY(var(--confetti-rise)) rotate(calc(var(--confetti-spin) / 2));
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.6);
+  }
+  100% {
+    transform: translateY(var(--confetti-fall)) rotate(var(--confetti-spin));
   }
 }
 

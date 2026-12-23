@@ -18,9 +18,11 @@ import { readAsNewProfile } from '@/features/family/profile-switch'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
 import { useLogout } from '@/features/auth/hooks'
+import { isChristmasSeason } from '@/lib/christmas'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
+import { ChristmasTree } from '@/components/christmas/ChristmasTree'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { settingsPath } from '@/pages/settings/settings-paths'
 import { HOUSEHOLD_NAV_ITEMS, NAV_ITEMS, isNavActive, type NavEntry } from './sidebar-nav-items'
@@ -181,6 +183,7 @@ function AccountMenu() {
  */
 export function AppSidebar() {
   const { t } = useTranslation()
+  const christmas = useAppStore((s) => s.christmasMode) !== 'off' && isChristmasSeason(new Date())
   return (
     <SideNav
       header={
@@ -194,6 +197,9 @@ export function AppSidebar() {
       }
       footer={
         <div className="flex flex-col gap-2">
+          {/* In the flow, so it stands on the release card and comes down onto the account row
+              as the card collapses. */}
+          {christmas && <ChristmasTree />}
           <SidebarWhatsNewCard />
           <div className="flex items-center gap-1">
             <AccountMenu />

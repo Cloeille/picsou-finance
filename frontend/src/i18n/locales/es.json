@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Introduce uno de los códigos de recuperación que guardaste al activar la verificación en dos pasos.",
     "mfaBackToLogin": "Volver al inicio de sesión"
   },
+  "christmas": {
+    "snowfall": "Nieve",
+    "stopSnow": "Detener la nieve",
+    "startSnow": "Hacer que nieve",
+    "mode": "Modo Navidad",
+    "modeHint": "Nieve y regalos en la página de inicio, un árbol en el menú, hasta el 6 de enero.",
+    "bigGift": "Regalo grande",
+    "smallGift": "Regalo pequeño"
+  },
   "dashboard": {
     "title": "Inicio",
     "netWorth": "Patrimonio neto",

@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -245,4 +245,5 @@ The app shell scrolls one element: AppShell's main region (`role="main"`,
 
 - Related: `docs/features/demo-mode.md` — the account row shows "Demo" in demo mode
 - Related: `docs/features/privacy-mode.md` — what the eye masks
+- Related: `docs/features/christmas-mode.md` — the tree above the release card, in season
 - Decision: [2026-12-16-astryx-redesign.md](../decisions/2026-12-16-astryx-redesign.md) — Astryx, the fonts and the redesign's lots
