@@ -501,11 +501,12 @@ are left out of the published chart until it supports them.
 
 Enabled by default, they mirror the Compose isolation: only the app pod may reach
 the sidecars, and only the app and the migration Job may reach the bundled
-PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth`: a
-member drives a browser in that pod, so it only gets DNS and public HTTPS (TCP 443), with
+PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth` and `revolut-auth`: a
+member drives a browser in those pods, so it only gets DNS and public HTTPS (TCP 443), with
 private (`10/8`, `172.16/12`, `192.168/16`), link-local (`169.254/16`, cloud metadata), CGNAT and
 loopback ranges blocked, which covers the usual pod and service CIDRs. Tune it with
-`networkPolicy.amexEgress` (`dnsNamespace`, `extraBlockedCidrs`, `enabled`). To also
+`networkPolicy.amexEgress` and `networkPolicy.revolutEgress` (`dnsNamespace`,
+`extraBlockedCidrs`, `enabled`). To also
 restrict who reaches the app, list the ingress controller in
 `networkPolicy.appIngressFrom`. For database backups, use `kubectl exec` into
 the PostgreSQL pod as shown under Upgrades; separate backup pods are blocked.
@@ -589,3 +590,6 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `networkPolicy.amexEgress.enabled` | `true` | Limit `amex-auth` egress to DNS and public HTTPS |
 | `networkPolicy.amexEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
 | `networkPolicy.amexEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `amex-auth` may not reach |
+| `networkPolicy.revolutEgress.enabled` | `true` | Limit `revolut-auth` egress to DNS and public HTTPS |
+| `networkPolicy.revolutEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
+| `networkPolicy.revolutEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `revolut-auth` may not reach |

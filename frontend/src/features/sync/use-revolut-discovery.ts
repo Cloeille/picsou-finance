@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { remoteViewport } from '@/components/sync/remote-browser-viewport'
 import { revolutApi } from '@/features/sync/api'
 import { useStartRevolutSync, useSyncProgress } from '@/features/sync/hooks'
 import { syncKeys } from '@/features/sync/keys'
@@ -129,6 +130,8 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
   const queryClient = useQueryClient()
   const [webviewState, setWebviewState] = useState<RevolutWebviewState>('IDLE')
   const [processId, setProcessId] = useState<string | null>(null)
+  // True when the login runs in the sidecar's browser, which the tab shows over a WebSocket.
+  const [remoteView, setRemoteView] = useState(false)
   const startingRef = useRef(false)
 
   useEffect(() => {
@@ -194,7 +197,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
     onStart?.()
     setWebviewState('STARTING')
     try {
-      const result = await revolutApi.startWebview()
+      const result = await revolutApi.startWebview(remoteViewport())
       if (!result.processId) {
         setWebviewState('IDLE')
         void queryClient.invalidateQueries({ queryKey: syncKeys.revolut() })
@@ -202,6 +205,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
         return
       }
       setProcessId(result.processId)
+      setRemoteView(result.remoteView === true)
       setWebviewState('WAITING')
     } catch (err) {
       setWebviewState('IDLE')
@@ -227,6 +231,8 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
     webviewState,
     webviewInProgress: webviewState === 'WAITING' || webviewState === 'FETCHING',
     webviewStarting: webviewState === 'STARTING',
+    webviewProcessId: processId,
+    webviewRemoteView: remoteView,
     startWebview,
     cancelWebview,
   }

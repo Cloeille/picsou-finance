@@ -313,18 +313,19 @@ sidecars:
     enabled: true
     urlEnv: REVOLUT_AUTH_URL
     port: 8002
-    # Runs Xvfb + Camoufox/Firefox via sidecar-camoufox; sharing the process
-    # namespace makes the pause container PID 1 so orphaned browser processes
-    # are reaped (matching amex-auth and bnp-auth).
+    # Runs Xvnc + Firefox via sidecar-python (the remote-browser login, like amex-auth);
+    # sharing the process namespace makes the pause container PID 1 so orphaned
+    # browser processes are reaped.
     shareProcessNamespace: true
-    # Camoufox was measured above the 1Gi default (#1254).
-    resources:
-      limits:
-        memory: 2Gi
+    # Compose sets `shm_size: 512m`: Firefox crashes on the 64 MB /dev/shm default.
+    # An in-memory emptyDir mounted on /dev/shm gives it the same room. It counts
+    # against the container memory limit.
+    shm:
+      sizeLimit: 512Mi
     podSecurityContext:
       # The PVC hides the image's chown; Kubernetes grants this supplemental group write access.
       fsGroup: 1000
-    # Browser profiles that keep the Revolut session between syncs.
+    # Firefox profiles: they keep Revolut's device cookies between logins.
     persistence:
       enabled: true
       mountPath: /data/revolut-profiles
@@ -515,7 +516,7 @@ externalDatabase:
 #
 # Mirrors the Compose isolation: only the app may reach the sidecars and the
 # database. Sidecars keep unrestricted egress, they talk to the providers,
-# except amex-auth (see amexEgress).
+# except amex-auth and revolut-auth (see amexEgress, revolutEgress).
 networkPolicy:
   enabled: true
   # amex-auth runs a Firefox a card member drives: it gets DNS and public HTTPS
@@ -525,6 +526,11 @@ networkPolicy:
   amexEgress:
     enabled: true
     # Namespace of the cluster DNS (kube-system, openshift-dns, ...).
+    dnsNamespace: kube-system
+    extraBlockedCidrs: []
+  # revolut-auth runs a Firefox a member drives too: same policy as amexEgress.
+  revolutEgress:
+    enabled: true
     dnsNamespace: kube-system
     extraBlockedCidrs: []
   # Peers allowed to reach the app on its HTTP port (typically the ingress

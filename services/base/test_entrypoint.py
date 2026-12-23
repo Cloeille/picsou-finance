@@ -24,7 +24,9 @@ ENTRYPOINT = Path(__file__).with_name("entrypoint.sh")
 X11_SOCKET_DIR = Path("/tmp/.X11-unix")
 SERVICES = Path(__file__).resolve().parents[1]
 RUNTIME_PARAMETERS = {
-    "revolut-auth": {"SIDECAR_PORT": "8002", "XVFB_DISPLAY": ":99", "XVFB_SCREEN": "1280x1024x24"},
+    "bnp-auth": {"SIDECAR_PORT": "8001", "XVFB_DISPLAY": ":98", "XVFB_SCREEN": "1366x768x24"},
+    "bricks-auth": {"SIDECAR_PORT": "8001", "XVFB_DISPLAY": ":98", "XVFB_SCREEN": "1366x768x24"},
+    "premiere-brique-auth": {"SIDECAR_PORT": "8001", "XVFB_DISPLAY": ":98", "XVFB_SCREEN": "1366x768x24"},
 }
 
 
