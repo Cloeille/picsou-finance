@@ -164,7 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The new version notice survives a change of repository address.** An install compared the
   release link with the address it was built with, so renaming or moving the repository would have
   silenced the notice for good. It now follows GitHub's redirect.
-- **Removing a bank connection during a login (#1350).** A bank connection you disconnect, or remove with its last account, no longer comes back when the login you had started ends. Connections made with a token (Wise, SimpleFIN, crypto exchanges) are not covered. Deleting the last account during a sync no longer fails from time to time.
+- **Removing a bank connection during a login (#1350).** A bank connection you disconnect, or remove with its last account, no longer comes back when the login you had started ends.
 - **The log now says why the SSO provider cannot be reached (#1256).** It names the cause, such as a refused connection, a TLS failure or an unknown certificate issuer, instead of only saying that the request failed.
 - **An account you converted to an SCPI or a peer loan stays as you set it (#1349, #1336).** The next
   sync of its bank no longer turns it back into a synced account, nor replaces its type, balance,
