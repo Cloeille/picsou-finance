@@ -32,7 +32,25 @@ use crate::ledger::sync_values::clean;
 use crate::ledger::valuation::{self, SnapshotContext};
 
 const PROVIDER: &str = "Revolut";
+/// The `external_account_id` prefix stored on every Revolut account (#1447): source identity is
+/// the prefix, never the editable `provider` label.
+const ID_PREFIX: &str = crate::ledger::providers::REVOLUT_ID_PREFIX;
 const SOURCE: &str = "revolut";
+
+/// The stored form of a raw Revolut id: prefixed, unless it already carries the prefix. Rows
+/// synced before the prefix existed keep the raw id, so lookups match both forms.
+fn stored_external_id(raw: &str) -> String {
+    if raw.starts_with(ID_PREFIX) {
+        raw.to_owned()
+    } else {
+        format!("{ID_PREFIX}{raw}")
+    }
+}
+
+/// Both stored forms of a raw Revolut id, for lookups that must match legacy raw rows too.
+fn external_id_forms(raw: &str) -> [String; 2] {
+    [raw.to_owned(), stored_external_id(raw)]
+}
 const SERVICE: &str = "revolut-auth";
 const WEBVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 const WEBVIEW_ATTEMPT_SECONDS: i64 = 360;
@@ -406,7 +424,11 @@ async fn find_active_account(
         return Ok(Some(account));
     }
     match &data.external_id {
-        Some(id) => accounts::find_by_external_id_and_member(&mut *conn, id, member_id).await,
+        // Both the prefixed form stored since #1447 and the legacy raw id.
+        Some(id) => {
+            let forms = external_id_forms(id);
+            accounts::find_by_any_external_id_and_member(&mut *conn, &forms, member_id).await
+        }
         None => Ok(None),
     }
 }
@@ -445,10 +467,15 @@ pub async fn confirm_sync(
     let mut tx = state.db.begin().await?;
     if voluntary {
         for data in discovered.iter().filter(|d| is_selected(d)) {
+            let forms = data
+                .external_id
+                .as_deref()
+                .map(external_id_forms)
+                .unwrap_or_default();
             accounts::restore_soft_deleted_revolut_account(
                 &mut tx,
                 member_id,
-                data.external_id.as_deref().unwrap_or_default(),
+                &forms,
                 data.iban.as_deref(),
                 &data.currency_code(),
             )
@@ -518,7 +545,10 @@ async fn prefetch_rates<'a>(
     for data in accounts {
         needs.currency(&data.currency_code());
         if let Some(external_id) = data.external_id.as_deref() {
-            needs.merge(valuation::needs_of_external(&mut conn, member_id, external_id).await?);
+            // Both the prefixed form stored since #1447 and the legacy raw id.
+            for form in external_id_forms(external_id) {
+                needs.merge(valuation::needs_of_external(&mut conn, member_id, &form).await?);
+            }
         }
     }
     state
@@ -638,7 +668,10 @@ fn apply_existing_update(
     account.current_balance = data.balance;
     account.currency = currency.to_owned();
     account.last_synced_at = Some(now);
-    account.external_account_id = data.external_id.clone();
+    account.external_account_id = data
+        .external_id
+        .as_deref()
+        .map(stored_external_id);
     if data.iban.is_some() {
         account.iban = data.iban.clone();
     }
@@ -691,7 +724,9 @@ async fn upsert_account(
             };
             let deleted_by_id = match &data.external_id {
                 Some(id) if !deleted_by_iban => {
-                    accounts::exists_soft_deleted_by_external_id(&mut *conn, id, member_id).await?
+                    let forms = external_id_forms(id);
+                    accounts::exists_soft_deleted_by_any_external_id(&mut *conn, &forms, member_id)
+                        .await?
                 }
                 _ => false,
             };
@@ -713,7 +748,7 @@ async fn upsert_account(
             draft.currency = currency;
             draft.current_balance = data.balance;
             draft.last_synced_at = Some(now);
-            draft.external_account_id = data.external_id.clone();
+            draft.external_account_id = data.external_id.as_deref().map(stored_external_id);
             draft.iban = data.iban.clone();
             draft.parent_account_id = parent_account_id;
             draft.is_manual = false;

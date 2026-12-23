@@ -1227,3 +1227,89 @@ async fn interrupted_syncs_become_retryable_failures() {
     assert_eq!(after["syncStatus"], "FAILED");
     assert_eq!(after["lastSyncError"], "INTERNAL_ERROR");
 }
+
+#[tokio::test]
+async fn a_first_sync_draws_the_expected_history_curve() {
+    // No older snapshot exists: completeness rests on the sidecar's own 90-day window
+    // (bourso-bank.md:34,59-60). The frozen clock is 2026-01-15; the walk must pin the exact
+    // curve, because a wrong day is permanent (ON CONFLICT DO NOTHING).
+    let mut account = checking("100");
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-10", "description": "VIR SALAIRE", "amount": n("50.00") },
+        { "externalId": "op-2", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10.00") }
+    ]);
+    let (app, _client, member_id, after, _sidecar) = synced(json!([account])).await;
+    assert_eq!(after["syncStatus"], "SUCCESS");
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-10".to_string(), d("110")),   // 100 - (-10 booked after the 10th)
+            ("2026-01-13".to_string(), d("100")),   // nothing booked after the 13th
+            ("2026-01-15".to_string(), d("100")),   // the sync-written anchor
+        ],
+        "the first sync back-propagates the ledger into the exact balance curve"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/accounts", json!([checking("100")])).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+
+    // Break the ledger read the post-commit sweep performs; the import itself never touches the
+    // transaction table when the account lists no rows.
+    picsou::db::query("ALTER TABLE \"transaction\" RENAME COLUMN tx_type TO tx_type_gone")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(&app.state, member_id, "bourso_")
+            .await
+            .is_err(),
+        "the sweep itself can fail"
+    );
+
+    let queued = client.post("/api/bourso/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+    assert_eq!(
+        status(&client).await["syncStatus"],
+        "SUCCESS",
+        "a failed history sweep is logged and never changes the sync result"
+    );
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    // Only the sync-written anchor exists: the sweep failed, so no history was reconstructed.
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(snapshots, vec![("2026-01-15".to_string(), d("100"))]);
+}

@@ -293,10 +293,11 @@ pub async fn reconstruct_accounts(
 /// never a default: a feed that is not proven complete over its window must stay out, because
 /// a silently dropped row would offset every earlier day and `ON CONFLICT DO NOTHING` would
 /// keep the wrong days for good. Covered: Enable Banking accounts (requisition id; the feed
-/// is the maximum window, ≈90 days, of booked rows — bank-sync.md) and the allow-listed providers
-/// of [`super::providers::COMPLETE_LEDGER_PROVIDERS`]. An account with no provider label is never
-/// covered: no connector writes one, so only a user clearing the label of a synced account
-/// would reach it.
+/// is the maximum window, ≈90 days, of booked rows — bank-sync.md) and the accounts whose
+/// `external_account_id` carries one of the allow-listed prefixes of
+/// [`super::providers::COMPLETE_LEDGER_ID_PREFIXES`] — never a `provider` label, which the
+/// member can edit (#1447). An account with no provider label is never covered: no connector
+/// writes one, so only a user clearing the label of a synced account would reach it.
 /// Sidecar-bank accounts are swept by their own job when their prefix is in
 /// [`super::providers::COMPLETE_LEDGER_PREFIXES`], never twice here; Fortuneo and IBKR have
 /// their own guarded passes.
@@ -307,10 +308,7 @@ fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
     if account.requisition_id.is_some() {
         return true;
     }
-    account
-        .provider
-        .as_deref()
-        .is_some_and(|p| super::providers::COMPLETE_LEDGER_PROVIDERS.contains(&p))
+    super::providers::has_complete_ledger_id(account.external_account_id.as_deref())
 }
 
 /// Rebuilds the history holes of every eligible synced (non-manual) account owned by `member_id`,
@@ -477,13 +475,14 @@ async fn currency_needs(
         }
         None => {
             // Same affirmative rule as kept_by_member_sweep: Enable Banking rows (requisition
-            // id) and the allow-listed providers only.
-            let providers: Vec<String> = super::providers::COMPLETE_LEDGER_PROVIDERS
+            // id) and the allow-listed id prefixes only — never a user-editable provider
+            // label (#1447).
+            let prefixes: Vec<String> = super::providers::COMPLETE_LEDGER_ID_PREFIXES
                 .iter()
-                .map(|p| p.to_string())
+                .map(|p| format!("{p}%"))
                 .collect();
             let kept =
-                "AND (a.requisition_id IS NOT NULL OR a.provider = ANY($3))";
+                "AND (a.requisition_id IS NOT NULL OR a.external_account_id LIKE ANY($3))";
             let query = format!(
                 "SELECT DISTINCT a.currency FROM account a \
                  WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
@@ -497,7 +496,7 @@ async fn currency_needs(
             crate::db::query_scalar(&query)
                 .bind(member_id)
                 .bind(&eligible_types)
-                .bind(&providers)
+                .bind(&prefixes)
                 .fetch_all(&mut *conn)
                 .await?
         }

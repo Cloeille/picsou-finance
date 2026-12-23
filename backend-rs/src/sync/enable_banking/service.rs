@@ -4,7 +4,7 @@ use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use serde::Serialize;
 
-use super::balances::AccountData;
+use super::balances::{self, AccountData};
 use super::connector::{self, FetchedBalances, InstitutionData};
 use super::entries;
 use super::error::{self, EbError};
@@ -1184,7 +1184,15 @@ async fn upsert_account(
         },
         ..account
     };
-    if let Some(balance) = balance {
+    // The balance becomes today's snapshot — and so the anchor of the history reconstruction —
+    // only when it is a booked balance (CLBD/ITBD). An available/expected balance (XPCD/ITAV)
+    // also counts pending operations, and a day reconstructed from it would be permanently off by
+    // what was pending at connection time (`ON CONFLICT DO NOTHING` keeps the wrong days), so no
+    // anchor is written from it at all (#1447). The account's own balance still follows the
+    // selected type, as before.
+    if let Some(balance) = balance.filter(|_| {
+        balances::is_booked_balance_type(data.balance_type.as_deref())
+    }) {
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),

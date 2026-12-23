@@ -867,3 +867,158 @@ async fn a_manual_retry_reconstructs_history_like_the_first_connection() {
 
     assert_ninety_day_history(&b).await;
 }
+
+/// Mocks a session whose only balance is an XPCD (expected) one: no booked CLBD/ITBD at all.
+async fn xpcd_only_session(b: &super::support::Bank, session_id: &str, uid: &str, iban: &str, amount: &str) {
+    Mock::given(method("GET"))
+        .and(path(format!("/sessions/{session_id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "session_id": session_id, "status": "AUTHORIZED", "accounts": [uid], "aspsp": {"name": "Banque Test"}
+        })))
+        .mount(&b.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/accounts/{uid}/details")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "account_id": {"iban": iban}, "details": "Compte courant", "currency": "EUR"
+        })))
+        .mount(&b.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/accounts/{uid}/balances")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "balances": [
+                {"name": "Compte courant", "balance_amount": {"amount": amount, "currency": "EUR"}, "balance_type": "XPCD"}
+            ]
+        })))
+        .mount(&b.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/accounts/{uid}/transactions")))
+        .and(query_param("date_from", "2025-10-17"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
+            {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+             "remittance_information": ["CARTE BOULANGERIE"]}
+        ]})))
+        .mount(&b.server)
+        .await;
+}
+
+#[tokio::test]
+async fn an_available_only_balance_is_stored_but_never_anchors_the_reconstruction() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .and(body_partial_json(json!({"code": "code-1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
+        .mount(&b.server)
+        .await;
+    xpcd_only_session(&b, "sess-1", "uid-1", "FR7630006000011234567890189", "1234.50").await;
+    empty_catalog(&b.server).await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    // The account's own balance still follows the selected balance type, as before (#1447).
+    let balance: rust_decimal::Decimal = picsou::db::query_scalar(
+        "SELECT current_balance FROM account WHERE member_id = $1",
+    )
+    .bind(b.member_id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(balance, "1234.50".parse().unwrap());
+
+    // But an XPCD balance counts pending operations, so no snapshot — hence no reconstruction
+    // anchor — is written from it: every reconstructed day would be permanently off.
+    let snapshots: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(snapshots, 0, "an available-only balance writes no anchor");
+    let tx_count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\"")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tx_count, 1, "the booked rows are still imported for Budget");
+}
+
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_connection() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .and(body_partial_json(json!({"code": "code-1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
+        .mount(&b.server)
+        .await;
+    mount_ninety_day_ledger(&b, "sess-1").await;
+
+    // Break the member row lock the sweep takes; the connection path itself never reads it.
+    picsou::db::query("ALTER TABLE family_member RENAME COLUMN avatar_color TO avatar_color_gone")
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_member_accounts(&b.app.state, b.member_id)
+            .await
+            .is_err(),
+        "the sweep itself can fail"
+    );
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::OK,
+        "a failed history sweep is logged and never fails the connection: {}",
+        response.text()
+    );
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    let tx_count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\"")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tx_count, 3, "the booked rows are still imported");
+    // Only the sync-written anchor exists: the sweep failed, so no history was reconstructed.
+    let snapshots: Vec<(String, rust_decimal::Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot ORDER BY date",
+    )
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![("2026-01-15".to_string(), "1234.50".parse().unwrap())]
+    );
+}

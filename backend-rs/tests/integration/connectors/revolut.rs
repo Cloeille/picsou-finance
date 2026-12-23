@@ -153,9 +153,21 @@ async fn discover_then_confirm_persists_selected_subset_parents_first_and_money_
     .await
     .unwrap();
     assert_eq!(accounts.len(), 3);
-    let wallet_id = accounts.iter().find(|a| a.1 == "wallet-1").unwrap().0;
-    let pocket = accounts.iter().find(|a| a.1 == "pocket-1").unwrap();
-    let vault = accounts.iter().find(|a| a.1 == "vault-1").unwrap();
+    // Stored ids carry the stable revolut_ prefix (#1447): source identity is the prefix,
+    // never the editable provider label.
+    let wallet_id = accounts
+        .iter()
+        .find(|a| a.1 == "revolut_wallet-1")
+        .unwrap()
+        .0;
+    let pocket = accounts
+        .iter()
+        .find(|a| a.1 == "revolut_pocket-1")
+        .unwrap();
+    let vault = accounts
+        .iter()
+        .find(|a| a.1 == "revolut_vault-1")
+        .unwrap();
     assert_eq!(pocket.3, Some(wallet_id));
     assert_eq!(vault.2, "SAVINGS");
     assert_eq!(vault.4, "Revolut");
@@ -424,7 +436,7 @@ async fn iban_match_adopts_existing_account_keeping_provenance_and_filters_fx_an
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    assert_eq!(adopted.1, "rev-a");
+    assert_eq!(adopted.1, "revolut_rev-a");
     assert_eq!(adopted.2, "Enable Banking");
     assert_eq!(adopted.3, d("1500.00"));
 
