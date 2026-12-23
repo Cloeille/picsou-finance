@@ -20,6 +20,7 @@ use crate::ledger::accounts;
 use crate::ledger::decimal::HALF_UP;
 use crate::ledger::model::{
     AccountType, HoldingDraft, NewTransaction, RecurringCadence, TransactionType, WealthTier,
+    normalize_isin,
 };
 use crate::ledger::providers::{LINXEA as PROVIDER, LINXEA_FUND_CODE_PREFIX};
 use crate::ledger::sidecar::SidecarErrorCode;
@@ -189,7 +190,10 @@ fn prepare_contract(c: Contract) -> Result<PreparedContract, SyncError> {
         .map(prepare_holding)
         .collect::<Result<Vec<_>, _>>()?;
     let mut tickers = HashSet::new();
-    if holdings.iter().any(|h| !tickers.insert(h.ticker.clone())) || lines < holdings.len() {
+    if holdings.iter().any(|h| !tickers.insert(h.ticker.clone()))
+        || lines < holdings.len()
+        || (holdings.is_empty() && lines > 0)
+    {
         return Err(invalid("repeated or uncounted supports"));
     }
     let total = holdings
@@ -205,9 +209,14 @@ fn prepare_contract(c: Contract) -> Result<PreparedContract, SyncError> {
     // What Linxea counts as gained is the contract's own: the invested amount follows from it.
     // Overflowing or negative figures fall through to the next source, then to no gain at all.
     let usable = |d: Option<Decimal>| d.filter(|i| !i.is_sign_negative());
-    let net_paid_in = c
-        .paid_in_eur
-        .and_then(|paid| paid.checked_sub(c.withdrawn_eur.unwrap_or(Decimal::ZERO)));
+    let withdrawn = match c.withdrawn_eur {
+        Some(w) if w.is_sign_negative() => None,
+        Some(w) => Some(w),
+        None => Some(Decimal::ZERO),
+    };
+    let net_paid_in = usable(c.paid_in_eur)
+        .zip(withdrawn)
+        .and_then(|(paid, w)| paid.checked_sub(w));
     let invested = usable(c.gain_eur.and_then(|gain| balance.checked_sub(gain)))
         .or(usable(net_paid_in))
         .unwrap_or(balance);
@@ -235,7 +244,9 @@ fn prepare_contract(c: Contract) -> Result<PreparedContract, SyncError> {
         balance_eur: balance,
         invested_eur: invested,
         paid_in_eur: usable(c.paid_in_eur),
-        opened_on: c.opened_on,
+        opened_on: c
+            .opened_on
+            .filter(|d| NaiveDate::from_ymd_opt(1900, 1, 1).is_some_and(|min| *d > min)),
         scheduled_payment: c.recurring.as_ref().and_then(scheduled_payment),
         holdings,
         history,
@@ -260,10 +271,10 @@ fn prepare_holding(h: Holding) -> Result<PreparedHolding, SyncError> {
     if h.euro_fund && (unit_price != Decimal::ONE || quantity != value) {
         return Err(invalid("a euro fund not in 1 EUR units"));
     }
-    let isin = h.isin.filter(|i| *i == code);
+    let isin = normalize_isin(h.isin.as_deref()).filter(|i| *i == code.to_ascii_uppercase());
     let ticker = isin
         .clone()
-        .unwrap_or_else(|| format!("{LINXEA_FUND_CODE_PREFIX}{}", code.to_uppercase()));
+        .unwrap_or_else(|| format!("{LINXEA_FUND_CODE_PREFIX}{}", code.to_ascii_uppercase()));
     Ok(PreparedHolding {
         name: limit(h.label.as_deref(), 100, &code),
         ticker,
@@ -295,7 +306,8 @@ fn prepare_operations(
             }
             let category = op
                 .category
-                .filter(|c| !c.trim().is_empty() && c.len() <= 60)
+                .map(|c| c.trim().to_owned())
+                .filter(|c| !c.is_empty() && c.len() <= 60)
                 .ok_or_else(|| invalid("an operation without a category"))?;
             Ok(PreparedOperation {
                 external_id: format!("{OPERATION_ID_PREFIX}{contract_id}:{id}"),
@@ -473,6 +485,10 @@ async fn reconcile_operations(
     operations: &[PreparedOperation],
 ) -> JobResult<()> {
     let deletable_from = operations.iter().map(|op| op.date).min();
+    let incoming_ids: HashSet<&str> = operations
+        .iter()
+        .map(|op| op.external_id.as_str())
+        .collect();
     let mut stored = BTreeMap::new();
     for row in transactions::find_synced_by_account(&mut *conn, account_id, None).await? {
         match row
@@ -480,7 +496,7 @@ async fn reconcile_operations(
             .clone()
             .filter(|id| id.starts_with(OPERATION_ID_PREFIX))
         {
-            Some(id) if operations.iter().any(|op| op.external_id == id) => {
+            Some(id) if incoming_ids.contains(id.as_str()) => {
                 stored.insert(id, row);
             }
             Some(_) if deletable_from.is_some_and(|from| row.date >= from) => {
@@ -714,5 +730,55 @@ mod tests {
         assert_eq!(plan("50", "WEEKLY"), None);
         assert_eq!(plan("0", "MONTHLY"), None);
         assert_eq!(one(json!({})).unwrap().scheduled_payment, None);
+    }
+
+    #[test]
+    fn malformed_isin_sentinel_opened_on_and_negative_flows_never_cross_the_boundary() {
+        // Non-ISIN codes matching `CODE_RE` (or crypto pseudo-ISINs) never enter `isin`.
+        let c = one(json!({
+            "balanceEur": "500",
+            "valuationLineCount": 1,
+            "holdings": [
+                {"code": "NOT_AN_ISIN", "isin": "NOT_AN_ISIN", "label": "Custom",
+                 "quantity": "5", "unitPrice": "100", "valueEur": "500"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(c.holdings[0].isin, None);
+        assert_eq!(c.holdings[0].ticker, "LINXEA-NOT_AN_ISIN");
+
+        // Sentinel dates at or before 1900-01-01 are dropped before `ck_account_opened_at`.
+        assert_eq!(
+            one(json!({ "openedOn": "1900-01-01" })).unwrap().opened_on,
+            None
+        );
+        assert_eq!(
+            one(json!({ "openedOn": "1899-12-31" })).unwrap().opened_on,
+            None
+        );
+        assert_eq!(
+            one(json!({ "openedOn": "2020-06-15" })).unwrap().opened_on,
+            NaiveDate::from_ymd_opt(2020, 6, 15)
+        );
+
+        // Negative `withdrawnEur` or `paidInEur` cannot inflate `invested_eur`.
+        let c =
+            one(json!({ "gainEur": null, "paidInEur": "1000", "withdrawnEur": "-500" })).unwrap();
+        assert_eq!(c.invested_eur, Decimal::from(1100));
+        let c =
+            one(json!({ "gainEur": null, "paidInEur": "-100", "withdrawnEur": "-500" })).unwrap();
+        assert_eq!(c.invested_eur, Decimal::from(1100));
+        assert_eq!(c.paid_in_eur, None);
+
+        // Empty holdings with a positive `valuationLineCount` are refused.
+        assert!(
+            one(json!({ "balanceEur": "10", "valuationLineCount": 1000, "holdings": [] })).is_err()
+        );
+
+        // Operation categories are trimmed before matching.
+        let c = one(json!({ "operations": [
+            {"externalId": "op1", "date": "2026-01-10", "amountEur": "100", "category": " PAYMENTS ", "label": "V"}
+        ]})).unwrap();
+        assert_eq!(c.operations.unwrap()[0].category, "PAYMENTS");
     }
 }
