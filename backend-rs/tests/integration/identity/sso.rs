@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use picsou::testing::{Client, Response, TestApp};
+use picsou::testing::{Client, Response, TestApp, UNREACHABLE};
 use reqwest::StatusCode;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -969,11 +969,7 @@ async fn sign_in_log(issuer: String) -> String {
 
 #[tokio::test]
 async fn the_log_says_why_the_idp_cannot_be_reached() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let log = sign_in_log(format!("http://{closed}")).await;
+    let log = sign_in_log(UNREACHABLE.to_owned()).await;
     assert!(log.contains("error sending request"), "{log}");
     assert!(log.contains("refused"), "{log}");
 }

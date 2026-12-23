@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::{SinkExt, StreamExt};
 use picsou::ledger::sidecar::SidecarBank;
+use picsou::testing::UNREACHABLE;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -600,16 +601,17 @@ async fn a_failed_profile_deletion_is_logged_without_failing_the_removal() {
 
 #[tokio::test]
 async fn an_unreachable_sidecar_is_logged_on_profile_deletion() {
-    let sidecar = MockServer::start().await;
-    let app = docker_app(&sidecar.uri()).await;
+    let app = docker_app(UNREACHABLE).await;
     let (client, _) = admin(&app).await;
-    drop(sidecar);
     let (logs, _capture) = capture_logs().await;
 
     assert_eq!(client.delete("/api/amex/session").send().await.status, 204);
 
     let text = logs.text();
-    assert!(text.contains("remote profile was not deleted"), "{text}");
+    assert!(
+        text.contains("remote profile was not deleted") && text.contains("sidecar unreachable"),
+        "{text}"
+    );
     assert!(
         !text.contains("127.0.0.1"),
         "the sidecar address leaked: {text}"
@@ -751,6 +753,7 @@ async fn reconcile_is_not_called_when_the_sessions_cannot_be_listed() {
 async fn reconcile_failures_are_logged_without_the_sidecar_address() {
     let sidecar = MockServer::start().await;
     let app = docker_app(&sidecar.uri()).await;
+    let app_without_sidecar = docker_app(UNREACHABLE).await;
     Mock::given(method("POST"))
         .and(path("/remote/reconcile"))
         .respond_with(ResponseTemplate::new(500))
@@ -763,10 +766,14 @@ async fn reconcile_failures_are_logged_without_the_sidecar_address() {
     );
     assert!(logs.text().contains("status=500"), "{}", logs.text());
 
-    drop(sidecar);
     assert_eq!(
-        picsou::connectors::amex::reconcile_remote_profiles(&app.state).await,
+        picsou::connectors::amex::reconcile_remote_profiles(&app_without_sidecar.state).await,
         None
+    );
+    assert!(
+        logs.text().contains("sidecar unreachable"),
+        "{}",
+        logs.text()
     );
     assert!(!logs.text().contains("127.0.0.1"), "{}", logs.text());
 }

@@ -2,7 +2,7 @@
 
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType};
-use picsou::testing::{Client, TestApp, epoch};
+use picsou::testing::{Client, TestApp, UNREACHABLE, epoch};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
@@ -424,13 +424,10 @@ async fn check_totp_is_false_without_a_second_factor_and_maps_clerk_failures() {
 
 #[tokio::test]
 async fn an_unreachable_clerk_is_a_bad_gateway() {
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", unused.local_addr().unwrap());
-    drop(unused);
     let app = TestApp::builder()
         .with_admin()
-        .env("FINARY_CLERK_URL", &url)
-        .env("FINARY_API_URL", &url)
+        .env("FINARY_CLERK_URL", UNREACHABLE)
+        .env("FINARY_API_URL", UNREACHABLE)
         .spawn()
         .await;
     let admin = app.login_admin().await;
