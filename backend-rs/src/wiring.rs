@@ -780,6 +780,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
     match kind {
         K::Amundi => Some(SidecarBank::Amundi),
         K::Bnp => Some(SidecarBank::Bnp),
+        K::Bienpreter => Some(SidecarBank::Bienpreter),
         K::BourseDirect => Some(SidecarBank::BourseDirect),
         K::Bourso => Some(SidecarBank::Bourso),
         K::Bricks => Some(SidecarBank::Bricks),
