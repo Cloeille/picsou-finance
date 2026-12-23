@@ -332,7 +332,7 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
 /// regular alone, or one at another cadence. Those are contracts with one payee, and each identity
 /// stands for itself. A series that joins an identity regular alone keeps the label of that one.
 fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
-    let mut payees: Vec<((bool, String), Vec<Vec<Transaction>>)> = Vec::new();
+    let mut payees: Vec<(_, Vec<Vec<Transaction>>)> = Vec::new();
     for group in group_by_identity(transactions) {
         let Some(latest) = group.last() else { continue };
         let payee = (
