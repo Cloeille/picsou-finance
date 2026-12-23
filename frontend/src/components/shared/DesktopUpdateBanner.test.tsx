@@ -33,6 +33,12 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', async (original) => {
+  const sonner = await original<typeof import('sonner')>()
+  return { ...sonner, toast: Object.assign(vi.fn(), sonner.toast, { error: toastError }) }
+})
+
 const mockGetInstanceStatus = vi.hoisted(() => vi.fn())
 vi.mock('@/features/admin/api', () => ({
   adminApi: { getInstanceStatus: mockGetInstanceStatus },
@@ -58,7 +64,7 @@ const { useDesktopUpdateStore } = await import('@/stores/desktop-update-store')
 type StatusListener = (event: { payload: DesktopUpdateStatus }) => void
 
 function installMockTauri(
-  invokeImpl: (cmd: string) => Promise<unknown>,
+  invokeImpl: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
   options?: {
     listenImpl?: (event: string, handler: StatusListener) => Promise<() => unknown>
   },
@@ -636,6 +642,67 @@ describe('SettingsPage System tab desktop updater', () => {
   afterEach(() => {
     clearMockTauri()
     vi.restoreAllMocks()
+  })
+
+  function renderSystemTab(nightly: boolean | null, saveChannel: () => Promise<void> = () => Promise.resolve()) {
+    const status = {
+      enabled: true,
+      currentVersion: '1.3.16',
+      availableVersion: null as string | null,
+      checked: true,
+      installing: false,
+      error: null,
+    }
+    const tauri = installMockTauri((cmd) => {
+      if (cmd === 'get_desktop_update_status') return Promise.resolve(status)
+      if (cmd === 'get_desktop_nightly') return Promise.resolve(nightly)
+      if (cmd === 'set_desktop_nightly') return saveChannel()
+      if (cmd === 'check_desktop_update') {
+        return Promise.resolve({ ...status, availableVersion: '1.3.17-nightly.202612231016' })
+      }
+      return Promise.reject(new Error(`unexpected command: ${cmd}`))
+    })
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <MemoryRouter initialEntries={['/settings?tab=system']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return tauri
+  }
+
+  it('joins the nightly channel and offers its version at once', async () => {
+    const tauri = renderSystemTab(false)
+    const nightly = await screen.findByRole('switch', { name: 'desktop.update.nightly' })
+    expect(nightly).not.toBeChecked()
+
+    fireEvent.click(nightly)
+    expect(await screen.findByText('whatsNew.updateAvailable:v1.3.17-nightly.202612231016')).toBeInTheDocument()
+    expect(nightly).toBeChecked()
+    // Saved before the check, which reads the channel.
+    expect(tauri.invoke.mock.calls.slice(-2)).toEqual([
+      ['set_desktop_nightly', { enabled: true }],
+      ['check_desktop_update'],
+    ])
+  })
+
+  it('puts the nightly switch back when the choice is not saved', async () => {
+    const tauri = renderSystemTab(true, () => Promise.reject(new Error('read-only folder')))
+    const nightly = await screen.findByRole('switch', { name: 'desktop.update.nightly' })
+    expect(nightly).toBeChecked()
+
+    fireEvent.click(nightly)
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('desktop.update.nightlyNotSaved'))
+    expect(nightly).toBeChecked()
+    expect(tauri.invoke).not.toHaveBeenCalledWith('check_desktop_update')
+  })
+
+  it('has no nightly switch in a build without a nightly channel', async () => {
+    const tauri = renderSystemTab(null)
+    await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('get_desktop_nightly'))
+    expect(await screen.findByText('whatsNew.upToDate')).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'desktop.update.nightly' })).not.toBeInTheDocument()
   })
 
   it('checks via Tauri, shows checking -> up to date -> available with install, and skips backend instance status', async () => {

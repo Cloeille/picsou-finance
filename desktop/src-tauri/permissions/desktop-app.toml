@@ -19,6 +19,16 @@ description = "Allows the desktop app window to start installing an available de
 commands.allow = ["install_desktop_update"]
 
 [[permission]]
+identifier = "allow-get-desktop-nightly"
+description = "Allows the desktop app window to read whether nightly builds are offered."
+commands.allow = ["get_desktop_nightly"]
+
+[[permission]]
+identifier = "allow-set-desktop-nightly"
+description = "Allows the desktop app window to join or leave the nightly channel."
+commands.allow = ["set_desktop_nightly"]
+
+[[permission]]
 identifier = "allow-open-enable-banking-auth"
 description = "Allows the desktop app window to open an Enable Banking authorization window."
 commands.allow = ["open_enable_banking_auth"]

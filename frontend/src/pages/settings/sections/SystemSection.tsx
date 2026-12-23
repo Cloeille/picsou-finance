@@ -1,10 +1,13 @@
+import { useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
+import { Switch } from '@astryxdesign/core/Switch'
 import { ArrowSquareOut, ArrowsClockwise, CaretRight, UsersThree } from '@phosphor-icons/react'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { useInstanceStatus } from '@/features/admin/hooks'
@@ -60,6 +63,11 @@ function AboutCard() {
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   useDesktopUpdateBridge()
   const desktop = useDesktopUpdateStore()
+  const nightlyHintId = useId()
+  const { enabled: desktopUpdates, loadNightly } = desktop
+  useEffect(() => {
+    if (desktopUpdates) void loadNightly()
+  }, [desktopUpdates, loadNightly])
   // The desktop app updates itself; on the web an administrator is told when the server has a
   // newer release, since only they can install it.
   const webUpdates = isAdmin && !quietDemo && !desktopMode && !desktop.enabled
@@ -116,6 +124,26 @@ function AboutCard() {
             ) : undefined
           }
         />
+        {desktop.enabled && desktop.nightly !== null && (
+          <ListItem
+            label={<span>{t('desktop.update.nightly')}</span>}
+            description={<span id={nightlyHintId}>{t('desktop.update.nightlyHint')}</span>}
+            endContent={
+              <Switch
+                label={t('desktop.update.nightly')}
+                isLabelHidden
+                aria-describedby={nightlyHintId}
+                value={desktop.nightly}
+                isDisabled={desktop.checking || desktop.installing}
+                onChange={(nightly: boolean) =>
+                  void desktop.setNightly(nightly).then((saved) => {
+                    if (!saved) toast.error(t('desktop.update.nightlyNotSaved'))
+                  })
+                }
+              />
+            }
+          />
+        )}
         <ListItem
           label={<span>{t('settings.sourceCode')}</span>}
           description={<span>{GITHUB_REPOSITORY}</span>}

@@ -5,6 +5,9 @@
 //! the backend is ready, then every 6 h, and offers the update in the tray. Installing stops the
 //! embedded SQLite backend cleanly first; the new version's first start then copies the data
 //! before migrating it, like any update (#588).
+//!
+//! An app on the nightly channel also reads the `latest.json` of the `nightly` prerelease, and
+//! takes the newer of the two (docs/decisions/2026-12-23-stable-and-nightly-channels.md).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -14,8 +17,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::ipc::CapabilityBuilder;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::UpdaterExt;
+use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::mpsc;
 
 /// `logs/update.log` in the data folder: a release build has no console, so stderr is lost.
@@ -65,6 +68,8 @@ pub fn capability(port: u16) -> CapabilityBuilder {
         .permission("allow-get-desktop-update-status")
         .permission("allow-check-desktop-update")
         .permission("allow-install-desktop-update")
+        .permission("allow-get-desktop-nightly")
+        .permission("allow-set-desktop-nightly")
         .permission("core:event:allow-listen")
         .permission("core:event:allow-unlisten")
 }
@@ -475,24 +480,113 @@ fn self_updatable() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }
 
+/// The member's choice of channel, in the data folder: it outlives the updates.
+const CHANNEL_FILE: &str = "update-channel";
+
+/// The `latest.json` of the nightly prerelease; `None` in a build without a nightly channel.
+fn nightly_feed(config: &tauri::Config) -> Option<Url> {
+    config
+        .plugins
+        .0
+        .get("picsou")?
+        .get("nightlyEndpoint")?
+        .as_str()?
+        .parse()
+        .ok()
+}
+
+/// Without a choice yet, a nightly installed by hand follows the nightlies.
+fn follows_nightly(data: &Path, version: &str) -> bool {
+    match std::fs::read_to_string(data.join(CHANNEL_FILE)) {
+        Ok(channel) => channel.trim() == "nightly",
+        Err(_) => version.contains("-nightly."),
+    }
+}
+
+fn choose_channel(data: &Path, nightly: bool) -> std::io::Result<()> {
+    let channel = if nightly { "nightly" } else { "stable" };
+    std::fs::write(data.join(CHANNEL_FILE), channel)
+}
+
+/// Whether the app is on the nightly channel; `None` when this build has none.
+fn nightly(app: &AppHandle) -> Option<bool> {
+    nightly_feed(app.config())?;
+    let data = app.path().app_local_data_dir().ok()?;
+    Some(follows_nightly(&data, supervisor::APP_VERSION))
+}
+
+/// The newest version among the feeds of the channel. A failed feed counts only when no other
+/// offers a version: "up to date" would then be a guess.
+fn newest<T>(
+    checks: Vec<Result<Option<T>, String>>,
+    version: impl Fn(&T) -> &str,
+) -> Result<Option<T>, String> {
+    let mut found: Option<T> = None;
+    let mut failed = None;
+    for check in checks {
+        match check {
+            Ok(Some(update)) => {
+                let newer = found.as_ref().is_none_or(|best| {
+                    // The plugin only returns versions it could parse.
+                    semver::Version::parse(version(&update)).ok()
+                        > semver::Version::parse(version(best)).ok()
+                });
+                if newer {
+                    found = Some(update);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    match (found, failed) {
+        (None, Some(e)) => Err(e),
+        (found, _) => Ok(found),
+    }
+}
+
+/// `feed` replaces the release feed of the updater config.
+async fn check_feed(app: &AppHandle, feed: Option<Url>) -> Result<Option<Update>, String> {
+    let mut builder = app.updater_builder();
+    if let Some(url) = feed {
+        builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
+    updater.check().await.map_err(|e| e.to_string())
+}
+
+/// The update to offer, if any. The nightly channel reads both feeds: a release overtakes the
+/// nightlies that came before it.
+async fn check(app: &AppHandle) -> Result<Option<Update>, String> {
+    let mut checks = vec![check_feed(app, None).await];
+    if nightly(app) == Some(true) {
+        checks.push(check_feed(app, nightly_feed(app.config())).await);
+    }
+    newest(checks, |update| &update.version)
+}
+
 /// Checks now and every 6 h; a found update becomes the tray's "Install Picsou x.y.z"
 /// and is emitted to the main window.
 pub fn watch(app: &AppHandle) {
+    // Written down while the version still says it: the next release would otherwise take a
+    // nightly installed by hand off its channel.
+    if let (Some(true), Ok(data)) = (nightly(app), app.path().app_local_data_dir()) {
+        if let Err(e) = choose_channel(&data, true) {
+            note(app, &format!("update channel not saved: {e}"));
+        }
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            match app.updater().map_err(|e| e.to_string()) {
-                Ok(updater) => match updater.check().await {
-                    Ok(Some(update)) => {
-                        note(&app, &format!("update {} available", update.version));
-                        let _ = offer(&app, &update.version);
-                    }
-                    Ok(None) => {
-                        let _ = mark_up_to_date(&app);
-                    }
-                    Err(e) => note(&app, &format!("update check failed: {e}")),
-                },
-                Err(e) => note(&app, &format!("no updater: {e}")),
+            match check(&app).await {
+                Ok(Some(update)) => {
+                    note(&app, &format!("update {} available", update.version));
+                    let _ = offer(&app, &update.version);
+                }
+                Ok(None) => {
+                    let _ = mark_up_to_date(&app);
+                }
+                Err(e) => note(&app, &format!("update check failed: {e}")),
             }
             tokio_sleep(EVERY).await;
         }
@@ -643,27 +737,36 @@ pub async fn check_desktop_update(app: AppHandle) -> UpdateStatus {
     if current.installing {
         return current;
     }
-    match app.updater().map_err(|e| e.to_string()) {
-        Ok(updater) => match updater.check().await {
-            Ok(Some(update)) => {
-                note(&app, &format!("update {} available", update.version));
-                offer(&app, &update.version)
-            }
-            Ok(None) => {
-                note(&app, "update check: up to date");
-                mark_up_to_date(&app)
-            }
-            Err(e) => {
-                let err = e.to_string();
-                note(&app, &format!("update check failed: {err}"));
-                record_check_error(&app, err)
-            }
-        },
+    match check(&app).await {
+        Ok(Some(update)) => {
+            note(&app, &format!("update {} available", update.version));
+            offer(&app, &update.version)
+        }
+        Ok(None) => {
+            note(&app, "update check: up to date");
+            mark_up_to_date(&app)
+        }
         Err(e) => {
-            note(&app, &format!("no updater: {e}"));
+            note(&app, &format!("update check failed: {e}"));
             record_check_error(&app, e)
         }
     }
+}
+
+/// Whether nightly builds are offered; `None` when this build has no nightly channel.
+#[tauri::command]
+pub fn get_desktop_nightly(app: AppHandle) -> Option<bool> {
+    nightly(&app)
+}
+
+/// Joins or leaves the nightly channel; the caller then checks for an update. Leaving it never
+/// installs an older version, which could not open the data: the next release replaces the nightly.
+#[tauri::command]
+pub fn set_desktop_nightly(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    choose_channel(&data, enabled).map_err(|e| e.to_string())?;
+    note(&app, &format!("nightly channel: {enabled}"));
+    Ok(())
 }
 
 /// Starts installing an available desktop update via the existing install flow.
@@ -753,8 +856,7 @@ pub fn install(app: &AppHandle) {
 
 async fn install_now(app: &AppHandle) -> Result<InstallOutcome, String> {
     let stack = app.state::<Shared>().inner().clone();
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+    let Some(update) = check(app).await? else {
         note(app, "install asked, no update available");
         return Ok(InstallOutcome::NoUpdate);
     };
@@ -1022,6 +1124,62 @@ mod tests {
             serde_json::json!({"pubkey": "dW50cnVzdGVk", "endpoints": []}),
         );
         assert!(has_key(&config));
+    }
+
+    #[test]
+    fn only_a_release_build_has_a_nightly_channel() {
+        let mut config: tauri::Config =
+            serde_json::from_str(r#"{"identifier":"com.picsou.desktop"}"#).unwrap();
+        assert_eq!(nightly_feed(&config), None);
+        let feed = "https://github.com/o/r/releases/download/nightly/latest.json";
+        config.plugins.0.insert(
+            "picsou".into(),
+            serde_json::json!({ "nightlyEndpoint": feed }),
+        );
+        assert_eq!(nightly_feed(&config).unwrap().as_str(), feed);
+    }
+
+    #[test]
+    fn the_channel_is_the_choice_made_or_else_the_one_of_the_running_build() {
+        let data = std::env::temp_dir().join(format!("picsou-channel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let (release, nightly) = ("1.3.16", "1.3.17-nightly.202612231016");
+        assert!(!follows_nightly(&data, release));
+        assert!(follows_nightly(&data, nightly));
+        choose_channel(&data, true).unwrap();
+        assert!(follows_nightly(&data, release));
+        choose_channel(&data, false).unwrap();
+        assert!(!follows_nightly(&data, nightly));
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn the_newest_feed_wins_and_a_failure_is_never_up_to_date() {
+        let pick = |checks: Vec<Result<Option<&'static str>, &str>>| {
+            let checks = checks
+                .into_iter()
+                .map(|check| check.map_err(str::to_owned))
+                .collect();
+            newest(checks, |version| version)
+        };
+        let (older, newer) = ("1.3.17-nightly.202612231016", "1.3.17-nightly.202612240800");
+        assert_eq!(pick(vec![Ok(None), Ok(Some(newer))]), Ok(Some(newer)));
+        // The release a nightly announced replaces it, whichever feed answers first.
+        assert_eq!(
+            pick(vec![Ok(Some("1.3.17")), Ok(Some(newer))]),
+            Ok(Some("1.3.17"))
+        );
+        assert_eq!(
+            pick(vec![Ok(Some("1.3.16")), Ok(Some(older))]),
+            Ok(Some(older))
+        );
+        assert_eq!(pick(vec![Err("offline"), Ok(Some(newer))]), Ok(Some(newer)));
+        assert_eq!(
+            pick(vec![Ok(None), Err("offline")]),
+            Err("offline".to_owned())
+        );
+        assert_eq!(pick(vec![Ok(None), Ok(None)]), Ok(None));
     }
 
     #[test]

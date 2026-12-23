@@ -4840,7 +4840,10 @@
       "install": "Install",
       "installing": "Installing…",
       "checking": "Checking…",
-      "checkFailed": "Could not check for updates."
+      "checkFailed": "Could not check for updates.",
+      "nightly": "Nightly versions",
+      "nightlyHint": "Get new features before the stable version, with a higher risk of bugs. If you turn this off, Picsou keeps its current version until the next stable one.",
+      "nightlyNotSaved": "Your choice could not be saved."
     }
   }
 }
