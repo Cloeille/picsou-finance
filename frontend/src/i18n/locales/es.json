@@ -3367,6 +3367,7 @@
     "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
     "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
+    "chunkDesc": "No se ha podido cargar una parte de Picsou. Recarga la página. Si este mensaje vuelve a aparecer, borra la caché del sitio en tu navegador o desactiva sus extensiones.",
     "reload": "Recargar página",
     "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
     "notFoundTitle": "Página no encontrada",
