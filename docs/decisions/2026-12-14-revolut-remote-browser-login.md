@@ -50,10 +50,11 @@ after the login.
   `POST /remote/reconcile`, WebSocket `/remote/view/{id}`.
 - **Detection.** The selected tab is on `app.revolut.com` outside `/start` and `/session-expired`,
   and `GET /api/retail/token/info` answers 200 with the profile's cookies.
-- **Harvest during `FETCHING`.** Firefox stops as soon as the login is detected, so the HTTP client
-  is the only owner of the session from then on. It reuses `harvest_accounts` with an httpx caller
-  in place of the in-page `fetch`. It keeps the cookies Revolut rotates, and renews the token with
-  `PUT /api/retail/token` before the 280 s run out. The snapshot stays in memory for the member.
+- **Harvest during `FETCHING`.** Once the login is detected, the accounts are read over httpx while
+  Firefox stays open: the session dies when Firefox stops, and the page renews the 280 s token
+  itself. The harvest reuses `harvest_accounts` with an httpx caller in place of the in-page
+  `fetch`, re-reads the cookies Revolut rotates, and never calls `PUT /api/retail/token`. Firefox
+  stops once the harvest ends. The snapshot stays in memory for the member.
   `POST /sync` returns it once, like the Desktop bridge does, then answers
   `401 SESSION_EXPIRED`.
 - **No stored credentials.** The phone number and passcode are no longer collected. A migration

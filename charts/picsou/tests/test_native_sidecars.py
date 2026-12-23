@@ -221,7 +221,11 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         v4 = next(b["ipBlock"] for b in internet["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0")
         self.assertIn("198.51.100.0/24", v4["except"])
         amex_v4 = next(
-            b["ipBlock"] for b in self._amex_policy()["spec"]["egress"][1]["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0"
+            b["ipBlock"]
+            for b in self._amex_policy("--set", "networkPolicy.revolutEgress.extraBlockedCidrs={198.51.100.0/24}")[
+                "spec"
+            ]["egress"][1]["to"]
+            if b["ipBlock"]["cidr"] == "0.0.0.0/0"
         )
         self.assertNotIn("198.51.100.0/24", amex_v4["except"])
 

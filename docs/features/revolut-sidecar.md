@@ -241,8 +241,9 @@ authentication, `/health`, and sanitized logging.
   sends them to the Revolut tab to sign in again, since no stored credentials or session can be reused
   ("Sync all" never navigates by itself). `GET /api/revolut/status` carries `remoteLogin: true` there;
   the Sync tab and the modal use it to pick the sign-in flow. Desktop keeps its WebView sync.
-- While the sidecar is `FETCHING` the UI shows the fetching state, not the remote view (Firefox has
-  stopped by then). The backend extends the attempt deadline while the sidecar reports `FETCHING`, so a
+- While the sidecar is `FETCHING` the UI shows the fetching state, not the remote view: the member is
+  done, and Firefox stays open only so the page keeps the session fresh until the harvest ends. The backend extends the attempt deadline once, on the first `FETCHING` poll (by 960 s, the
+  sidecar's 900 s harvest bound plus a minute), so a
   long harvest is not cut off by the login timeout.
 
 ### Flow

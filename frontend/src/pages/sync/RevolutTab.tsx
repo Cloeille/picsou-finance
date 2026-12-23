@@ -34,7 +34,10 @@ export function RevolutTab() {
 
   const webviewSupported = status?.webviewLoginSupported === true
   const revolutReady = isRevolutReady(status)
-  if (confirmingForget && !revolutReady && !forgetMutation.isPending) {
+  // Remote-browser installs never quick-sync, but a connected member must still be able to forget
+  // the session and its browser profile.
+  const canForget = revolutReady || status?.connected === true
+  if (confirmingForget && !canForget && !forgetMutation.isPending) {
     setConfirmingForget(false)
   }
 
@@ -175,6 +178,14 @@ export function RevolutTab() {
               isDisabled={busy}
               onClick={() => void startWebview()}
             />
+            {canForget && (
+              <Button
+                label={t('sync.revolut.forget')}
+                variant="secondary"
+                isDisabled={busy || forgetMutation.isPending}
+                onClick={() => setConfirmingForget(true)}
+              />
+            )}
           </div>
         </ConnectorSection>
       ) : !webviewSupported ? (

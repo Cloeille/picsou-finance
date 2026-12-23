@@ -260,6 +260,34 @@ describe('RevolutTab', () => {
     expect(screen.queryByRole('button', { name: 'sync.revolut.forget' })).toBeNull()
   })
 
+  it('lets a connected remote-browser member forget the session even though no quick sync exists', async () => {
+    let connected = true
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') {
+        return Promise.resolve({
+          data: { connected, remembered: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true },
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiDelete.mockImplementation((url: string) => {
+      if (url === '/revolut/session') {
+        connected = false
+        return Promise.resolve({ data: undefined })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.revolut.forget' }))
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
+
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'sync.revolut.forget' })).toBeNull())
+    expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
+  })
+
   it('translates coded WebView poll errors and refreshes Revolut status after a failed reconnect', async () => {
     let connected = true
     apiGet.mockImplementation((url: string) => {

@@ -442,7 +442,7 @@ export function FinaryWizard({ onDone, onBack }: { onDone: () => void; onBack: (
 
         {error && <ConnectorErrorCard message={error} onRetry={() => wizard.setError(null)} />}
 
-        {/* Signed in or not is only known once the status is in: the notice drawn meanwhile would
+        {/* Signed in or not is only known once the status is in: the form drawn meanwhile would
             flash before the sync button. */}
         {step === 1 && statusLoading && <Text type="supporting" color="secondary">{t('common.loading')}</Text>}
 

@@ -395,6 +395,53 @@ async fn a_fetching_attempt_outlives_the_ten_minutes_the_sidecar_suspends_its_tt
 }
 
 #[tokio::test]
+async fn polling_a_fetching_attempt_does_not_keep_it_alive_past_its_harvest_bound() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, _) = admin(&app).await;
+    answer(
+        &sidecar,
+        "/remote/start",
+        json!({ "processId": "remote-bound", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/remote-bound"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "FETCHING" })))
+        .mount(&sidecar)
+        .await;
+    client.post("/api/revolut/webview/start").send().await;
+
+    // First FETCHING poll at 2 min fixes the bound at 2 + 16 min; a poll at 12 min must not move it.
+    app.clock.advance(std::time::Duration::from_secs(2 * 60));
+    let first = client
+        .get("/api/revolut/webview/status/remote-bound")
+        .send()
+        .await;
+    assert_eq!(first.json()["status"], "FETCHING");
+    app.clock.advance(std::time::Duration::from_secs(10 * 60));
+    let again = client
+        .get("/api/revolut/webview/status/remote-bound")
+        .send()
+        .await;
+    assert_eq!(again.json()["status"], "FETCHING");
+
+    // 19 min: past the bound the first poll set, though within 16 min of the last poll.
+    app.clock.advance(std::time::Duration::from_secs(7 * 60));
+    let relogged = app.login_admin().await;
+    let expired = relogged
+        .get("/api/revolut/webview/status/remote-bound")
+        .send()
+        .await;
+    assert_eq!(
+        expired.json()["code"],
+        "AUTH_ATTEMPT_EXPIRED",
+        "{}",
+        expired.text()
+    );
+}
+
+#[tokio::test]
 async fn forgetting_the_connection_forgets_the_member_profile_and_the_sidecar_session() {
     let sidecar = MockServer::start().await;
     let app = docker_app(&sidecar.uri()).await;

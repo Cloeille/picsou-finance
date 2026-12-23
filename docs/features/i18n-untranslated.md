@@ -8,7 +8,7 @@ This is a partial inventory: 82 keys, the same set in both files. A key is liste
 
 - `accountTypes`: `livretJeune`
 - `accounts`: `importAlreadyDone`, `importCsvTR`, `importError`, `importSuccessWithSkipped_one`, `importSuccessWithSkipped_other`, `importSuccess_one`, `importSuccess_other`
-- `addAccount.desc`: `exchanges`, `revolut`, `tr`, `wallets`
+- `addAccount.desc`: `exchanges`, `tr`, `wallets`
 - `budget.cadence`: `biweekly`
 - `budget.categorize`: `aiDone`, `aiProgress`, `categorizeAi`, `createRule`, `empty`, `emptyHint`, `error`, `recategorize`
 - `budget.detail`: `back`, `empty`, `error`, `notFound`, `subcategories`, `total`
@@ -19,8 +19,7 @@ This is a partial inventory: 82 keys, the same set in both files. A key is liste
 - `savings`: `ceiling`, `deleteConfig`, `deleteConfigConfirm`, `projectionDisclaimer`, `projectionFullYear`, `projectionNextCapitalization`, `projectionTitle`, `rateBasis`, `regulatedNet`, `saveConfig`, `taxRateHint`
 - `savings.products`: `COMMERCIAL`
 - `setup.enablebanking`: `creds.applicationId`
-- `setup.integrations`: `cards.revolut.description`
 - `setup.revolut`: `cta`, `skip`, `title`
 - `sync.all`: `openRevolut`
-- `sync.revolut`: `forget`, `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
+- `sync.revolut`: `lastSync`, `notConnected`, `phase.awaitingApproval`, `phase.checkingSession`, `phase.harvesting`, `phase.loggingIn`, `selection.allImported`, `selection.alreadyImported`, `selection.confirm`, `selection.selectAll`, `selection.title`, `sync`, `syncSuccess`
 - `transactions`: `allAccounts`, `allCategories`, `empty`, `error`, `viewAll`
