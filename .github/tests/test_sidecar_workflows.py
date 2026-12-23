@@ -1403,7 +1403,6 @@ class JobTimeoutTest(unittest.TestCase):
     # Minutes a job may be given: about twice its slowest observed run. Per job overrides the file's cap.
     FILE_CAP = {"ci.yml": 20, "codeql.yml": 60, "docker.yml": 30, "desktop-release.yml": 40, "stale.yml": 10,
                 "pr-rules.yml": 5, "issue-labels.yml": 5,
-                ,
                 "prepare-release.yml": 5, "dependabot-merge.yml": 5}
     JOB_CAP = {
         ("ci.yml", "e2e"): 30,  # bimodal: most runs take 2 min, the slow tail 9-15 min
