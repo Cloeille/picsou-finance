@@ -2004,8 +2004,10 @@ async fn movements_that_are_not_an_unambiguous_conversion_change_nothing() {
         (today().to_string(), d("100"), d("100")),
     ];
     for moves in [
-        // A reverse split: the same ticker out and in.
-        vec![("OLD", "5"), ("OLD", "1")],
+        // The same ticker out and in, the same count: a change of form.
+        vec![("OLD", "5"), ("OLD", "5")],
+        // The same ticker twice, neither count the position.
+        vec![("OLD", "4"), ("OLD", "1")],
         // An "out" that is not the whole position: a restructuring the ledger only partly shows.
         vec![("OLD", "4"), ("NEW", "4")],
         // The whole position out, but nothing in: not a conversion.
@@ -2498,6 +2500,11 @@ pub(super) async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, qua
 
 /// A PEA with 5 OLD and 1 KEPT bought `bought` days ago, both priced (10 and 20) every day since.
 async fn old_and_kept(bought: u64) -> (TestApp, Account) {
+    old_and_kept_paid(bought, "10").await
+}
+
+/// The same, KEPT bought at `kept_paid`.
+async fn old_and_kept_paid(bought: u64, kept_paid: &str) -> (TestApp, Account) {
     let (app, member) = app().await;
     let pea = insert_account(
         &app,
@@ -2509,14 +2516,15 @@ async fn old_and_kept(bought: u64) -> (TestApp, Account) {
         price(&app, "OLD", days_ago(day), "10").await;
         price(&app, "KEPT", days_ago(day), "20").await;
     }
-    for (ticker, quantity) in [("OLD", "5"), ("KEPT", "1")] {
-        movement(
+    for (ticker, quantity, paid) in [("OLD", "5", "10"), ("KEPT", "1", kept_paid)] {
+        trade(
             &app,
             pea.id,
             days_ago(bought),
-            Some(TransactionType::Buy),
+            TransactionType::Buy,
             ticker,
             quantity,
+            paid,
         )
         .await;
     }
@@ -2601,8 +2609,9 @@ async fn a_line_converted_again_later_is_priced_only_until_that_conversion() {
 #[tokio::test]
 async fn a_later_conversion_into_the_same_line_counts_in_its_holding() {
     // OLD becomes 5 MID 25 days ago, KEPT becomes 2 more MID 20 days ago, and the 7 MID become
-    // NEW 15 days ago: MID is held until then, its 7 shares going out whole.
-    let (app, pea) = old_and_kept(30).await;
+    // NEW 15 days ago: MID is held until then, its 7 shares going out whole. KEPT, which leaves,
+    // was bought at the price of its day.
+    let (app, pea) = old_and_kept_paid(30, "20").await;
     movement(&app, pea.id, days_ago(25), None, "OLD", "5").await;
     movement(&app, pea.id, days_ago(25), None, "MID", "5").await;
     movement(&app, pea.id, days_ago(20), None, "KEPT", "1").await;
@@ -2616,9 +2625,7 @@ async fn a_later_conversion_into_the_same_line_counts_in_its_holding() {
         price(&app, "NEW", days_ago(day), "30").await;
     }
     let history = rebuild(&app, &pea).await;
-    // KEPT is gone since, and was bought at 10 on a day stored at 20: its only order says its
-    // stored prices are on another basis, so it counts at 10 (`price_basis`).
-    assert_eq!(value_on(&history, 22), Some(d("110")), "5 MID and KEPT");
+    assert_eq!(value_on(&history, 22), Some(d("120")), "5 MID and KEPT");
     assert_eq!(value_on(&history, 17), Some(d("140")), "7 MID");
     assert_eq!(value_on(&history, 2), Some(d("210")), "7 NEW");
 }

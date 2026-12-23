@@ -309,10 +309,15 @@ unrelated operations on the same day cannot mix, and within each group only the
 unambiguous shape is read: exactly one movement whose quantity (signed negative
 exits take precedence when present, else positive unsigned quantities) is the
 whole position the trades hold in that ticker that day, and at least one
-movement with a positive quantity under another ticker. The same ticker out and
-in (a reverse split or share-form conversion) and an "out" that does not match
-the position (a restructuring the ledger only partly shows) are left as they
-were. Conversion detection does not consult today's live holdings, because later
+movement with a positive quantity under another ticker. An "out" that does not
+match the position (a restructuring the ledger only partly shows) is left as it
+was. A group of exactly two movements under the same ticker, one of them the
+whole position held that day and the other another count, is a split or a
+reverse split: the line takes its new count on that day and keeps what was paid
+for it. Left unread, the old shares would stay in the replay and the holdings
+anchor below would take them off every day of the line's history, the holdings
+sold long before included. The same count twice (a share-form conversion, or a
+movement the statement writes twice) changes nothing. Conversion detection does not consult today's live holdings, because later
 splits, transfers or anchors older than the last sync can legitimately diverge
 from a past conversion's quantities. A provider exchange label outside the
 recognised prefixes is left un-replayed (falling back to the holdings anchor),
@@ -338,7 +343,7 @@ restates them for every later split, reverse split and rights issue, without
 listing all of them, while the ledger keeps the shares and the prices as they
 were traded. The price paid is the proof of the basis: for a holding that is
 closed (the replayed shares back to zero, by a sale or a conversion, or a split
-reported as shares out and in under the same ticker), each purchase or sale in
+replayed under the same ticker), each purchase or sale in
 euros with a stored price of its day gives a ratio, stored over paid
 (`ledger/price_basis.rs`). A line bought at 2.00
 on a day the source now shows at 50.00, because of a rights issue it never
@@ -359,11 +364,11 @@ which never came from them, does not change.
 
 A day left out is a day the replay does not draw: its orders contradict each
 other, most likely a split in the middle of the holding. A figure an earlier
-reconstruction drew on such a day stays, even through a rebuild. Three cases
-keep their stored prices: the holding still open (what is held is valued on
-today's basis, and a fraction of a share left is held), a line whose shares the
-holdings anchor already takes off (it is valued on today's basis on purpose),
-and an order in another currency (its ratio would mix in the exchange rate). A
+reconstruction drew on such a day stays, even through a rebuild. Two cases keep
+their stored prices: the holding still open (what is held is valued on today's
+basis, and a fraction of a share left is held), and an order in another
+currency (its ratio would mix in the exchange rate). The days before a split
+replayed under the line's own ticker are a closed holding like another. A
 holding valued on another basis, or left out, is logged in one line with its
 ticker, dates and ratio, at info level by a rebuild and at debug level by the
 replay after a sync.

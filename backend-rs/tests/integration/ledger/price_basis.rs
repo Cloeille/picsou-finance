@@ -197,7 +197,7 @@ async fn a_holding_a_conversion_ends_is_valued_on_the_basis_of_its_only_order() 
 }
 
 #[tokio::test]
-async fn a_split_under_the_same_ticker_ends_the_holding_of_before() {
+async fn a_split_under_the_same_ticker_is_replayed_and_ends_the_holding_of_before() {
     // 20 shares bought around 100, a 4-for-1 split reported as two movements under the same
     // ticker, then 80 sold at 27. The source divided the prices of before by 4. Taken as one
     // holding, its orders would contradict each other and every day would be left out.
@@ -211,46 +211,93 @@ async fn a_split_under_the_same_ticker_ends_the_holding_of_before() {
     movement(&app, pea.id, days_ago(3), None, "ACME", "80").await;
     trade(&app, pea.id, days_ago(1), Sell, "ACME", "80", "27").await;
 
-    let history = history(&app, &pea, "800").await;
-    // Before the split: 10 shares at 100, then 20 at 104.
     assert_eq!(
-        history[..2],
-        [(5, d("1800"), d("1800")), (4, d("2880"), d("2840"))]
+        history(&app, &pea, "800").await,
+        vec![
+            // Before the split: 10 shares at 100, then 20 at 104.
+            (5, d("1800"), d("1800")),
+            (4, d("2880"), d("2840")),
+            // From the split on: 80 shares at the stored prices, for what the 20 were paid.
+            (3, d("2880"), d("2840")),
+            (2, d("2960"), d("2840")),
+            (1, d("800"), d("800")),
+            (0, d("800"), d("800")),
+        ]
     );
-    // From the split on, the days are drawn as they were: the replay does not see it.
-    let days: Vec<u64> = history.iter().map(|(day, _, _)| *day).collect();
-    assert_eq!(days, [5, 4, 3, 2, 1, 0]);
 }
 
 #[tokio::test]
-async fn shares_already_taken_off_for_a_reverse_split_keep_their_stored_prices() {
-    // 250 shares bought at 4.00, a 1-for-25 reverse split under the same ticker, the 10 new
-    // shares sold at 100. The account reports holdings, so the replay already counts 10 shares
-    // on every day, at the restated prices: dividing them by 25 as well would be once too many.
+async fn a_reverse_split_under_the_same_ticker_no_longer_empties_the_holdings_of_before() {
+    // ACME traded at 0.05 before a 1-for-1,000 reverse split; the source shows 50 on every day.
+    // 40 shares were bought and sold, then 20,000 bought and regrouped into 20, sold since. The
+    // account reports its holdings, ACME no longer among them: the replay used to keep 19,980
+    // shares too many, and the anchor took them off every day, the first holding included.
     let (app, member) = app().await;
     let pea = pea(&app, member, "800").await;
-    kept_line(&app, &pea, 5).await;
-    stored(&app, "ACME", 5, &["100", "100", "100", "100", "100"]).await;
-    trade(&app, pea.id, days_ago(5), Buy, "ACME", "250", "4").await;
-    movement(&app, pea.id, days_ago(3), None, "ACME", "250").await;
-    movement(&app, pea.id, days_ago(3), None, "ACME", "10").await;
-    trade(&app, pea.id, days_ago(2), Sell, "ACME", "10", "100").await;
+    kept_line(&app, &pea, 12).await;
+    stored(&app, "ACME", 12, &["50"; 12]).await;
+    trade(&app, pea.id, days_ago(12), Buy, "ACME", "40", "0.05").await;
+    trade(&app, pea.id, days_ago(11), Sell, "ACME", "40", "0.05").await;
+    trade(&app, pea.id, days_ago(9), Buy, "ACME", "20000", "0.05").await;
+    movement(&app, pea.id, days_ago(6), None, "ACME", "20000").await;
+    movement(&app, pea.id, days_ago(6), None, "ACME", "20").await;
+    trade(&app, pea.id, days_ago(3), Sell, "ACME", "20", "50").await;
 
-    let balances: Vec<(u64, Decimal)> = history(&app, &pea, "800")
-        .await
-        .into_iter()
-        .map(|(day, balance, _)| (day, balance))
-        .collect();
+    let history = history(&app, &pea, "800").await;
+    let on = |day: u64| history.iter().find(|(ago, _, _)| *ago == day).copied();
+    // 40 shares at 0.05.
+    assert_eq!(on(12), Some((12, d("802"), d("802"))));
+    assert_eq!(on(10), Some((10, d("800"), d("800"))));
+    // 20,000 shares at 0.05, then 20 at 50: the same 1,000, paid 1,000.
+    for day in 4..=9 {
+        assert_eq!(on(day), Some((day, d("1800"), d("1800"))), "{day} days ago");
+    }
+    assert_eq!(on(3), Some((3, d("800"), d("800"))));
+    assert_eq!(history.len(), 13);
+}
+
+#[tokio::test]
+async fn a_line_still_held_after_a_reverse_split_is_valued_once_on_each_side() {
+    // 20,000 shares bought at 0.05, regrouped into the 20 the account holds today, worth 50
+    // each. Before the split the prices paid give the basis, after it the stored prices are the
+    // right ones, and today's value is the one the account reports.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "1800").await;
+    kept_line(&app, &pea, 6).await;
+    stored(&app, "ACME", 6, &["50"; 6]).await;
+    trade(&app, pea.id, days_ago(6), Buy, "ACME", "20000", "0.05").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20000").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20").await;
+    hold_today(&app, pea.id, "ACME", "20").await;
+
     assert_eq!(
-        balances,
-        vec![
-            (5, d("1800")),
-            (4, d("1800")),
-            (3, d("1800")),
-            (2, d("800")),
-            (1, d("800")),
-            (0, d("800")),
-        ]
+        history(&app, &pea, "1800").await,
+        (0..=6)
+            .rev()
+            .map(|day| (day, d("1800"), d("1800")))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn the_same_movement_written_twice_is_no_split() {
+    // Some statements write a transfer or a change of form as two movements of the same count:
+    // the 30 shares stay 30.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "2300").await;
+    kept_line(&app, &pea, 4).await;
+    stored(&app, "ACME", 4, &["50"; 4]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "30", "50").await;
+    movement(&app, pea.id, days_ago(2), None, "ACME", "30").await;
+    movement(&app, pea.id, days_ago(2), None, "ACME", "30").await;
+    hold_today(&app, pea.id, "ACME", "30").await;
+
+    assert_eq!(
+        history(&app, &pea, "2300").await,
+        (0..=4)
+            .rev()
+            .map(|day| (day, d("2300"), d("2300")))
+            .collect::<Vec<_>>()
     );
 }
 

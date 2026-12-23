@@ -43,9 +43,8 @@ pub struct Period {
 /// The closed holdings of `trades` (in date order, as the replay applies them) whose stored
 /// prices are not those the line traded at.
 ///
-/// A holding is closed when its shares are back to zero, or on a day of `breaks`: a split the
-/// ledger reports as shares out and in under one ticker, which no trade shows and after which the
-/// shares are no longer those of before. The one still open at the end is never judged: what is
+/// A holding is closed when its shares are back to zero, or on a day of `breaks`: a split
+/// replayed under the line's own ticker, after which the shares are no longer those of before. The one still open at the end is never judged: what is
 /// held is valued at today's prices. Each purchase or
 /// sale in euros with a unit price and a stored price of its day gives one ratio, stored over
 /// paid. With one order, only a ratio beyond [`AGREE`] counts: no session moves a price that far.

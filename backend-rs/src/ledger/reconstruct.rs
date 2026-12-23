@@ -1188,25 +1188,16 @@ async fn securities(
 
     // The source adjusts its past prices for splits and rights issues it does not all list. The
     // prices a line was traded at say on which basis the stored ones are: a closed holding is
-    // valued on the basis of its own trades, and left out when they contradict each other. A line
-    // whose shares left without a trade is taken off every day above, on today's basis: it keeps
-    // its prices. A split the ledger reports under one ticker (the old shares out, the new ones
-    // in) is not replayed, but the shares of before are another holding than those of after.
-    let mut moved: BTreeMap<(String, NaiveDate), usize> = BTreeMap::new();
-    for tx in &movements {
-        if let Some(ticker) = tx.ticker.clone() {
-            *moved.entry((ticker, tx.date)).or_default() += 1;
-        }
-    }
-    let breaks: BTreeSet<(String, NaiveDate)> = moved
-        .into_iter()
-        .filter_map(|(line, movements)| (movements > 1).then_some(line))
+    // valued on the basis of its own trades, and left out when they contradict each other. The
+    // shares of before a split replayed under their ticker are another holding than those of
+    // after.
+    let breaks: BTreeSet<(String, NaiveDate)> = converted
+        .iter()
+        .filter(|tx| is_same_line_split(tx))
+        .filter_map(|tx| Some((tx.ticker.clone()?, tx.date)))
         .collect();
     let mut withheld = BTreeSet::new();
     for period in price_basis::of_closed_holdings(&trades, &prices_map, &breaks) {
-        if excess.contains_key(&period.ticker.to_uppercase()) {
-            continue;
-        }
         let mut day = period.from;
         while day < period.until {
             let key = (period.ticker.clone(), day);
@@ -1443,8 +1434,9 @@ fn followed_on(
 /// Shares per ticker that replaying every trade leaves beyond what the account holds today.
 ///
 /// A broker reports a reverse split or a conversion as two movements that are neither a purchase
-/// nor a sale (the old shares out, fewer new ones in), so the replay never sees the old shares
-/// leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
+/// nor a sale (the old shares out, fewer new ones in). Those [`conversions`] cannot read (a label
+/// it does not know, a count that is not the position) are not replayed, so the replay never sees
+/// the old shares leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
 /// position worth a few hundred euros is drawn as millions. Only an account that reports holdings, or whose cash is known, is anchored; for
 /// another there is nothing to compare with and the replay stands as it is. A line held beyond the replay (shares transferred
 /// in) is left alone: its date is unknown and adding it would invent value.
@@ -1789,10 +1781,15 @@ fn priced_throughout(
 /// only the unambiguous shape is read: one movement whose quantity (signed negative exits take
 /// precedence when present; otherwise positive unsigned quantities) is exactly the position held
 /// in that ticker on that day (the whole line out), and at least one movement with a positive
-/// quantity under another ticker (the new line in). A movement under the same ticker (a reverse
-/// split: old count out, new count in) is not a conversion and is left as it was, and so is an
-/// "out" that does not match the position (a restructuring the ledger only partly shows) or a
-/// group where two lines go out whole.
+/// quantity under another ticker (the new line in). An "out" that does not match the position (a
+/// restructuring the ledger only partly shows) or a group where two lines go out whole is left
+/// as it was.
+///
+/// A group of two movements under one ticker, one of them the position held that day and the
+/// other another count, is a split or a reverse split ([`same_line_split`]): the line takes its
+/// new count on that day and keeps what was paid for it. Without it the replay would keep the
+/// old shares, and the holdings anchor would take them off every day of the line's history, the
+/// holdings sold long before included. The same count twice (a change of form) is left as it was.
 ///
 /// A new line is bought only when its prices cover the days it is actually valued in the replay,
 /// without a longer gap than [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every
@@ -1827,7 +1824,8 @@ fn conversions(
         events.sort_by_key(|tx| tx.date);
         let newly_unpriced: Vec<i64> = synthetic
             .iter()
-            .filter(|tx| tx.tx_type == Some(TransactionType::Buy))
+            // A split brings in no new line: the one it restates was held already.
+            .filter(|tx| tx.tx_type == Some(TransactionType::Buy) && !is_same_line_split(tx))
             .filter(|purchase| {
                 let Some(ticker) = purchase.ticker.as_deref() else {
                     return false;
@@ -1868,6 +1866,21 @@ fn conversion_schedule(
                 *position.entry(ticker).or_default() += signed(tx.tx_type, quantity);
             }
             next += 1;
+        }
+        if let Some((entry, ticker, shares)) = same_line_split(movements, &position, &unbought) {
+            let before = position.insert(ticker, shares).unwrap_or_default();
+            let mut restated = entry.clone();
+            restated.tx_type = Some(if shares > before {
+                TransactionType::Buy
+            } else {
+                TransactionType::Sell
+            });
+            restated.kind = Some(SAME_LINE_SPLIT.to_owned());
+            restated.quantity = Some((shares - before).abs());
+            restated.price_per_unit = None;
+            restated.fees = None;
+            synthetic.push(restated);
+            continue;
         }
         let held = |tx: &Transaction| {
             let ticker = tx.ticker.as_deref().unwrap_or_default();
@@ -1932,6 +1945,42 @@ fn conversion_schedule(
         }
     }
     synthetic
+}
+
+/// The `kind` of the synthetic trade that brings a line to its count of shares after a split
+/// reported under its own ticker: it moves shares and no cost.
+const SAME_LINE_SPLIT: &str = "split:same-line";
+
+/// Whether `tx` restates the shares of a line after a split: what was paid for them stays whole.
+fn is_same_line_split(tx: &Transaction) -> bool {
+    tx.kind.as_deref() == Some(SAME_LINE_SPLIT)
+}
+
+/// The split a group shows under one ticker: its two movements, one the whole position held that
+/// day (the old shares out, negative when the provider signs them), the other the new count in.
+/// Returns the movement in, its ticker and its count. None when neither movement is the position
+/// (a restructuring the ledger only partly shows), when both are (the same movement written
+/// twice, as for a change of form or a transfer), or when part of the position is not held by the
+/// replay.
+fn same_line_split<'a>(
+    movements: &[&'a Transaction],
+    position: &HashMap<&str, Decimal>,
+    unbought: &HashMap<&str, Decimal>,
+) -> Option<(&'a Transaction, &'a str, Decimal)> {
+    let [a, b] = movements else {
+        return None;
+    };
+    let ticker = a.ticker.as_deref().filter(|_| a.ticker == b.ticker)?;
+    let held = position.get(ticker).copied().unwrap_or_default();
+    if held <= Decimal::ZERO || unbought.contains_key(ticker) {
+        return None;
+    }
+    let (entry, shares) = match (a.quantity?, b.quantity?) {
+        (out, shares) if out.abs() == held && shares.abs() != held => (*b, shares),
+        (shares, out) if out.abs() == held && shares.abs() != held => (*a, shares),
+        _ => return None,
+    };
+    (shares > Decimal::ZERO).then_some((entry, ticker, shares))
 }
 
 /// A trade's quantity as it moves the position: in for a purchase, out for anything else.
@@ -2028,7 +2077,15 @@ async fn apply(
         cost_basis: Some(Decimal::ZERO),
     });
     let quantity = quantity.abs();
-    let next = if tx.tx_type == Some(TransactionType::Buy) {
+    let next = if is_same_line_split(tx) {
+        Position {
+            quantity: current
+                .quantity
+                .checked_add(signed(tx.tx_type, quantity))
+                .ok_or_else(overflow)?,
+            cost_basis: current.cost_basis,
+        }
+    } else if tx.tx_type == Some(TransactionType::Buy) {
         let cost = match tx.price_per_unit {
             Some(price) => {
                 let cost = quantity.checked_mul(price).ok_or_else(overflow)?;
