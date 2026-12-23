@@ -203,8 +203,9 @@ retried, which is what stops a ticker with no mark from being fetched on every p
 Yahoo had no 429 cooldown before this. `YahooCooldown` is that cooldown, deliberately
 asymmetric:
 
-- the **price path arms it** on a 429 (`market/yahoo.rs`) and never reads it, so prices behave
-  exactly as before;
+- the **price path arms it** on a 429 (`market/yahoo.rs`) and does not wait on it. Only the search
+  that finds the listing of an ISIN is not sent meanwhile, and the miss it leaves expires with the
+  pause ([ISIN pricing](./isin-pricing.md));
 - the **logo path reads it** before every lookup and arms it on a 429 or a 5xx.
 
 So a pass that meets a 429 stops, records nothing for that ticker (it was not really asked, so

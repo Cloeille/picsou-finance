@@ -530,17 +530,18 @@ impl YahooFinance {
 
     /// listingQuote: the last price of `symbol` in its own trading currency. Unlike `prices_eur`
     /// the currency is returned rather than converted away, so a caller can check that a listing
-    /// trades in the currency it expects before trusting it. None when Yahoo has no data; a 429
-    /// arms the cooldown.
-    pub async fn listing_quote(&self, symbol: &str) -> Option<ListingQuote> {
+    /// trades in the currency it expects before trusting it. `Ok(None)` when Yahoo has no data
+    /// or does not know the symbol, `Err` when it did not answer; a 429 arms the cooldown.
+    pub async fn listing_quote(&self, symbol: &str) -> Result<Option<ListingQuote>, YahooError> {
         if !Self::supports(symbol) {
-            return None;
+            return Ok(None);
         }
         let chart = match self
             .fetch_chart(symbol, "range=1d&interval=1d", VERIFY_TIMEOUT)
             .await
         {
-            Ok(chart) => chart?,
+            Ok(Some(chart)) => chart,
+            Ok(None) => return Ok(None),
             Err(e) => {
                 if let YahooError::Status {
                     status: 429,
@@ -549,12 +550,19 @@ impl YahooFinance {
                 {
                     self.cooldown.arm(retry_after.as_deref());
                 }
+                if matches!(e, YahooError::Status { status: 404, .. }) {
+                    return Ok(None);
+                }
                 tracing::debug!("Yahoo listing quote failed for {}: {e}", safe(symbol));
-                return None;
+                return Err(e);
             }
         };
-        let meta = chart.get("meta").filter(|m| m.is_object())?;
-        let price = market_price(meta).filter(|p| *p > Decimal::ZERO)?;
+        let Some(meta) = chart.get("meta").filter(|m| m.is_object()) else {
+            return Ok(None);
+        };
+        let Some(price) = market_price(meta).filter(|p| *p > Decimal::ZERO) else {
+            return Ok(None);
+        };
         let zone = self.clock.zone();
         let as_of = chart
             .get("timestamp")
@@ -563,14 +571,14 @@ impl YahooFinance {
             .and_then(json_i64)
             .and_then(|epoch| DateTime::from_timestamp(epoch, 0))
             .map(|at| at.with_timezone(&zone).date_naive());
-        Some(ListingQuote {
+        Ok(Some(ListingQuote {
             price,
             currency: meta
                 .get("currency")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             as_of,
-        })
+        }))
     }
 
     /// EquityProfileProvider.fetch: the sector key (Yahoo's taxonomy, lower-cased and
@@ -948,8 +956,34 @@ impl YahooFinance {
         from: NaiveDate,
         to: NaiveDate,
     ) -> (Vec<(NaiveDate, Decimal)>, Option<SplitReading>) {
+        self.closes_eur(ticker, None, from, to)
+            .await
+            .unwrap_or_default()
+    }
+
+    /// `historical_prices_eur` of a listing that must trade in `reference`: None when the answer
+    /// is in another currency, or names none.
+    pub async fn listing_history_eur(
+        &self,
+        symbol: &str,
+        reference: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Option<Vec<(NaiveDate, Decimal)>> {
+        self.closes_eur(symbol, Some(reference), from, to)
+            .await
+            .map(|(closes, _)| closes)
+    }
+
+    async fn closes_eur(
+        &self,
+        ticker: &str,
+        reference: Option<&str>,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Option<(Vec<(NaiveDate, Decimal)>, Option<SplitReading>)> {
         if !Self::supports(ticker) {
-            return (Vec::new(), None);
+            return Some((Vec::new(), None));
         }
         let days = (to - from).num_days() + 1;
         let window = match days {
@@ -978,6 +1012,20 @@ impl YahooFinance {
             .await
         {
             Ok(chart) => {
+                if let (Some(reference), Some(chart)) = (reference, &chart) {
+                    let currency = chart
+                        .get("meta")
+                        .and_then(|meta| meta.get("currency"))
+                        .and_then(Value::as_str);
+                    if !super::isin_prices::trades_in(currency, reference) {
+                        tracing::warn!(
+                            "Refusing the Yahoo history of {}: quoted in {}, not in {reference}",
+                            safe(ticker),
+                            safe(currency.unwrap_or("null"))
+                        );
+                        return None;
+                    }
+                }
                 let zone = self.clock.zone();
                 let day_of = |epoch| {
                     DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&zone).date_naive())
@@ -1001,14 +1049,14 @@ impl YahooFinance {
                         *date >= from && *date <= to
                     })
                     .await;
-                (series, reading)
+                Some((series, reading))
             }
             Err(e) => {
                 tracing::warn!(
                     "Yahoo historical price fetch failed for {}: {e}",
                     safe(ticker)
                 );
-                (Vec::new(), None)
+                Some((Vec::new(), None))
             }
         }
     }

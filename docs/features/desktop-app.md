@@ -338,10 +338,33 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
 - Each step goes to `logs/update.log` in the data folder; a release build has no console.
 - The new version's first start copies the data before migrating it (#588), as for any update.
 - A prerelease is attached like any release, but `releases/latest` skips prereleases, so
-  installed apps do not get it.
+  installed apps do not get it. The one named `nightly` is the exception below.
 - To attach to a release published before the key was set, run the workflow by hand
   (Actions, "Desktop release", "Run workflow") with its tag. Only a tag that contains this
   workflow works: an older one has neither the release scripts nor the updater.
+
+#### Nightly channel
+
+**Settings → System → Nightly versions** adds the nightlies to the updates of this computer
+([why it works this way](../decisions/2026-12-23-stable-and-nightly-channels.md)).
+
+- **Publishing.** Actions > **Publish nightly** calls `desktop-release.yml` with the commit whose images it
+  just named `nightly`. The job moves the `nightly` tag, uploads the installers to the prerelease of that name,
+  then its `latest.json`, then deletes the previous installers. The version-less copies give fixed links, such
+  as `releases/download/nightly/Picsou-macOS-arm64.dmg`.
+- **Version.** `desktop_release.py nightly-version` turns the last release and the date of the commit into
+  `1.3.17-nightly.202612231016`: newer than `1.3.16`, older than `1.3.17`.
+- **Checking.** `desktop_release.py config` writes the address of the nightly `latest.json` under `plugins.picsou`,
+  never among the updater's own `endpoints`: the plugin falls back from one to the next, so a failed check of
+  the releases would offer a nightly to everyone. On the nightly channel, `update.rs` checks both and keeps the
+  newer version. It reports a failed check only when the other feed has nothing to offer.
+- **Choice.** `update-channel` in the data folder holds `nightly` or `stable`. Without it, an app installed from
+  a nightly follows the nightlies, and writes the file so that the next release does not take it off them.
+- **Leaving.** The switch never installs an older version, which could not open the data. The app stays on its
+  nightly until the next release, which replaces it like any update. The copy taken before each update (#588)
+  is the only way back sooner, and only the last two are kept.
+
+#### Signing key
 
 One-time setup by a maintainer. The job is skipped until the variable exists.
 

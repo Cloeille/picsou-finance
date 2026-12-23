@@ -34,27 +34,23 @@ describe('revolutErrorLabel', () => {
 })
 
 describe('isRevolutReady', () => {
-  it('is true when credentials are remembered in server mode', () => {
-    expect(isRevolutReady({ connected: false, remembered: true, lastSyncedAt: null })).toBe(true)
-  })
-
-  it('is false in server mode when credentials are not remembered, even if connected is true', () => {
-    expect(isRevolutReady({ connected: true, remembered: false, lastSyncedAt: null })).toBe(false)
-    expect(isRevolutReady({ connected: false, remembered: false, lastSyncedAt: null })).toBe(false)
+  it('is false in server mode, even if connected is true', () => {
+    expect(isRevolutReady({ connected: true, lastSyncedAt: null })).toBe(false)
+    expect(isRevolutReady({ connected: false, lastSyncedAt: null })).toBe(false)
   })
 
   it('is true on desktop when webviewLoginSupported and connected are both true', () => {
-    expect(isRevolutReady({ connected: true, remembered: false, lastSyncedAt: null, webviewLoginSupported: true })).toBe(true)
+    expect(isRevolutReady({ connected: true, lastSyncedAt: null, webviewLoginSupported: true })).toBe(true)
   })
 
   it('is false on desktop after Forget (connected false) or when status is missing', () => {
-    expect(isRevolutReady({ connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true })).toBe(false)
+    expect(isRevolutReady({ connected: false, lastSyncedAt: null, webviewLoginSupported: true })).toBe(false)
     expect(isRevolutReady(undefined)).toBe(false)
   })
 
   it('is false in remote-browser mode even when connected: every sync is a new login', () => {
     expect(isRevolutReady({
-      connected: true, remembered: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true,
+      connected: true, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true,
     })).toBe(false)
   })
 })

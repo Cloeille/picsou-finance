@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-20 (connected accounts show their sync line again, #1421)
+> Last updated: 2026-12-23 (a balance entered for a past month keeps that day's invested amount)
 
 ## Context
 
@@ -177,6 +177,23 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative),
   "Close the loan" on an open loan to a relative (`useClosePeerLoanItem`) and "Delete", the
   owner's. The pin was a star button of its own whose fill alone said its state.
+- **A balance entered in "Monthly snapshots"** (`POST /api/accounts/{id}/history`) is stored with
+  the invested amount of its day, not today's, which would draw a gain or a loss that never
+  happened. An account without lines invests the balance entered, so its gain is 0 (on a manual
+  ledger this holds today too: its balance is computed after the write). On a past day, one with
+  lines, or a synced insurer contract that reports its cost basis (CORUM Life, Yomoni, Linxea),
+  keeps the invested amount of the point already there that day while it is known (an invested
+  amount less than a cent from its balance means unknown), else the amount its two neighbours share when the
+  points just before and just after, both written by a sync or the daily job (not typed), know the
+  same one: nothing was paid in or out between them. A day a history rebuild drew after the fact
+  counts as neither, since it leaves the cash out while the balance entered counts it. Otherwise it invests the balance entered and
+  claims no gain, as it does when a line has no cost basis (its stored amounts are
+  stand-ins), even the day before today, so the gain curve can dip to 0 on that day rather
+  than show a gain that was made up. Correcting an old balance on an account whose lines have all
+  been sold sets that day's gain to 0. A loan keeps its own cost basis. A point stored before this
+  fix with today's invested amount stays as it is: on an account without lines, entering the same
+  balance again for the same month repairs it (`valuation::upsert_statement_from_native`). On one
+  with lines it cannot: its wrong invested amount differs from its balance, so it reads as known.
 - **Summary card.** Every account opens on `AccountsSummaryCard`, the
   Accounts page's card: the figure under its name, its curve over a period from the account's own
   line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
