@@ -7,6 +7,7 @@ use http::StatusCode;
 use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
+use picsou::ledger::bank_import::NO_DATE;
 use picsou::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
 use picsou::ledger::reconstruct::{
     self, reconstruct, reconstruct_accounts, reconstruct_member_accounts,
@@ -145,6 +146,36 @@ async fn rows_after_the_anchor_are_not_walked_back() {
             // End of the day before the anchor: 100 minus the +5 booked on the anchor day.
             (days_ago(3).to_string(), d("95"), d("95")),
             (days_ago(2).to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+/// Enable Banking rows of a bank that leaves the day out were stored on 1970-01-01 (#1233): the
+/// point drawn then holds today's balance, which stopped every rebuild once the rows had their day.
+#[tokio::test]
+async fn rows_stored_without_a_day_draw_no_point_and_the_one_they_drew_goes() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Compte", AccountType::Checking, "EUR"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "100").await;
+    anchor(&app, account.id, NO_DATE, "100").await;
+    book_synced(&app, account.id, NO_DATE, "-7", "EUR").await;
+    book_synced(&app, account.id, days_ago(3), "10", "EUR").await;
+    book_synced(&app, account.id, days_ago(1), "5", "EUR").await;
+
+    reconstruct_member_accounts(&app.state, member)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            (days_ago(3).to_string(), d("95"), d("95")),
+            (days_ago(1).to_string(), d("100"), d("100")),
+            (today().to_string(), d("100"), d("100")),
         ]
     );
 }

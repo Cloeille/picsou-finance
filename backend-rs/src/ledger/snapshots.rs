@@ -462,6 +462,22 @@ pub async fn delete_derived<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<bo
     Ok(done.rows_affected() == 1)
 }
 
+/// Deletes the account's point of one day, only while it is DERIVED.
+pub async fn delete_derived_on<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "DELETE FROM balance_snapshot WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// AccountService.upsertSnapshot(account, balance, invested, date): updates the day's row in
 /// place, whatever its source, or creates a DERIVED one. A day written here is the account's
 /// own, no longer a carried-back one (purchase_history).

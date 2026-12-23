@@ -5,7 +5,7 @@ use picsou::sync::enable_banking::requisitions::RequisitionStatus;
 use picsou::sync::enable_banking::{resync_all_reporting, retry_failed_reporting};
 use reqwest::StatusCode;
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::support::{
@@ -519,4 +519,89 @@ async fn linked_requisition_stays_linked_on_empty_authorized_session() {
             .await
             .unwrap();
     assert_eq!(error_code, None);
+}
+
+#[tokio::test]
+async fn rows_stored_on_the_epoch_take_the_day_the_bank_gives_elsewhere() {
+    let b = bank().await;
+    let account_id = insert_account(&b, "uid-1", Some("FR7611111111111111111111111"), false).await;
+    // What earlier versions stored: a row with a bank id, one keyed by its content, and one the
+    // bank no longer lists.
+    for (key, amount, description) in [
+        ("E1", "-12.34", "CARTE BOULANGERIE"),
+        ("fp:0123", "-50", "PRELEVEMENT ENERGIE"),
+        ("E0", "-9.99", "CARTE ANCIENNE"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO \"transaction\" (account_id, date, description, amount, is_manual, external_transaction_id) \
+             VALUES ($1, '1970-01-01', $2, $3, false, $4)",
+        )
+        .bind(account_id)
+        .bind(description)
+        .bind(amount.parse::<rust_decimal::Decimal>().unwrap())
+        .bind(key)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+    }
+    let ids: Vec<i64> = picsou::db::query_scalar("SELECT id FROM \"transaction\" ORDER BY id")
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+    requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    session(
+        &b.server,
+        "sess-1",
+        "uid-1",
+        "FR7611111111111111111111111",
+        "77.70",
+    )
+    .await;
+    // Asked from the first sync's reach: rows on the epoch are no point to resume from.
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .and(query_param("date_from", "2025-10-17"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "transactions": [
+                {"entry_reference": "E1", "transaction_amount": {"amount": "12.34", "currency": "EUR"},
+                 "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "1970-01-01",
+                 "value_date": "2026-01-10", "remittance_information": ["CARTE BOULANGERIE"]},
+                {"transaction_amount": {"amount": "50.00", "currency": "EUR"},
+                 "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "1970-01-01",
+                 "transaction_date": "2026-01-08", "remittance_information": ["PRELEVEMENT ENERGIE"]},
+                {"entry_reference": "E2", "transaction_amount": {"amount": "3.00", "currency": "EUR"},
+                 "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "1970-01-01",
+                 "remittance_information": ["SANS DATE"]}
+            ]
+        })))
+        .expect(1)
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+    let rows: Vec<(i64, String, String)> =
+        picsou::db::query_as("SELECT id, date::text, description FROM \"transaction\" ORDER BY id")
+            .fetch_all(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (ids[0], "2026-01-10".into(), "CARTE BOULANGERIE".into()),
+            (ids[1], "2026-01-08".into(), "PRELEVEMENT ENERGIE".into()),
+            (ids[2], "1970-01-01".into(), "CARTE ANCIENNE".into()),
+        ],
+        "dated in place, nothing inserted twice, nothing new without a day"
+    );
 }

@@ -489,6 +489,89 @@ async fn import_for_keeps_a_re_described_copy_sent_with_the_exact_one_in_one_bat
 }
 
 #[tokio::test]
+async fn a_row_stored_without_a_day_takes_only_the_day_of_its_own_entry() {
+    let f = Fixture::new().await;
+    let undated = |id: &str, description: &str| {
+        tx_data(
+            Some(id),
+            bank_import::NO_DATE,
+            Some(description),
+            amount(),
+            None,
+        )
+    };
+    let entry = |id: Option<&str>, description: &str| {
+        tx_data(id, date(), Some(description), amount(), None)
+    };
+    for (stored, fetched, dated) in [
+        // Its own entry, also once the bank added a reference to its text.
+        (undated("E1", "SHOP A"), entry(Some("E1"), "SHOP A"), true),
+        (
+            undated("E1", "SHOP A"),
+            entry(Some("E1"), "SHOP A REF 1"),
+            true,
+        ),
+        // The bank gave the same id to another movement.
+        (undated("E1", "SHOP A"), entry(Some("E1"), "SHOP B"), false),
+        // A later movement that looks the same: the stored one had an id of its own.
+        (undated("E1", "SHOP A"), entry(None, "SHOP A"), false),
+        (undated("E1", "SHOP A"), entry(Some("E2"), "SHOP A"), false),
+        // The same without an id, dated months after the row was stored.
+        (undated("fp:0", "SHOP A"), entry(None, "SHOP A"), false),
+    ] {
+        let account = f.eb_account().await;
+        let mut row = stored_row(&account, bank_import::NO_DATE, "", "-4.99");
+        row.description = stored.description.clone().unwrap();
+        row.external_transaction_id = stored.external_id.clone();
+        let stored = f.store(&row).await;
+
+        let inserted = f.import_for(&account, std::slice::from_ref(&fetched)).await;
+
+        let case = format!("{} {:?}", stored.description, fetched);
+        assert_eq!(inserted, usize::from(!dated), "{case}");
+        let mut days: Vec<NaiveDate> = f.rows(&account).await.iter().map(|r| r.date).collect();
+        days.sort_unstable();
+        let expected = if dated {
+            vec![date()]
+        } else {
+            vec![bank_import::NO_DATE, date()]
+        };
+        assert_eq!(days, expected, "{case}");
+    }
+}
+
+/// The bank must be asked for the whole history again while a row without a day may be in it.
+#[tokio::test]
+async fn the_window_reaches_back_while_a_row_without_a_day_may_still_be_listed() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    f.store(&stored_row(&account, date(), "DATED", "-1")).await;
+    let undated = f
+        .store(&stored_row(&account, bank_import::NO_DATE, "UNDATED", "-2"))
+        .await;
+    let window = async || {
+        let mut conn = f.conn().await;
+        let reach = DEFAULT_INITIAL_HISTORY_DAYS;
+        bank_import::window_start(&mut conn.as_handle(), account.id, today(), reach)
+            .await
+            .unwrap()
+    };
+    for (stored_on, start) in [("2026-09-20", "2026-06-27"), ("2026-06-26", "2026-09-13")] {
+        picsou::db::query("UPDATE \"transaction\" SET created_at = $2 WHERE id = $1")
+            .bind(undated.id)
+            .bind(
+                format!("{stored_on}T12:00:00Z")
+                    .parse::<DateTime<Utc>>()
+                    .unwrap(),
+            )
+            .execute(&f.app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(window().await.to_string(), start, "stored on {stored_on}");
+    }
+}
+
+#[tokio::test]
 async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
     let f = Fixture::new().await;
     for (account_currency, transaction_currency, expected) in [

@@ -1,11 +1,11 @@
 //! BankTransactionImportService without the connector fetch: the deduplicating insert of bank
 //! transactions shared by Enable Banking (importFor, EUR rows only) and SimpleFIN
-//! (importProvided, native currency kept). It never edits an existing row, so a manual
-//! category survives every re-sync.
+//! (importProvided, native currency kept). It edits no existing row, so a manual category survives
+//! every re-sync; only the day of a row stored without one is filled in ([`NO_DATE`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -20,6 +20,12 @@ use crate::db::{AsDbHandle, DbExec, DbHandle};
 
 pub const DEFAULT_INITIAL_HISTORY_DAYS: u64 = 90;
 pub const OVERLAP_DAYS: u64 = 7;
+/// What a bank sends for a day it leaves out: Crédit Agricole books entries on it through Enable
+/// Banking (#1233). No entry a bank still lists is that old, so it is never read as a day.
+pub const NO_DATE: NaiveDate = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+/// How far after a row was stored its entry's day can be: a bank lists an entry booked today with a
+/// value date a few days ahead.
+const VALUE_DATE_LEAD_DAYS: u64 = 3;
 const DEFAULT_CURRENCY: &str = "EUR";
 const FINGERPRINT_PREFIX: &str = "fp:";
 const HASHED_ID_PREFIX: &str = "id:";
@@ -42,8 +48,9 @@ pub struct TransactionData {
 }
 
 /// The first day to fetch: the newest synced row minus an overlap, or the initial history for
-/// an account without one, or when the newest row is dated in the future (a value-dated entry
-/// must not stall the import).
+/// an account without one, when the newest row is dated in the future (a value-dated entry must
+/// not stall the import), or while a row stored on [`NO_DATE`] may still be in the bank's answer:
+/// only that answer tells its day (see [`date_undated`]).
 pub async fn window_start(
     conn: &mut DbHandle<'_>,
     account_id: i64,
@@ -51,9 +58,15 @@ pub async fn window_start(
     initial_history_days: u64,
 ) -> sqlx::Result<NaiveDate> {
     let initial = minus_days(today, initial_history_days);
-    let Some(latest) = transactions::latest_synced_date(conn, account_id).await? else {
+    let latest = transactions::latest_synced_date(&mut *conn, account_id).await?;
+    let Some(latest) = latest.filter(|day| *day > NO_DATE) else {
         return Ok(initial);
     };
+    // An entry happened before its row was stored, so an older row's is out of reach by now.
+    let reachable = initial.and_time(NaiveTime::MIN).and_utc();
+    if transactions::has_synced_on(conn, account_id, NO_DATE, reachable).await? {
+        return Ok(initial);
+    }
     let incremental = minus_days(latest, OVERLAP_DAYS);
     Ok(if incremental > today {
         initial
@@ -91,6 +104,7 @@ pub async fn import_fetched(
         .cloned()
         .collect();
     let mut to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
+    date_undated(conn, account.id, &mut to_insert).await?;
     save_all(
         &mut conn.as_handle(),
         account,
@@ -101,6 +115,61 @@ pub async fn import_fetched(
         ctx,
     )
     .await
+}
+
+/// Gives the rows an earlier version stored on [`NO_DATE`] the day their entry has now, and takes
+/// that entry out of `to_insert`: inserted beside them, it would count twice. The row keeps its id,
+/// so the member's category stays on it. One for one, as [`select_new`] matches: by stable bank id,
+/// amount and description, since a bank can reuse an id, then by content for a row stored without a
+/// stable id, never a later movement that reads the same ([`VALUE_DATE_LEAD_DAYS`]). A row whose
+/// entry the bank no longer lists stays where it is, since nothing says when it happened.
+async fn date_undated(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    to_insert: &mut Vec<NewTransaction>,
+) -> sqlx::Result<()> {
+    if to_insert.is_empty() {
+        return Ok(());
+    }
+    let mut undated = transactions::synced_on(&mut *conn, account_id, NO_DATE).await?;
+    let mut dated = 0;
+    for by_id in [true, false] {
+        let mut left = Vec::new();
+        for stored in undated {
+            let ids = stable_ids(&stored);
+            let latest_day = stored.created_at.date_naive() + Days::new(VALUE_DATE_LEAD_DAYS);
+            let amount = normalize_amount(stored.amount);
+            let text = content_fingerprint(NO_DATE, amount, Some(&stored.description)).description;
+            let entry = to_insert.iter().position(|row| {
+                let key = row
+                    .external_transaction_id
+                    .as_deref()
+                    .filter(|key| is_bank_stable_key(key));
+                let incoming =
+                    content_fingerprint(NO_DATE, amount, Some(&row.description)).description;
+                row.amount == amount
+                    && if by_id {
+                        key.is_some_and(|key| ids.contains(key))
+                            && (incoming == text || re_describes(&text, &incoming))
+                    } else {
+                        ids.is_empty() && incoming == text && row.date <= latest_day
+                    }
+            });
+            let Some(entry) = entry else {
+                left.push(stored);
+                continue;
+            };
+            let row = to_insert.remove(entry);
+            let key = row.external_transaction_id.as_deref();
+            transactions::set_synced_date(&mut *conn, stored.id, row.date, key).await?;
+            dated += 1;
+        }
+        undated = left;
+    }
+    if dated > 0 {
+        tracing::info!("Dated {dated} transactions of account {account_id} stored without a day");
+    }
+    Ok(())
 }
 
 /// importProvided: rows a connector already fetched (SimpleFIN), any currency.
@@ -207,17 +276,7 @@ fn select_against(
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
     for (index, stored) in existing.iter().enumerate() {
-        let stored_id = clean_external_id(stored.external_transaction_id.as_deref());
-        let legacy_id = clean_external_id(stored.external_id.as_deref());
-        let mut stable_ids = HashSet::new();
-        if let Some(id) = stored_id.filter(|id| is_bank_stable_key(id)) {
-            stable_ids.insert(bounded_external_transaction_id(id));
-        }
-        if !stored_id.is_some_and(is_sidecar_key)
-            && let Some(id) = legacy_id.filter(|id| is_bank_stable_key(id))
-        {
-            stable_ids.insert(bounded_external_transaction_id(id));
-        }
+        let stable_ids = stable_ids(stored);
         let fingerprint =
             content_fingerprint(stored.date, stored.amount, Some(&stored.description));
         for id in &stable_ids {
@@ -361,6 +420,19 @@ fn consume_next(candidates: Option<&mut VecDeque<usize>>, consumed: &[bool]) -> 
         }
     }
     None
+}
+
+/// The bank ids a stored row can be recognised by, from either column.
+fn stable_ids(stored: &transactions::StoredMovement) -> HashSet<String> {
+    let stored_id = clean_external_id(stored.external_transaction_id.as_deref());
+    let legacy_id = clean_external_id(stored.external_id.as_deref())
+        .filter(|_| !stored_id.is_some_and(is_sidecar_key));
+    [stored_id, legacy_id]
+        .into_iter()
+        .flatten()
+        .filter(|id| is_bank_stable_key(id))
+        .map(bounded_external_transaction_id)
+        .collect()
 }
 
 fn is_bank_stable_key(key: &str) -> bool {
