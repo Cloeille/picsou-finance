@@ -20,8 +20,8 @@ use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
-use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::ledger::{snapshots, transactions};
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
@@ -1165,6 +1165,9 @@ async fn upsert_account(
         .balance
         .filter(|balance| !(stored_card && *balance > Decimal::ZERO));
     let currency = account_currency_after_upsert(existing.as_ref(), data);
+    let balance_moved = existing.as_ref().is_none_or(|stored| {
+        balance != Some(stored.current_balance) || currency != stored.currency
+    });
     let now = state.clock.now();
     let created = existing.is_none();
     let account = match existing {
@@ -1241,6 +1244,11 @@ async fn upsert_account(
         };
         valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, balance, ctx.today)
             .await?;
+        // The same figure served again is taken to say nothing about what was booked since it moved,
+        // as with a closing balance. One that counts pending operations cannot be told apart.
+        if balance_moved {
+            snapshots::record_anew(&mut *conn, account.id, ctx.today, now).await?;
+        }
     }
     // Balances first, transactions after: the import is best-effort, so an ASPSP serving balances
     // but refusing /transactions still produces the sync the user asked for.
