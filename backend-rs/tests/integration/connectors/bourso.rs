@@ -1328,9 +1328,9 @@ async fn a_first_sync_draws_the_expected_history_curve() {
     assert_eq!(
         snapshots,
         vec![
-            ("2026-01-10".to_string(), d("110")),   // 100 - (-10 booked after the 10th)
-            ("2026-01-13".to_string(), d("100")),   // nothing booked after the 13th
-            ("2026-01-15".to_string(), d("100")),   // the sync-written anchor
+            ("2026-01-10".to_string(), d("110")), // 100 - (-10 booked after the 10th)
+            ("2026-01-13".to_string(), d("100")), // nothing booked after the 13th
+            ("2026-01-15".to_string(), d("100")), // the sync-written anchor
         ],
         "the first sync back-propagates the ledger into the exact balance curve"
     );
@@ -1351,9 +1351,11 @@ async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
         .await
         .unwrap();
     assert!(
-        picsou::ledger::reconstruct::reconstruct_provider_accounts(&app.state, member_id, "bourso_")
-            .await
-            .is_err(),
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(
+            &app.state, member_id, "bourso_"
+        )
+        .await
+        .is_err(),
         "the sweep itself can fail"
     );
 

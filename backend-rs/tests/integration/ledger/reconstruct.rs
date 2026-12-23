@@ -43,7 +43,8 @@ fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) ->
     // An allow-listed source id (COMPLETE_LEDGER_ID_PREFIXES): the member sweep matches the
     // external id prefix, never the provider label (#1447); unlabelled accounts are skipped.
     account.provider = Some("Revolut".to_owned());
-    account.external_account_id = Some(format!("revolut_{}", name.to_lowercase().replace(' ', "-")));
+    account.external_account_id =
+        Some(format!("revolut_{}", name.to_lowercase().replace(' ', "-")));
     account
 }
 

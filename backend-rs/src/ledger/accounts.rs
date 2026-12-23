@@ -115,11 +115,13 @@ pub async fn find_by_any_external_id_and_member<'e>(
     external_account_ids: &[String],
     member_id: i64,
 ) -> sqlx::Result<Option<Account>> {
-    crate::db::query_as(&select("a.external_account_id = ANY($1) AND a.member_id = $2 ORDER BY a.id"))
-        .bind(external_account_ids)
-        .bind(member_id)
-        .fetch_optional(db)
-        .await
+    crate::db::query_as(&select(
+        "a.external_account_id = ANY($1) AND a.member_id = $2 ORDER BY a.id",
+    ))
+    .bind(external_account_ids)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// Whether a sync must write nothing on the account it found: see [`Account::is_kept_by_hand`].

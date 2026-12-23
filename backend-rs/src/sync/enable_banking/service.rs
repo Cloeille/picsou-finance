@@ -1203,9 +1203,9 @@ async fn upsert_account(
     // what was pending at connection time (`ON CONFLICT DO NOTHING` keeps the wrong days), so no
     // anchor is written from it at all (#1447). The account's own balance still follows the
     // selected type, as before.
-    if let Some(balance) = balance.filter(|_| {
-        balances::is_booked_balance_type(data.balance_type.as_deref())
-    }) {
+    if let Some(balance) =
+        balance.filter(|_| balances::is_booked_balance_type(data.balance_type.as_deref()))
+    {
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),

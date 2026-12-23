@@ -807,7 +807,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(available[0].balance_type.as_deref(), Some("XPCD"));
-        assert!(!is_booked_balance_type(available[0].balance_type.as_deref()));
+        assert!(!is_booked_balance_type(
+            available[0].balance_type.as_deref()
+        ));
     }
 
     #[tokio::test]

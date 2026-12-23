@@ -892,7 +892,13 @@ async fn a_manual_retry_reconstructs_history_like_the_first_connection() {
 }
 
 /// Mocks a session whose only balance is an XPCD (expected) one: no booked CLBD/ITBD at all.
-async fn xpcd_only_session(b: &super::support::Bank, session_id: &str, uid: &str, iban: &str, amount: &str) {
+async fn xpcd_only_session(
+    b: &super::support::Bank,
+    session_id: &str,
+    uid: &str,
+    iban: &str,
+    amount: &str,
+) {
     Mock::given(method("GET"))
         .and(path(format!("/sessions/{session_id}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -946,7 +952,14 @@ async fn an_available_only_balance_is_stored_but_never_anchors_the_reconstructio
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
         .mount(&b.server)
         .await;
-    xpcd_only_session(&b, "sess-1", "uid-1", "FR7630006000011234567890189", "1234.50").await;
+    xpcd_only_session(
+        &b,
+        "sess-1",
+        "uid-1",
+        "FR7630006000011234567890189",
+        "1234.50",
+    )
+    .await;
     empty_catalog(&b.server).await;
 
     let response = b
@@ -959,13 +972,12 @@ async fn an_available_only_balance_is_stored_but_never_anchors_the_reconstructio
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
 
     // The account's own balance still follows the selected balance type, as before (#1447).
-    let balance: rust_decimal::Decimal = picsou::db::query_scalar(
-        "SELECT current_balance FROM account WHERE member_id = $1",
-    )
-    .bind(b.member_id)
-    .fetch_one(&b.app.state.db)
-    .await
-    .unwrap();
+    let balance: rust_decimal::Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE member_id = $1")
+            .bind(b.member_id)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
     assert_eq!(balance, "1234.50".parse().unwrap());
 
     // But an XPCD balance counts pending operations, so no snapshot — hence no reconstruction
@@ -1034,12 +1046,11 @@ async fn a_failing_history_sweep_never_fails_the_connection() {
         .unwrap();
     assert_eq!(tx_count, 3, "the booked rows are still imported");
     // Only the sync-written anchor exists: the sweep failed, so no history was reconstructed.
-    let snapshots: Vec<(String, rust_decimal::Decimal)> = picsou::db::query_as(
-        "SELECT date::text, balance FROM balance_snapshot ORDER BY date",
-    )
-    .fetch_all(&b.app.state.db)
-    .await
-    .unwrap();
+    let snapshots: Vec<(String, rust_decimal::Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&b.app.state.db)
+            .await
+            .unwrap();
     assert_eq!(
         snapshots,
         vec![("2026-01-15".to_string(), "1234.50".parse().unwrap())]

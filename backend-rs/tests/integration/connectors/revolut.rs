@@ -194,14 +194,8 @@ async fn discover_then_confirm_persists_selected_subset_parents_first_and_money_
         .find(|a| a.1 == "revolut_wallet-1")
         .unwrap()
         .0;
-    let pocket = accounts
-        .iter()
-        .find(|a| a.1 == "revolut_pocket-1")
-        .unwrap();
-    let vault = accounts
-        .iter()
-        .find(|a| a.1 == "revolut_vault-1")
-        .unwrap();
+    let pocket = accounts.iter().find(|a| a.1 == "revolut_pocket-1").unwrap();
+    let vault = accounts.iter().find(|a| a.1 == "revolut_vault-1").unwrap();
     assert_eq!(pocket.3, Some(wallet_id));
     assert_eq!(vault.2, "SAVINGS");
     assert_eq!(vault.4, "Revolut");

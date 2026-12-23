@@ -743,10 +743,7 @@ fn apply_existing_update(
     account.current_balance = data.balance;
     account.currency = currency.to_owned();
     account.last_synced_at = Some(now);
-    account.external_account_id = data
-        .external_id
-        .as_deref()
-        .map(stored_external_id);
+    account.external_account_id = data.external_id.as_deref().map(stored_external_id);
     if data.iban.is_some() {
         account.iban = data.iban.clone();
     }
