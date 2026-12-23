@@ -27,6 +27,9 @@ pub const MISSED_READS_BEFORE_DOUBT: i32 = 2;
 const SAME_EVENT_DAYS: i64 = 5;
 /// A company does not repeat a ratio within a month: one missing and one listed are one event.
 const SAME_RATIO_DAYS: i64 = 31;
+/// An answer waits for its exchange rate at most this long before it is recorded. One received
+/// longer than this before the last one means that the clock was set back.
+const LATE_ANSWER: chrono::Duration = chrono::Duration::hours(1);
 const PACING: Duration = Duration::from_millis(500);
 
 /// One split: `numerator` new shares for `denominator` old ones.
@@ -191,7 +194,8 @@ impl StoredSplit {
 /// and ratio, but any contradiction marks it doubtful: another ratio, two readings in a row on
 /// different days without it ([`MISSED_READS_BEFORE_DOUBT`]), or one reading that lists a
 /// possible replacement instead. A reading on a later day that lists it as stored clears the
-/// doubt. The days are those of `zone`, the application's, as the first day of a reading is.
+/// doubt. An answer received just before the last one recorded is ignored ([`LATE_ANSWER`]). The
+/// days are those of `zone`, the application's, as the first day of a reading is.
 pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> sqlx::Result<()> {
     let day_of = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
     let today = day_of(reading.read_at);
@@ -205,6 +209,13 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
     .bind(ticker)
     .fetch_one(&mut tx)
     .await?;
+    // Two answers may be recorded in the other order: the older one has nothing to add.
+    if before
+        .checked_at
+        .is_some_and(|at| at > reading.read_at && at - reading.read_at < LATE_ANSWER)
+    {
+        return tx.commit().await;
+    }
     // A window that starts after the day of the last reading leaves a hole: the period known before
     // stays as it was, until the weekly pass reads the whole of it again.
     let from = match (before.checked_from, before.checked_at) {
@@ -217,12 +228,7 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
         )
         .bind(ticker)
         .bind(from)
-        // An answer received earlier may be recorded after a later one.
-        .bind(
-            before
-                .checked_at
-                .map_or(reading.read_at, |at| at.max(reading.read_at)),
-        )
+        .bind(reading.read_at)
         .execute(&mut tx)
         .await?;
     }
@@ -267,16 +273,16 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
     for known in &stored {
         let before = known.split();
         let mut after = known.clone();
-        let later_day = known.read_on < today;
+        let first_today = known.read_on != today;
         match matched.get(&known.id) {
             Some(seen) => {
                 after.missed_reads = 0;
-                after.read_on = known.read_on.max(today);
+                after.read_on = today;
                 if !seen.same_ratio(&before) {
                     after.numerator = seen.numerator;
                     after.denominator = seen.denominator;
                     after.doubtful = true;
-                } else if later_day && seen.ex_date == known.ex_date {
+                } else if first_today && seen.ex_date == known.ex_date {
                     // Listed as stored, on a later day. A moved date is confirmed by the next one.
                     after.doubtful = false;
                 }
@@ -287,13 +293,13 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
             None if known.ex_date < reading.from => {
                 if new.iter().any(|n| n.may_replace(&before)) {
                     after.doubtful = true;
-                    after.read_on = known.read_on.max(today);
+                    after.read_on = today;
                 }
             }
             None => {
-                after.read_on = known.read_on.max(today);
+                after.read_on = today;
                 // At most one a day: two restarts in a minute are one piece of evidence.
-                if later_day || known.missed_reads == 0 {
+                if first_today || known.missed_reads == 0 {
                     after.missed_reads = known.missed_reads.saturating_add(1);
                 }
                 let replaced = matched.values().chain(&new).any(|n| n.may_replace(&before));

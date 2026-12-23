@@ -292,14 +292,33 @@ async fn an_answer_recorded_after_midnight_counts_for_the_day_it_was_received() 
 }
 
 #[tokio::test]
-async fn an_older_answer_recorded_last_neither_confirms_nor_goes_back() {
+async fn an_older_answer_recorded_last_changes_nothing() {
     let app = TestApp::builder().spawn().await;
-    read(&app, "2025-01-01", &[split("2025-06-10", "1", "25")]).await;
-    let changed = [split("2025-06-10", "1", "20")];
-    assert!(read_on(&app, 8, "2025-01-01", &changed).await[0].doubtful);
-    let latest = last_reading(&app, "ACME").await;
-    assert!(read_on(&app, 7, "2025-01-01", &changed).await[0].doubtful);
+    let latest = app.state.clock.now();
+    let rows = read(&app, "2025-01-01", &[split("2025-06-10", "1", "25")]).await;
+    let older = latest - chrono::Duration::minutes(1);
+    for listed in [
+        vec![split("2025-06-10", "1", "20")],
+        vec![],
+        vec![
+            split("2025-06-10", "1", "25"),
+            split("2025-09-10", "3", "1"),
+        ],
+    ] {
+        assert_eq!(read_at(&app, older, "2025-01-01", &listed).await, rows);
+    }
     assert_eq!(last_reading(&app, "ACME").await, latest);
+}
+
+#[tokio::test]
+async fn a_reading_made_with_the_clock_ahead_does_not_block_the_next_ones() {
+    let app = TestApp::builder().spawn().await;
+    let listed = [split("2025-06-10", "1", "25")];
+    read_on(&app, 365, "2025-01-01", &listed).await;
+    assert!(!read_on(&app, 0, "2025-01-01", &[]).await[0].doubtful);
+    assert_eq!(last_reading(&app, "ACME").await, app.state.clock.now());
+    assert!(read_on(&app, 7, "2025-01-01", &[]).await[0].doubtful);
+    assert!(!read_on(&app, 14, "2025-01-01", &listed).await[0].doubtful);
 }
 
 #[tokio::test]

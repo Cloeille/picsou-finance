@@ -49,7 +49,8 @@ Splits come from two places:
   two readings in a row on different days that cover its date without listing it, or a single one
   that lists instead the same ratio within a month, or another ratio within five days. A reading
   on a later day that lists it as stored, on the same date, clears the doubt. The day of a reading is
-  the one its answer was received on, in the application's time zone.
+  the one its answer was received on, in the application's time zone. An answer received less than
+  an hour before the last one recorded is ignored; an older one means the clock was set back.
 - An event with the same ratio within five days of a stored one is the same event: the row takes
   the new date. The ratio decides, because a company can split and spin off in one week.
 - A ticker of the coin registry is never read, whatever its account: Yahoo may list a company under
