@@ -425,6 +425,27 @@ pub async fn insert_if_absent_batch(
     Ok(written)
 }
 
+/// Dates the day's DERIVED point at `now`: [`upsert`] rewrites a point in place and leaves the
+/// instant of its first figure. Taking the account over by hand reads that instant to tell the rows
+/// the figure counts from those booked after it.
+pub async fn record_anew<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET created_at = $3 \
+         WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,
