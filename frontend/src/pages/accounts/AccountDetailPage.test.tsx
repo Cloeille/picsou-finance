@@ -8,6 +8,7 @@ import { useAppStore } from '@/stores/app-store'
 import type { Account } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
+  useAccounts: vi.fn((): Record<string, unknown> => ({ data: [] })),
   useAccount: vi.fn(),
   useAccountHistory: vi.fn(),
   useHoldingsWithLivePrices: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
   return {
     holdingToPortfolioLine: actual.holdingToPortfolioLine,
     useAccount: hooks.useAccount,
-    useAccounts: () => ({ data: [] }),
+    useAccounts: () => hooks.useAccounts(),
     useAccountDeletionImpact: () => ({ data: undefined }),
     useUpdateAccount: hooks.useUpdateAccount,
     useDeleteAccount: () => mutation(),
@@ -795,6 +796,19 @@ describe('AccountDetailPage back control', () => {
     renderDetail()
     expect(screen.getByText(PER_ACCOUNT.name)).toBeInTheDocument()
     expect(screen.getByText('common.refreshFailed')).toBeInTheDocument()
+  })
+
+  it('says the accounts its edit form links a loan to are missing, whatever its type', () => {
+    const refetch = vi.fn()
+    hooks.useAccounts.mockReturnValue({ data: undefined, isError: true, refetch })
+    try {
+      renderDetail()
+      expect(screen.getByText(PER_ACCOUNT.name)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+      expect(refetch).toHaveBeenCalledTimes(1)
+    } finally {
+      hooks.useAccounts.mockReturnValue({ data: [] })
+    }
   })
 
   it('keeps the holdings of a failed refresh, and says so', () => {

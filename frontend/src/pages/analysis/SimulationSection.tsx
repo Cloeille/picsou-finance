@@ -436,7 +436,9 @@ export function SimulationSection({
 
           <div className="border-t border-border pt-4">
             {failed.length === 0 && outdated.length > 0 && (
-              <RefreshFailed onRetry={() => Promise.all(outdated.map((q) => q.refetch()))} />
+              <div className="mb-4">
+                <RefreshFailed onRetry={() => Promise.all(outdated.map((q) => q.refetch()))} />
+              </div>
             )}
             {loading ? (
               <>

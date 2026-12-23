@@ -104,7 +104,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
   return (
     <Card padding={5}>
       {/* The lines below were read before: they stay, and the card says the refresh failed. */}
-      {isError && <RefreshFailed onRetry={() => refetch()} />}
+      {isError && <div className="mb-4"><RefreshFailed onRetry={() => refetch()} /></div>}
       <List
         className="picsou-list-ends-card"
         density="compact"

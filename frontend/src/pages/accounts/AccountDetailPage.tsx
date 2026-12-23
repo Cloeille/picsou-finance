@@ -346,13 +346,13 @@ export function AccountDetailPage() {
   // deleted elsewhere included: the page stays, since a form may be open on it.
   const outdatedReads = [
     isError && refetch,
-    accountsFailed && accounts && refetchAccounts,
+    accountsFailed && accounts && (isLoan || isPeerLoan) && refetchAccounts,
     holdingsFailed && holdings && refetchHoldings,
   ].filter((read) => typeof read === 'function')
-  // The others left something out: the accounts a loan's forms link it to, a crowdfunding account's
-  // lines beside its loans.
+  // The others left something out: the accounts the edit form links a loan to, whatever the
+  // type before the edit, and a crowdfunding account's lines beside its loans.
   const missingReads = [
-    accountsFailed && !accounts && (isLoan || isPeerLoan) && refetchAccounts,
+    accountsFailed && !accounts && refetchAccounts,
     holdingsFailed && !holdings && showLoans && refetchHoldings,
   ].filter((read) => typeof read === 'function')
   const isRealEstate = template === 'property'
@@ -647,7 +647,7 @@ export function AccountDetailPage() {
         <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
       ) : (
         <Card padding={5}>
-          <SlowLoadingNotice />
+          <SlowLoadingNotice key={accountId} />
           <Skeleton height={128} />
         </Card>
       ))}
@@ -692,7 +692,7 @@ export function AccountDetailPage() {
           <Card padding={5}>
             {holdingsFailed
               ? <ErrorState title={t('common.error')} onRetry={() => void refetchHoldings()} />
-              : <><SlowLoadingNotice /><Skeleton height={128} /></>}
+              : <><SlowLoadingNotice key={accountId} /><Skeleton height={128} /></>}
           </Card>
         )
       )}
