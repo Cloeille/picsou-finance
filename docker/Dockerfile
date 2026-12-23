@@ -26,7 +26,7 @@ RUN bun run build
 # ---------- Stage 2: Build backend ----------
 # Cross-compiled on the builder for the target architecture: rustc under emulation
 # would take most of an hour. The runtime stage's Debian release, so glibc matches.
-FROM --platform=$BUILDPLATFORM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS backend-build
+FROM --platform=$BUILDPLATFORM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS backend-build
 
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
