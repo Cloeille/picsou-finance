@@ -209,7 +209,8 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
     .bind(ticker)
     .fetch_one(&mut tx)
     .await?;
-    // Two answers may be recorded in the other order: the older one has nothing to add.
+    // Two answers may be recorded in the other order. The older one is dropped, even when it covers
+    // a longer period: the weekly pass reads that again, while old data could undo a correction.
     if before
         .checked_at
         .is_some_and(|at| at > reading.read_at && at - reading.read_at < LATE_ANSWER)
