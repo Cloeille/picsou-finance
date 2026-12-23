@@ -46,15 +46,16 @@ const PHONE_DRIFTS = 6
  * Snow falling behind the page. Only `transform` and `translate` move, on fourteen small layers,
  * so the compositor draws every frame alone: no script runs, nothing is laid out or painted
  * again, and a busy page and its snow do not slow each other (docs/features/christmas-mode.md).
+ * A `div` moves, never the `svg` in it: Chromium animates `translate` on an SVG element on the
+ * main thread, with a style recalculation for every frame.
  * It stays behind the cards: a pale dot crossing an amount could read as a separator.
  */
 export function Snowfall() {
   return (
     <div className="picsou-snowfall" aria-hidden data-testid="snowfall">
       {DRIFTS.map((drift, index) => (
-        <svg
+        <div
           key={index}
-          viewBox="0 0 300 300"
           className={index < PHONE_DRIFTS ? undefined : 'max-md:hidden'}
           style={{
             left: `${drift.left}%`,
@@ -66,9 +67,11 @@ export function Snowfall() {
             '--snow-sway': `${drift.sway}px`,
           } as CSSProperties}
         >
-          <path d={SCATTERS[drift.scatter].small} strokeWidth={3} />
-          <path d={SCATTERS[drift.scatter].large} strokeWidth={4.5} />
-        </svg>
+          <svg viewBox="0 0 300 300" className="size-full">
+            <path d={SCATTERS[drift.scatter].small} strokeWidth={3} />
+            <path d={SCATTERS[drift.scatter].large} strokeWidth={4.5} />
+          </svg>
+        </div>
       ))}
     </div>
   )

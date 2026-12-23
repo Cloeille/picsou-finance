@@ -464,7 +464,7 @@
     :is(.astryx-layout-content, .astryx-app-shell-header, .astryx-app-shell-sidenav, .astryx-side-nav) {
     background-color: transparent;
   }
-  .picsou-snowfall > svg {
+  .picsou-snowfall > div {
     position: absolute;
     top: 0;
     fill: none;

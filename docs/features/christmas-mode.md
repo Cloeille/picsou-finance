@@ -50,6 +50,9 @@ stored: the presents are closed again on the next visit.
 
 ## Gotchas / Pitfalls
 
+- The snow animates a `div` around each SVG, never the SVG itself: Chromium runs an animated
+  `translate` on an SVG element on the main thread. DevTools, Performance, Animations names the
+  reason when an animation is not composited.
 - While the snow falls, the shell's panels lose their background, which repeats the shell's own
   colour, so that the flakes show through. A panel added to the shell with a background of its own
   hides the snow behind it.
