@@ -11,7 +11,8 @@ the guard tests (`frontend/src/conventions.test.ts`, `frontend/src/design-guardr
 ## Before you code
 
 - Read the feature note in `docs/features/` for the area you touch, and check `docs/decisions/`
-  before proposing an alternative that an ADR already rejected. `docs/INDEX.md` lists both.
+  before proposing an alternative that an ADR already rejected. `docs/INDEX.md` lists both
+  (`make docs-index` adds the notes merged since the last release).
 - Backend, frontend, API, errors, database, tests: `docs/conventions/`. UI: `DESIGN.md` first;
   product questions: `PRODUCT.md`.
 
