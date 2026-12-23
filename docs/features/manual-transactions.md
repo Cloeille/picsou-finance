@@ -149,6 +149,9 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
 - When no snapshot exists yet: a zero-balance account inserts no statement (so manual deposits
   entered before the switch count from zero); a non-zero balance anchors on `last_synced_at`
   (falling back to `created_at`) instead of `now`.
+- A sync of a foreign account that found no EUR rate left no snapshot. When it stored rows, the
+  statement is its own balance, on the day of `last_synced_at`: the balance counts them already. A
+  card is left out, as the bank may list it without a balance, which leaves no snapshot either.
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.

@@ -1242,8 +1242,7 @@ async fn upsert_account(
             today: state.clock.today(),
             now,
         };
-        valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, balance, ctx.today)
-            .await?;
+        valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, balance, ctx.today).await?;
         // The same figure served again is taken to say nothing about what was booked since it moved,
         // as with a closing balance. One that counts pending operations cannot be told apart.
         if balance_moved {

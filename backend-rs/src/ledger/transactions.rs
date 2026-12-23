@@ -322,6 +322,22 @@ pub async fn sum_amount_by_currency_after_statement<'e>(
     .await
 }
 
+/// Whether a sync stored a row on the account after `instant`.
+pub async fn has_synced_after<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    instant: DateTime<Utc>,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND created_at > $2)",
+    )
+    .bind(account_id)
+    .bind(instant)
+    .fetch_one(db)
+    .await
+}
+
 /// The sum of the rows dated after date.
 pub async fn sum_amount_after<'e>(
     db: impl DbExec<'e>,

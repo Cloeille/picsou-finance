@@ -479,6 +479,26 @@ async fn an_account_whose_currency_is_corrected_keeps_each_operation_once() {
     );
 }
 
+/// No provider answers in this test, so the zloty has no rate: the balance is saved, and 5,000 PLN
+/// is not put on the curve as 5,000 EUR.
+#[tokio::test]
+async fn a_foreign_balance_synced_without_a_rate_leaves_no_point_on_the_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.accounts_answer(200, account_set(vec![account("A1", "PLN", "5000.00")]))
+        .await;
+
+    let synced = f.sync().await;
+
+    assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
+    let stored = f.admin.get("/api/accounts").send().await.json();
+    assert_eq!(dec(&stored[0]["currentBalance"]), Decimal::from(5000));
+    assert_eq!(
+        f.scalar_i64("SELECT COUNT(*) FROM balance_snapshot").await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_resync_keeps_the_members_type_and_inserts_nothing_new() {
     let f = Fixture::new().await;
