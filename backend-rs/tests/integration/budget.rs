@@ -1556,26 +1556,43 @@ async fn an_ignored_contract_stays_ignored_while_the_previous_one_leaves_the_win
     assert_eq!(streaming_series["lastSeenDate"], "2025-10-05");
 }
 
-/// Both directions have one name, and only one series can bear it: always the income.
+/// Both directions have one name, and only one series can bear it: the one already there, else the
+/// income.
 #[tokio::test]
 async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
-    for (date, amount, reference) in [
-        ("2025-10-10", "-200", "AB121"),
-        ("2025-11-01", "500", "AB122"),
-        ("2025-11-10", "-200", "AB123"),
-        ("2025-12-01", "500", "AB124"),
-        ("2025-12-10", "-200", "AB125"),
-        ("2026-01-01", "500", "AB126"),
-    ] {
-        let text = format!("VIR SEPA JANE EXAMPLE Réf {reference}");
-        c.described(&checking, amount, &[(date, text.as_str())])
-            .await;
-    }
+    let monthly = async |name: &str, amount: &str, dates: [&str; 3]| {
+        for date in dates {
+            let text = format!("VIR SEPA {name} Réf AB{}", date.replace('-', ""));
+            c.described(&checking, amount, &[(date, text.as_str())])
+                .await;
+        }
+    };
+    let (tenth, first) = (
+        ["2025-10-10", "2025-11-10", "2025-12-10"],
+        ["2025-11-01", "2025-12-01", "2026-01-01"],
+    );
+    monthly("JANE EXAMPLE", "-200", tenth).await;
     assert_eq!(c.detected().await.len(), 1);
-    let series = &c.get("/api/recurring").await[0];
-    assert_eq!(num(&series["expectedAmount"]), "500.00");
+    monthly("JANE EXAMPLE", "500", first).await;
+    monthly("JOHN SAMPLE", "-200", tenth).await;
+    monthly("JOHN SAMPLE", "500", first).await;
+    let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
+    assert_eq!(labels, ["Jane Example", "John Sample"]);
+    let mut amounts: Vec<(String, String)> = c
+        .get("/api/recurring")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["label"].to_string(), num(&s["expectedAmount"])))
+        .collect();
+    amounts.sort();
+    assert_eq!(
+        amounts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(),
+        ["-200.00", "500.00"]
+    );
 }
 
 /// The label a group gets may change: the series the member renamed or ignored must stay the one.

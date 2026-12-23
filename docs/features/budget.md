@@ -541,7 +541,8 @@ silently**, with a safety net so silent ≠ unexplained.
   They are one series when their payments in one direction, taken together, are regular. When two of
   them are regular alone, or one at another cadence, they are contracts with one payee, and each
   identity stands for itself. A series that joins an identity regular alone keeps the label of that
-  one, so that it stays the same series when the contracts later separate.
+  one, so that it stays the same series when the contracts later separate. When both directions are
+  regular under one name, only one is listed: the one that already has a series, else the income.
   The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified

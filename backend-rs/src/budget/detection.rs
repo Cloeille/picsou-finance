@@ -372,9 +372,12 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             None => found.extend(alone),
         }
     }
-    // One label is one series: an identity regular alone comes first, then the income, whatever
-    // the oldest payment in the window.
-    joined.sort_by_key(|(c, _): &(Candidate, _)| c.expected_amount.is_sign_negative());
+    // One label is one series: an identity regular alone comes first, then the direction that already
+    // has a series, then the income.
+    joined.sort_by_key(|(c, payments): &(Candidate, Vec<Transaction>)| {
+        let new = payments.iter().all(|t| t.recurring_series_id.is_none());
+        (new, c.expected_amount.is_sign_negative())
+    });
     found.extend(joined);
     let mut labels = HashSet::new();
     found
