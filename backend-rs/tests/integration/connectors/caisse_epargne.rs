@@ -1034,6 +1034,27 @@ async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
 }
 
 #[tokio::test]
+async fn a_transfer_older_than_90_days_is_paired_by_the_import_that_brings_it() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let transfer = |id: &str, amount: &str| json!({ "transactions": [tx(id, "2025-06-20", amount, "TRANSFER", json!({}))] });
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", transfer("t1", "-300.00")),
+        account("2", "CURRENT_ACCOUNT", "400", transfer("t2", "300.00")),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    for id in ["ce_t1", "ce_t2"] {
+        assert_eq!(
+            category_of(&app, id).await.as_deref(),
+            Some("virement-interne")
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_loan_gets_its_debt_and_its_disbursement_and_installments_are_tagged() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;

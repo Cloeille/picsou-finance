@@ -28,7 +28,7 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::model::{AccountType, Transaction};
 use super::transactions;
-use super::transfers::{self, LOOKBACK_DAYS};
+use super::transfers;
 use crate::db::Db;
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
@@ -42,34 +42,15 @@ const PAYPAL_PROVIDER: &str = "PayPal";
 /// only: banks write `PayPal Europe` or `PAYPAL (EUROPE)`.
 const BANK_LABEL: &str = "PAYPALEUROPE";
 
-/// Recomputes, both ways, which of the member's recent bank rows are copies of a PayPal row, and
-/// returns how many rows changed. Only synced rows of visible current accounts labelled PayPal
-/// Europe are touched: a row whose PayPal row is gone, or whose PayPal account is hidden, counts
-/// again. Rows older than the window keep their flag.
+/// Recomputes, both ways, which of the member's bank rows booked from `from` on are copies of a
+/// PayPal row, and returns how many rows changed. Only synced rows of visible current accounts
+/// labelled PayPal Europe are touched: a row whose PayPal row is gone, or whose PayPal account is
+/// hidden, counts again. Older rows keep their flag.
 pub async fn leave_paypal_copies_out_of_budget(
     db: &Db,
     member_id: i64,
-    today: NaiveDate,
-) -> sqlx::Result<usize> {
-    recompute_since(db, member_id, today, today - Days::new(LOOKBACK_DAYS)).await
-}
-
-/// The same over the member's whole history, after `transfers::pair_all`, which may take a PayPal
-/// row of any date as a transfer leg.
-pub async fn leave_all_paypal_copies_out_of_budget(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
-) -> sqlx::Result<usize> {
-    let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
-    recompute_since(db, member_id, today, from).await
-}
-
-async fn recompute_since(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
     from: NaiveDate,
+    today: NaiveDate,
 ) -> sqlx::Result<usize> {
     let (paypal, others): (Vec<_>, Vec<_>) = accounts::find_visible_by_member(db, member_id)
         .await?
@@ -153,6 +134,17 @@ async fn recompute_since(
     }
     tx.commit().await?;
     Ok(usize::try_from(changed).unwrap_or(usize::MAX))
+}
+
+/// The same over the member's whole history, after `transfers::pair_all`, which may take a PayPal
+/// row of any date as a transfer leg.
+pub async fn leave_all_paypal_copies_out_of_budget(
+    db: &Db,
+    member_id: i64,
+    today: NaiveDate,
+) -> sqlx::Result<usize> {
+    let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
+    leave_paypal_copies_out_of_budget(db, member_id, from, today).await
 }
 
 fn is_paypal_label(description: &str) -> bool {

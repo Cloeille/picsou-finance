@@ -4,12 +4,12 @@
 use std::str::FromStr;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use picsou::db::Db;
 use picsou::error::{AppError, AppResult};
 use picsou::ledger::model::{AccountType, Category, NewTransaction, Transaction, TransactionType};
 use picsou::ledger::transfers::{
-    DividendClassifier, NoDividendClassifier, after_import, pair_recent,
+    DividendClassifier, LOOKBACK_DAYS, NoDividendClassifier, after_import, pair_between,
 };
 use picsou::ledger::{accounts, categorize, transactions};
 use picsou::testing::{ADMIN_USERNAME, TestApp, epoch};
@@ -88,7 +88,8 @@ impl Fixture {
     }
 
     async fn pair(&self) -> usize {
-        pair_recent(self.db(), self.member, today(), epoch())
+        let recent = today() - Days::new(LOOKBACK_DAYS);
+        pair_between(self.db(), self.member, recent, today(), epoch())
             .await
             .unwrap()
     }
@@ -458,7 +459,15 @@ async fn after_import_pairs_internal_transfers_after_dividends() {
     dividend.description = "DIVIDENDE".to_owned();
     let dividend = f.insert(dividend).await;
 
-    after_import(f.db(), &LabelClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &LabelClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     let dividend = f.load(dividend).await;
     assert_eq!(dividend.tx_type, Some(TransactionType::Dividend));
@@ -474,7 +483,15 @@ async fn transfer_pairing_runs_when_dividend_classification_fails() {
     let out = f.tx(checking, "2026-11-02", "-500").await;
     let inc = f.tx(livret, "2026-11-02", "500").await;
 
-    after_import(f.db(), &FailingClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &FailingClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert_eq!(f.category_of(out).await, Some(f.virement.id));
     assert_eq!(f.category_of(inc).await, Some(f.virement.id));
@@ -488,7 +505,46 @@ async fn without_the_dividend_feature_after_import_still_pairs() {
     let out = f.tx(checking, "2026-11-02", "-500").await;
     f.tx(livret, "2026-11-02", "500").await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert_eq!(f.category_of(out).await, Some(f.virement.id));
+}
+
+/// A connector that reads a year at once brings the other leg of rows an earlier sync stored.
+#[tokio::test]
+async fn after_import_pairs_back_to_the_oldest_row_of_the_import() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let stored = f.tx(checking, "2026-03-02", "-500").await;
+    let before = f.tx(checking, "2026-01-05", "-70").await;
+    f.tx(livret, "2026-01-05", "70").await;
+    let started = epoch() + Days::new(1);
+    let row = Fixture::row(livret, "2026-03-05", "500");
+    let imported = transactions::insert(f.db(), &row, started)
+        .await
+        .unwrap()
+        .id;
+
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        started,
+        today(),
+        started,
+    )
+    .await;
+
+    assert_eq!(f.category_of(stored).await, Some(f.virement.id));
+    assert_eq!(f.category_of(imported).await, Some(f.virement.id));
+    assert_eq!(f.category_of(before).await, None, "older than the import");
 }

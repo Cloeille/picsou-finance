@@ -18,28 +18,12 @@ use super::transactions;
 use crate::db::{AsDbHandle, Db, DbExec};
 use crate::error::AppResult;
 
-/// Matches the bank sync lookback: older rows were paired by an earlier sync.
+/// The least a sync looks back; it goes further when it imported older rows.
 pub const LOOKBACK_DAYS: u64 = 90;
 /// The largest booking gap, in days, between the two legs of a transfer.
 pub const MAX_DAY_GAP: u64 = 3;
 /// Raw Trade Republic category of a trade row: its importer already pairs it.
 const TRADING: &str = "TRADING";
-
-/// Pairs the recent transfer legs of the member's visible accounts, categorises them
-/// virement-interne in one transaction and returns the number of rows it recategorised.
-/// A second run changes nothing: a leg already in a TRANSFER category keeps it.
-///
-/// Rows up to MAX_DAY_GAP days past either end of the lookback window are loaded only as
-/// rivals that make a group ambiguous: a pair is taken only when both legs sit inside it.
-pub async fn pair_recent(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
-    now: DateTime<Utc>,
-) -> sqlx::Result<usize> {
-    let from = today - Days::new(LOOKBACK_DAYS);
-    pair_between(db, member_id, from, today, now).await
-}
 
 /// Pairs transfer legs across the member's full history up to `today`.
 /// Used by manual recategorization so historical cross-bank transfers older than
@@ -54,7 +38,13 @@ pub async fn pair_all(
     pair_between(db, member_id, from, today, now).await
 }
 
-async fn pair_between(
+/// Pairs the transfer legs of the member's visible accounts booked from `from` to `to`, categorises
+/// them virement-interne in one transaction and returns the number of rows it recategorised.
+/// A second run changes nothing: a leg already in a TRANSFER category keeps it.
+///
+/// Rows up to MAX_DAY_GAP days past either end of the window are loaded only as rivals that make a
+/// group ambiguous: a pair is taken only when both legs sit inside it.
+pub async fn pair_between(
     db: &Db,
     member_id: i64,
     from: NaiveDate,
@@ -248,25 +238,40 @@ impl DividendClassifier for NoDividendClassifier {
 /// ReceivedDividendClassifier.afterImport: classifies dividends, leaves PayPal copies out of the
 /// budget, then pairs transfers, so neither a recognised dividend nor a copy is ever paired; the
 /// PayPal pass runs again after, so a PayPal row pairing just took gives its copy back at once.
+/// Pairing and the PayPal pass look back LOOKBACK_DAYS, or to the oldest row stored since
+/// `import_started` and the other leg it may have before it: a connector may read a year at once.
 /// Best effort: each pass is isolated, and a failure, its commit included, is logged and never
 /// reaches the caller.
 pub async fn after_import(
     db: &Db,
     classifier: &dyn DividendClassifier,
     member_id: i64,
+    import_started: DateTime<Utc>,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) {
+    let recent = today - Days::new(LOOKBACK_DAYS);
+    let from = match transactions::oldest_synced_since(db, member_id, import_started).await {
+        Ok(oldest) => oldest.map_or(recent, |date| recent.min(date - Days::new(MAX_DAY_GAP))),
+        Err(e) => {
+            tracing::error!("Import window unknown for member {member_id}: {e}");
+            recent
+        }
+    };
     if let Err(e) = classifier.classify_recent(db, member_id, today, now).await {
         tracing::error!("Dividend classification failed for member {member_id}: {e}");
     }
-    if let Err(e) = super::paypal::leave_paypal_copies_out_of_budget(db, member_id, today).await {
+    if let Err(e) =
+        super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today).await
+    {
         tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
     }
-    if let Err(e) = pair_recent(db, member_id, today, now).await {
+    if let Err(e) = pair_between(db, member_id, from, today, now).await {
         tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
     }
-    if let Err(e) = super::paypal::leave_paypal_copies_out_of_budget(db, member_id, today).await {
+    if let Err(e) =
+        super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today).await
+    {
         tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
     }
 }

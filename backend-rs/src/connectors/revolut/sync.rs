@@ -417,6 +417,7 @@ pub async fn confirm_sync(
     let selected: HashSet<Option<&str>> =
         selected_external_ids.iter().map(Option::as_deref).collect();
     let is_selected = |data: &RevolutAccountData| selected.contains(&data.external_id.as_deref());
+    let started = state.clock.now();
     let categorization = load_categorization(state, member_id).await?;
     prefetch_rates(
         state,
@@ -453,6 +454,7 @@ pub async fn confirm_sync(
         &state.db,
         &*state.ledger.dividends,
         member_id,
+        started,
         state.clock.today(),
         state.clock.now(),
     )

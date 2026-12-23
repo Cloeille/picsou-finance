@@ -2,11 +2,11 @@
 
 use std::str::FromStr;
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{Days, NaiveDate, TimeZone, Utc};
 use picsou::db::Db;
 use picsou::ledger::model::{AccountType, NewTransaction};
 use picsou::ledger::paypal::leave_paypal_copies_out_of_budget;
-use picsou::ledger::transfers::{NoDividendClassifier, after_import};
+use picsou::ledger::transfers::{LOOKBACK_DAYS, NoDividendClassifier, after_import};
 use picsou::ledger::{accounts, transactions};
 use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp, epoch};
 use rust_decimal::Decimal;
@@ -17,6 +17,10 @@ const REFUND: &str = "VIR SEPA PAYPAL (EUROPE) S.A R.L. ET CIE";
 
 fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, 14).unwrap()
+}
+
+fn recent(today: NaiveDate) -> NaiveDate {
+    today - Days::new(LOOKBACK_DAYS)
 }
 
 struct Fixture {
@@ -89,7 +93,7 @@ impl Fixture {
     }
 
     async fn run(&self) -> usize {
-        leave_paypal_copies_out_of_budget(self.db(), self.member, today())
+        leave_paypal_copies_out_of_budget(self.db(), self.member, recent(today()), today())
             .await
             .unwrap()
     }
@@ -103,7 +107,15 @@ async fn after_import_leaves_the_bank_debit_of_a_paypal_purchase_out_of_the_budg
         .await;
     let debit = f.tx(f.bank, "2026-11-06", DEBIT, "-12.5").await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert!(f.neutral(debit).await);
     assert!(!f.neutral(purchase).await);
@@ -277,6 +289,37 @@ async fn the_debit_counts_again_once_its_paypal_account_is_hidden() {
 }
 
 #[tokio::test]
+async fn after_import_reaches_the_copies_of_a_longer_import() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-03-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let debit = f.tx(f.bank, "2026-03-05", DEBIT, "-12.50").await;
+    let later = epoch() + Days::new(1);
+
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        later,
+        today(),
+        later,
+    )
+    .await;
+    assert!(!f.neutral(debit).await, "stored by an earlier import");
+
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        later,
+    )
+    .await;
+    assert!(f.neutral(debit).await);
+}
+
+#[tokio::test]
 async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget() {
     let f = Fixture::new().await;
     let other = f.app.create_managed_member("Other").await;
@@ -286,7 +329,7 @@ async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget
     let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
 
     assert_eq!(f.run().await, 0);
-    leave_paypal_copies_out_of_budget(f.db(), other, today())
+    leave_paypal_copies_out_of_budget(f.db(), other, recent(today()), today())
         .await
         .unwrap();
     assert!(!f.neutral(debit).await);
@@ -303,12 +346,28 @@ async fn a_paypal_row_paired_as_a_transfer_takes_no_part() {
         .await;
     let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
     let credit = f.tx(f.bank, "2026-11-04", REFUND, "50").await;
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
     assert!(!f.neutral(debit).await, "after the first sync");
     f.tx(f.paypal, "2026-11-03", "Example Merchant Ltd", "50")
         .await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     let purchase = transactions::find_by_id_and_member(f.db(), purchase, f.member)
         .await
@@ -332,7 +391,15 @@ async fn a_purchase_on_another_paypal_account_makes_no_refund() {
     let withdrawal = f.tx(other, "2026-11-05", "Withdrawal", "-50").await;
     let credit = f.tx(f.bank, "2026-11-06", REFUND, "50").await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert!(!f.neutral(credit).await);
     let withdrawal = transactions::find_by_id_and_member(f.db(), withdrawal, f.member)
@@ -348,11 +415,27 @@ async fn a_bank_row_paired_as_a_transfer_is_no_copy() {
     // Money put on PayPal from the bank, paired as a transfer before the purchase synced.
     f.tx(f.paypal, "2026-11-02", "Top-up", "50").await;
     let top_up = f.tx(f.bank, "2026-11-02", DEBIT, "-50").await;
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
     f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
         .await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert!(!f.neutral(top_up).await);
 }
@@ -367,7 +450,7 @@ async fn recategorizing_gives_back_the_bank_debit_of_a_purchase_pairing_took() {
     let debit = f.tx(f.bank, "2026-06-03", DEBIT, "-40").await;
     let june = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
     assert_eq!(
-        leave_paypal_copies_out_of_budget(f.db(), f.member, june)
+        leave_paypal_copies_out_of_budget(f.db(), f.member, recent(june), june)
             .await
             .unwrap(),
         1

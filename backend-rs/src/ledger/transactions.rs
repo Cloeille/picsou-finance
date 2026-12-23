@@ -169,6 +169,23 @@ pub async fn find_by_accounts_between<'e>(
     .await
 }
 
+/// The date of the oldest synced row of the member's visible accounts stored since `since`.
+pub async fn oldest_synced_since<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    since: DateTime<Utc>,
+) -> sqlx::Result<Option<NaiveDate>> {
+    crate::db::query_scalar(
+        "SELECT MIN(t.date) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.hidden = false \
+         AND t.is_manual = false AND t.created_at >= $2",
+    )
+    .bind(member_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
 /// The account's trade rows of the given types, oldest first.
 pub async fn find_by_account_and_tx_types<'e>(
     db: impl DbExec<'e>,
