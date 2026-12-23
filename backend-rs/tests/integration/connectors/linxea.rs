@@ -10,7 +10,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle,
 };
 
 const URL: &str = "LINXEA_AUTH_URL";
@@ -647,4 +648,11 @@ async fn deleting_the_last_linxea_account_forgets_a_parked_login() {
         .await;
     assert_eq!(late.json()["code"], "AUTH_ATTEMPT_EXPIRED");
     assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    portfolio_answers(&sidecar, portfolio("state-2", recent_operations())).await;
+    check_kept_by_hand(BANK, URL, "/api/linxea", &sidecar, "linxea_C-1").await;
 }
