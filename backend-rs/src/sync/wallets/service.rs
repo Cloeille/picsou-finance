@@ -410,6 +410,13 @@ async fn try_write(
     let today = state.clock.today();
     repo::set_last_synced(&mut *conn, wallet.id, now).await?;
 
+    if let Some(account) =
+        accounts::find_by_external_id_and_member(&mut *conn, &external_id(wallet), member_id)
+            .await?
+        && accounts::kept_by_hand(&account, &prepared.native_symbol)
+    {
+        return Ok(Some(account));
+    }
     let Some(mut account) = resolve_account(conn, wallet, prepared, member_id, now).await? else {
         return Ok(None);
     };

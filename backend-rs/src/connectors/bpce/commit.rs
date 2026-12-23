@@ -21,6 +21,7 @@ use crate::ledger::members;
 use crate::ledger::model::{
     Account, AccountType, CardNature, Category, CategoryKind, NewTransaction, Transaction,
 };
+use crate::ledger::purchase_history;
 use crate::ledger::snapshots;
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -148,9 +149,9 @@ fn tag(
 }
 
 impl Write<'_> {
-    /// The account's upserted rows, or nothing when the user deleted it. The provider label is
-    /// rewritten on every sync; a logo is set on a new account and only filled on one that has
-    /// none.
+    /// The account's upserted rows, or nothing when the user deleted it or keeps it by hand. The
+    /// provider label is rewritten on every sync; a logo is set on a new account and only filled on
+    /// one that has none.
     async fn upsert_account(
         &mut self,
         conn: &mut DbHandle<'_>,
@@ -163,6 +164,9 @@ impl Write<'_> {
             accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id)
                 .await?;
         let mut account = match existing {
+            Some(account) if accounts::kept_by_hand(&account, self.bank.provider()) => {
+                return Ok(());
+            }
             Some(account) => account,
             None => {
                 if accounts::exists_soft_deleted_by_external_id(
@@ -296,6 +300,15 @@ impl Write<'_> {
                     .await?;
                 }
             }
+            // New terms move the days carried back before the loan's synced history (#1490).
+            purchase_history::refresh(
+                conn,
+                &*self.state.ledger.prices,
+                account,
+                self.state.clock.today(),
+                self.synced_at,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -317,6 +330,7 @@ impl Write<'_> {
                 self.member_id,
             )
             .await?
+            .filter(|a| !a.is_kept_by_hand())
             .map(|a| a.id)),
             [only] if !only.iban_ambiguous => Ok(self.saved.get(&only.external_id).map(|a| a.id)),
             _ => Ok(None),

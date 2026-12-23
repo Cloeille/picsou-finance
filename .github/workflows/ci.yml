@@ -9,13 +9,20 @@ on:
   push:
     branches: [main, 'release/**']
     tags: ['[0-9]*', 'v[0-9]*']
+  # Every night on main, desktop-macos alone: GitHub gives the account five macOS runners, so a
+  # burst of merges left that job queued for hours (`changes` selects it, the push run skips it).
+  schedule:
+    - cron: '17 2 * * *'
 
 permissions: {contents: read}
 
-# A new push to a pull request cancels its stale run. Every other run gets its own
-# group: a shared group would still replace a queued main push with the next one.
+# A new push to a pull request cancels its stale run. Pushes to main share one group: the
+# running run ends, and of those waiting GitHub keeps only the newest. So main tests and
+# publishes its newest commit, in order, and a commit merged during a burst may have no run of
+# its own (docs/decisions/2026-12-23-one-main-ci-run-at-a-time.md). Tags, release branches and
+# the nightly run keep a group each: none of them may be replaced.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -26,8 +33,9 @@ jobs:
     timeout-minutes: 5
     permissions: {contents: read, pull-requests: read}
     outputs:
-      # The jobs to run, as a JSON list; `all` is 'true' when the filter did not run.
-      all: ${{ steps.filter.outcome == 'skipped' }}
+      # The jobs to run, as a JSON list; `all` is 'true' when the filter did not run, except on
+      # the nightly run, which names its one job.
+      all: ${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped' }}
       # Use the final selection, after draft and deleted-connector filtering.
       wide: >-
         ${{ steps.filter.outcome == 'skipped' ||
@@ -71,7 +79,8 @@ jobs:
             compose-sidecar-build: [*workflows, 'services/**', 'docker/docker-compose.yml', 'docker/compose.sqlite.yml']
             # The shell links the backend: Linux verifies that on every backend PR, while
             # Windows and macOS run on PRs only when desktop, its Python/Playwright pins or
-            # the shared sidecar libraries bundled on desktop change (and on every push to main).
+            # the shared sidecar libraries bundled on desktop change. Windows also runs on every
+            # push to main, macOS every night.
             desktop: [*backend-rs, 'desktop/**']
             desktop-windows: [*workflows, 'desktop/**', 'services/base/requirements.txt',
                               'services/base/requirements-chromium.txt', 'services/base/Dockerfile',
@@ -92,8 +101,8 @@ jobs:
         id: sidecars
         env:
           # Over 1000 paths, every sidecar runs: the list stays under the 128 KiB env limit.
-          ALL: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}
-          CHANGES: ${{ steps.filter.outputs.changes }}
+          ALL: ${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}
+          CHANGES: ${{ github.event_name == 'schedule' && '["desktop-macos"]' || steps.filter.outputs.changes }}
           FILES: ${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}
           DRAFT: ${{ github.event.pull_request.draft == true }}
         run: python3 .github/scripts/sidecars.py --select
@@ -419,18 +428,19 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - *checkout
-      # The shell's dependencies, compiled: restored by every run, saved by branch pushes only.
+      # The shell's dependencies, compiled: restored by every run, saved by branch pushes and the
+      # nightly run only.
       - &desktop-rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
-          save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
-      # Seed a standalone Cargo registry cache on branch pushes so desktop-release.yml (which uses
+          save-if: ${{ github.event_name != 'pull_request' && github.ref_type == 'branch' }}
+      # Seed a standalone Cargo registry cache on branch pushes and nightly so desktop-release.yml (which uses
       # a different release profile and Ubuntu base) avoids re-downloading crates from crates.io.
       - &desktop-cargo-registry-lookup
         name: Check Cargo registry cache
         id: cargo-registry-cache
-        if: github.event_name == 'push' && github.ref_type == 'branch'
+        if: github.event_name != 'pull_request' && github.ref_type == 'branch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -448,7 +458,7 @@ jobs:
           cargo build --locked --release
       - &desktop-cargo-registry-save
         name: Save Cargo registry cache
-        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.cargo-registry-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref_type == 'branch' && steps.cargo-registry-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -590,7 +600,7 @@ jobs:
   # ready, a sidecar on demand, loopback only, nothing left after a hard kill, a backup on update.
   desktop-macos:
     needs: changes
-    if: github.ref_type != 'tag' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'desktop-macos'))
+    if: github.ref_type != 'tag' && (github.event_name != 'push' || github.ref != 'refs/heads/main') && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'desktop-macos'))
     runs-on: macos-latest
     timeout-minutes: 40
     env: *desktop-build-env
@@ -839,6 +849,10 @@ jobs:
   # independent checks: neither ships in the images, so their failures must not
   # prevent application images from being published.
   ci-ok:
+    # A draft reports under another name: `ci-ok` is a required check, and GitHub reads a check by
+    # its name and commit. The light run's green would otherwise let a pull request merge as soon
+    # as it is marked ready, before its full run ends.
+    name: ${{ github.event.pull_request.draft && 'ci-ok-draft' || 'ci-ok' }}
     if: always()
     needs: [changes, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, compose-sidecar-build, workflow-inventory]
     runs-on: ubuntu-latest

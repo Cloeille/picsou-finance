@@ -282,6 +282,7 @@
     "sell": "Venta",
     "dividend": "Dividendo",
     "fee": "Comisión",
+    "interest": "Intereses",
     "deposit": "Depósito",
     "withdrawal": "Retirada",
     "description": "Descripción",
@@ -309,6 +310,7 @@
     "peerLoanSetupHint": "El importe prestado y la cuenta de tesorería se indican en el paso siguiente, en la página del préstamo.",
     "accountType": "Tipo de cuenta",
     "provider": "Entidad",
+    "providerFromSync": "La conexión bancaria determina esta entidad.",
     "bankPickerHint": "Elige tu banco de la lista para mostrar su logotipo.",
     "insurerPlaceholder": "CNP Assurances, Suravenir…",
     "insurerBadge": "Aseguradora",
@@ -583,6 +585,7 @@
       "tier": "Nivel patrimonial",
       "inherit": "Dejar que Picsou decida",
       "inferred": "Detectado automáticamente: {{value}}",
+      "inferredFrom": "Detectado automáticamente a partir de {{source}}: {{value}}",
       "tierHint": "Indíquelo solo si el valor no pertenece al nivel de su cuenta — por ejemplo un ETC de oro o un ETP de bitcoin en una cuenta de valores.",
       "listTitle": "Líneas por clasificar",
       "missing": "Falta: {{fields}}",
@@ -601,7 +604,7 @@
       "others_other": "{{count}} líneas más"
     },
     "alerts": {
-      "SINGLE_ASSET_CONCENTRATION": "{{label}} representa el {{percent}} de su patrimonio: un solo activo concentra el riesgo.",
+      "SINGLE_ASSET_CONCENTRATION": "{{label}} representa el {{percent}} del total de sus saldos positivos.",
       "EMPTY_TIER": "Nada en {{label}}: esta bolsa está vacía, no solo por debajo del objetivo.",
       "CUSHION_OVERFUNDED": "{{value}} por encima de su objetivo de colchón: dinero disponible para colocar."
     },
@@ -1087,6 +1090,8 @@
     "type": "Tipo",
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
+    "followedPrice": "Cotización de {{target}}",
+    "kindFollowed": "{{kind}} (a partir de {{target}})",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
@@ -1098,6 +1103,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
+      "followed": "Composición de {{target}}",
       "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
@@ -1364,7 +1370,7 @@
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
       "property": "Casa, piso, terreno…",
-      "revolut": "Phone + passcode, on-demand sync",
+      "revolut": "Inicio de sesión en Revolut en una ventana del navegador",
       "fortuneo": "Sincronizar tus cuentas Fortuneo",
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
       "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
@@ -1462,6 +1468,7 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proDescription": "Cuentas de empresa",
+      "n26SpacesDescription": "Solo la cuenta principal. Para tener también tus Espacios, elige el país {{country}}.",
       "add": "Añadir un banco",
       "noAccountsShort": "El banco no compartió ninguna cuenta con Picsou. Vuelva a conectarse y marque las cuentas que compartir en la pantalla de su banco."
     },
@@ -1520,12 +1527,16 @@
       "disconnectConfirm": "¿Eliminar la conexión de Interactive Brokers guardada?",
       "connected": "Conectado",
       "statusError": "Falló la última sincronización",
+      "statusTokenRefused": "Token rechazado",
+      "replaceTokenHint": "Interactive Brokers rechazó el token Flex guardado: puede que haya caducado, se haya revocado o se haya pegado mal. Compruébalo o genera uno nuevo en Client Portal (Flex Web Service Configuration) y pégalo aquí con el ID de la Flex Query para reanudar la sincronización.",
+      "replaceToken": "Reemplazar el token",
       "lastSync": "Última sync",
       "neverSynced": "Nunca sincronizado",
       "syncedToast": "Interactive Brokers sincronizado: {{count}} cuenta(s)",
       "errors": {
         "connectFailed": "No se pudo guardar la conexión. Verifica el token y el ID de consulta.",
         "syncFailed": "Falló la sincronización de Interactive Brokers. Verifica tu token o inténtalo de nuevo.",
+        "tokenRefused": "Interactive Brokers rechazó el token Flex: puede que haya caducado, se haya revocado o se haya pegado mal. Compruébalo o genera uno nuevo en Client Portal y pégalo en esta pestaña.",
         "disconnectFailed": "No se pudo eliminar la conexión. Inténtalo de nuevo."
       },
       "guide": {
@@ -1880,7 +1891,7 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut pide una aprobación en tu teléfono: «Iniciar sesión» abre su página para introducir tus credenciales.",
+      "revolutManualInfo": "El inicio de sesión en Revolut no está disponible en esta instalación: «Iniciar sesión» abre la página que explica cómo activarlo.",
       "syncOne": "Sincronizar {{name}}",
       "actions": {
         "sync": "Sincronizar",
@@ -1907,8 +1918,9 @@
         "count_one": "{{count}} cuenta omitida, detalle abajo.",
         "count_other": "{{count}} cuentas omitidas, detalle abajo.",
         "title": "Omitidas en la última sincronización",
-        "per": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
+        "account": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
         "perNew": "No se pudo leer un PER; aún no está en Picsou.",
+        "accountNew": "No se pudo leer una cuenta de inversión; aún no está en Picsou.",
         "thirdParty_one": "{{count}} cuenta de otro banco agregada por BoursoBank no se importa; conecte ese banco directamente.",
         "thirdParty_other": "{{count}} cuentas de otros bancos agregadas por BoursoBank no se importan; conecte esos bancos directamente."
       },
@@ -2244,8 +2256,8 @@
       "scope": "Sincroniza tus planes de ahorro salarial de Crédit Mutuel o CIC (PEE, PEG, PERCOL) y los fondos que contienen: participaciones, valor liquidativo y plusvalía.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Usuario o contraseña incorrectos.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Usuario o contraseña incorrectos. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
@@ -2283,8 +2295,8 @@
       "scope": "Sincroniza tus cuentas corrientes y de ahorro de CIC o Crédit Mutuel (Livret A, LDDS, PEL…), que la conexión bancaria PSD2 no devuelve. Solo saldos.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
@@ -2301,11 +2313,12 @@
       "screen": "Navegador remoto",
       "input": "Entrada de teclado",
       "placeholder": "Escribe aquí",
-      "scrollUp": "Desplazar hacia arriba",
-      "scrollDown": "Desplazar hacia abajo",
       "backspace": "Retroceso",
       "tab": "Tabulador",
       "enter": "Intro",
+      "keyboardOpen": "Mostrar el teclado",
+      "keyboardClose": "Ocultar el teclado",
+      "hintDismiss": "Cerrar la sugerencia",
       "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
       "connecting": "Conectando con la pantalla remota…",
       "reconnecting": "Conexión perdida. Nuevo intento en breve…"
@@ -2339,6 +2352,15 @@
         "serverError": "No se pudo conectar con American Express. Inténtelo de nuevo."
       },
       "historyLimit": "AMEX limita el historial a las transacciones que expone su API; puede que las más antiguas no estén disponibles.",
+      "autoReconnect": {
+        "label": "Reconexión automática",
+        "login": "Identificador de American Express",
+        "password": "Contraseña de American Express",
+        "notice": "Cifrada en este servidor. Picsou la escribe en la página de American Express cuando la sesión ha caducado. Se borra si American Express la rechaza. Si American Express pide un código de un solo uso, el intento automático se detiene y usted vuelve a iniciar sesión.",
+        "save": "Guardar",
+        "saving": "Guardando…",
+        "error": "No se pudo cambiar la reconexión automática. Inténtelo de nuevo."
+      },
       "recoverHistory": "Recuperar historial disponible",
       "recoveringHistory": "Recuperando historial…",
       "webview": {
@@ -2353,13 +2375,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
+      "unavailable": "El inicio de sesión en Revolut no está disponible en esta instalación. En Docker, activa el perfil de Compose «revolut» (el servicio revolut-auth) y reinicia.",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
-      "forget": "Forget credentials",
+      "forget": "Olvidar la conexión con Revolut",
       "lastSync": "Last sync",
       "notConnected": "Not connected",
       "syncSuccess": "Your accounts are up to date.",
@@ -2371,7 +2391,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut te pide demostrar que eres humano (captcha) y Picsou no puede hacerlo por ti. El inicio de sesión no puede continuar. Inténtalo de nuevo más tarde.",
-        "upstreamFormatChanged": "El inicio de sesión no se completó. Comprueba tu número de teléfono e inténtalo de nuevo.",
+        "upstreamFormatChanged": "El inicio de sesión no se completó. Inténtalo de nuevo.",
         "authAttemptExpired": "El intento de inicio de sesión ha caducado. Vuelve a intentarlo.",
         "sessionExpired": "Tu sesión de Revolut ha caducado. Vuelve a conectarte.",
         "serverError": "No se pudo conectar con Revolut. Inténtalo de nuevo."
@@ -2388,6 +2408,7 @@
         "noneSelected": "Marca al menos una cuenta para importar."
       },
       "webview": {
+        "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
         "connect": "Conectar con Revolut",
         "reconnect": "Reconectar Revolut",
@@ -2624,12 +2645,6 @@
       "noSession": "Sin sesión",
       "sessionActive": "Sesión activa",
       "scope": "Importa cuentas corrientes, ahorro, cuentas de valores (PEA, cuenta de valores) con sus posiciones, seguro de vida (solo saldo) y préstamos, en la medida en que el sitio del banco los muestre. Los productos que Picsou no reconoce se listan, nunca se adivinan.",
-      "notice": {
-        "neverStored": "Tu contraseña nunca se guarda: la pulsas en el teclado del propio banco, mostrado abajo.",
-        "noRetry": "Solo se hace un intento. Una contraseña errónea cuenta para el límite del banco y no se reintenta nada automáticamente.",
-        "lockRisk": "Demasiados intentos fallidos pueden bloquear tu acceso en el banco.",
-        "unverified": "Aún no verificado con una cuenta real: se revisó la página de inicio de sesión, pero el segundo factor y la importación siguen el módulo de código abierto woob."
-      },
       "approvalPrompt": "Aprueba el inicio de sesión en la aplicación móvil de tu banco.",
       "approvalHint": "Esta página espera tu aprobación y luego importa tus cuentas. Si no aparece ninguna notificación, comprueba qué dispositivo está vinculado a Clé Digitale o abre la aplicación en Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Tiempo restante:",
@@ -2699,7 +2714,8 @@
     "keypad": {
       "incomplete": "Introduce todas las cifras antes de validar."
     },
-    "fileMissing": "Elige primero un archivo."
+    "fileMissing": "Elige primero un archivo.",
+    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco."
   },
   "settings": {
     "install": {
@@ -3379,6 +3395,7 @@
     "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
     "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
+    "chunkDesc": "No se ha podido cargar una parte de Picsou. Recarga la página. Si este mensaje vuelve a aparecer, borra la caché del sitio en tu navegador o desactiva sus extensiones.",
     "reload": "Recargar página",
     "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
     "notFoundTitle": "Página no encontrada",
@@ -3387,6 +3404,7 @@
     "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Una acción iniciada antes del cambio de perfil no se ha completado.",
     "dashboard": {
       "title": "Familia",
       "sharedNetWorth": "Patrimonio compartido",
@@ -3536,7 +3554,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Sync all your Revolut assets (accounts, pockets, vaults) with your phone number + passcode and an approval on your mobile."
+          "description": "Sincroniza todos tus activos de Revolut (cuentas, pockets, vaults) iniciando sesión tú mismo en Revolut y aprobándolo en el móvil."
         },
         "fortuneo": {
           "title": "Fortuneo",
@@ -3699,7 +3717,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Aquí no hay nada que configurar: conectarás Revolut con tu número, tu código de acceso y la aprobación en tu app móvil al añadir la cuenta.",
+      "body": "Aquí no hay nada que configurar: al añadir la cuenta, iniciarás sesión tú mismo en Revolut en una ventana del navegador y lo aprobarás en tu app móvil.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"

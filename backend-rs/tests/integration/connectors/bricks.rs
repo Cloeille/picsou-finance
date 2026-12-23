@@ -7,7 +7,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, session_of, settle, sync_stored,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, session_of, settle,
+    sync_stored,
 };
 
 const URL: &str = "BRICKS_AUTH_URL";
@@ -392,4 +393,21 @@ async fn codes_have_their_own_rate_limit_apart_from_sign_ins() {
         "INVALID_OTP",
         "a code is still checked after five sign-ins"
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        portfolio(
+            vec![contract("p-1", false, "450.00")],
+            "450.00",
+            "20.05",
+            "refreshed-state",
+        ),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "bricks_property_p-1").await;
 }

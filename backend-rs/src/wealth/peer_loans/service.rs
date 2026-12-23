@@ -871,7 +871,8 @@ async fn sync_lending_leg(
 }
 
 /// Mirrors one repayment on the manual cash account: capital is a transfer, interest is real
-/// income left uncategorised so the cashflow counts it by sign; a write-off moves no cash.
+/// income, typed `INTEREST` so transfer pairing leaves it alone and left uncategorised so the
+/// cashflow counts it by sign; a write-off moves no cash.
 async fn sync_repayment_leg(
     conn: &mut DbHandle<'_>,
     ctx: &mut WriteContext<'_>,
@@ -899,7 +900,11 @@ async fn sync_repayment_leg(
             format!("Remboursement — {}", account.name)
         }),
         amount: Some(repayment.amount),
-        tx_type: Some(TransactionType::Deposit),
+        tx_type: Some(if interest {
+            TransactionType::Interest
+        } else {
+            TransactionType::Deposit
+        }),
         currency: Some("EUR".to_owned()),
         category_id: if interest {
             None
@@ -927,8 +932,8 @@ async fn sync_repayment_leg(
             update_transaction(
                 conn,
                 ctx.entry(),
-                linked.id,
-                cash_id,
+                &ctx.categorization.knowledge_base,
+                (linked.id, cash_id),
                 ctx.member_id,
                 &leg,
                 no_instrument,

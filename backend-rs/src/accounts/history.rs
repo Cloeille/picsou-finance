@@ -144,13 +144,14 @@ async fn history_changes(
     for row in snapshots::forward_fill_data(&mut *conn, from, Some(&ids)).await? {
         changes.entry(row.date).or_insert_with(Vec::new).push(row);
     }
-    // Only an insurer's last statement can seed the window. It adds no date to the chart.
-    let insurer_ids: Vec<_> = list
-        .iter()
-        .filter(|a| providers::is_insurer_contract(a))
-        .map(|a| a.id)
-        .collect();
-    for row in snapshots::latest_before(&mut *conn, &insurer_ids, from).await? {
+    // Each account's last point before the window seeds it, and the window's first day shows the
+    // seeds: an account with no point inside, or whose first one comes later, is worth its last
+    // known value until then (#1300).
+    let before = snapshots::latest_before(&mut *conn, &ids, from).await?;
+    if !before.is_empty() {
+        changes.entry(from).or_default();
+    }
+    for row in before {
         changes.entry(row.date).or_default().push(row);
     }
     Ok(changes)
@@ -211,7 +212,8 @@ pub(crate) async fn build_history_preloaded(
         return Ok(Vec::new());
     }
     let today = state.clock.today();
-    let from = minus_months(today, months);
+    // A negative count would open the window after today.
+    let from = minus_months(today, months).min(today);
     let changes = history_changes(&mut *conn, from, list).await?;
     let per_ids: HashSet<i64> = list
         .iter()

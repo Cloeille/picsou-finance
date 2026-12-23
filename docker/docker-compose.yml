@@ -3,7 +3,7 @@ services:
     # Pre-built image published to GHCR by .github/workflows/docker.yml.
     # `docker compose pull` fetches it; `docker compose up --build` rebuilds
     # from source instead (for contributors).
-    image: ghcr.io/cloeille/picsou-finance:latest
+    image: ghcr.io/cloeille/picsou-finance:${PICSOU_TAG:-latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -50,10 +50,10 @@ services:
       # trusted forwarded-address peer.
       PICSOU_PROXY_IP: ${PICSOU_PROXY_IP:-172.30.253.2}
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-      # Optional: set APP_NATIVE_SIDECARS=true in docker/.env to run the 6 pure-HTTP
-      # connectors (bourso, cic, cmes, degiro, natixis, sofidy) natively in-process
-      # without spinning up their Python sidecar containers.
-      APP_NATIVE_SIDECARS: ${APP_NATIVE_SIDECARS:-false}
+      # The app talks to bourso, cic, cmes, degiro and natixis itself. Set
+      # APP_NATIVE_SIDECARS=false in docker/.env to use their Python containers instead,
+      # which the next release removes. Sofidy always runs in the app.
+      APP_NATIVE_SIDECARS: ${APP_NATIVE_SIDECARS:-true}
     healthcheck:
       test: ["CMD", "/usr/local/bin/picsou", "healthcheck"]
       interval: 30s
@@ -70,6 +70,7 @@ services:
       db-net:
       fortuneo-auth-net:
       amex-auth-net:
+      revolut-auth-net:
       tls-proxy:
         aliases:
           - app-tls
@@ -78,7 +79,7 @@ services:
   # 0600 root), so hand it over once per start. Same image, no new dependency. Bind mounts where
   # chown is ignored (NAS, CIFS) need mount options uid=1000,gid=1000 instead.
   data-permissions:
-    image: ghcr.io/cloeille/picsou-finance:latest
+    image: ghcr.io/cloeille/picsou-finance:${PICSOU_TAG:-latest}
     user: "0:0"
     entrypoint: ["chown", "-R", "1000:1000", "/data"]
     restart: "no"
@@ -135,15 +136,15 @@ services:
   # published sidecars are built from, so nothing is downloaded twice.
   # `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
-    image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["amex", "bienpreter", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "sofidy", "all-connectors"]
+    image: ghcr.io/cloeille/picsou-finance/sidecar-python:${PICSOU_TAG:-latest}
+    profiles: ["amex", "bienpreter", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "revolut", "all-connectors"]
     build:
       context: ../services/base
       target: python
     scale: 0
 
   sidecar-chromium:
-    image: ghcr.io/cloeille/picsou-finance/sidecar-chromium:latest
+    image: ghcr.io/cloeille/picsou-finance/sidecar-chromium:${PICSOU_TAG:-latest}
     profiles: ["amundi", "banque-populaire", "bourse-direct", "caisse-epargne", "corum", "fortuneo", "lbp", "tr", "all-connectors"]
     build:
       context: ../services/base
@@ -151,15 +152,15 @@ services:
     scale: 0
 
   sidecar-camoufox:
-    image: ghcr.io/cloeille/picsou-finance/sidecar-camoufox:latest
-    profiles: ["bnp", "bricks", "premiere-brique", "revolut", "all-connectors"]
+    image: ghcr.io/cloeille/picsou-finance/sidecar-camoufox:${PICSOU_TAG:-latest}
+    profiles: ["bnp", "bricks", "premiere-brique", "all-connectors"]
     build:
       context: ../services/base
       target: camoufox
     scale: 0
 
   tr-auth:
-    image: ghcr.io/cloeille/picsou-finance/tr-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/tr-auth:${PICSOU_TAG:-latest}
     profiles: ["tr", "all-connectors"]
     build:
       context: ../services/tr-auth
@@ -176,28 +177,34 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   revolut-auth:
-    image: ghcr.io/cloeille/picsou-finance/revolut-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/revolut-auth:${PICSOU_TAG:-latest}
     profiles: ["revolut", "all-connectors"]
     build:
       context: ../services/revolut-auth
       dockerfile: Dockerfile
       args:
-        SIDECAR_BASE: sidecar-camoufox
+        SIDECAR_BASE: sidecar-python
       additional_contexts:
-        sidecar-camoufox: service:sidecar-camoufox
+        sidecar-python: service:sidecar-python
     restart: unless-stopped
+    # Reaps the Firefox processes the login leaves behind.
     init: true
     mem_limit: 1g
+    # Firefox needs more shared memory than Docker's 64 MB default. It counts against mem_limit.
+    shm_size: 512m
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     volumes:
       - revolut_profiles:/data/revolut-profiles
+    networks:
+      - revolut-auth-net
+      - revolut-egress
 
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
+  # Deprecated: used only with APP_NATIVE_SIDECARS=false, and removed in the next release.
   bourso-auth:
-    image: ghcr.io/cloeille/picsou-finance/bourso-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/bourso-auth:${PICSOU_TAG:-latest}
     profiles: ["bourso", "all-connectors"]
     build:
       context: ../services/bourso-auth
@@ -214,7 +221,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   caisse-epargne-auth:
-    image: ghcr.io/cloeille/picsou-finance/caisse-epargne-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/caisse-epargne-auth:${PICSOU_TAG:-latest}
     profiles: ["caisse-epargne", "all-connectors"]
     build:
       context: ../services/caisse-epargne-auth
@@ -234,7 +241,7 @@ services:
       CE_LOG_PRODUCT_DETAILS: ${CE_LOG_PRODUCT_DETAILS:-}
 
   credit-agricole-auth:
-    image: ghcr.io/cloeille/picsou-finance/credit-agricole-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/credit-agricole-auth:${PICSOU_TAG:-latest}
     profiles: ["credit-agricole", "all-connectors"]
     build:
       context: ../services/credit-agricole-auth
@@ -251,7 +258,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   bnp-auth:
-    image: ghcr.io/cloeille/picsou-finance/bnp-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/bnp-auth:${PICSOU_TAG:-latest}
     profiles: ["bnp", "all-connectors"]
     build:
       context: ../services/bnp-auth
@@ -262,14 +269,14 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   lbp-auth:
-    image: ghcr.io/cloeille/picsou-finance/lbp-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/lbp-auth:${PICSOU_TAG:-latest}
     profiles: ["lbp", "all-connectors"]
     build:
       context: ../services/lbp-auth
@@ -290,7 +297,7 @@ services:
       LBP_EXTRA_CDN_HOSTS: ${LBP_EXTRA_CDN_HOSTS:-}
 
   banque-populaire-auth:
-    image: ghcr.io/cloeille/picsou-finance/banque-populaire-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/banque-populaire-auth:${PICSOU_TAG:-latest}
     profiles: ["banque-populaire", "all-connectors"]
     build:
       context: ../services/banque-populaire-auth
@@ -308,7 +315,7 @@ services:
       CE_LOG_PRODUCT_DETAILS: ${CE_LOG_PRODUCT_DETAILS:-}
 
   bourse-direct-auth:
-    image: ghcr.io/cloeille/picsou-finance/bourse-direct-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/bourse-direct-auth:${PICSOU_TAG:-latest}
     profiles: ["bourse-direct", "all-connectors"]
     build:
       context: ../services/bourse-direct-auth
@@ -325,7 +332,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   amundi-auth:
-    image: ghcr.io/cloeille/picsou-finance/amundi-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/amundi-auth:${PICSOU_TAG:-latest}
     profiles: ["amundi", "all-connectors"]
     build:
       context: ../services/amundi-auth
@@ -342,7 +349,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   fortuneo-auth:
-    image: ghcr.io/cloeille/picsou-finance/fortuneo-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/fortuneo-auth:${PICSOU_TAG:-latest}
     profiles: ["fortuneo", "all-connectors"]
     build:
       context: ../services/fortuneo-auth
@@ -362,7 +369,7 @@ services:
       - fortuneo-egress
 
   corum-auth:
-    image: ghcr.io/cloeille/picsou-finance/corum-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/corum-auth:${PICSOU_TAG:-latest}
     profiles: ["corum", "all-connectors"]
     build:
       context: ../services/corum-auth
@@ -379,7 +386,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   bricks-auth:
-    image: ghcr.io/cloeille/picsou-finance/bricks-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/bricks-auth:${PICSOU_TAG:-latest}
     profiles: ["bricks", "all-connectors"]
     build:
       context: ../services/bricks-auth
@@ -390,32 +397,14 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
-  sofidy-auth:
-    image: ghcr.io/cloeille/picsou-finance/sofidy-auth:latest
-    profiles: ["sofidy", "all-connectors"]
-    build:
-      context: ../services/sofidy-auth
-      dockerfile: Dockerfile
-      args:
-        SIDECAR_BASE: sidecar-python
-      additional_contexts:
-        sidecar-python: service:sidecar-python
-    restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   premiere-brique-auth:
-    image: ghcr.io/cloeille/picsou-finance/premiere-brique-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/premiere-brique-auth:${PICSOU_TAG:-latest}
     profiles: ["premiere-brique", "all-connectors"]
     build:
       context: ../services/premiere-brique-auth
@@ -426,14 +415,14 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   bienpreter-auth:
-    image: ghcr.io/cloeille/picsou-finance/bienpreter-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/bienpreter-auth:${PICSOU_TAG:-latest}
     profiles: ["bienpreter", "all-connectors"]
     build:
       context: ../services/bienpreter-auth
@@ -450,7 +439,7 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   amex-auth:
-    image: ghcr.io/cloeille/picsou-finance/amex-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/amex-auth:${PICSOU_TAG:-latest}
     profiles: ["amex", "all-connectors"]
     build:
       context: ../services/amex-auth
@@ -476,9 +465,9 @@ services:
       - amex-auth-net
       - amex-egress
 
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
+  # Deprecated: used only with APP_NATIVE_SIDECARS=false, and removed in the next release.
   degiro-auth:
-    image: ghcr.io/cloeille/picsou-finance/degiro-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/degiro-auth:${PICSOU_TAG:-latest}
     profiles: ["degiro", "all-connectors"]
     build:
       context: ../services/degiro-auth
@@ -494,9 +483,9 @@ services:
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
+  # Deprecated: used only with APP_NATIVE_SIDECARS=false, and removed in the next release.
   cmes-auth:
-    image: ghcr.io/cloeille/picsou-finance/cmes-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/cmes-auth:${PICSOU_TAG:-latest}
     profiles: ["cmes", "all-connectors"]
     build:
       context: ../services/cmes-auth
@@ -512,9 +501,9 @@ services:
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
+  # Deprecated: used only with APP_NATIVE_SIDECARS=false, and removed in the next release.
   natixis-auth:
-    image: ghcr.io/cloeille/picsou-finance/natixis-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/natixis-auth:${PICSOU_TAG:-latest}
     profiles: ["natixis", "all-connectors"]
     build:
       context: ../services/natixis-auth
@@ -530,9 +519,9 @@ services:
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
-  # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
+  # Deprecated: used only with APP_NATIVE_SIDECARS=false, and removed in the next release.
   cic-auth:
-    image: ghcr.io/cloeille/picsou-finance/cic-auth:latest
+    image: ghcr.io/cloeille/picsou-finance/cic-auth:${PICSOU_TAG:-latest}
     profiles: ["cic", "all-connectors"]
     build:
       context: ../services/cic-auth
@@ -573,7 +562,7 @@ services:
       - db-net
 
   ollama:
-    image: ollama/ollama:0.40.23@sha256:fd07cd63f1f4bd2243d7d85d1b1b0ab89404ce29f21ad87128bf5e75426c93d8
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     restart: unless-stopped
     profiles: ["ollama"]
     volumes:
@@ -612,4 +601,12 @@ networks:
     driver: bridge
     internal: true
   amex-egress:
+    driver: bridge
+  # revolut-auth: like amex-auth, its API is reachable by the app only and the egress network
+  # carries its outbound traffic to Revolut. Compose cannot filter it: Helm applies the egress
+  # policy (see the ADR docs/decisions/2026-12-14-revolut-remote-browser-login.md).
+  revolut-auth-net:
+    driver: bridge
+    internal: true
+  revolut-egress:
     driver: bridge

@@ -44,6 +44,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/revolut/webview/start"),
     ("GET", "/api/revolut/webview/status/{}"),
     ("POST", "/api/revolut/webview/cancel/{}"),
+    ("GET", "/api/revolut/webview/view/{}"),
     // Additive Rust endpoints (not in Java).
     ("POST", "/api/admin/settings/ai/models"),
     ("GET", "/api/accounts/deleted"),
@@ -69,6 +70,11 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bienpreter/sync"),
     ("GET", "/api/bienpreter/status"),
     ("DELETE", "/api/bienpreter/session"),
+    ("PUT", "/api/amex/auto-reconnect"),
+    ("DELETE", "/api/amex/auto-reconnect"),
+    // The Linxea connector (#1134), written after the Java backend (status route lands with the
+    // schema plumbing to satisfy the SidecarBank::ALL status invariant).
+    ("GET", "/api/linxea/status"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

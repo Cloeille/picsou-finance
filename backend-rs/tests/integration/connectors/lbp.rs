@@ -12,7 +12,8 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, count, d, fail, member, n, seed_relabelled, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, fail, keep_by_hand,
+    member, n, seed_relabelled, settle,
 };
 
 const URL: &str = "LBP_AUTH_URL";
@@ -798,4 +799,26 @@ async fn an_unlisted_account_closes_at_zero_whatever_its_provider_label() {
             ("lbp_kept_by_hand".into(), d("50")),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "1234.56");
+    current["transactions"] = json!([tx("t1", "2026-11-01", "-12.30", "SUPERMARCHE")]);
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    keep_by_hand(&app, &client, "lbp_1001").await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_left_alone(&app, "lbp_1001").await;
 }

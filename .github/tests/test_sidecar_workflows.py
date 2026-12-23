@@ -17,6 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKER_WORKFLOW = ROOT / ".github/workflows/docker.yml"
+NIGHTLY_WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 CODEQL_WORKFLOW = ROOT / ".github/workflows/codeql.yml"
 APP_DOCKERFILE = ROOT / "docker/Dockerfile"
@@ -216,7 +217,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                         self.assertEqual(services[name]["environment"]["APP_SIDECAR_API_KEY"], "${APP_SIDECAR_API_KEY:-}")
 
     def test_sqlite_compose_wires_every_non_native_browser_sidecar_behind_profiles(self):
-        # APP_NATIVE_SIDECARS=true only covers the pure-HTTP connectors in NATIVE_SIDECAR_SERVICES.
+        # The app runs only the pure-HTTP connectors of NATIVE_SIDECAR_SERVICES by itself.
         # Every browser-based connector (Chromium and Camoufox, including tr-auth) must be defined
         # identically to docker-compose.yml behind its opt-in profile so SQLite installs can sync it.
         config_text = BACKEND_CONFIG.read_text(encoding="utf-8")
@@ -240,9 +241,10 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("tr-auth", expected_browser_sidecars)
         self.assertEqual(actual_sqlite_sidecars, expected_browser_sidecars)
-        self.assertEqual(sqlite_services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
+        for services in (pg_services, sqlite_services):
+            self.assertEqual(services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
         self.assertNotIn("depends_on", sqlite_services["app"])
-        self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net"})
+        self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net", "revolut-auth-net"})
 
         for name in expected_browser_sidecars:
             with self.subTest(sidecar=name):
@@ -263,17 +265,32 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("revolut_profiles", sqlite_doc["volumes"])
         self.assertIn("amex-profiles", sqlite_doc["volumes"])
-        # Only the AMEX pair: the other sidecars share `default`, unlike docker-compose.yml.
-        self.assertEqual(set(sqlite_doc["networks"]), {"amex-auth-net", "amex-egress"})
-        self.assertEqual(sqlite_doc["networks"], {k: v for k, v in _load(DOCKER_COMPOSE)["networks"].items() if k.startswith("amex-")})
+        # Only the AMEX and Revolut pairs: the other sidecars share `default`, unlike docker-compose.yml.
+        self.assertEqual(
+            set(sqlite_doc["networks"]),
+            {"amex-auth-net", "amex-egress", "revolut-auth-net", "revolut-egress"},
+        )
+        self.assertEqual(
+            sqlite_doc["networks"],
+            {k: v for k, v in _load(DOCKER_COMPOSE)["networks"].items() if k.startswith(("amex-", "revolut-"))},
+        )
+        for compose_doc in (_load(DOCKER_COMPOSE), sqlite_doc):
+            self.assertEqual(compose_doc["networks"]["revolut-auth-net"], {"driver": "bridge", "internal": True})
+            self.assertEqual(compose_doc["networks"]["revolut-egress"], {"driver": "bridge"})
+            self.assertEqual(compose_doc["services"]["revolut-auth"]["networks"], ["revolut-auth-net", "revolut-egress"])
+            self.assertIn("revolut-auth-net", compose_doc["services"]["app"]["networks"])
 
-    def test_sqlite_compose_app_joins_only_default_and_the_amex_private_network(self):
+    def test_sqlite_compose_app_joins_only_default_and_the_private_sidecar_networks(self):
         # An override attaching `app` to an external reverse-proxy network (e.g. Traefik's `proxy`)
         # merges with the `networks:` declared here, so `app` must not sit on any other internal
-        # network than the one amex-auth needs (docs/features/docker-deployment.md), or the proxy
+        # networks than the ones amex-auth and revolut-auth need (docs/features/docker-deployment.md),
+        # or the proxy
         # may pick one it cannot see and answer 502/504.
         sqlite_doc = _load(SQLITE_COMPOSE)
-        self.assertEqual(set(sqlite_doc["services"]["app"]["networks"]), {"default", "amex-auth-net"})
+        self.assertEqual(
+            set(sqlite_doc["services"]["app"]["networks"]),
+            {"default", "amex-auth-net", "revolut-auth-net"},
+        )
 
     def test_every_compose_sidecar_has_a_url_in_both_profiles(self):
         sidecars = {name for name in _load(DOCKER_COMPOSE)["services"] if name.endswith("-auth")}
@@ -435,7 +452,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 self.assertEqual(runner, {"x86_64": "ubuntu-latest", "aarch64": "ubuntu-24.04-arm"}[arch])
 
     def test_camoufox_starts_headful_offline_in_each_built_sidecar_on_both_architectures(self):
-        for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"):
+        for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth"):
             for arch in ("x86_64", "aarch64"):
                 with self.subTest(service=service, arch=arch):
                     commands = _sidecar_steps(service, arch)
@@ -584,7 +601,11 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             with self.subTest(step=step["id"]):
                 tag_lines = step["with"]["tags"].splitlines()
                 self.assertEqual(step["with"]["flavor"], "latest=false")
-                self.assertIn(f"type=raw,value=latest,enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                # Two names of one channel, on the same condition: they can never point at two releases.
+                for channel in ("latest", "stable"):
+                    self.assertIn(f"type=raw,value={channel},enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                # Only nightly.yml moves `nightly`: a push to main names its images by commit.
+                self.assertNotIn("nightly", step["with"]["tags"])
                 self.assertIn(
                     f"type=semver,pattern={{{{major}}}}.{{{{minor}}}},enable=${{{{ {outputs}.latest-minor == 'true' }}}}",
                     tag_lines,
@@ -830,17 +851,119 @@ def _gate(needs):
     )
 
 
+class NightlyChannelTest(unittest.TestCase):
+    """`nightly` moves by hand onto the images of a green run of main, all of them or none."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def run_publish(self, missing=""):
+        """Runs the publishing step with a fake registry; returns the result and the docker calls."""
+        step = _load(NIGHTLY_WORKFLOW)["jobs"]["publish"]["steps"][-1]
+        with tempfile.TemporaryDirectory() as directory:
+            log, summary = Path(directory) / "log", Path(directory) / "summary"
+            log.touch()
+            docker, gh = Path(directory) / "docker", Path(directory) / "gh"
+            docker.write_text(
+                f'#!/bin/sh\necho "$*" >> "{log}"\n'
+                f'case "$*" in *"inspect {missing or "none"}:"*) exit 1;; esac\n', encoding="utf-8")
+            gh.write_text("#!/bin/sh\necho 1.2.3\n", encoding="utf-8")
+            for stub in (docker, gh):
+                stub.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]], cwd=ROOT,
+                env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}", "SHA": self.SHA,
+                     "REGISTRY": "ghcr.io", "GITHUB_REPOSITORY": "Owner/Repo",
+                     "GITHUB_SERVER_URL": "https://github.com", "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True, text=True)
+            return result, log.read_text(encoding="utf-8").splitlines()
+
+    def test_every_published_image_moves_to_the_same_commit(self):
+        result, calls = self.run_publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        published = {f"ghcr.io/{entry['image'].lower()}"
+                     for entry in json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "Owner/Repo"}))}
+        published |= {f"ghcr.io/owner/repo/sidecar-{base}" for base in ("python", "chromium", "camoufox")}
+        moved = [call for call in calls if " create " in call]
+        self.assertEqual(sorted(moved), sorted(
+            f"buildx imagetools create --tag {image}:nightly {image}:sha-0123456" for image in published))
+
+    def test_a_missing_image_leaves_the_previous_nightly_whole(self):
+        # The last image of the list, so every other one was already seen.
+        result, calls = self.run_publish(missing="ghcr.io/owner/repo/sidecar-python")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(calls)
+        self.assertEqual([call for call in calls if " create " in call], [])
+
+    def test_only_a_green_run_of_main_can_become_nightly(self):
+        workflow = _load(NIGHTLY_WORKFLOW)
+        # No input: an older commit may not know a migration that a nightly install already applied.
+        self.assertEqual(workflow.get("on", workflow.get(True)), {"workflow_dispatch": None})
+        job = workflow["jobs"]["publish"]
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        steps = {step.get("id"): step for step in job["steps"]}
+        find = steps["commit"]["run"]
+        self.assertIn("workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1", find)
+        checkout = next(step for step in job["steps"] if "checkout" in step.get("uses", ""))
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.commit.outputs.sha }}")
+        with tempfile.TemporaryDirectory() as directory:
+            gh, output = Path(directory) / "gh", Path(directory) / "output"
+            for answer, expected in ((self.SHA, 0), ("", 1)):
+                gh.write_text(f"#!/bin/sh\necho '{answer}'\n", encoding="utf-8")
+                gh.chmod(0o755)
+                output.write_text("", encoding="utf-8")
+                with self.subTest(answer=answer):
+                    result = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", find],
+                        env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                             "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output)},
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected)
+                    self.assertEqual(output.read_text(encoding="utf-8"), f"sha={self.SHA}\n" if answer else "")
+
+
 class CiJobSelectionTest(unittest.TestCase):
-    def test_only_a_pull_requests_stale_run_is_cancelled(self):
+    def test_only_a_pull_requests_stale_run_is_cancelled_and_main_pushes_wait_in_line(self):
+        def group(expression, event, ref, run, number=""):
+            github = {"workflow": "W", "event_name": event, "ref": ref, "run_id": run,
+                      "event": {"pull_request": {"number": number}}}
+            return _eval_gha_lines(expression, {"github": github})
+
+        main, release, tag = "refs/heads/main", "refs/heads/release/1.3", "refs/tags/1.3.12"
         for path in (CI_WORKFLOW, CODEQL_WORKFLOW):
             with self.subTest(workflow=path.name):
                 concurrency = _load(path)["concurrency"]
-                self.assertEqual(
-                    concurrency["group"],
-                    "${{ github.workflow }}-${{ github.event_name == 'pull_request'"
-                    " && github.event.pull_request.number || github.run_id }}",
-                )
                 self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+                key = concurrency["group"]
+                self.assertEqual(group(key, "pull_request", "refs/pull/7/merge", 1, 7), ["W-7"])
+                # One run of main at a time: the nightly images follow the order of the commits.
+                self.assertEqual(group(key, "push", main, 1), ["W-main"])
+                self.assertEqual(group(key, "push", main, 2), ["W-main"])
+                # A shared group would let a newer run replace one of these while it waits.
+                for event, ref in [("push", release), ("push", tag), ("schedule", main)]:
+                    self.assertEqual(group(key, event, ref, 3), ["W-3"])
+
+    def test_the_nightly_run_selects_macos_alone_and_a_push_to_main_skips_it(self):
+        workflow = _load(CI_WORKFLOW)
+        self.assertEqual(len(workflow.get("on", workflow.get(True))["schedule"]), 1)
+        jobs = workflow["jobs"]
+        env = next(step for step in jobs[SELECTOR]["steps"] if step.get("id") == "sidecars")["env"]
+
+        def running(event, ref, ref_type="branch"):
+            github = {"event_name": event, "ref": ref, "ref_type": ref_type}
+            ctx = {"github": github, "steps": {"filter": {"outcome": "skipped", "outputs": {"sidecar_count": 0}}}}
+            changes = "".join(_eval_gha_lines(env["CHANGES"], ctx)) or "[]"
+            every = _eval_gha_expr(jobs[SELECTOR]["outputs"]["all"][3:-2], ctx)
+            selection = _select_sidecars([], every=every, changes=json.loads(changes))
+            outputs = {"all": json.dumps(every), "jobs": selection["jobs"]}
+            ctx["needs"] = {"changes": {"outputs": outputs}}
+            return {name for name in _selectable(jobs) if _eval_gha_expr(jobs[name]["if"], ctx)}
+
+        self.assertEqual(running("schedule", "refs/heads/main"), {"desktop-macos"})
+        self.assertEqual(running("push", "refs/heads/main"), _selectable(jobs) - {"desktop-macos"})
+        self.assertEqual(running("push", "refs/heads/release/1.3"), _selectable(jobs))
+        self.assertEqual(running("push", "refs/tags/1.3.12", "tag"), _selectable(jobs) - DESKTOP_JOBS)
+        # The nightly run is not a push: it publishes no image.
+        self.assertTrue(jobs[PUBLISH]["if"].startswith("github.event_name == 'push' && "))
 
     def test_codeql_selection_fails_open(self):
         # Every way the file list can be missing or too big for an env var must analyse all languages.
@@ -860,7 +983,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = _load(CI_WORKFLOW)["jobs"]
         outputs = jobs[SELECTOR]["outputs"]
         self.assertEqual(outputs, {
-            "all": "${{ steps.filter.outcome == 'skipped' }}",
+            "all": "${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped' }}",
             "wide": "${{ steps.filter.outcome == 'skipped' || "
                     "(contains(fromJSON(steps.sidecars.outputs.jobs), 'backend-rs') && "
                     "contains(fromJSON(steps.sidecars.outputs.jobs), 'sidecar')) }}",
@@ -877,8 +1000,9 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertEqual(_filter_step(jobs)["with"]["list-files"], "json")
         sidecars = next(step for step in jobs[SELECTOR]["steps"] if step.get("id") == "sidecars")
         self.assertEqual(sidecars["env"], {
-            "ALL": "${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}",
-            "CHANGES": "${{ steps.filter.outputs.changes }}",
+            "ALL": "${{ github.event_name != 'schedule' && steps.filter.outcome == 'skipped'"
+                   " || steps.filter.outputs.sidecar_count >= 1000 }}",
+            "CHANGES": "${{ github.event_name == 'schedule' && '[\"desktop-macos\"]' || steps.filter.outputs.changes }}",
             "FILES": "${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}",
             "DRAFT": "${{ github.event.pull_request.draft == true }}",
         })
@@ -892,7 +1016,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = workflow["jobs"]
         every = sorted(_selectable(jobs))
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(every))
-        draft = _select_sidecars(["services/sofidy-auth/main.py"], changes=every, draft=True)
+        draft = _select_sidecars(["services/degiro-auth/main.py"], changes=every, draft=True)
         self.assertEqual(json.loads(draft["matrix"]), [])
         self.assertEqual(
             set(json.loads(draft["jobs"])),
@@ -903,7 +1027,7 @@ class CiJobSelectionTest(unittest.TestCase):
         # Without the path filter every job runs, so the sidecar matrix stays full.
         huge = _select_sidecars([], every=True, changes=(), draft=True)
         self.assertEqual(json.loads(huge["matrix"]), _batches())
-        ready = _select_sidecars(["services/sofidy-auth/main.py"], changes=every)
+        ready = _select_sidecars(["services/degiro-auth/main.py"], changes=every)
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
@@ -913,13 +1037,25 @@ class CiJobSelectionTest(unittest.TestCase):
                     "needs.changes.outputs.all == 'true' || "
                     f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')"
                 )
-                expected_if = f"github.ref_type != 'tag' && ({selected})" if name in DESKTOP_JOBS else selected
+                not_a_main_push = "(github.event_name != 'push' || github.ref != 'refs/heads/main') && "
+                macos = not_a_main_push if name == "desktop-macos" else ""
+                expected_if = f"github.ref_type != 'tag' && {macos}({selected})" if name in DESKTOP_JOBS else selected
                 self.assertEqual(jobs[name]["if"], expected_if)
+
+    def test_only_a_full_run_reports_the_required_check(self):
+        name = _load(CI_WORKFLOW)["jobs"][GATE]["name"]
+        pull = {"event_name": "pull_request", "event": {"pull_request": {"draft": False}}}
+        draft = {"event_name": "pull_request", "event": {"pull_request": {"draft": True}}}
+        push = {"event_name": "push", "event": {}}
+        self.assertEqual(
+            [_eval_gha_lines(name, {"github": github}) for github in (pull, push, draft)],
+            [["ci-ok"], ["ci-ok"], ["ci-ok-draft"]],
+        )
 
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
         self.assertEqual(json.loads(everything["matrix"]), _batches())
-        self.assertEqual(len(_legs(_batches())), len(_inventory()) + 4)
+        self.assertEqual(len(_legs(_batches())), len(_inventory()) + 3)
         self.assertEqual(_select_sidecars([], changes=["frontend"]), {"jobs": '["frontend"]', "matrix": "[]"})
         removed = _select_sidecars(["services/gone-auth/main.py"], changes=["workflow-inventory", "sidecar"])
         self.assertEqual(removed, {"jobs": '["workflow-inventory"]', "matrix": "[]"})
@@ -928,7 +1064,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = _load(CI_WORKFLOW)["jobs"]
         sidecars = {f"sidecar:{entry['service']}" for entry in _inventory()} | {
             "sidecar:bnp-auth:arm64", "sidecar:bricks-auth:arm64",
-            "sidecar:premiere-brique-auth:arm64", "sidecar:revolut-auth:arm64",
+            "sidecar:premiere-brique-auth:arm64",
         }
         everything = (_selectable(jobs) - {"sidecar"}) | sidecars
         services = {"compose-sidecar-build", "workflow-inventory"}
@@ -971,14 +1107,14 @@ class CiJobSelectionTest(unittest.TestCase):
                 "desktop", "desktop-windows", "desktop-macos", "workflow-inventory",
             },
             "charts/picsou/templates/sidecars.yaml": {"helm-chart"},
-            "services/sofidy-auth/main.py": {"sidecar:sofidy-auth"} | services,
+            "services/degiro-auth/main.py": {"sidecar:degiro-auth"} | services,
             "services/tr-auth/main.py": {"sidecar:tr-auth"} | services,
             # On the python base, but the desktop serves AMEX natively: no macOS or Windows run.
             "services/amex-auth/main.py": {"sidecar:amex-auth"} | services,
-            "services/revolut-auth/main.py": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64"}
-            | services,
-            "services/revolut-auth/Dockerfile": {"sidecar:revolut-auth", "sidecar:revolut-auth:arm64", "sidecar-base"}
-            | services,
+            # Python base like AMEX: no ARM Firefox runtime to prove, no macOS or Windows run.
+            "services/revolut-auth/main.py": {"sidecar:revolut-auth"} | services,
+            "services/revolut-auth/harvest.py": {"sidecar:revolut-auth"} | services,
+            "services/revolut-auth/Dockerfile": {"sidecar:revolut-auth", "sidecar-base"} | services,
             "services/new-bank-auth/main.py": services,
             "services/base/requirements.txt": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
@@ -1259,7 +1395,7 @@ class CiJobSelectionTest(unittest.TestCase):
             _run_commands(jobs["ci-ok"]),
         )
 
-    def test_rust_caches_are_saved_by_branch_pushes_only(self):
+    def test_no_pull_request_or_tag_saves_a_rust_cache(self):
         # A cache saved by a pull request is visible to that pull request alone and counts
         # against the repository's 10 GB.
         steps = [(name, step) for name, job in _load(CI_WORKFLOW)["jobs"].items()
@@ -1268,7 +1404,9 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertEqual({name for name, _ in steps}, {"backend-rs", "desktop", "desktop-windows", "desktop-macos"})
         for name, step in steps:
             with self.subTest(job=name):
-                self.assertIn("github.event_name == 'push' && github.ref_type == 'branch'", step["with"]["save-if"])
+                # The desktop jobs also save from the nightly run, the only one of main that builds macOS.
+                saved_by = "github.event_name != 'pull_request'" if name in DESKTOP_JOBS else "github.event_name == 'push'"
+                self.assertIn(f"{saved_by} && github.ref_type == 'branch'", step["with"]["save-if"])
 
     def test_the_demo_playwright_suite_runs_once(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
@@ -1340,7 +1478,7 @@ class CiJobSelectionTest(unittest.TestCase):
                 self.assertNotIn("restore-keys", save_step["with"])
                 self.assertEqual(restore_step["with"]["restore-keys"], "bun-${{ runner.os }}-")
 
-    def test_desktop_ci_jobs_save_cargo_registry_cache_on_branch_pushes_only(self):
+    def test_no_pull_request_or_tag_saves_the_desktop_cargo_registry_cache(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
         expected_path = "~/.cargo/registry/index\n~/.cargo/registry/cache\n"
         expected_key = "cargo-registry-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}"
@@ -1362,13 +1500,13 @@ class CiJobSelectionTest(unittest.TestCase):
                 self.assertLess(lookup_idx, build_idx)
                 self.assertLess(build_idx, save_idx)
                 self.assertTrue(lookup_step["uses"].startswith("actions/cache/restore@"))
-                self.assertEqual(lookup_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertEqual(lookup_step["if"], "github.event_name != 'pull_request' && github.ref_type == 'branch'")
                 self.assertIs(lookup_step["with"]["lookup-only"], True)
                 self.assertEqual(lookup_step["with"]["path"], expected_path)
                 self.assertEqual(lookup_step["with"]["key"], expected_key)
                 self.assertEqual(
                     save_step["if"],
-                    "github.event_name == 'push' && github.ref_type == 'branch' "
+                    "github.event_name != 'pull_request' && github.ref_type == 'branch' "
                     "&& steps.cargo-registry-cache.outputs.cache-hit != 'true'",
                 )
                 self.assertEqual(save_step["with"]["path"], expected_path)
@@ -1390,7 +1528,9 @@ class JobTimeoutTest(unittest.TestCase):
 
     # Minutes a job may be given: about twice its slowest observed run. Per job overrides the file's cap.
     FILE_CAP = {"ci.yml": 20, "codeql.yml": 60, "docker.yml": 30, "desktop-release.yml": 40, "stale.yml": 10,
-                "pr-rules.yml": 5, "issue-labels.yml": 5}
+                "pr-rules.yml": 5, "issue-labels.yml": 5,
+                 "pr-triage.yml": 5, "prepare-release.yml": 5, "dependabot-merge.yml": 5,
+                 "nightly.yml": 10}
     JOB_CAP = {
         ("ci.yml", "e2e"): 30,  # bimodal: most runs take 2 min, the slow tail 9-15 min
         # The Rust jobs with no dependency cache; a backend-rs leg then takes 10 min, under the file's cap.
@@ -1474,11 +1614,11 @@ class SharedSidecarBaseTest(unittest.TestCase):
                 self.assertIsNotNone(_sidecar_base(service))
                 self.assertRegex(text, r"(?m)^FROM \$\{SIDECAR_BASE\}$")
                 self.assertNotIn("playwright install", text)
-                if service == "amex-auth":
-                    # The one sidecar with its own pin: uvicorn needs `websockets` for the
+                if service in {"amex-auth", "revolut-auth"}:
+                    # The two sidecars with their own pin: uvicorn needs `websockets` for the
                     # VNC view, and the shared base ships none (docs/decisions/2026-11-26-amex-remote-browser-login.md).
                     self.assertIn("pip install --no-cache-dir -r /tmp/requirements.txt", text)
-                    self.assertRegex((ROOT / "services/amex-auth/requirements.txt").read_text(encoding="utf-8"),
+                    self.assertRegex((ROOT / "services" / service / "requirements.txt").read_text(encoding="utf-8"),
                                      r"(?m)^websockets==\d+\.\d+(\.\d+)?$")
                 else:
                     self.assertNotIn("pip install", text)
@@ -1497,7 +1637,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
         }
         for service in _shared_base_services():
             with self.subTest(service=service):
-                if service in {"bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"}:
+                if service in {"bnp-auth", "bricks-auth", "premiere-brique-auth"}:
                     expected = "camoufox"
                 else:
                     expected = "chromium" if service in uses_playwright else "python"
@@ -1526,10 +1666,10 @@ class SharedSidecarBaseTest(unittest.TestCase):
         }
         self.assertEqual(workflow["jobs"]["base"]["outputs"]["matrix"], "${{ steps.matrix.outputs.matrix }}")
         self.assertEqual(
-            {matrix[service]["base"] for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth")},
+            {matrix[service]["base"] for service in ("bnp-auth", "bricks-auth", "premiere-brique-auth")},
             {"camoufox"},
         )
-        self.assertEqual(matrix["amex-auth"]["base"], "python")
+        self.assertEqual({matrix[service]["base"] for service in ("amex-auth", "revolut-auth")}, {"python"})
         for service in _shared_base_services():
             with self.subTest(service=service):
                 self.assertEqual(matrix[service].get("base"), _sidecar_base(service))
@@ -1570,7 +1710,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
                         {compose[s]["profiles"][0] for s in users} | {"all-connectors"},
                     )
                     self.assertEqual(base["scale"], 0)
-                    self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:latest")
+                    self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:${{PICSOU_TAG:-latest}}")
             for service in _shared_base_services():
                 target = _sidecar_base(service)
                 with self.subTest(compose_file=path.relative_to(ROOT), service=service):
@@ -1611,7 +1751,7 @@ class DesktopManifestTest(unittest.TestCase):
                          [(s["service"], s["base"]) for s in _inventory()])
         for sidecar in manifest["sidecars"]:
             with self.subTest(sidecar=sidecar["service"]):
-                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] != "amex-auth")
+                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] not in {"amex-auth", "revolut-auth"})
 
     def test_a_moved_pin_fails_loudly_instead_of_shipping_a_stale_version(self):
         good = {

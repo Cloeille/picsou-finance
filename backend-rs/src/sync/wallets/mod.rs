@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub use self::prices::{NoLivePrices, WalletPrices};
+pub use self::repo::lock as lock_wallet;
 pub use self::response::AccountResponse;
 pub use self::service::{DEFAULT_LOGO_KEY, ResyncSummary, remove_wallet, resync_all};
 use crate::AppState;

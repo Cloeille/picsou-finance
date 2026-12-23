@@ -16,6 +16,8 @@ from fixtures import CODE, IDENTIFIER, POSITIONS, SMS_CODE, STRUCTURE_ID, FakeBa
 
 KEY = "credit-agricole-test-key"
 HEADERS = {"X-Picsou-Sidecar-Key": KEY}
+# Every product the default synthesis imports, in its order.
+ALL_KINDS = ["CURRENT_ACCOUNT", "LIVRET_A", "CEL", "PEL", "COMPTE_TITRES", "COOPERATIVE_SHARES", "PEA"]
 
 
 class BankTestCase(unittest.TestCase):
@@ -183,9 +185,9 @@ class NoSecondFactorTest(BankTestCase):
         self.keypad(answer["processId"])
         session = self.post("/complete", {"processId": answer["processId"]}).json()["sessionState"]
         body = self.accounts(session)
-        self.assertEqual([a["kind"] for a in body["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+        self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS)
         # The refreshed jar works again.
-        self.assertEqual(len(self.accounts(body["sessionState"])["accounts"]), 2)
+        self.assertEqual(len(self.accounts(body["sessionState"])["accounts"]), len(ALL_KINDS))
 
     def test_each_host_is_sent_its_own_cookies_and_xsrf_token(self):
         answer = self.initiate()
@@ -433,7 +435,7 @@ class SecuriPassThenSmsTest(BankTestCase):
         self.bank.validated = True  # the code below opens the session
         self.bank.scenario = "sms"
         session = self.post("/complete", {"processId": process_id, "code": SMS_CODE}).json()["sessionState"]
-        self.assertEqual(len(self.accounts(session)["accounts"]), 2)
+        self.assertEqual(len(self.accounts(session)["accounts"]), len(ALL_KINDS))
 
 
 class SmsThenSecuriPassTest(BankTestCase):
@@ -683,9 +685,28 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
                 response = await self.client.post("/accounts", json={"sessionState": session})
                 self.assertEqual(response.status_code, 200, response.text)
                 body = response.json()
-                self.assertEqual([a["kind"] for a in body["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+                self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS)
                 self.assertIs(body["listingComplete"], True)
                 self.assertIsNone(body["actionRequired"])
+
+    async def test_a_failed_placements_read_keeps_the_other_balances_and_closes_none_of_its_accounts(self):
+        key = "/bff/api/synthesis/contract/data#PLACEMENTS"
+        for errors, slow in (({key: httpx.ReadError("connection reset")}, {}), ({}, {key: 30})):
+            with self.subTest(slow=bool(slow)):
+                self.bank = FakeBank()
+                session = await self.session()
+                self.bank.interstitials = fixtures.KYC
+                self.errors, self.slow = errors, slow
+                # A hung PLACEMENTS stops at its own cap: the interstitials after it still get their time.
+                with patch.object(bank, "ACCOUNTS_SECONDS", 4), patch.object(bank, "PLACEMENTS_READ_SECONDS", 1), \
+                        patch.object(bank, "OPTIONAL_READ_SECONDS", 1):
+                    response = await self.client.post("/accounts", json={"sessionState": session})
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertEqual([a["kind"] for a in body["accounts"]], ALL_KINDS[:3])
+                self.assertEqual(body["completeFamilies"], ["COMPTES", "EPARGNE"])
+                self.assertIs(body["listingComplete"], False)
+                self.assertEqual(body["actionRequired"], "ACTION_REQUIRED")
 
     async def test_a_transport_error_on_an_imported_family_fails_the_read(self):
         session = await self.session()
@@ -696,12 +717,12 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_slow_optional_read_is_skipped_within_its_own_limit(self):
         session = await self.session()
         self.slow = {"/bff/api/interstitials/post_authentication_journey_sequence": 30,
-                     "/bff/api/synthesis/contract/data#PLACEMENTS": 30}
+                     "/bff/api/synthesis/contract/data#CREDITS": 30}
         started = asyncio.get_running_loop().time()
         with patch.object(bank, "OPTIONAL_READ_SECONDS", 1):
             response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(response.json()["accounts"]), 2)
+        self.assertEqual(len(response.json()["accounts"]), len(ALL_KINDS))
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
 
     async def test_a_securipass_poll_that_hangs_ends_at_the_approval_deadline(self):
@@ -726,7 +747,7 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("credit-agricole-auth", level="WARNING") as logs:
             response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ALL_KINDS)
         returned = response.json()["sessionState"]
         bank.load_session(returned)  # restorable
         self.assertEqual(self.cookies(returned), self.cookies(session))
@@ -754,7 +775,7 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             200, headers=[("set-cookie", "BROKEN=tök; Path=/".encode())], content=body)}
         response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(response.json()["accounts"]), 2)
+        self.assertEqual(len(response.json()["accounts"]), len(ALL_KINDS))
         returned = response.json()["sessionState"]
         bank.load_session(returned)
         self.assertNotIn("BROKEN", [name for name, _ in self.cookies(returned)])
@@ -798,7 +819,7 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
             ("set-cookie", "SESSION_REFRESH=; Path=/; Max-Age=0"), ("set-cookie", "BROKEN=tök; Path=/".encode())])}
         response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(response.json()["accounts"]), 2)
+        self.assertEqual(len(response.json()["accounts"]), len(ALL_KINDS))
         names = [name for name, _ in self.cookies(response.json()["sessionState"])]
         self.assertNotIn("BROKEN", names)
         self.assertNotIn("SESSION_REFRESH", names)
@@ -812,7 +833,7 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(bank, "ACCOUNTS_SECONDS", 6):
             response = await self.client.post("/accounts", json={"sessionState": session})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A"])
+        self.assertEqual([a["kind"] for a in response.json()["accounts"]], ALL_KINDS)
         self.assertIsNone(response.json()["actionRequired"])
 
 

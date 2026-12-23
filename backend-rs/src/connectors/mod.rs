@@ -17,6 +17,7 @@ pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
+pub mod linxea;
 pub mod natixis;
 pub mod premiere_brique;
 pub mod revolut;
@@ -32,6 +33,7 @@ use crate::db::Db;
 use self::seams::Seams;
 use self::sidecar::jobs::Jobs;
 use self::sidecar::pending::PendingLogins;
+use self::sidecar::removals::Removals;
 use crate::AppState;
 use crate::config::Config;
 use crate::ledger::sidecar::SidecarBank;
@@ -54,6 +56,7 @@ pub fn register(routes: &mut Routes) {
     degiro::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
+    linxea::register(routes);
     natixis::register(routes);
     premiere_brique::register(routes);
     revolut::register(routes);
@@ -65,8 +68,11 @@ pub fn register(routes: &mut Routes) {
 pub struct Connectors {
     bases: HashMap<&'static str, String>,
     api_key: Option<String>,
+    sidecar_http: reqwest::Client,
     pub jobs: Jobs,
     pub seams: Seams,
+    /// The connections members removed, for the banks that keep no record of their own.
+    pub removals: Removals,
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
@@ -94,8 +100,14 @@ impl Connectors {
         Ok(Self {
             bases,
             api_key: config.sidecar_api_key.clone(),
+            // Only the configured endpoint may receive the sidecar key and request body.
+            // Reuse a dedicated pool so provider calls keep their own redirect policy.
+            sidecar_http: crate::http_client_builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
             jobs: Jobs::default(),
             seams: Seams::new(db),
+            removals: Removals::default(),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
@@ -169,6 +181,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     lbp::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("lbp", e))?;
+    linxea::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("linxea", e))?;
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;

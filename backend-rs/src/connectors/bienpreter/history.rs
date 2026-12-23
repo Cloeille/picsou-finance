@@ -217,7 +217,10 @@ fn loans_curve(records: &[LoanRecord], today: NaiveDate) -> Result<Days, String>
             return Err("a loan has no collection date".to_owned());
         };
         if collected_on <= today {
-            moved.entry(collected_on).or_default().add(record.invested_eur);
+            moved
+                .entry(collected_on)
+                .or_default()
+                .add(record.invested_eur);
         }
         let mut returned = Decimal::ZERO;
         let mut last_paid: Option<NaiveDate> = None;
@@ -473,9 +476,7 @@ pub(super) async fn rebuild(
                     );
                     Ok(curve)
                 }
-                Err(from_loans) => Err(format!(
-                    "{from_operations}; loans-only: {from_loans}"
-                )),
+                Err(from_loans) => Err(format!("{from_operations}; loans-only: {from_loans}")),
             }
         }
     };

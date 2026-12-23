@@ -63,7 +63,10 @@ describe('AnalysisPage', () => {
     expect(screen.getByText('analysis.empty.title')).toBeInTheDocument()
   })
 
-  it('opens the analysis for a property whose mortgage cancels its value', () => {
+  it.each([
+    { valueEur: 150000 },
+    { valueEur: 0, grossValueEur: 150000 },
+  ])('opens analysis when a mortgage offsets the property ($valueEur)', (values) => {
     // 150 000 flat, 150 000 mortgage: zero net wealth, yet a property shock still costs money.
     useWealthPyramid.mockReturnValue({
       isLoading: false,
@@ -72,7 +75,7 @@ describe('AnalysisPage', () => {
         ...emptyPyramid,
         tiers: [{
           tier: 'REAL_ESTATE', valueEur: 0, actualPercent: 0, targetPercent: 30, targetEur: 0, gapPercent: 0,
-          accounts: [{ accountId: 8, name: 'Flat', color: '#000', valueEur: 150000 }],
+          accounts: [{ accountId: 8, name: 'Flat', color: '#000', ...values }],
         }],
       },
     })

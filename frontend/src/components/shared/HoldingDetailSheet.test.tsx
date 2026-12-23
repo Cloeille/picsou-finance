@@ -67,7 +67,7 @@ vi.mock('@/hooks/use-money', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, values?: { target?: string }) => (values?.target ? `${key}:${values.target}` : key),
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
@@ -207,12 +207,51 @@ describe('HoldingDetailSheet', () => {
 
   it('requests price history by ISIN when present, and falls back to ticker otherwise', async () => {
     const first = renderSheet(makeLine({ isin: 'LU1829219390', ticker: 'MULYF' }))
-    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('LU1829219390', 12))
+    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('LU1829219390', 12, { accountId: 1, ticker: 'MULYF' }))
     first.unmount()
 
     priceHistory.mockClear()
     renderSheet(makeLine({ id: '1-AAPL', name: 'Apple', isin: null, ticker: 'AAPL' }))
-    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12))
+    await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12, { accountId: 1, ticker: 'AAPL' }))
+  })
+
+  it('keeps the curve but skips a period change between two different price sources', async () => {
+    priceHistory.mockResolvedValue([
+      { date: recentDate(2), priceEur: 180, followed: 'FR0000120073' },
+      { date: recentDate(1), priceEur: 200 },
+    ])
+    renderSheet(makeLine())
+    await screen.findByTestId('value-chart')
+    expect(screen.queryByText(/holdings\.periodChange\./)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.myPosition' }))
+    expect(screen.queryByText(/holdings\.periodChange\./)).not.toBeInTheDocument()
+  })
+
+  it('names the instrument whose price a followed line draws, under the curve, in both modes', async () => {
+    priceHistory.mockResolvedValue([
+      { date: recentDate(3), priceEur: 180, followed: 'FR0000120073' },
+      { date: recentDate(2), priceEur: 181 },
+      { date: recentDate(1), priceEur: 182, followed: 'FR0000120073' },
+    ])
+    renderSheet(makeLine({ isin: 'FR0014010OO5', ticker: 'FR0014010OO5' }))
+
+    expect(await screen.findByText('holdings.followedPrice:FR0000120073')).toBeInTheDocument()
+    expect(chartPoints().map((p) => p.total)).toEqual([180, 181, 182])
+    fireEvent.click(screen.getByRole('radio', { name: 'holdings.myPosition' }))
+    expect(screen.getByText('holdings.followedPrice:FR0000120073')).toBeInTheDocument()
+  })
+
+  it('says nothing of another price when the curve is the line\'s own, nor without a curve', async () => {
+    const own = renderSheet(makeLine())
+    await screen.findByTestId('value-chart')
+    expect(screen.queryByText(/holdings\.followedPrice/)).not.toBeInTheDocument()
+    own.unmount()
+
+    // One borrowed reading draws no curve: nothing to attribute.
+    priceHistory.mockResolvedValue([{ date: recentDate(1), priceEur: 182, followed: 'FR0000120073' }])
+    renderSheet(makeLine())
+    expect(await screen.findByText('dashboard.noHistoryForRange')).toBeInTheDocument()
+    expect(screen.queryByText(/holdings\.followedPrice/)).not.toBeInTheDocument()
   })
 
   it('offers seven periods, the year to date named after the year, in short marks on a phone', async () => {
@@ -238,7 +277,7 @@ describe('HoldingDetailSheet', () => {
 
     fireEvent.click(await screen.findByRole('radio', { name: 'holdings.ranges.24H' }))
 
-    await waitFor(() => expect(priceIntraday).toHaveBeenCalledWith('LU1829219390'))
+    await waitFor(() => expect(priceIntraday).toHaveBeenCalledWith('LU1829219390', { accountId: 1, ticker: 'MULYF' }))
     expect(await screen.findByText('dashboard.marketsClosed')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'holdings.ranges.1Y' })).toBeInTheDocument()
   })
@@ -275,6 +314,13 @@ describe('HoldingDetailSheet', () => {
     renderSheet(makeLine())
     expect(await screen.findByText('holdings.insight.assetTypes.ETF')).toBeInTheDocument()
     expect(screen.getByText('holdings.kind')).toBeInTheDocument()
+  })
+
+  it('asks the insight for the line shown and names the instrument it borrowed the kind from', async () => {
+    securityInsight.mockResolvedValue({ ticker: 'MULYF', assetType: 'STOCK', composition: null, followed: 'FR0000120073' })
+    renderSheet(makeLine())
+    expect(await screen.findByText('holdings.kindFollowed:FR0000120073')).toBeInTheDocument()
+    expect(securityInsight).toHaveBeenCalledWith('MULYF', expect.anything(), { accountId: 1, ticker: 'MULYF' })
   })
 
   it('keeps the price alias and the classification behind "Advanced", the alias only on PEA and securities lines', async () => {

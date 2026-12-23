@@ -7,6 +7,177 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.16] — 2026-12-23
+
+### Added
+
+- **American Express can log in again by itself (Docker and server installs, opt-in).** Tick
+  "Automatic reconnection" in the AMEX panel and Picsou stores your login and password, encrypted with
+  the instance key. When the session has expired, the `amex-auth` sidecar types them into the same
+  Firefox profile over VNC, so AMEX still sees your trusted device. One attempt per sync; a refused
+  password is wiped at once; a code request stops and waits for you. Not on Picsou Desktop.
+- **La Première Brique and peer-loan interest is never taken for an internal transfer.** Interest
+  gets a transaction type of its own: it stays in income, out of the dividend views, and is never
+  paired as one side of an internal transfer. La Première Brique types the gross interest of its
+  repayments and of its wallet this way, and so does a peer loan's interest repayment; rows
+  already stored keep their type.
+- **A property and its loan count in your net worth from the day you bought it (#1490).**
+  Added after the purchase, a `REAL_ESTATE` account used to appear in the history only from the
+  day it was created, and so did a `LOAN`. A property now counts at its purchase price (fees left
+  out) from its purchase date, and a loan with a schedule at its borrowed amount from its start
+  date, then at what each instalment leaves. The past points follow a corrected date or schedule.
+  Balances you typed, synced or imported values are never replaced.
+- **The connection screen says when a connector was never tried on a real account.** It is the case of Hello
+  bank! today. New connectors that nobody could try will say it too, until a customer confirms them.
+
+### Changed
+
+- **Balance curves are back-filled from the synced ledger for the sources whose feed is proven complete over its window (#874).** After a sync commits, each swept account's past snapshots are rebuilt from its synced ledger -- cash accounts walked back from the anchor snapshot, securities accounts replayed from their trade stream and priced day by day -- and reconciled against the snapshots already stored (a mismatch skips that account). The sweep covers Enable Banking (requisition id), Revolut and BoursoBank, plus Fortuneo's own complete-ledger pass; other sources join the allow-list as their docs prove a complete window. Existing and manual snapshots are never overwritten.
+- **AI categorisation uses Claude Haiku 5.5 by default with Anthropic.** The Anthropic service now
+  starts from `claude-haiku-5-5` instead of `claude-haiku-4-5`. A model already saved in the
+  settings is kept; an installation that left the model empty follows the new default.
+- **The log names why Finary refuses a sign-in (#899).** When Finary turns down the password, the two-factor code or another step, the log gives its error code instead of only "HTTP 403".
+- **The bank search says which country brings your N26 Spaces (#921).** Enable Banking's France entry
+  shares the main account alone, without a word; Germany's shares the Spaces too, for the same customer.
+- **BoursoBank, CIC and Crédit Mutuel, CIC Épargne Salariale, DEGIRO and Natixis Interépargne no longer need a container (#1329, #1330, #1331, #1332, #1333).** The app talks to these banks itself, as Picsou Desktop and the SQLite installation already do. Your connections stay valid. Once you use the new Compose file, remove `bourso`, `cic`, `cmes`, `degiro` and `natixis` from `COMPOSE_PROFILES`, then remove their containers with `docker compose -f docker/docker-compose.yml rm --stop --force bourso-auth cic-auth cmes-auth degiro-auth natixis-auth`. If one of them stops syncing, set `APP_NATIVE_SIDECARS=false` (Helm: `nativeSidecars: false`) to go back to the container, and tell us: these containers are removed in the next release.
+- **Choose your version with one line: `stable` or `nightly`.** Set `PICSOU_TAG=nightly` in `docker/.env`
+  to try the next version early, for the app and all its bank connectors at once. Without it, nothing
+  changes: you stay on the newest release, now also published as `:stable`. `:nightly` no longer moves
+  with every change merged into `main`: the maintainers publish it when a version is worth trying.
+- **The AMEX remote login screen fits PC and phone.** The remote Firefox follows the window size.
+  A PC shows only the screen and a title bar; a phone gets the whole height, a floating cancel
+  button and an on-demand keyboard bar that rides above the soft keyboard. Pasting a password or a
+  code from another app works on both: Ctrl+V or ⌘V on a PC, the paste menu on a phone.
+- **Revolut signs in through a real Firefox you drive (Docker and server installs).** The
+  `revolut-auth` sidecar no longer fills the phone and passcode itself, so Revolut stops showing an
+  hCaptcha puzzle. Press "Sign in to Revolut", sign in in the browser shown in Picsou and approve in the
+  Revolut app: the accounts are read as soon as you are in, and the browser closes. Picsou no longer
+  asks for or stores your Revolut phone number and passcode, and the ones already stored are deleted
+  on upgrade. A Revolut session cannot outlive you, so the daily sync no longer contacts Revolut: it
+  asks you to sign in again, and the Sync tab and "Sync all" send you to the Revolut sign-in too.
+  `revolut-auth` is now isolated like `amex-auth`: its own internal network in Docker Compose, and a
+  network policy in the Helm chart that allows only DNS and public HTTPS
+  (`networkPolicy.revolutEgress`). Picsou Desktop is unchanged.
+
+### Removed
+
+- **The `sofidy-auth` container is gone; Sofidy runs inside the app (#1334).** `SOFIDY_AUTH_URL`
+  now defaults to `native://sofidy-auth` on Docker and Helm, as it already did on the desktop app.
+  A stored Sofidy session is read as before; it lasts as long as Sofidy keeps it open, and an
+  expired one asks you to log in again. On PostgreSQL Docker, remove the old container by
+  re-running your usual `docker compose up -d --remove-orphans` with the same `-f` files and
+  overlays you already use (for example `docker-compose.no-http.yml`), so the published ports and
+  the database stay as they are. The default SQLite stack never ran this container and needs
+  nothing. `sofidy` in `COMPOSE_PROFILES` is now ignored and can go. On Helm, a leftover
+  `sidecars.sofidy-auth` entry in your values renders nothing and can go. If you had set
+  `sidecars.sofidy-auth.enabled=false` to keep Sofidy off, that no longer turns it off: set
+  `app.env.SOFIDY_AUTH_URL=http://127.0.0.1:8001` (any unreachable address) to keep it
+  disabled. If you set `SOFIDY_AUTH_URL=http://sofidy-auth:8001` by hand, remove it: the image
+  is no longer published and that address stops resolving once the container is gone.
+
+### Fixed
+
+- **American Express reconnects by itself behind a "Continue" window (#1485).** When the site opens such a window over its login form, the automatic reconnection closes it before it types.
+- **Enable Banking and SimpleFIN** apply your budget rules to new transactions as they arrive. Previously imported transactions keep their categories.
+- **One unreadable BoursoBank account no longer blocks the others (#1174).** When the page of a PEA, a securities account or an assurance vie cannot be read, the other accounts still sync, that account keeps its last values, and the Sync tab names it.
+- **BRED is no longer offered in the Banque Populaire connector (#1298).** BRED customers sign in on bred.fr, which this connector does not support: choosing it always ended with "format changed".
+- **Memory for browser-based connectors (#1206, #1254).** The BNP Paribas, Bricks and La Première Brique containers may now use up to 2 GB: their browser needed more than the 1 GB they had and was stopped in the middle of a sign-in. The "Value for key 'humanize:maxTime' is not a double" error at each launch is gone too. Update your Compose file or Helm chart to get the new limit. With Helm, a memory limit you set in `sidecarDefaults` no longer reaches these three: set it on each of them, under `sidecars`.
+- **Picsou no longer stays blank when a file fails to load after an update (#1402).** The page reloads once by itself. If that does not help, a clear screen lets you reload and says what to try, instead of a bare technical error or a page that reloads in a loop.
+- **SCPI syncs (#1516).** A CORUM, Sofidy or Louve Invest sync no longer fails when one of its SCPI accounts was turned into another account type. That account is left alone and the other funds still update.
+- **An empty account with an authorised overdraft no longer shows the overdraft as money (#1443).** When a bank connected through Enable Banking sends a closing balance of zero, Picsou no longer takes for the balance an available amount that is exactly the overdraft the bank declares, nor the credit left on a card.
+- **Transaction edits** refresh the merchant name and logo in the list, including when you correct an accent after a CSV import.
+- **A login CIC, Crédit Mutuel or Crédit Mutuel Épargne Salariale refuses no longer reads as a
+  changed website (#1170).** When the bank showed the login form again without its usual error
+  banner, or a message Picsou does not know, the connector reported "the website format
+  changed", which sent reports to the wrong place. A wrong code or password is now recognised
+  even outside the error banner, including Crédit Mutuel Épargne Salariale's "Votre code d'accès
+  est inconnu ou votre mot de passe est faux.", and the message for it says the access may be
+  locked. A notice the login page always shows no longer counts as the refusal. Any other
+  refusal asks you to log in once on the bank's website to see why. The bank's message reaches
+  the log, and so do the reason for any "format changed" in the desktop app and an unknown
+  mobile-confirmation state; the login and password you typed, e-mail addresses and digits are
+  masked.
+- **CIC, Crédit Mutuel and CMES read a refused login more closely (#1494).** A notice that only says a card is blocked, below another message, no longer makes Picsou forget your password, and a "wrong password" message the bank formats in several pieces is recognised.
+- **A refused CIC, Crédit Mutuel or CMES password is no longer replayed (#1378).** When the bank refuses the stored password for a reason Picsou does not recognise, scheduled syncs stop and Picsou asks you to reconnect, instead of trying it again several times a day and risking a locked access. The password is kept.
+- **Connecting a removed crypto exchange again (#1556).** Picsou now says to restore the deleted account in Settings first, instead of pointing to a session that no longer exists.
+- **Bank login** asks you to start again immediately when the attempt expires during verification, instead of asking for a code you can no longer use.
+- **Operations inside a Fortuneo PEA or securities account no longer count in the budget.**
+  Purchases, sales, transaction taxes and corporate actions leave the budget and its list to
+  categorise, as IBKR trades do; dividends and cash transfers still count. The next sync corrects
+  the operations already imported. The projection's suggested investment account now counts IBKR
+  purchases too.
+- **A Fortuneo securities account's history goes back to its first operation.** The sync asked
+  for one year of prices only, so a PEA's reconstructed history stopped a year before its first
+  sync even though its operations went back further. Each instrument's prices are now asked from
+  its first operation, as the IBKR sync does; the days already stored are kept as they are. Yahoo
+  histories longer than five years are no longer cut at five years, for IBKR too.
+- **Net worth curve (#1300).** An account last updated before the curve begins now counts at its last known value, instead of zero until its next update.
+- **An Interactive Brokers history imported before the day-by-day cash was stored gets it.** Once
+  the Flex Query breaks the Cash Report out by day, a later sync (once a few days of cash are
+  stored) asks the history once more from the account's opening and draws the past days again
+  with their cash, so a sale no longer shows as a drop until the money is invested again. Days a
+  sync or a person wrote are kept.
+- **A refused Interactive Brokers token asks for a new one.** When IBKR refuses the Flex
+  token (error 1012, expired, or 1015, invalid), the sync no longer fails "with no known
+  cause": the connection is marked to reconnect, and the IBKR tab asks to check the token or
+  paste a new one.
+- **Find banks without typing accents (#1151).** Searching for `credit agricole` in Enable Banking now finds regional Crédit Agricole banks.
+- **Pages stay clear of the notch on an iPhone held sideways (#1444).** Their sides now keep the same distance as the logo and the privacy button above them, instead of running under the camera cutout.
+- **Linxea rejects inconsistent portfolios (#1355).** An import stops if the number of pages changes while Picsou reads the list, even if the item count still matches.
+- **La Première Brique's loans history is rebuilt again after a loss LPB states later (#1442).** A point a
+  sync read before LPB called a loan lost kept the lost capital and stopped every later rebuild;
+  it is now rewritten lower, with a log line. A value typed by hand is never replaced.
+- **La Première Brique operations keep their own label (#1341).** When a pending operation went through
+  after another one of the same amount and second, the new transaction could take the other one's name,
+  category and capital / interest split.
+- **A sync started by an AI assistant now reaches every bank (#975).** With several banks, the MCP call timed out before the last one. The sync now finishes on the server, and the assistant is told to check the status instead of starting over.
+- **Merchant names with an asterisk keep the name you know (#959).** `AIRBNB * ABCDEF` now reads Airbnb and `UBER *LIME HELP` reads Uber, while `PAYPAL *SPOTIFY` still reads Spotify. Run the categorisation again to update the operations that are not categorised yet.
+- **The mobile header lines up with the page (#1420).** The logo and privacy button now follow the same margins as the content on phones and tablets.
+- **Cancelled bank logins stay cancelled (#1353).** Cancelling a Linxea or Natixis login while a wrong code is being checked now ends it, instead of leaving it open to another code for a few minutes.
+- **Trade Republic** preserves your edits when you take over an old duplicate PEA while a sync is consolidating it.
+- **A line that follows another instrument's price takes what Picsou knows of it (#1034).** A
+  line with a price alias and nothing of its own, such as loyalty-bonus shares quoted under their
+  own ISIN, was left "to classify" in the diversification, without a logo, a kind or a dividend
+  forecast. It now takes the followed instrument's sector and country (still automatic: a manual
+  classification wins, and the classification window names the source), its logo, its kind on
+  the position panel, and its dividend per share, one to one (the loyalty bonus is not
+  modelled). The profile, logo and dividend refreshes cover instruments only followed through an
+  alias, and the dividend refresh reaches Yahoo for an ISIN an alias follows.
+- **A line that follows another instrument's price charts it (#1034).** The position panel of a
+  line with a price alias, such as loyalty-bonus shares quoted under their own ISIN, drew no
+  curve: it now draws the followed instrument's prices on the days the line has none of its own
+  (its own price still wins), in "Asset price" and "My position" alike, and says under the curve
+  whose price it is.
+- **Switching profile** starts the page over. It no longer shows the previous member's figures, or a form they filled, under the next member's name while figures load, when loading fails, or when a late answer arrives.
+- **Property and loan history** no longer keeps a one-day spike on the day the account is added: the day’s point follows the first estimate of a property, and the schedule of a manual loan.
+- **Wealth pyramid** now deducts each property’s loans before ranking assets, so a mortgage no longer inflates the concentration warning above 100%.
+- **Account edits explain when the bank name is fixed (#1337).** Synced BNP Paribas, Hello bank!, CIC and Crédit Mutuel accounts show the bank set by the connection, so the form no longer accepts a change that would be ignored.
+- **Broker accounts follow market prices again when some lines are unlisted.** A synced Fortuneo,
+  Bourse Direct, BoursoBank, BNP Paribas, Hello bank! or Amundi account stayed at the
+  total of its last sync as soon as one line had no quote. It now starts from that total and moves
+  with its quoted lines; unquoted lines keep the value the bank reported for them.
+- **Removing Wise, SimpleFIN or a crypto exchange while it connects (#1524).** The connection no longer comes back when the provider answers late, and a sync that was running stops writing. Deleting its last account during a sync no longer fails from time to time.
+- **Balances and prices catch up when the app returns to the foreground (#1477).** A dashboard,
+  account or holdings screen left open in the background now refetches its stale data when the
+  web app (including the installed iOS home-screen app) becomes visible again. Data within its
+  stale time is not refetched.
+- **The new version notice survives a change of repository address.** An install compared the
+  release link with the address it was built with, so renaming or moving the repository would have
+  silenced the notice for good. It now follows GitHub's redirect.
+- **Removing a bank connection during a login (#1350).** A bank connection you disconnect, or remove with its last account, no longer comes back when the login you had started ends.
+- **The log now says why the SSO provider cannot be reached (#1256).** It names the cause, such as a refused connection, a TLS failure or an unknown certificate issuer, instead of only saying that the request failed.
+- **An account you converted to an SCPI or a peer loan stays as you set it (#1349, #1336).** The next
+  sync of its bank no longer turns it back into a synced account, nor replaces its type, balance,
+  holdings and operations, even while the bank still lists it. A Crédit Mutuel Épargne Salariale plan
+  that comes back under a new identifier gets an account of its own instead of taking the converted one.
+- **Trade Republic (#1322).** An illiquid bond is no longer valued on a placeholder quote, which could show it at 1% of its value: it counts at its purchase price until a real quote is available. Private funds now follow the price Trade Republic publishes.
+- **Confirming Trade Republic on the same phone no longer shows an error (#1476).** When the phone drops the connection while you are in the Trade Republic app, Picsou keeps checking and shows the account as connected as soon as the login went through.
+
+### Security
+
+- **Sidecar requests stop at the configured service (#1440).** If a reverse proxy
+  redirects these requests, configure the final sidecar URL directly.
+
 ## [1.3.15] — 2026-12-20
 
 ### Added
@@ -3124,7 +3295,7 @@ includes new PostgreSQL and SQLite migrations.
   longer run in the job that pushes the Docker images. Dependabot proposes the updates weekly.
 
 
-## [1.1.0] — 2026-06-09
+## [1.1.0] — 2026-10-30
 
 Minor release: a complete **Budget & Cashflow** module — zero-config and "Apple-like". Fed by
 Enable Banking transaction sync with a full manual fallback (it works with no synced bank at all),

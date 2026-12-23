@@ -108,43 +108,61 @@ class ComposeDatabaseIsolationTest(unittest.TestCase):
                 self.assertNotIn("db-net", service_block(name))
 
 
-class ComposeAmexNetworkIsolationTest(unittest.TestCase):
-    """amex-auth runs a member-driven browser: its API stays on a network shared with the app only."""
+class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
+    """amex-auth and revolut-auth run member-driven browsers: each API stays on a network shared with the app only."""
+
+    REMOTE_BROWSERS = ("amex", "revolut")
 
     def _networks_of(self, service, compose_file):
         match = re.search(r"(?ms)^    networks:\n(.*?)(?=^    [a-z][a-z0-9_-]*:|\Z)", service_block(service, compose_file))
         self.assertIsNotNone(match, f"{service} must declare explicit networks in {compose_file.name}")
         return re.findall(r"(?m)^      (?:- )?([a-z][a-z0-9-]*):?$", match.group(1))
 
-    def test_amex_auth_has_a_private_api_network_and_an_egress_network(self):
+    def test_remote_browsers_have_a_private_api_network_and_an_egress_network(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
-            with self.subTest(compose_file=compose_file.name):
-                self.assertEqual(self._networks_of("amex-auth", compose_file), ["amex-auth-net", "amex-egress"])
-                self.assertIn("amex-auth-net", self._networks_of("app", compose_file))
+            for bank in self.REMOTE_BROWSERS:
+                with self.subTest(compose_file=compose_file.name, bank=bank):
+                    self.assertEqual(
+                        self._networks_of(f"{bank}-auth", compose_file), [f"{bank}-auth-net", f"{bank}-egress"]
+                    )
+                    self.assertIn(f"{bank}-auth-net", self._networks_of("app", compose_file))
 
-    def test_the_amex_networks_are_declared_like_the_fortuneo_ones(self):
+    def test_the_remote_browser_networks_are_declared_like_the_fortuneo_ones(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
             networks = top_level_block("networks", compose_file)
-            for name, internal in (("amex-auth-net", True), ("amex-egress", False)):
-                with self.subTest(compose_file=compose_file.name, network=name):
-                    match = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", networks)
-                    self.assertIsNotNone(match, f"{name} not declared in {compose_file.name}")
-                    self.assertRegex(match.group(1), r"(?m)^    driver: bridge$")
-                    self.assertEqual(bool(re.search(r"(?m)^    internal: true$", match.group(1))), internal)
+            for bank in self.REMOTE_BROWSERS:
+                for name, internal in ((f"{bank}-auth-net", True), (f"{bank}-egress", False)):
+                    with self.subTest(compose_file=compose_file.name, network=name):
+                        match = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", networks)
+                        self.assertIsNotNone(match, f"{name} not declared in {compose_file.name}")
+                        self.assertRegex(match.group(1), r"(?m)^    driver: bridge$")
+                        self.assertEqual(bool(re.search(r"(?m)^    internal: true$", match.group(1))), internal)
 
-    def test_amex_auth_gets_more_shared_memory_than_the_docker_default(self):
+    def test_remote_browser_sidecars_get_more_shared_memory_than_the_docker_default(self):
         # Firefox crashes on the 64 MB /dev/shm default.
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
-            with self.subTest(compose_file=compose_file.name):
-                self.assertRegex(service_block("amex-auth", compose_file), r"(?m)^    shm_size: 512m$")
+            for name in ("amex-auth", "revolut-auth"):
+                with self.subTest(compose_file=compose_file.name, service=name):
+                    block = service_block(name, compose_file)
+                    self.assertRegex(block, r"(?m)^    shm_size: 512m$")
+                    self.assertIn("SIDECAR_BASE: sidecar-python", block)
 
-    def test_no_other_sidecar_joins_the_amex_networks(self):
+    def test_no_other_sidecar_joins_the_remote_browser_networks(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
             for name in service_names(compose_file):
-                if name in {"app", "amex-auth"}:
+                if name in {"app", "amex-auth", "revolut-auth"}:
                     continue
                 with self.subTest(compose_file=compose_file.name, service=name):
-                    self.assertNotIn("amex-", service_block(name, compose_file).replace("amex-profiles", ""))
+                    block = service_block(name, compose_file).replace("amex-profiles", "").replace("revolut_profiles", "")
+                    self.assertNotIn("amex-", block)
+                    self.assertNotIn("revolut-", block)
+
+    def test_each_remote_browser_only_joins_its_own_networks(self):
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            for bank, other in (("amex", "revolut"), ("revolut", "amex")):
+                with self.subTest(compose_file=compose_file.name, bank=bank):
+                    for network in self._networks_of(f"{bank}-auth", compose_file):
+                        self.assertNotIn(other, network)
 
 
 class ComposeDatabaseHealthcheckTest(unittest.TestCase):
@@ -181,7 +199,7 @@ class ComposeHardeningTest(unittest.TestCase):
                     if name.endswith("-auth")
                     and "SIDECAR_BASE: sidecar-camoufox" in service_block(name, compose_file)
                 ]
-                self.assertEqual(sorted(camoufox_services), ["bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"])
+                self.assertEqual(sorted(camoufox_services), ["bnp-auth", "bricks-auth", "premiere-brique-auth"])
                 for name in camoufox_services:
                     with self.subTest(service=name):
                         self.assertRegex(service_block(name, compose_file), r"(?m)^    init: true$")
@@ -198,9 +216,11 @@ class ComposeHardeningTest(unittest.TestCase):
                 self.assertGreaterEqual(len(sidecars), 11)
                 for name in sidecars:
                     block = service_block(name, compose_file)
-                    # amex-auth is on the python base but runs a whole Firefox and Xvnc.
-                    browserless = "SIDECAR_BASE: sidecar-python" in block and name != "amex-auth"
-                    expected_mem = "256m" if browserless else "1g"
+                    # amex-auth and revolut-auth are on the python base but run a whole Firefox and Xvnc.
+                    browserless = "SIDECAR_BASE: sidecar-python" in block and name not in {"amex-auth", "revolut-auth"}
+                    # Camoufox alone was measured between 1.2 and 1.8 GiB (#1254).
+                    camoufox = "SIDECAR_BASE: sidecar-camoufox" in block
+                    expected_mem = "256m" if browserless else "2g" if camoufox else "1g"
                     with self.subTest(service=name):
                         self.assertRegex(block, rf"(?m)^    mem_limit: {expected_mem}$")
                         self.assertRegex(block, r'(?m)^    cap_drop: \["ALL"\]$')
@@ -274,6 +294,17 @@ class ImageSupplyChainTest(unittest.TestCase):
                         bun_images.add(image)
 
         self.assertEqual(len(bun_images), 1, f"Dockerfile and Dockerfile.demo bun pins drifted: {bun_images}")
+
+    def test_one_variable_picks_the_version_of_the_app_and_every_connector(self):
+        # The app and its connectors speak one version's protocol: a hard-coded tag would leave
+        # one of them behind when an install moves to another channel.
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            images = re.findall(
+                r"(?m)^    image:\s*(ghcr\.io/cloeille/picsou-finance\S*)$", compose_file.read_text(encoding="utf-8"))
+            self.assertGreater(len(images), 10, compose_file.name)
+            for image in images:
+                with self.subTest(file=compose_file.name, image=image):
+                    self.assertTrue(image.endswith(":${PICSOU_TAG:-latest}"))
 
     def test_compose_pins_every_third_party_image_by_version_and_digest(self):
         compose = COMPOSE_FILE.read_text(encoding="utf-8")

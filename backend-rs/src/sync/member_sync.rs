@@ -38,6 +38,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::Cic.source(),
     SidecarBank::Corum.source(),
     SidecarBank::Natixis.source(),
+    SidecarBank::Linxea.source(),
     SidecarBank::CaisseEpargne.source(),
     SidecarBank::BanquePopulaire.source(),
     SidecarBank::Lbp.source(),

@@ -488,14 +488,20 @@ impl YahooFinance {
     }
 
     /// searchSymbols: Yahoo's own matches for a query (an ISIN), in its relevance order, limited
-    /// to entries it indexes itself and symbols this client can request. Empty on failure.
+    /// to entries it indexes itself and symbols this client can request. Empty on failure, and
+    /// while the cooldown is armed (nothing is sent); a 429 arms it, as for the quote probe.
     pub async fn search_symbols(&self, query: &str) -> Vec<SymbolMatch> {
-        if query.trim().is_empty() {
+        if query.trim().is_empty() || self.cooldown.active() {
             return Vec::new();
         }
         let quotes = match self.search(query).await {
             Ok(quotes) => quotes,
             Err(e) => {
+                if let YahooError::Status { retry_after, .. } = &e
+                    && e.is_rate_limited()
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                }
                 tracing::debug!("Yahoo symbol search failed for {}: {e}", safe(query));
                 return Vec::new();
             }
@@ -934,19 +940,25 @@ impl YahooFinance {
             return Vec::new();
         }
         let days = (to - from).num_days() + 1;
-        let range = match days {
-            ..=7 => "5d",
-            8..=30 => "1mo",
-            31..=90 => "3mo",
-            91..=365 => "1y",
-            _ => "5y",
+        let window = match days {
+            ..=7 => "range=5d".to_owned(),
+            8..=30 => "range=1mo".to_owned(),
+            31..=90 => "range=3mo".to_owned(),
+            91..=365 => "range=1y".to_owned(),
+            // Named ranges stop at five years. Bound a longer series by local midnights
+            // so the day used for each bar matches the application's calendar.
+            _ => {
+                let zone = self.clock.zone();
+                let start = super::history_request_start(from);
+                format!(
+                    "period1={}&period2={}",
+                    super::coingecko::local_start_of_day_epoch(zone, start),
+                    super::coingecko::local_start_of_day_epoch(zone, to + chrono::Days::new(1))
+                )
+            }
         };
         match self
-            .fetch_chart(
-                ticker,
-                &format!("range={range}&interval=1d"),
-                SERIES_TIMEOUT,
-            )
+            .fetch_chart(ticker, &format!("{window}&interval=1d"), SERIES_TIMEOUT)
             .await
         {
             Ok(chart) => {

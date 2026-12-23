@@ -282,6 +282,11 @@ Frontend (`frontend/src/`):
 - **`SSO_ISSUER_URI` must equal the discovery document's `issuer` exactly.** Spring validates the
   discovered issuer against the configured one, and the ID token's `iss` is what links store. A
   mismatch makes discovery fail, and starts answer `IDP_UNAVAILABLE`.
+- **A request to the IdP that fails is logged with its causes** (`request_error`: refused connection, TLS
+  alert, answer cut halfway...), not only « error sending request » (#1256). An answer that is not the
+  expected JSON is logged without its cause, which would quote it. The backend trusts the
+  public certificate authorities built into the binary: an IdP behind a private CA fails with
+  `UnknownIssuer`.
 - **Password sign-ins do not sync roles.** A linked admin removed from the group keeps `ADMIN`
   while they sign in with their password. Turn password login off for admins whose rights must
   follow the group. Removing a person at the IdP does not remove their Picsou password either.

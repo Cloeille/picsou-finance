@@ -31,6 +31,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Awaitable
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal
@@ -62,6 +63,8 @@ log = configure_logging("bourso-auth", quiet=("httpx",))
 
 BASE_URL = "https://clients.boursobank.com"
 LOGIN_PATH = "/connexion/"
+# Where BoursoBank sends an expired session (`?expire=1`).
+LOGOUT_PATH = "/se-deconnecter"
 VIRTUAL_PAD_PATH = "/connexion/clavier-virtuel?_hinclude=1"
 PASSWORD_PATH = "/connexion/saisie-mot-de-passe"
 SECURISATION_PATH = "/securisation"
@@ -184,13 +187,13 @@ class AccountPayload(BaseModel):
 class SkippedAccount(BaseModel):
     """An account the dashboard lists that this sync neither imports nor refreshes.
 
-    A kind and a fixed code, never an amount or a label; only a PER carries its id,
-    so the backend can name the account it keeps stale.
+    A kind and a fixed code, never an amount or a label; only an unreadable account
+    carries its id, so the backend can name the account it keeps stale.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["PER_UNREADABLE", "THIRD_PARTY"]
+    kind: Literal["PER_UNREADABLE", "ACCOUNT_UNREADABLE", "THIRD_PARTY"]
     reason: str = Field(pattern=r"^[A-Z_]{1,32}$")
     externalId: str | None = Field(default=None, min_length=1, max_length=100)
 
@@ -508,6 +511,16 @@ async def _confirm_validation(client: httpx.AsyncClient, validation_token: str) 
 # ─── Accounts ───────────────────────────────────────────────────────────────
 
 
+def _ends_session(response: httpx.Response) -> bool:
+    """A refusal, or a redirect to the sign-in or logout page: the session expired, the page is not at fault."""
+    if response.status_code in (401, 403):
+        return True
+    if not response.is_redirect:
+        return False
+    location = response.headers.get("location", "")
+    return LOGIN_PATH in location or response.url.join(location).path.rstrip("/") == LOGOUT_PATH
+
+
 async def _fetch_trading_account(
     client: httpx.AsyncClient, api_url: str, user_hash: str, account_id: str
 ) -> dict[str, Any]:
@@ -520,7 +533,7 @@ async def _fetch_trading_account(
         },
         headers={"Accept": "application/json"},
     )
-    if response.status_code in (401, 403):
+    if _ends_session(response):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if response.status_code != 200:
         log.warning(
@@ -530,7 +543,9 @@ async def _fetch_trading_account(
         )
         if response.status_code == 429 or response.status_code >= 500:
             raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
-        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+        raise AccountsFormatError(
+            "UPSTREAM_FORMAT_CHANGED", f"Trading summary answered HTTP {response.status_code}"
+        )
     try:
         payload = response.json()
     except ValueError as exc:
@@ -549,9 +564,7 @@ async def _positions_page(client: httpx.AsyncClient, account_href: str, kind: st
     account_url = _same_origin_url(account_href, BASE_URL)
     positions_url = _same_origin_url(urljoin(account_url.rstrip("/") + "/", "positions"), account_url)
     response = await client.get(positions_url, follow_redirects=False)
-    if response.status_code in (401, 403) or (
-        response.is_redirect and LOGIN_PATH in response.headers.get("location", "")
-    ):
+    if _ends_session(response):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     if response.status_code != 200:
         log.warning("BoursoBank %s page failed (HTTP %s)", kind, response.status_code)
@@ -568,36 +581,43 @@ async def _fetch_life_insurance(client: httpx.AsyncClient, account_href: str) ->
     """
     response = await _positions_page(client, account_href, "assurance-vie")
     if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+        raise AccountsFormatError(
+            "UPSTREAM_FORMAT_CHANGED", f"Assurance-vie page answered HTTP {response.status_code}"
+        )
     return parse_life_insurance(response.text)
 
 
-async def _read_per(
-    client: httpx.AsyncClient, account_id: str, account_href: str
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Read a PER from its positions page, or (None, reason) when the page cannot be read.
-
-    A PER has no trading-board summary either (#351). Its layout rests on few live
-    runs, so an unreadable page -- unexpected status, shape or reconciliation -- skips
-    this one account rather than failing every other, as the provisional kinds of
-    the BPCE sidecars do; the backend keeps its last synced values. An expired
-    session or an outage still ends the sync: those are not about this page.
-    """
+async def _fetch_per(client: httpx.AsyncClient, account_href: str) -> dict[str, Any]:
+    """Read a PER from its positions page: it has no trading-board summary either (#351)."""
     response = await _positions_page(client, account_href, "PER")
+    if response.status_code != 200:
+        raise AccountsFormatError("UPSTREAM_FORMAT_CHANGED", f"PER page answered HTTP {response.status_code}")
+    return parse_per(response.text)
+
+
+async def _read_portfolio(
+    fetch: Awaitable[dict[str, Any]], kind: str, account_id: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """An investment account's own page, or (None, reason) when that page cannot be read.
+
+    Each of these accounts is read and reconciled from a page of its own, so an
+    unusable one -- unexpected status, shape or reconciliation -- skips this one
+    account rather than failing every other (#1174); the backend keeps its last
+    synced values. An expired session or an outage still ends the sync: those are
+    not about this page.
+    """
     try:
-        if response.status_code != 200:
-            raise AccountsFormatError("UPSTREAM_FORMAT_CHANGED", f"PER page answered HTTP {response.status_code}")
-        plan = parse_per(response.text)
-        guard_symbol_collisions(plan["positions"])
+        portfolio = await fetch
+        guard_symbol_collisions(portfolio["positions"])
     except AccountsFormatError as exc:
         # The message carries the failing check, never an amount.
-        log.warning("BoursoBank: PER %s… unreadable, skipped (%s: %s)", account_id[:8], exc.code, exc)
+        log.warning("BoursoBank: %s %s… unreadable, skipped (%s: %s)", kind, account_id[:8], exc.code, exc)
         return None, exc.code
     except ArithmeticError:
         # An amount out of Decimal's range (e.g. "1E30" in a merge): unreadable too.
-        log.warning("BoursoBank: PER %s… unreadable, skipped (amount out of range)", account_id[:8])
+        log.warning("BoursoBank: %s %s… unreadable, skipped (amount out of range)", kind, account_id[:8])
         return None, "INVALID_DATA"
-    return plan, None
+    return portfolio, None
 
 
 def redirects_to_identity_selector(response: httpx.Response) -> bool:
@@ -801,7 +821,7 @@ async def _collect_accounts(
 
     payloads: list[dict[str, Any]] = []
     history_pending: list[tuple[dict[str, Any], str]] = []
-    unreadable_per = 0
+    unreadable = 0
     for account in accounts:
         entry: dict[str, Any] = {
             "externalId": f"bourso_{account['id']}",
@@ -816,41 +836,35 @@ async def _collect_accounts(
             "snapshotComplete": True,
         }
         if account["type"] == "ASSURANCE_VIE":
-            contract = await _fetch_life_insurance(client, account["href"])
-            entry["balanceEur"] = contract["totalEur"]
-            entry["cashBalance"] = contract["cashEur"]
-            entry["positions"] = contract["positions"]
-            entry["valuationLineCount"] = contract["valuationLineCount"]
-            guard_symbol_collisions(entry["positions"])
+            fetch = _fetch_life_insurance(client, account["href"])
         elif account["type"] == "PER":
-            plan, reason = await _read_per(client, account["id"], account["href"])
-            if plan is None:
-                unreadable_per += 1
-                skipped.append(
-                    SkippedAccount(kind="PER_UNREADABLE", reason=reason, externalId=entry["externalId"])
-                )
-                continue
-            entry["balanceEur"] = plan["totalEur"]
-            entry["cashBalance"] = plan["cashEur"]
-            entry["positions"] = plan["positions"]
-            entry["valuationLineCount"] = plan["valuationLineCount"]
+            fetch = _fetch_per(client, account["href"])
         elif account["section"] == "trading":
-            summary = await _fetch_trading_account(client, api_url, user_hash, account["id"])
-            # The trading board is authoritative over the dashboard tile: it is
-            # the figure the two reconciliations above were run against.
-            entry["balanceEur"] = summary["totalEur"]
-            entry["cashBalance"] = summary["cashEur"]
-            entry["positions"] = summary["positions"]
-            guard_symbol_collisions(entry["positions"])
+            fetch = _fetch_trading_account(client, api_url, user_hash, account["id"])
+        else:
+            fetch = None
+        if fetch is not None:
+            portfolio, reason = await _read_portfolio(fetch, account["type"], account["id"])
+            if portfolio is None:
+                unreadable += 1
+                kind = "PER_UNREADABLE" if account["type"] == "PER" else "ACCOUNT_UNREADABLE"
+                skipped.append(SkippedAccount(kind=kind, reason=reason, externalId=entry["externalId"]))
+                continue
+            # The account's own page is authoritative over the dashboard tile: it is
+            # the figure its positions were reconciled against.
+            entry["balanceEur"] = portfolio["totalEur"]
+            entry["cashBalance"] = portfolio["cashEur"]
+            entry["positions"] = portfolio["positions"]
+            entry["valuationLineCount"] = portfolio.get("valuationLineCount")
         else:
             # Current accounts and every livret have a /mouvements history and a
             # RIB page; keying this on the section rather than a
             # list of types keeps a new passbook kind from silently losing them.
             history_pending.append((entry, account["href"]))
         payloads.append(entry)
-    if unreadable_per:
+    if unreadable:
         log.warning(
-            "BoursoBank: skipped %d unreadable PER(s); they keep their last synced values", unreadable_per
+            "BoursoBank: skipped %d unreadable account(s); they keep their last synced values", unreadable
         )
 
     # Second pass, once every balance and holding is in hand: history is the

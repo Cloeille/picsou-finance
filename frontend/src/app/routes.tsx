@@ -1,8 +1,9 @@
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, type RouteObject } from 'react-router'
 import { RequireAuth, PublicOnly, RequireAdmin } from '@/features/auth/guards'
 import { RequireSetup, SetupOnly } from '@/features/setup/guards'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { ErrorLayout } from '@/components/layout/ErrorLayout'
+import { RouteError } from '@/components/shared/RouteError'
 import { RouteSpinner } from '@/components/shared/RouteFallback'
 import '@/pages/setup/setup.css'
 import { BUDGET_SETTINGS_PATH, TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
@@ -54,7 +55,7 @@ import {
   SuspensePage,
 } from './lazy-pages'
 
-export const router = createBrowserRouter([
+const routes: RouteObject[] = [
   {
     path: '/login',
     element: (
@@ -156,39 +157,46 @@ export const router = createBrowserRouter([
       </RequireSetup>
     ),
     children: [
-      { index: true, element: <SuspensePage><DashboardPage /></SuspensePage> },
-      { path: 'accounts', element: <SuspensePage><AccountsPage /></SuspensePage> },
-      { path: 'accounts/:id', element: <SuspensePage><AccountDetailPage /></SuspensePage> },
-      { path: 'analysis', element: <SuspensePage><AnalysisPage /></SuspensePage> },
-      { path: 'goals', element: <SuspensePage><GoalsPage /></SuspensePage> },
-      { path: 'goals/:id', element: <SuspensePage><GoalDetailPage /></SuspensePage> },
-      { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialSection="months" /></SuspensePage> },
       {
-        path: 'budget',
-        element: <SuspensePage><BudgetLayout /></SuspensePage>,
+        // Below the shell, so that a crash leaves the member the menu, and telemetry the time to
+        // report it: its runtime lives in AppLayout and stops with it.
+        errorElement: <RouteError inApp />,
         children: [
-          { index: true, element: <SuspensePage><BudgetOverviewPage /></SuspensePage> },
-          { path: 'spending/:categoryId', element: <SuspensePage><CategoryDetailPage /></SuspensePage> },
-          { path: 'transactions', element: <SuspensePage><BudgetTransactionsPage /></SuspensePage> },
-          { path: 'subscriptions', element: <SuspensePage><SubscriptionsPage /></SuspensePage> },
-          { path: 'envelopes', element: <SuspensePage><EnvelopesPage /></SuspensePage> },
-          // Addresses of the former seven tabs, kept for bookmarks and the links in old release
-          // notes: the cash flow joined the month's page, the queue to classify is a filter of
-          // the operations, and the budget's settings moved to Settings.
-          { path: 'spending', element: <KeepHashRedirect to="/budget" /> },
-          { path: 'review', element: <KeepHashRedirect to={TO_REVIEW_PATH} /> },
-          { path: 'settings', element: <KeepHashRedirect to={BUDGET_SETTINGS_PATH} /> },
+          { index: true, element: <SuspensePage><DashboardPage /></SuspensePage> },
+          { path: 'accounts', element: <SuspensePage><AccountsPage /></SuspensePage> },
+          { path: 'accounts/:id', element: <SuspensePage><AccountDetailPage /></SuspensePage> },
+          { path: 'analysis', element: <SuspensePage><AnalysisPage /></SuspensePage> },
+          { path: 'goals', element: <SuspensePage><GoalsPage /></SuspensePage> },
+          { path: 'goals/:id', element: <SuspensePage><GoalDetailPage /></SuspensePage> },
+          { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialSection="months" /></SuspensePage> },
+          {
+            path: 'budget',
+            element: <SuspensePage><BudgetLayout /></SuspensePage>,
+            children: [
+              { index: true, element: <SuspensePage><BudgetOverviewPage /></SuspensePage> },
+              { path: 'spending/:categoryId', element: <SuspensePage><CategoryDetailPage /></SuspensePage> },
+              { path: 'transactions', element: <SuspensePage><BudgetTransactionsPage /></SuspensePage> },
+              { path: 'subscriptions', element: <SuspensePage><SubscriptionsPage /></SuspensePage> },
+              { path: 'envelopes', element: <SuspensePage><EnvelopesPage /></SuspensePage> },
+              // Addresses of the former seven tabs, kept for bookmarks and the links in old release
+              // notes: the cash flow joined the month's page, the queue to classify is a filter of
+              // the operations, and the budget's settings moved to Settings.
+              { path: 'spending', element: <KeepHashRedirect to="/budget" /> },
+              { path: 'review', element: <KeepHashRedirect to={TO_REVIEW_PATH} /> },
+              { path: 'settings', element: <KeepHashRedirect to={BUDGET_SETTINGS_PATH} /> },
+            ],
+          },
+          { path: 'sync', element: <SuspensePage><SyncPage /></SuspensePage> },
+          { path: 'sync/callback', element: <SuspensePage><SyncPage /></SuspensePage> },
+          // Louve Invest's OAuth redirect URI (LouveSyncService.CALLBACK_PATH).
+          { path: 'sync/louve/callback', element: <SuspensePage><SyncPage /></SuspensePage> },
+          { path: 'settings', element: <SuspensePage><SettingsPage /></SuspensePage> },
+          { path: 'family', element: <SuspensePage><FamilyDashboardPage /></SuspensePage> },
+          { path: 'settings/family', element: <SuspensePage><FamilySettingsPage /></SuspensePage> },
+          { path: 'settings/contributors', element: <SuspensePage><ContributorsPage /></SuspensePage> },
+          { path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> },
         ],
       },
-      { path: 'sync', element: <SuspensePage><SyncPage /></SuspensePage> },
-      { path: 'sync/callback', element: <SuspensePage><SyncPage /></SuspensePage> },
-      // Louve Invest's OAuth redirect URI (LouveSyncService.CALLBACK_PATH).
-      { path: 'sync/louve/callback', element: <SuspensePage><SyncPage /></SuspensePage> },
-      { path: 'settings', element: <SuspensePage><SettingsPage /></SuspensePage> },
-      { path: 'family', element: <SuspensePage><FamilyDashboardPage /></SuspensePage> },
-      { path: 'settings/family', element: <SuspensePage><FamilySettingsPage /></SuspensePage> },
-      { path: 'settings/contributors', element: <SuspensePage><ContributorsPage /></SuspensePage> },
-      { path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> },
     ],
   },
   {
@@ -207,4 +215,9 @@ export const router = createBrowserRouter([
       { path: '*', element: <SuspensePage><NotFoundPage /></SuspensePage> },
     ],
   },
-])
+]
+
+// On every top-level route too, for the shell itself and the pages outside it.
+export const router = createBrowserRouter(
+  routes.map((route) => ({ ...route, errorElement: <RouteError /> })),
+)

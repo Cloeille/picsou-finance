@@ -13,10 +13,8 @@
 //! Each account then gets a DERIVED point on every day from its first movement to yesterday, the
 //! value at the end of that day, the amount invested equal to it, as the import writes it. A point
 //! already stored that does not fit is replaced, unless it was read live (see `misfits`); a loss
-//! LPB states later is dated on the loan's last payment, so filled days after it are rewritten
-//! lower, while a live point there stops the rebuild. The net-worth history
-//! reads an account only from its first point inside the window it shows (#1300): a point every
-//! day keeps a window that starts between two movements from counting the account as nothing.
+//! LPB states later is dated on the loan's last payment, so the days after it are rewritten lower,
+//! the points a sync read live there included (never one typed by hand).
 //!
 //! Nothing is written, and a warning says why, when a loan's paid instalments do not add up to
 //! the capital LPB says it returned (capital returned outside the schedule), when the loans' curve
@@ -54,12 +52,14 @@ const REPAID: &str = "REPAYMENT";
 /// A loan's project key is cut to its column's length (`loans::key`): a repayment's is too.
 const PROJECT_KEY_MAX: usize = 200;
 
-/// One day's moves: their sum, and the sums of those that raise and those that lower the value.
+/// One day's moves: their sum, the sums of those that raise and those that lower the value, and
+/// how much of what they lower is a loan's loss (a positive amount; never on the wallet).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Flow {
     pub net: Decimal,
     pub up: Decimal,
     pub down: Decimal,
+    pub lost: Decimal,
 }
 
 impl Flow {
@@ -175,10 +175,9 @@ fn movements(
             let Some(day) = last_paid.or(record.maturity_on).or(due) else {
                 return Err("a lost loan has no date to lose it on".to_owned());
             };
-            moved
-                .entry(day)
-                .or_default()
-                .add(returned - record.invested_eur);
+            let flow = moved.entry(day).or_default();
+            flow.add(returned - record.invested_eur);
+            flow.lost += record.invested_eur - returned;
         }
     }
     moved.retain(|_, flow| !flow.up.is_zero() || !flow.down.is_zero());
@@ -262,27 +261,81 @@ fn closing_on(days: &Days, day: NaiveDate) -> Option<Decimal> {
     days.range(..=day).next_back().map(|(_, (value, _))| *value)
 }
 
-/// A point already stored, as the rebuild sees it: its value, and whether it was read live (typed
-/// by hand, or written on its own day by a sync or the daily snapshot). A live point that does
-/// not fit stops the rebuild; any other (a reconstruction, an earlier fill, a migrated copy) is
-/// replaced by the rebuilt value.
+/// A point already stored, as the rebuild sees it: its value, whether it was read live (typed
+/// by hand, or written on its own day by a sync or the daily snapshot), and whether it was typed
+/// by hand. A point not read live (a reconstruction, an earlier fill, a migrated copy) that does
+/// not fit is replaced by the rebuilt value; a live one stops the rebuild, unless `misfits` finds
+/// a loss stated later explains it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Stored {
     pub id: i64,
     pub balance: Decimal,
     pub live: bool,
+    pub manual: bool,
 }
 
 impl Stored {
     fn of(point: &BalanceSnapshot, zone: Tz) -> Self {
         // A sync writes its points as DERIVED too: only the day it was written tells it apart.
         let written_on = point.created_at.with_timezone(&zone).date_naive();
+        let manual = point.source == SnapshotSource::Manual;
         Self {
             id: point.id,
             balance: point.balance,
-            live: point.source == SnapshotSource::Manual || written_on <= point.date,
+            live: manual || written_on <= point.date,
+            manual,
         }
     }
+}
+
+/// A stored point that does not fit the rebuilt days, to be replaced by its day's closing value;
+/// `live` when it was read live and a loss stated later explains it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Misfit {
+    pub day: NaiveDate,
+    pub was: Decimal,
+    pub closing: Decimal,
+    pub live: bool,
+}
+
+/// How many sums of losses `losses_explain` keeps at most: past it, no loss explains a point.
+const LOSS_SUMS_MAX: usize = 16_384;
+
+/// Whether taking the sum of some of the losses dated before `day` off `balance` brings it within
+/// `low..=high` (a cent of tolerance): those losses LPB had not stated yet when the point was
+/// read. A loss dated on `day` itself is already in its range. The losses of one day count as one:
+/// two loans lost the same day and stated apart explain nothing, and the rebuild stops. Sums above
+/// `balance - low` cannot help and are dropped; `false` when too many are left to try.
+fn losses_explain(
+    days: &Days,
+    day: NaiveDate,
+    balance: Decimal,
+    low: Decimal,
+    high: Decimal,
+) -> bool {
+    let most = balance - low + TOLERANCE;
+    let fits = |sum: Decimal| {
+        let left = balance - sum;
+        left >= low - TOLERANCE && left <= high + TOLERANCE
+    };
+    let mut sums = vec![Decimal::ZERO];
+    for (_, (_, flow)) in days.range(..day).filter(|(_, (_, f))| !f.lost.is_zero()) {
+        let more: Vec<Decimal> = sums
+            .iter()
+            .map(|s| s + flow.lost)
+            .filter(|s| *s <= most)
+            .collect();
+        if more.iter().any(|s| fits(*s)) {
+            return true;
+        }
+        sums.extend(more);
+        sums.sort_unstable();
+        sums.dedup();
+        if sums.len() > LOSS_SUMS_MAX {
+            return false;
+        }
+    }
+    false
 }
 
 /// The days before today whose stored point does not fit the rebuilt days, to be replaced, or why
@@ -290,11 +343,17 @@ impl Stored {
 /// may have been read partway through it: anything between the value before its first move and
 /// after its last one fits. Any other point must hold the closing value. Points before the first
 /// move are not checked.
+///
+/// A point a sync or the daily snapshot read live (never one typed by hand) is replaced too when
+/// a loss LPB stated later explains it: a loss is dated on the loan's last payment, so a point
+/// read between that day and the day LPB stated it still counts the lost capital. It must then be
+/// back in its range once the sum of some of the losses dated before its day is taken off, within
+/// a cent. Any other live misfit stops the rebuild.
 pub(super) fn misfits(
     days: &Days,
     stored: &BTreeMap<NaiveDate, Stored>,
     today: NaiveDate,
-) -> Result<Vec<NaiveDate>, String> {
+) -> Result<Vec<Misfit>, String> {
     let Some(first) = days.keys().next().copied() else {
         return Ok(Vec::new());
     };
@@ -312,19 +371,30 @@ pub(super) fn misfits(
             continue;
         }
         if point.live {
-            return Err(format!(
-                "its point of {day} ({}) does not fit {low}..={high}",
-                point.balance
-            ));
+            let explained = !point.manual
+                && point.balance > high
+                && losses_explain(days, *day, point.balance, low, high);
+            if !explained {
+                return Err(format!(
+                    "its point of {day} ({}) does not fit {low}..={high}",
+                    point.balance
+                ));
+            }
         }
-        replaced.push(*day);
+        replaced.push(Misfit {
+            day: *day,
+            was: point.balance,
+            closing,
+            live: point.live,
+        });
     }
     Ok(replaced)
 }
 
 /// Gives the account a DERIVED point on every day from its first move to yesterday, the value at
-/// the end of that day: where it has none, and where a point not read live does not fit `days`
-/// (deleted, then written again). Nothing is written when a point read live does not fit. Returns
+/// the end of that day: where it has none, and where a point not read live, or one a later loss
+/// explains, does not fit `days` (deleted, then written again; each live one logged). Nothing is
+/// written when any other point read live does not fit. Returns
 /// how many points were written. `what` names the account in the logs.
 pub(super) async fn fill(
     conn: &mut DbHandle<'_>,
@@ -354,9 +424,25 @@ pub(super) async fn fill(
             return Ok(0);
         }
     };
-    for day in &replaced {
-        if let Some(point) = stored.remove(day) {
-            snapshots::delete(&mut *conn, point.id).await?;
+    let mut deleted = 0;
+    for misfit in &replaced {
+        let Some(point) = stored.remove(&misfit.day) else {
+            continue;
+        };
+        // Typed by the member since it was read: theirs, and `insert_if_absent` leaves it.
+        if !snapshots::delete_derived(&mut *conn, point.id).await? {
+            continue;
+        }
+        deleted += 1;
+        // A point read live is the only one worth a line: the others are counted below.
+        if misfit.live {
+            tracing::info!(
+                "La Première Brique replaced the {what} point of {} ({} -> {}), a loss stated \
+                 later explains it (account={account_id})",
+                misfit.day,
+                misfit.was,
+                misfit.closing
+            );
         }
     }
     let mut written = 0;
@@ -375,7 +461,7 @@ pub(super) async fn fill(
         tracing::info!(
             "La Première Brique rebuilt {written} days of the {what} history, {} of them replaced \
              (account={account_id})",
-            replaced.len()
+            deleted
         );
     }
     Ok(written)
@@ -709,6 +795,7 @@ mod tests {
                     id: id as i64,
                     balance: d(balance),
                     live: *live,
+                    manual: false,
                 };
                 (day(on), point)
             })
@@ -739,11 +826,138 @@ mod tests {
             ("2026-01-07", "1450", false),
         ]);
         assert_eq!(
-            misfits(&walked, &copied, today),
+            replaced_days(misfits(&walked, &copied, today)),
             Ok(vec![day("2026-01-05"), day("2026-01-06")])
         );
         // Today's point is the import's own, a point before the first move is not checked.
         let outside = stored(&[("2025-12-01", "7", true), ("2026-12-15", "7", true)]);
         assert_eq!(misfits(&walked, &outside, today), Ok(vec![]));
+    }
+
+    fn replaced_days(found: Result<Vec<Misfit>, String>) -> Result<Vec<NaiveDate>, String> {
+        found.map(|all| all.into_iter().map(|m| m.day).collect())
+    }
+
+    /// 1 000 lent on 2 January, 300 back on 1 March, then nothing: LPB later calls the loan
+    /// finished, and its 700 left is lost on its last payment, 1 March.
+    fn a_loss_stated_later() -> Days {
+        let lost = record("1000", true, vec![paid("2026-03-01", "300")]);
+        let ops = [op(SUBSCRIBED, "-1000", "2026-01-02T10:00:00+01:00")];
+        curve(&ops, &[lost], day("2026-12-15")).unwrap()
+    }
+
+    #[test]
+    fn a_point_a_sync_read_before_a_later_loss_is_replaced_but_never_one_typed_by_hand() {
+        let days = a_loss_stated_later();
+        let today = day("2026-12-15");
+        assert_eq!(at(&days, "2026-03-01"), Some(d("0")));
+        // Read live on 1 April while LPB still counted the 700 owed: the loss explains it.
+        let read = stored(&[("2026-04-01", "700", true)]);
+        assert_eq!(
+            misfits(&days, &read, today),
+            Ok(vec![Misfit {
+                day: day("2026-04-01"),
+                was: d("700"),
+                closing: d("0"),
+                live: true,
+            }])
+        );
+        // Typed by hand, the same point stops the rebuild.
+        let mut typed = read.clone();
+        typed.values_mut().for_each(|p| p.manual = true);
+        assert!(misfits(&days, &typed, today).is_err());
+        // Not the sum of some losses dated up to its day, or below the range: none explains it.
+        assert!(misfits(&days, &stored(&[("2026-04-01", "700.02", true)]), today).is_err());
+        assert!(misfits(&days, &stored(&[("2026-04-01", "50", true)]), today).is_err());
+        assert!(misfits(&days, &stored(&[("2026-04-01", "-5", true)]), today).is_err());
+        // Before the loss's day, no loss counts yet.
+        assert!(misfits(&days, &stored(&[("2026-02-01", "1700", true)]), today).is_err());
+    }
+
+    #[test]
+    fn only_the_sum_of_some_losses_before_the_day_explains_a_gap() {
+        let lost = |amount: &str| {
+            (
+                d("0"),
+                Flow {
+                    lost: d(amount),
+                    ..Flow::default()
+                },
+            )
+        };
+        let days: Days = [
+            (day("2026-02-01"), lost("700")),
+            (day("2026-05-01"), lost("200")),
+        ]
+        .into_iter()
+        .collect();
+        let on = day("2026-06-01");
+        let quiet = |balance: &str| losses_explain(&days, on, d(balance), d("600"), d("600"));
+        for balance in ["800", "1300", "1500", "1499.99"] {
+            assert!(quiet(balance), "{balance}");
+        }
+        for balance in ["603.47", "1100", "1700"] {
+            assert!(!quiet(balance), "{balance}");
+        }
+        // On a day that moved, the point may sit anywhere in the day's range once a loss is off.
+        assert!(losses_explain(&days, on, d("1300"), d("600"), d("900")));
+        assert!(losses_explain(&days, on, d("1550"), d("600"), d("900")));
+        assert!(!losses_explain(&days, on, d("1850"), d("600"), d("900")));
+        // A loss dated on the point's day or after it is not one LPB stated later.
+        assert!(!losses_explain(
+            &days,
+            day("2026-05-01"),
+            d("800"),
+            d("600"),
+            d("600")
+        ));
+        assert!(!losses_explain(
+            &days,
+            day("2026-03-01"),
+            d("800"),
+            d("600"),
+            d("600")
+        ));
+    }
+
+    #[test]
+    fn many_losses_are_tried_within_a_bound_and_past_it_explain_nothing() {
+        // Sixty losses of 1.00 to 60.00 €, one a day: 2^60 subsets, but only the sums up to the gap
+        // are kept, deduplicated, so a small gap is found at once.
+        let days: Days = (1..=60)
+            .map(|n| {
+                let flow = Flow {
+                    lost: Decimal::from(n),
+                    ..Flow::default()
+                };
+                (day("2026-01-01") + chrono::Days::new(n), (d("0"), flow))
+            })
+            .collect();
+        let on = day("2026-06-01");
+        assert!(!losses_explain(&days, on, d("612.50"), d("600"), d("600")));
+        assert!(losses_explain(&days, on, d("612"), d("600"), d("600")));
+        assert!(losses_explain(&days, on, d("1800"), d("600"), d("600")));
+        // Sixty losses whose sums never repeat (powers of two cents) fill the bound before the
+        // gap they would match: the point counts as unexplained, and the rebuild stops.
+        let apart: Days = (0..60)
+            .map(|n| {
+                let flow = Flow {
+                    lost: Decimal::new(1_i64 << n.min(40), 2) + Decimal::new(n, 4),
+                    ..Flow::default()
+                };
+                (
+                    day("2026-01-01") + chrono::Days::new(n as u64),
+                    (d("0"), flow),
+                )
+            })
+            .collect();
+        let all: Decimal = apart.values().map(|(_, f)| f.lost).sum();
+        assert!(!losses_explain(
+            &apart,
+            on,
+            d("600") + all,
+            d("600"),
+            d("600")
+        ));
     }
 }

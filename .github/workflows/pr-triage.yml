@@ -1,0 +1,33 @@
+name: Pull request triage
+
+# Labels each outside pull request with whose turn it is, and sends a feature without an agreed
+# issue back to draft (pr_triage.py). A sweep on a schedule, not an event per pull request: GitHub
+# gives a pull request from a fork a read-only token, and the same sweep notices a new conflict with
+# main or a finished CI run, which start no event on the pull request.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # `contents: write` is what GitHub asks for to turn a pull request into a draft (tested:
+    # `pull-requests: write` alone is refused). The job runs the default branch's script only.
+    # Never check out a pull request here.
+    permissions: {contents: write, pull-requests: write, issues: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/scripts}
+      - name: Label the open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/pr_triage.py

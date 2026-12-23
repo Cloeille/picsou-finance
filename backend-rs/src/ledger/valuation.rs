@@ -10,6 +10,7 @@ use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
+use super::bank_import::fits_ledger_amount;
 use super::decimal::{HALF_UP, divide, jmul, set_scale};
 use super::liabilities;
 use super::model::{
@@ -169,7 +170,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
             .unwrap_or(&[]);
         if lines.is_empty() {
             if account.provider_invested_eur.is_some()
-                && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+                && account.is_synced_insurer_contract_with_cost_basis()
             {
                 continue;
             }
@@ -314,10 +315,11 @@ async fn valuation_with_holdings(
     let currency = account.currency.as_str();
     let ticker = account.ticker.as_deref();
     if holdings.is_empty() {
-        // A CORUM Life contract keeps its own cost basis without lines too; both figures are
-        // the EUR amounts CORUM reported, so an edited account currency must not convert one.
+        // A CORUM Life, Yomoni or Linxea contract keeps its own cost basis without lines too; both
+        // figures are the EUR amounts the insurer reported, so an edited account currency must not
+        // convert one.
         if let Some(invested) = account.provider_invested_eur
-            && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+            && account.is_synced_insurer_contract_with_cost_basis()
         {
             return Valuation::plain(account.current_balance, invested);
         }
@@ -388,6 +390,8 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
+    // How far the quotes have moved the held lines the provider valued, from that value.
+    let mut quoted_move = Decimal::ZERO;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -422,6 +426,16 @@ fn value_holdings(
                 any_stale = true;
             }
             live += h.quantity * q.price;
+            // A line of quantity 0 the provider still values is held all the same (plan syncs
+            // keep one only while it has a value): no quote moves it. Nor one the provider
+            // values at nothing (a suspended share): a quote would add what the bank says it
+            // is not worth.
+            if let Some(v) = h.provider_value_eur
+                && !h.quantity.is_zero()
+                && !v.is_zero()
+            {
+                quoted_move += h.quantity * q.price - v;
+            }
         } else if has_lookup_key && let Some(v) = usable_provider_value {
             // Unpriceable at any age, or its quote overruled by the provider (another listing's
             // price, #683), but the connector reported the line's own EUR value: the lookup
@@ -479,8 +493,12 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved);
-    // the cost side then covers every position too.
+    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved),
+    // moved by the quotes of the lines it valued: with no quote, it is the total to the cent
+    // (rounding gap and a typed statement included); with some, it follows the market between
+    // syncs instead of freezing at the last one. A manual account's imported line values are not
+    // refreshed with the position, so its total stays. A fully quoted account follows its quotes.
+    // The cost side then covers every position too.
     if !all_priced && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
@@ -490,7 +508,11 @@ fn value_holdings(
                 invested_over_all += cash_pocket;
             }
         }
-        live = account.current_balance;
+        live = if account.is_manual {
+            account.current_balance
+        } else {
+            account.current_balance + quoted_move
+        };
         invested = invested_over_all;
         any_priced = true;
     }
@@ -932,6 +954,51 @@ pub async fn upsert_snapshot(
 ) -> sqlx::Result<BalanceSnapshot> {
     let invested = invested_amount(&mut *conn, ctx.prices, account, ctx.today).await?;
     snapshots::upsert(conn, account.id, balance_eur, invested, date, ctx.now).await
+}
+
+/// Warms the prices [`refresh_today_point`] reads, before the transaction it runs in opens.
+pub async fn prefetch_for(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let needs = needs_of(conn, account).await?;
+    prices.prefetch(&needs, today).await;
+    Ok(())
+}
+
+/// Brings today's DERIVED point, written before the account's value changed, to what the daily job
+/// would record now; it would stay on the curve as a one-day spike. A day without a point is left
+/// to that job, a MANUAL one to the member. Without a EUR rate the point stays too: `to_eur` would
+/// put an unconverted amount over a converted one.
+pub async fn refresh_today_point(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let has_rate = match account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+        Some(ticker) => prices.quote(ticker, false, today).await.is_some(),
+        None if account.currency.eq_ignore_ascii_case("EUR") => true,
+        None => prices.fx_rate_eur(&account.currency).await.is_some(),
+    };
+    if !has_rate {
+        return Ok(());
+    }
+    let v = valuation(&mut *conn, prices, account, today).await?;
+    if !v.any_priced {
+        return Ok(());
+    }
+    // Loan terms that never repay can grow past the column: the form still saves, the point stays.
+    if !fits_ledger_amount(v.live_eur) || !fits_ledger_amount(v.invested_eur) {
+        tracing::warn!(
+            "Account {} is worth more than a balance can hold -- today's point is left as it was",
+            account.id
+        );
+        return Ok(());
+    }
+    snapshots::update_derived_amounts(conn, account.id, today, v.live_eur, v.invested_eur).await
 }
 
 /// AccountService.upsertSnapshotFromNative: converts a balance in the account's currency to EUR

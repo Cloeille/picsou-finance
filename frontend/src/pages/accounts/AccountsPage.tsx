@@ -31,7 +31,7 @@ import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { ArrowsDownUp, Check, DownloadSimple, Eye, EyeSlash, HandCoins, PiggyBank, PlugsConnected, Plus, Wallet } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { HOLDING_ACCOUNT_TYPES } from '@/lib/constants'
-import { ASSET_GROUP_ORDER, accountTypesOf, type AssetGroup } from '@/features/accounts/asset-groups'
+import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, type AssetGroup } from '@/features/accounts/asset-groups'
 import { accountInvestedAt, accountPnlAt, hasMeasurableGain } from '@/features/accounts/pnl'
 import { useAppStore } from '@/stores/app-store'
 import type { AccountType } from '@/types/api'
@@ -42,17 +42,6 @@ import { AccountsSummaryCard } from './AccountsSummaryCard'
 import { gainFact, realEstateFacts, receivableFacts } from './summary-facts'
 
 type AssetFilter = 'ALL' | AssetGroup
-
-// In the list's order, so the first filters are the first groups below them.
-const FILTER_KEYS: AssetFilter[] = ['ALL', ...ASSET_GROUP_ORDER]
-const CATEGORY_FILTER_KEYS: AssetFilter[] = FILTER_KEYS.filter((f) => f !== 'ALL')
-
-// Derived from the shared groups, so a filter and the home page's allocation never disagree on
-// where an account type belongs.
-const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
-  ALL: null,
-  ...(Object.fromEntries(CATEGORY_FILTER_KEYS.map((f) => [f, accountTypesOf(f as AssetGroup)])) as Record<AssetGroup, AccountType[]>),
-}
 
 // The tab panel the type tabs control: the summary and the list below them.
 const PANEL_ID = 'accounts-panel'
@@ -86,16 +75,11 @@ export function AccountsPage() {
   // had its own tab behind a "More" menu; everything it led to (a property, a loan to a relative)
   // is in "Add an account".
   const { nonPocketAccounts: allNonPocketAccounts } = useAccountTree(accounts)
-  const tabs = useMemo<AssetFilter[]>(
-    () => [
-      'ALL',
-      ...CATEGORY_FILTER_KEYS.filter((f) => {
-        const types = ASSET_FILTER_MAP[f]
-        return types != null && allNonPocketAccounts.some((a) => types.includes(a.type))
-      }),
-    ],
-    [allNonPocketAccounts],
-  )
+  const tabs = useMemo<AssetFilter[]>(() => {
+    // Use the same groups as the list. A pocket alone never creates a tab.
+    const groups = new Set(allNonPocketAccounts.map((account) => ASSET_GROUP_OF[account.type]))
+    return ['ALL', ...ASSET_GROUP_ORDER.filter((group) => groups.has(group))]
+  }, [allNonPocketAccounts])
   // A tab that empties (its last account deleted) hands over to "All" rather than an empty page.
   const filter: AssetFilter = tabs.includes(selectedFilter) ? selectedFilter : 'ALL'
   const [reorderMode, setReorderMode] = useState(false)
@@ -144,12 +128,10 @@ export function AccountsPage() {
   const allAccountIds = useMemo(() => nonPocketAccounts.map((a) => a.id), [nonPocketAccounts])
   const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
 
-  // Non-pocket accounts filtered by type
-  const filteredNonPockets = useMemo(() => {
-    const types = ASSET_FILTER_MAP[filter]
-    if (!types) return nonPocketAccounts
-    return nonPocketAccounts.filter((a) => types.includes(a.type))
-  }, [nonPocketAccounts, filter])
+  const filteredNonPockets = useMemo(
+    () => filter === 'ALL' ? nonPocketAccounts : nonPocketAccounts.filter((a) => ASSET_GROUP_OF[a.type] === filter),
+    [nonPocketAccounts, filter],
+  )
 
   // A wallet's pockets, shown under it whatever the filter: the filter picks the wallet by its own type.
   const pocketsOf = useMemo(

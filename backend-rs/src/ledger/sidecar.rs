@@ -220,6 +220,10 @@ pub enum SidecarBank {
     Cmes,
     Corum,
     Fortuneo,
+    /// Linxea (assurance vie and PER) asks for an e-mail code on a device it does not know; the
+    /// session remembers the device for 30 days, so stored credentials can log in again unattended
+    /// while it lasts. Served in-process only (no Python sidecar).
+    Linxea,
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
@@ -252,6 +256,7 @@ impl SidecarBank {
         SidecarBank::Cmes,
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
+        SidecarBank::Linxea,
         SidecarBank::Natixis,
         SidecarBank::PremiereBrique,
         SidecarBank::Sofidy,
@@ -275,6 +280,7 @@ impl SidecarBank {
             Self::Cmes => "cmes",
             Self::Corum => "corum",
             Self::Fortuneo => "fortuneo",
+            Self::Linxea => "linxea",
             Self::Natixis => "natixis",
             Self::PremiereBrique => "premiere-brique",
             Self::Sofidy => "sofidy",
@@ -291,7 +297,9 @@ impl SidecarBank {
 
     /// Whether a failure leaves the session unusable, so only a fresh login can replace it.
     pub fn ends_session(self, error: SidecarErrorCode) -> bool {
-        use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
+        use SidecarErrorCode::{
+            ActionRequired, InvalidCredentials, InvalidSessionState, SessionExpired,
+        };
         match self {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
@@ -301,8 +309,14 @@ impl SidecarBank {
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
-            SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
+            SidecarBank::Natixis | SidecarBank::Corum | SidecarBank::Linxea => {
                 matches!(error, SessionExpired | InvalidCredentials)
+            }
+            // A sync only meets ActionRequired when it logs in again with the stored password.
+            // It is also what a refusal in unknown words reads as, a wrong password included:
+            // replayed by every scheduled sync, that password would lock the member's access.
+            SidecarBank::Cic | SidecarBank::Cmes => {
+                matches!(error, SessionExpired | InvalidCredentials | ActionRequired)
             }
             SidecarBank::Amex
             | SidecarBank::Amundi
@@ -340,6 +354,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "CMES",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
+            SidecarBank::Linxea => "LINXEA",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
             SidecarBank::Sofidy => "SOFIDY",
@@ -365,6 +380,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes_",
             SidecarBank::Corum => "corum",
             SidecarBank::Fortuneo => "ft_",
+            SidecarBank::Linxea => "linxea_",
             SidecarBank::Natixis => "natixis_",
             SidecarBank::PremiereBrique => "premiere_brique_",
             SidecarBank::Sofidy => "sofidy_",
@@ -389,6 +405,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
+            SidecarBank::Linxea => "Linxea",
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::PremiereBrique => "La Première Brique",
             SidecarBank::Sofidy => "Sofidy",
@@ -413,6 +430,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes-auth",
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
+            SidecarBank::Linxea => "linxea-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::PremiereBrique => "premiere-brique-auth",
             SidecarBank::Sofidy => "sofidy-auth",
@@ -811,11 +829,11 @@ impl SidecarBank {
             SidecarBank::Cic => &[
                 (
                     InvalidCredentials,
-                    "CIC rejected the customer number or password",
+                    "CIC rejected the customer number or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "CIC needs you to log in on their website once and complete the pending step, then retry",
+                    "CIC refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
@@ -844,11 +862,11 @@ impl SidecarBank {
             SidecarBank::Cmes => &[
                 (
                     InvalidCredentials,
-                    "Crédit Mutuel Épargne Salariale rejected the login or password",
+                    "Crédit Mutuel Épargne Salariale rejected the login or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "Crédit Mutuel Épargne Salariale needs you to log in on their website once and complete the pending step, then retry",
+                    "Crédit Mutuel Épargne Salariale refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
@@ -931,6 +949,34 @@ impl SidecarBank {
                 (InvalidData, "Fortuneo returned invalid portfolio data"),
                 (UpstreamUnavailable, "Fortuneo is temporarily unavailable"),
                 (InternalError, "Fortuneo is temporarily unavailable"),
+            ],
+            SidecarBank::Linxea => &[
+                (
+                    InvalidCredentials,
+                    "Linxea rejected the identifier or password",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Linxea asked for a second factor other than the e-mail code",
+                ),
+                (InvalidOtp, "Linxea rejected the e-mail code"),
+                (
+                    RateLimited,
+                    "Linxea blocked further attempts, try again later",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "The Linxea authentication attempt expired",
+                ),
+                (
+                    SessionExpired,
+                    "The Linxea session expired, reconnect to resume syncing",
+                ),
+                (PortfolioIncomplete, "Linxea returned incomplete contracts"),
+                (UpstreamFormatChanged, "The Linxea website format changed"),
+                (InvalidData, "Linxea returned invalid contract data"),
+                (UpstreamUnavailable, "Linxea is temporarily unavailable"),
+                (InternalError, "Linxea is temporarily unavailable"),
             ],
             SidecarBank::Natixis => &[
                 (
@@ -1156,13 +1202,8 @@ impl SourceSyncResult {
                 code == Some("SESSION_EXPIRED")
                     || (code.is_none() && message == Some("SESSION_EXPIRED"))
             }
-            "ibkr" => {
-                code.is_none()
-                    && (ends_with_provider_code(message, "1012")
-                        || ends_with_provider_code(message, "1015"))
-            }
             "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
-            "simplefin" | "wise" => code == Some("SESSION_EXPIRED"),
+            "ibkr" | "simplefin" | "wise" => code == Some("SESSION_EXPIRED"),
             _ => SidecarBank::from_source(source).is_some_and(|bank| {
                 bank.parse(code)
                     .is_some_and(|error| bank.needs_reauth(error))
@@ -1179,8 +1220,4 @@ impl SourceSyncResult {
             message: message.to_owned(),
         }
     }
-}
-
-fn ends_with_provider_code(message: Option<&str>, code: &str) -> bool {
-    message.is_some_and(|m| m.ends_with(&format!("(code {code})")))
 }

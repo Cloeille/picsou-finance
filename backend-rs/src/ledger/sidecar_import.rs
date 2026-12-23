@@ -190,6 +190,16 @@ pub async fn import(
         {
             row.tx_type = Some(TransactionType::Fee);
         }
+        // LPB's capital income is gross interest (a repayment's, the wallet's): typed as such, so
+        // transfer pairing leaves it in income and the dividend views do not read it.
+        if provider == SidecarProvider::PremiereBrique
+            && data
+                .kind
+                .as_deref()
+                .is_some_and(|k| k.eq_ignore_ascii_case("INCOME"))
+        {
+            row.tx_type = Some(TransactionType::Interest);
+        }
         // A move to or from an LPB loan has no other side to pair with (the loan's account holds
         // no transactions): kept out of transfer pairing, which skips budget-neutral rows.
         if matches!(
