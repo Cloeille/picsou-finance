@@ -285,7 +285,7 @@ class ReviewRegressionsTest(unittest.TestCase):
         }
         self.assertEqual(
             {name for name, memory in limits.items() if memory == "2Gi"},
-            {"picsou-bnp-auth", "picsou-bricks-auth", "picsou-premiere-brique-auth", "picsou-revolut-auth"},
+            {"picsou-bnp-auth", "picsou-bricks-auth", "picsou-premiere-brique-auth"},
         )
 
     def test_amex_auth_mounts_an_in_memory_dev_shm_sized_like_compose(self):
@@ -304,7 +304,17 @@ class ReviewRegressionsTest(unittest.TestCase):
         self.assertEqual(mounts["data"], "/data")
         self.assertEqual({v["name"] for v in spec["volumes"]}, {"data", "dev-shm"})
 
-        for sidecar in ("bourso-auth", "revolut-auth"):
+        revolut = next(
+            r for r in self.resources()
+            if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-revolut-auth"
+        )["spec"]["template"]["spec"]
+        shm = next(v for v in revolut["volumes"] if v["name"] == "dev-shm")
+        self.assertEqual(shm["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
+        self.assertEqual(
+            {m["name"]: m["mountPath"] for m in revolut["containers"][0]["volumeMounts"]}["dev-shm"], "/dev/shm"
+        )
+
+        for sidecar in ("bourso-auth",):
             with self.subTest(sidecar=sidecar):
                 other = next(
                     r for r in self.resources()
