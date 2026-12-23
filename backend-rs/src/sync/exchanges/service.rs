@@ -254,7 +254,12 @@ enum Target<'a> {
 /// anything else is logged and replaced by the generic "try again later".
 enum Failure {
     Specific(String),
-    Coded { code: &'static str, detail: String },
+    Coded {
+        code: &'static str,
+        detail: String,
+    },
+    /// The member deleted the exchange's account, which no sync brings back.
+    AccountDeleted,
     Generic(String),
 }
 
@@ -301,6 +306,17 @@ async fn fail(
         Failure::Coded { code, detail } => {
             tracing::warn!("Crypto exchange sync failed for {exchange}: {detail}");
             coded_sync_error(code, detail)
+        }
+        Failure::AccountDeleted => {
+            let mut message = format!(
+                "Your {exchange} account was deleted. Restore it in Settings, Workspace & System, \
+                 Deleted accounts, then try again."
+            );
+            // Removing an exchange deletes its account too: connecting it again has no session yet.
+            if session_id.is_some() {
+                message += &format!(" To stop syncing it, remove the {exchange} connection.");
+            }
+            sync_error(message)
         }
         Failure::Generic(cause) => {
             tracing::error!("Crypto exchange sync failed for {exchange}: {cause}");
@@ -501,10 +517,7 @@ async fn apply(
                 tracing::info!(
                     "Crypto exchange: account externalId={external_id} was soft-deleted, skipping sync"
                 );
-                return Err(Failure::Specific(format!(
-                    "This account's history was deleted. Remove the {exchange} session in Settings → Crypto \
-                     to stop syncing it."
-                )));
+                return Err(Failure::AccountDeleted);
             }
             members::find_by_id(&mut *conn, member_id)
                 .await?

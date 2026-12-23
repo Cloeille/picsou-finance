@@ -1,0 +1,1 @@
+- **Connecting a removed crypto exchange again (#1556).** Picsou now says to restore the deleted account in Settings first, instead of pointing to a session that no longer exists.
