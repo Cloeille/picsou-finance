@@ -447,9 +447,12 @@ export const revolutApi = {
   clearSession: () =>
     api.delete('/revolut/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on app.revolut.com. */
-  startWebview: () =>
-    api.post<RevolutWebviewStartResponse>('/revolut/webview/start').then(r => r.data),
+  /**
+   * Opens the interactive login: the native OS WebView on Picsou Desktop, the sidecar's remote
+   * browser elsewhere (the viewport sizes its screen).
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<RevolutWebviewStartResponse>('/revolut/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api

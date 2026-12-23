@@ -1,10 +1,10 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-23
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default with `APP_NATIVE_SIDECARS=true`, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -27,7 +27,7 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`degiro-auth`** — browserless DEGIRO authentication and portfolio sidecar, published as `ghcr.io/cloeille/picsou-finance/degiro-auth`.
 
 All sidecars use the Docker workflow's shared `linux/amd64,linux/arm64` platforms
-and tag strategy. The shared BNP/Revolut base pins Camoufox `152.0.4-beta.30`
+and tag strategy. The shared Camoufox base pins Camoufox `152.0.4-beta.30`
 and selects the Linux archive matching the container architecture (`x86_64` or
 `arm64`). Its `services/base/pin_camoufox.py` pins every downloaded artifact to
 an immutable URL and verifies its SHA-256 digest before extracting or moving it
@@ -114,7 +114,7 @@ set (`services/base/requirements.txt`, `services/base/requirements-chromium.txt`
 fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and
 Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
-BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm64 browser.
+BNP Paribas uses `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
@@ -129,8 +129,8 @@ from the same pin. Keep the platform names in sync with the pinned Debian releas
 Camoufox protocol compatibility depends on the Firefox release pinned in
 `services/base/pin_camoufox.py`, not just the Camoufox Python package version.
 Keep browser-specific requirements separate even when their Playwright pins match.
-For browser updates, run `services/base/smoke_camoufox.py` in both BNP and Revolut
-images, in headless and headful modes on AMD64 and native ARM64, and run the
+For browser updates, run `services/base/smoke_camoufox.py` in the BNP
+image, in headless and headful modes on AMD64 and native ARM64, and run the
 Chromium navigation tests in `services/fortuneo-auth/test_navigation.py` and
 `services/bourse-direct-auth/test_navigation.py`. These offline checks cover
 browser launch and page operations, not provider login compatibility.
@@ -180,12 +180,13 @@ AMEX no longer uses that entrypoint. Its image starts uvicorn on port 8001 direc
 and each login starts its own Xvnc display (numbers 20 to 199, a socket in a private
 directory, no TCP listener) and its own Firefox, stopped when the login ends.
 
-The Camoufox entrypoint preserves BNP's port 8001/display :98/screen 1366x768x24
-and Revolut's port 8002/display :99/screen 1280x1024x24, with a 65-second keep-alive.
+The Camoufox entrypoint preserves BNP's port 8001/display :98/screen 1366x768x24,
+with a 65-second keep-alive. Revolut no longer uses it: it runs on the `python` base
+with Xvnc and Firefox like AMEX (port 8002, uvicorn started directly).
 It clears stale display locks on restart and fails explicitly if Xvfb exits before
 its display is ready or has not become ready within five seconds. Xvfb is not
 supervised after that: if it exits later, the API keeps running and the next
-headful login (BNP or Revolut) fails until the container restarts. Revolut profiles still persist on the
+headful login (BNP) fails until the container restarts. Revolut profiles still persist on the
 `revolut_profiles` volume. Its `revoauth` user stays at UID 999 so upgrades retain
 read/write access to existing volumes and their mode-700 member directories.
 The group is automatically allocated, and a test run inside the built Revolut image
@@ -220,14 +221,15 @@ remote sidecar URLs must use HTTPS; HTTP is accepted only for a single-label
 Compose service name or loopback development, the rule every sidecar adapter
 applies through `SidecarBaseUrl`.
 
-### AMEX sidecar networks
+### AMEX and Revolut sidecar networks
 
-`amex-auth` runs a Firefox a card member drives, so it is isolated like Fortuneo: its API is on
-`amex-auth-net`, an internal network shared only with the application, and `amex-egress` gives it
-outbound access to AMEX. No other container joins either network. Both Compose files declare them.
-The Helm chart cannot split networks; its `picsou-amex-auth` NetworkPolicy has an Egress rule
-instead (DNS, then TCP 443 to the public internet, with private, link-local, CGNAT and loopback
-ranges excluded).
+`amex-auth` and `revolut-auth` run a Firefox a member drives, so each is isolated like Fortuneo: its
+API is on its own internal network (`amex-auth-net`, `revolut-auth-net`), shared only with the
+application, and an egress network (`amex-egress`, `revolut-egress`) gives it outbound access to
+AMEX or Revolut. No other container joins these networks, and the two sidecars do not share one.
+Both Compose files declare them. The Helm chart cannot split networks; its `picsou-amex-auth` and
+`picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
+internet, with private, link-local, CGNAT and loopback ranges excluded).
 
 ### Opt-in connectors — Compose profiles
 
@@ -239,6 +241,10 @@ every command, so `pull`, `up` and `down` all address the same connectors. Add `
 list when you use the bundled proxy. Do not pass `--profile` on these commands. Any command-line
 profile selection replaces `COMPOSE_PROFILES`, even when that environment variable lists every
 connector.
+
+`bourso`, `cic`, `cmes`, `degiro` and `natixis` run inside the app on every stack
+([ADR](../decisions/2026-12-23-native-banks-by-default.md)), like Sofidy. Their services and profiles stay for one
+release and serve only with `APP_NATIVE_SIDECARS=false`.
 
 - A disabled connector's service is still resolved by Compose: its variables are
   interpolated, so no sidecar uses `${VAR:?}`. A required variable there would make
@@ -267,14 +273,13 @@ connector.
 
 #### SQLite Compose stack (`docker/compose.sqlite.yml`)
 
-`docker/compose.sqlite.yml` defaults `APP_NATIVE_SIDECARS=true`, so the 5 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`) run natively in-process inside `app`, like Sofidy on every stack, with no extra containers and no profile required.
-
-`APP_NATIVE_SIDECARS=true` does **not** cover browser-based connectors — including Trade Republic (`tr-auth`, Chromium). To sync any browser-based connector on SQLite, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
+`docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
 - **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
-- **Camoufox profiles (3):** `amex`, `bnp`, `revolut`
+- **Remote Firefox profiles (2):** `amex`, `revolut`
+- **Camoufox profile (1):** `bnp`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default` and `amex-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` is the exception (its own `amex-auth-net` / `amex-egress` pair), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` and `amex-auth-net` in the override (`networks: [default, amex-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on three.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default`, `amex-auth-net` and `revolut-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` and `revolut-auth` are the exceptions (each has its own `*-auth-net` / `*-egress` pair: `amex-auth-net` / `amex-egress`, `revolut-auth-net` / `revolut-egress`), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default`, `amex-auth-net` and `revolut-auth-net` in the override (`networks: [default, amex-auth-net, revolut-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on four.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
@@ -529,7 +534,7 @@ and HTTPS API response through the deployment script.
 
 - `docker/Dockerfile` — main image, 3-stage build
 - `docker/docker-compose.yml` — orchestration (app + proxy + opt-in connector sidecars + PostgreSQL + volumes)
-- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app with `APP_NATIVE_SIDECARS=true` + opt-in browser connector sidecars + volumes)
+- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app + opt-in browser connector sidecars + volumes)
 - `docker/Caddyfile` — optional TLS terminator (profile `tls`)
 - `services/tr-auth/Dockerfile` — tr-auth sidecar image
 - `services/bourse-direct-auth/Dockerfile` — Bourse Direct sidecar image
@@ -647,6 +652,10 @@ and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow 
 version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
+Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
+keeps its place, so `nightly` never goes back to an older commit, and a commit merged in a burst may
+have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
+
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
 or the CI workflow select all connectors, as do branch pushes, tags and pull requests with
@@ -671,7 +680,8 @@ Docker publication runs up to 12 image builds at once. These limits apply per ru
 Other workflows and simultaneous PRs still compete for the same account capacity.
 
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
-so it is the one check branch protection needs.
+so it is the one CI check branch protection needs. A draft reports it as `ci-ok-draft`: only a full
+run can satisfy the required `ci-ok`.
 
 To deploy from the registry instead of building or loading a tar.gz:
 

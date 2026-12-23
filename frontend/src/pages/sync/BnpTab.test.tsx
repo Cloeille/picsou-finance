@@ -89,6 +89,15 @@ describe('BnpTab', () => {
     )
   })
 
+  it('says that Hello bank! was never run on a real account, and says nothing of the kind for BNP Paribas', async () => {
+    renderTab()
+    const hellobank = await screen.findByRole('radio', { name: 'sync.bnp.brands.hellobank' })
+    expect(screen.queryByText('sync.unverifiedConnector')).not.toBeInTheDocument()
+
+    fireEvent.click(hellobank)
+    expect(screen.getByText('sync.unverifiedConnector')).toBeInTheDocument()
+  })
+
   it('refuses a customer number outside 7 to 10 digits before calling the bank', async () => {
     renderTab()
     await signIn('123456')

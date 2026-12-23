@@ -59,6 +59,9 @@ const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_si
 const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
     include_str!("migrations/V24__balance_snapshot_carried_back.sql");
 
+const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -290,6 +293,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "balance snapshot carried back",
             sql: V24_BALANCE_SNAPSHOT_CARRIED_BACK,
             checksum: sha256_checksum(V24_BALANCE_SNAPSHOT_CARRIED_BACK),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "25",
+            description: "revolut forget stored credentials",
+            sql: V25_REVOLUT_FORGET_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V25_REVOLUT_FORGET_STORED_CREDENTIALS),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -969,7 +979,8 @@ mod tests {
                 "expected FOREIGN KEY constraint failed, got: {pre_err}"
             );
 
-            assert_eq!(migrate_with(conn, &all)?, all.len() - 7);
+            // Stop at V8: V25 forgets the stored credentials this test checks are kept.
+            assert_eq!(migrate_with(conn, &all[..8])?, 1);
 
             // Existing rows survive the table rebuild with every column intact.
             let mut stmt = conn.prepare(
@@ -1027,6 +1038,8 @@ mod tests {
                 remaining,
                 vec![(11, 2, Some("enc-synthetic-carol".to_owned()))]
             );
+            drop(stmt);
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 8);
             Ok(())
         })
         .expect("v8 revolut_session cascade");

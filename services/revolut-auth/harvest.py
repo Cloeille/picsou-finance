@@ -1,8 +1,10 @@
 """
-Revolut account harvest: the in-page API calls and the parsing of what they return.
+Revolut account harvest: the API reads and the parsing of what they return.
 
-Pure data path, separate from the login and browser lifecycle in main.py: it takes a logged-in
-Playwright page and the device id, and returns `{"accounts": [...]}`.
+Pure data path, separate from the login and browser lifecycle (remote.py). Every read goes through
+`api_call(page, ...)`. `page` is any object with an async `call(path, device_id, method, params)`
+returning `{"status": int, "data": Any}`: in production the httpx caller of session.py, in tests a
+fake. It takes that caller and the device id, and returns `{"accounts": [...]}`.
 """
 
 import logging
@@ -70,46 +72,11 @@ def _transaction_major(amount: float, currency: Optional[str], fiat: set) -> flo
     return amount / _CRYPTO_MINOR_UNITS
 
 
-# ─── In-page authenticated fetch (below the app's JS, per docs §3.4) ────────────
-
-_JS_FETCH = """
-async ({ path, method, deviceId, params }) => {
-    try {
-        const url = new URL(path, window.location.origin);
-        if (params) for (const [k, v] of Object.entries(params)) {
-            if (v !== undefined && v !== null) url.searchParams.set(k, v);
-        }
-        const r = await fetch(url.toString(), {
-            method, credentials: 'include',
-            headers: { 'x-device-id': deviceId || '', 'x-browser-application': 'WEB_CLIENT',
-                       'x-client-version': '100.0' },
-        });
-        let data = null; try { data = await r.json(); } catch (e) { data = null; }
-        return { status: r.status, data };
-    } catch (e) { return { status: 0, data: null, error: String(e) }; }
-}
-"""
-
+# ─── Authenticated read ─────────────────────────────────────────────────────────
 
 async def api_call(page, path, device_id, method="GET", params=None) -> Dict[str, Any]:
-    for attempt in range(3):
-        try:
-            return await page.evaluate(_JS_FETCH, {"path": path, "method": method,
-                                                    "deviceId": device_id, "params": params or {}})
-        except Exception as e:  # noqa: BLE001
-            msg = str(e).lower()
-            # A failed page evaluation can hide a successful token refresh.
-            if method == "GET" and attempt < 2 and ("context was destroyed" in msg or "execution context" in msg
-                                or "navigation" in msg):
-                await page.wait_for_timeout(1500)
-                continue
-            log.warning("api_call failed for %s %s error_type=%s", method, path, type(e).__name__)
-            return {"status": 0, "data": None}
-    return {"status": 0, "data": None}
-
-
-async def refresh_access_token(page, device_id) -> int:
-    return (await api_call(page, "/api/retail/token", device_id, method="PUT")).get("status", 0)
+    """One read of the Revolut web API: `{"status": int, "data": Any}`, status 0 on a network failure."""
+    return await page.call(path, device_id, method, params or {})
 
 
 # ─── Harvest ────────────────────────────────────────────────────────────────
@@ -334,7 +301,7 @@ def _with_wallet_parents(accounts: List[Dict[str, Any]], wallet_currencies: Dict
     and money-boxes -- so without this step every pocket/vault surfaces as its own
     top-level account instead of nesting under one wallet. Synthesizes that missing
     parent (one per entry in `wallet_currencies`) and re-parents same-currency children
-    under it. Pure / no I/O so it's unit-testable without a live `page`; harvest_accounts
+    under it. Pure / no I/O so it's unit-testable without a live caller; harvest_accounts
     does the awaiting (each wallet's dominant currency + IBAN) before calling this.
 
     A child only nests if its currency matches the wallet's dominant currency (Python does

@@ -98,6 +98,9 @@ Documentation lives in `docs/` and is written in **English**:
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
   your unmerged file.
 - **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
+- **Dependencies.** Dependabot's minor and patch groups for `bun`, `cargo` and Docker merge by themselves
+  once their CI run is green. A maintainer handles the rest: major and security updates, workflow
+  actions, and `pip`, which holds the browsers that sign in to the banks.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
   2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
@@ -105,7 +108,7 @@ Documentation lives in `docs/` and is written in **English**:
      `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
      (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
      `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
-     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
+     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Run `make docs-index`. Merge that commit to `main`.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
@@ -140,7 +143,8 @@ the checklist below.
    schema change, and agree on the approach before writing it. Check
    [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated. Proposals from
    contributors get the `awaiting-go` label automatically, and a maintainer removes it when the
-   approach is agreed, which is the go.
+   approach is agreed, which is the go. A ready `feat` pull request that links no agreed issue goes
+   back to draft, with a comment that says how to continue.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
@@ -164,7 +168,8 @@ the checklist below.
 7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
    fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
    only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
-   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+   the other types the reviewer checks it. Do not edit the tables of
+   [`docs/INDEX.md`](docs/INDEX.md): each release rewrites them from the header of each note.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and
@@ -174,8 +179,17 @@ the checklist below.
 9. **Bank connectors** (`services/*-auth`, adapters, importers): use synthetic fixtures only.
    Never commit or paste a real account number, IBAN, balance, name, session, cookie, token,
    screenshot, HAR or log from a real account, in the code, the tests, the description or the
-   comments. A connector cannot be merged on tests alone: the maintainer runs it once against a
-   real account, so open the issue first to agree on who can do that.
+   comments. Then check it on a real account:
+   - **You, or any customer of the bank who agrees, run the branch** and fill in the "Live check"
+     block of the pull request template. No maintainer needs an account at the bank. The block
+     takes "yes", "no" or "not tried", never an amount, a date, a name, a log or a screenshot.
+   - **A fix to how Picsou reads data that the bank already sends** needs no live check: a
+     synthetic fixture of the same shape, failing without the fix, is enough.
+   - **When nobody can run it**, a maintainer may merge on the tests, and the pull request says so.
+     A new connector then ships marked as unverified: pass `unverified` to its panel and say it at
+     the top of its feature note. The first successful live check removes both. A change to an
+     existing sign-in must not retry a refused password or code by itself, since that can lock
+     the customer out, and its issue stays open until a customer confirms it.
 10. **Docs and i18n travel with the code** (see [Documentation](#documentation) and
     [Conventions](#conventions)): feature note, ADR, all four locale files.
 
@@ -219,6 +233,23 @@ If you used them, list them in the pull request description.
   and open the pull request against `main`.
 - Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md): *what* and *why*, the issue it
   closes, what you tested, and what a self-review found.
+
+### After you open it
+
+Every hour, `pr_triage.py` puts one label on each pull request from outside the maintainers, so that
+everybody sees whose turn it is:
+
+| Label | Who acts | When |
+|---|---|---|
+| `waiting: author` | you | CI or `rules` is red, the branch conflicts with `main`, or a maintainer spoke last |
+| `waiting: live check` | you, or any customer of the bank | the "Live check" block has empty answers (rule 9) |
+| `waiting: maintainer` | a maintainer | nothing is missing |
+| `waiting: queue` | nobody yet | you already have three older pull requests waiting for a maintainer |
+| `ready to merge` | a maintainer | the current commit is approved and CI is green |
+
+A push or a comment from you gives the turn back to the maintainers. Maintainers work from
+[the oldest `waiting: maintainer`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22waiting%3A+maintainer%22+sort%3Acreated-asc)
+and [`ready to merge`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22ready+to+merge%22).
 
 ## Security issues
 

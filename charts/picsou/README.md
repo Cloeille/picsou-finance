@@ -405,17 +405,17 @@ sidecars:
 
 Five pure-HTTP bank connectors (`bourso-auth`, `cic-auth`, `cmes-auth`,
 `degiro-auth`, and `natixis-auth`) are compiled natively into the Rust app
-binary. By default `nativeSidecars` stays `false` for backwards compatibility
-until the next release. Set `nativeSidecars: true` to run those five connectors
-in-process and stop deploying their deprecated Python sidecar pods. Sofidy
-runs in-process by default, with no sidecar pod and no `nativeSidecars` needed (an
+binary and run there by default. Set `nativeSidecars: false` to deploy and use their
+Python sidecar pods instead, for example if one of these banks stops syncing; the next
+release removes these pods. Sofidy
+always runs in-process, with no sidecar pod (an
 explicit `app.env.SOFIDY_AUTH_URL=http://…` still routes it to a service you run yourself):
 
 ```yaml
-nativeSidecars: true
+nativeSidecars: false
 ```
 
-When `nativeSidecars: true`:
+With the default, `nativeSidecars: true`:
 
 - The app container receives `APP_NATIVE_SIDECARS="true"`.
 - No Deployment, Service, NetworkPolicy, or default `<BANK>_AUTH_URL` variable
@@ -501,11 +501,12 @@ are left out of the published chart until it supports them.
 
 Enabled by default, they mirror the Compose isolation: only the app pod may reach
 the sidecars, and only the app and the migration Job may reach the bundled
-PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth`: a
-member drives a browser in that pod, so it only gets DNS and public HTTPS (TCP 443), with
+PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth` and `revolut-auth`: a
+member drives a browser in those pods, so it only gets DNS and public HTTPS (TCP 443), with
 private (`10/8`, `172.16/12`, `192.168/16`), link-local (`169.254/16`, cloud metadata), CGNAT and
 loopback ranges blocked, which covers the usual pod and service CIDRs. Tune it with
-`networkPolicy.amexEgress` (`dnsNamespace`, `extraBlockedCidrs`, `enabled`). To also
+`networkPolicy.amexEgress` and `networkPolicy.revolutEgress` (`dnsNamespace`,
+`extraBlockedCidrs`, `enabled`). To also
 restrict who reaches the app, list the ingress controller in
 `networkPolicy.appIngressFrom`. For database backups, use `kubectl exec` into
 the PostgreSQL pod as shown under Upgrades; separate backup pods are blocked.
@@ -579,7 +580,7 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `app.enableBanking.existingSecret` | `""` | Secret holding the Enable Banking private key, mounted `0440` root:`fsGroup`; rendering fails without `app.podSecurityContext.fsGroup` |
 | `app.persistence.size` | `1Gi` | `/data` volume (generated secrets, keys) |
 | `ingress.*` / `httpRoute.*` | disabled | Exposure, TLS on the controller |
-| `nativeSidecars` | `false` | Run the 5 pure-HTTP bank connectors natively in-process (`APP_NATIVE_SIDECARS=true`) and omit their Python sidecar pods |
+| `nativeSidecars` | `true` | Run the 5 pure-HTTP bank connectors in the app; `false` deploys their Python sidecar pods instead |
 | `sidecars.<name>.enabled` | `true` | Deploy this sidecar |
 | `postgresql.enabled` | `true` | Bundled single-instance PostgreSQL |
 | `postgresql.pgdata` | `/var/lib/postgresql/data/pgdata` | Data directory inside the volume; set `/var/lib/postgresql/data` for Compose root-layout imports |
@@ -589,3 +590,6 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `networkPolicy.amexEgress.enabled` | `true` | Limit `amex-auth` egress to DNS and public HTTPS |
 | `networkPolicy.amexEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
 | `networkPolicy.amexEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `amex-auth` may not reach |
+| `networkPolicy.revolutEgress.enabled` | `true` | Limit `revolut-auth` egress to DNS and public HTTPS |
+| `networkPolicy.revolutEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
+| `networkPolicy.revolutEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `revolut-auth` may not reach |

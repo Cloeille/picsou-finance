@@ -41,19 +41,19 @@ class ReviewRegressionsTest(unittest.TestCase):
 
     def test_disabled_sidecar_uses_loopback_and_preserves_explicit_override(self):
         for source in (None, "env", "extraEnv"):
-            args = ["--set", "sidecars.bourso-auth.enabled=false"]
+            args = ["--set", "sidecars.fortuneo-auth.enabled=false"]
             if source == "env":
-                args += ["--set", "app.env.BOURSO_AUTH_URL=https://operator.example"]
+                args += ["--set", "app.env.FORTUNEO_AUTH_URL=https://operator.example"]
             elif source == "extraEnv":
-                args += ["--set-json", 'app.extraEnv=[{"name":"BOURSO_AUTH_URL",'
+                args += ["--set-json", 'app.extraEnv=[{"name":"FORTUNEO_AUTH_URL",'
                          '"value":"https://operator.example"}]']
             resources = self.resources(*args)
             self.assertFalse(any(r["kind"] == "Service" and
-                                 r["metadata"]["name"] == "picsou-bourso-auth" for r in resources))
+                                 r["metadata"]["name"] == "picsou-fortuneo-auth" for r in resources))
             app = next(r for r in resources if r["kind"] == "Deployment" and
                        r["metadata"]["name"] == "picsou")
             env = {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
-            self.assertEqual(env["BOURSO_AUTH_URL"]["value"],
+            self.assertEqual(env["FORTUNEO_AUTH_URL"]["value"],
                              "https://operator.example" if source else "http://127.0.0.1:8001")
             self.assertEqual(env["TR_AUTH_URL"]["value"], "http://picsou-tr-auth:8001")
 
@@ -285,7 +285,7 @@ class ReviewRegressionsTest(unittest.TestCase):
         }
         self.assertEqual(
             {name for name, memory in limits.items() if memory == "2Gi"},
-            {"picsou-bnp-auth", "picsou-bricks-auth", "picsou-premiere-brique-auth", "picsou-revolut-auth"},
+            {"picsou-bnp-auth", "picsou-bricks-auth", "picsou-premiere-brique-auth"},
         )
 
     def test_amex_auth_mounts_an_in_memory_dev_shm_sized_like_compose(self):
@@ -304,7 +304,17 @@ class ReviewRegressionsTest(unittest.TestCase):
         self.assertEqual(mounts["data"], "/data")
         self.assertEqual({v["name"] for v in spec["volumes"]}, {"data", "dev-shm"})
 
-        for sidecar in ("bourso-auth", "revolut-auth"):
+        revolut = next(
+            r for r in self.resources()
+            if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-revolut-auth"
+        )["spec"]["template"]["spec"]
+        shm = next(v for v in revolut["volumes"] if v["name"] == "dev-shm")
+        self.assertEqual(shm["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
+        self.assertEqual(
+            {m["name"]: m["mountPath"] for m in revolut["containers"][0]["volumeMounts"]}["dev-shm"], "/dev/shm"
+        )
+
+        for sidecar in ("fortuneo-auth",):
             with self.subTest(sidecar=sidecar):
                 other = next(
                     r for r in self.resources()
