@@ -244,6 +244,16 @@ class HopTest(BankTestCase):
         self.assertEqual(self.warning(body), dav.INCOMPLETE)  # still more after the bound
         self.assertEqual(len(self.bank.paths("/ca-test/bff/operations/imputees")), dav.MAX_PAGES)
 
+    def test_a_later_page_that_cannot_be_read_keeps_the_ones_before(self):
+        for later in ({"operationBlocs": {}}, ["not", "an object"]):
+            with self.subTest(later=later), self.assertLogs("credit-agricole-auth", level="WARNING"):
+                self.bank.calls.clear()
+                self.bank.dav_pages = [fixtures.operations_page(has_next=True), later]
+                body = self.read()
+                self.assertEqual(self.warning(body), dav.INCOMPLETE)
+                self.assertEqual(len(self.current(body)["transactions"]), 3)
+                self.assertEqual(len(self.bank.paths("/ca-test/bff/operations/imputees")), 2)
+
     def test_a_second_page_adds_operations(self):
         more = fixtures.operations_page()
         more["operationBlocs"].append({"dateOperationAffichee": "mardi 1er décembre 2026", "operationDetails": [

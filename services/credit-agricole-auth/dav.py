@@ -329,9 +329,17 @@ class Hop:
         complete = True
         for _ in range(MAX_PAGES):
             # The site's "more" calls the same URL again; each answer is cumulative.
-            page_data = await self.json("operations", "GET", f"{bff}/operations/imputees", host)
-            if _items(page_data.get("operationBlocs")) is None:
-                raise Stop("operations_shape")
+            try:
+                page_data = await self.json("operations", "GET", f"{bff}/operations/imputees", host)
+                if _items(page_data.get("operationBlocs")) is None:
+                    raise Stop("operations_shape")
+            except (Stop, httpx.HTTPError) as exc:
+                if not pages:
+                    raise
+                log.warning("Crédit Agricole operations: page %d not read (%s), the ones before are kept",
+                            len(pages) + 1, getattr(exc, "stage", type(exc).__name__))
+                complete = False
+                break
             pages.append(page_data)
             if page_data.get("hasError") is True:
                 log.warning("Crédit Agricole operations: the bank flags an error")
