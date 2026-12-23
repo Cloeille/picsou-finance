@@ -25,8 +25,11 @@ pub const CRYPTO_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 pub const ADMIN_USERNAME: &str = "admin";
 pub const ADMIN_PASSWORD: &str = "correct-horse-battery";
 pub const DESKTOP_TOKEN: &str = "test-desktop-token-0123456789abcdef0123456789abcdef0123456789abcd";
-/// The discard port on loopback: a connection there is refused at once.
-const UNREACHABLE: &str = "http://127.0.0.1:9";
+/// The discard port on loopback: a connection there is refused at once. A test that needs a refused
+/// connection uses it rather than a port it opened then closed, which the system can give to the
+/// mock server of another test, or a dropped `MockServer`, which wiremock keeps listening for the
+/// next test.
+pub const UNREACHABLE: &str = "http://127.0.0.1:9";
 
 static TEMPLATE: OnceCell<String> = OnceCell::const_new();
 static COUNTER: AtomicU64 = AtomicU64::new(0);
