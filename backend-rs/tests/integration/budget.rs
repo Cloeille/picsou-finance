@@ -2116,3 +2116,21 @@ async fn a_dollar_purchase_on_the_category_page_keeps_its_amount_and_currency_to
     assert_eq!(d(&num(&row["amount"])), d("-100"));
     assert_eq!(row["nativeCurrency"], "USD");
 }
+
+/// The calendar adds everything up in euros: a card that will debit 100 dollars weighs 90.
+#[tokio::test]
+async fn a_dollar_cards_payment_due_weighs_its_euros_in_the_calendar() {
+    let (_yahoo, c) = with_a_dollar_rate().await;
+    let card = c.account("Dollar card", AccountType::CreditCard).await;
+    picsou::db::query(
+        "UPDATE account SET currency = 'USD', payment_due_date = '2026-01-25', \
+         payment_due_amount = 100 WHERE id = $1",
+    )
+    .bind(card.id)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    let calendar = c.get("/api/recurring/calendar").await;
+    assert_eq!(calendar[0]["seriesId"], -card.id, "{calendar}");
+    assert_eq!(d(&num(&calendar[0]["expectedAmount"])), d("-90"));
+}

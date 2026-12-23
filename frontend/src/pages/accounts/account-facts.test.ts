@@ -47,7 +47,7 @@ describe('investmentFacts', () => {
 })
 
 describe('cardFacts', () => {
-  const card = { cardNature: 'DEFERRED_DEBIT' as const, paymentDueAmount: 120, paymentDueDate: '2026-12-28', rewardPoints: 48250 }
+  const card = { currency: 'EUR', cardNature: 'DEFERRED_DEBIT' as const, paymentDueAmount: 120, paymentDueDate: '2026-12-28', rewardPoints: 48250 }
 
   it('reads a statement still to come as an amount due', () => {
     const facts = cardFacts(card, '2026-12-16', locale, t, money)
@@ -62,6 +62,12 @@ describe('cardFacts', () => {
   it('reads a deferred-debit statement whose day has come as the last one, debited', () => {
     const facts = cardFacts(card, '2026-12-28', locale, t, money)
     expect(facts.slice(0, 2).map((f) => f.label)).toEqual(['accounts.amex.lastStatement', 'accounts.amex.debitedOn'])
+  })
+
+  it('gives the statement in the currency of the card', () => {
+    const due = cardFacts({ ...card, currency: 'PLN' }, '2026-12-28', locale, t, money).find((f) => f.id === 'due')
+    expect(due?.value).toBe(money.amount(120, 'PLN'))
+    expect(due?.value).not.toBe(money.amount(120))
   })
 
   it('masks the miles with the amounts', () => {

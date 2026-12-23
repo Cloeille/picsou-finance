@@ -77,7 +77,7 @@ export function investmentFacts(
  * card whose debit date has passed, the last statement and the day it left the account.
  */
 export function cardFacts(
-  account: Pick<Account, 'cardNature' | 'paymentDueAmount' | 'paymentDueDate' | 'rewardPoints'>,
+  account: Pick<Account, 'currency' | 'cardNature' | 'paymentDueAmount' | 'paymentDueDate' | 'rewardPoints'>,
   today: string,
   locale: string,
   t: TFunction,
@@ -90,7 +90,7 @@ export function cardFacts(
     facts.push({
       id: 'due',
       label: t(settled ? 'accounts.amex.lastStatement' : 'accounts.amex.amountDue'),
-      value: money.amount(account.paymentDueAmount),
+      value: money.amount(account.paymentDueAmount, account.currency),
     })
   }
   if (account.paymentDueDate) {
