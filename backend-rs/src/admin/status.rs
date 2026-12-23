@@ -145,10 +145,23 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-async fn fetch_release(state: &AppState) -> Result<Release, String> {
-    let response = state
-        .http
-        .get(format!("{GITHUB_API}/repos/{REPOSITORY}/releases/latest"))
+/// The release in GitHub's answer. The link is built from the tag, never copied from the answer:
+/// once the repository is renamed or transferred, `html_url` names its new home, and an install
+/// from before the move would refuse it and never hear of a release again. The old address keeps
+/// redirecting. The tag must be a plain version, since it goes into a link.
+fn parse_release(node: &Value) -> Option<Release> {
+    let tag = node.get("tag_name")?.as_str()?.trim();
+    semver(tag)?;
+    Some(Release {
+        tag: tag.to_owned(),
+        url: format!("https://github.com/{REPOSITORY}/releases/tag/{tag}"),
+    })
+}
+
+/// `http` must follow redirects: GitHub answers 301 at the old address of a moved repository.
+async fn fetch_release(http: &reqwest::Client, api: &str) -> Result<Release, String> {
+    let response = http
+        .get(format!("{api}/repos/{REPOSITORY}/releases/latest"))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "picsou-finance")
         .timeout(RELEASE_TIMEOUT)
@@ -162,18 +175,7 @@ async fn fetch_release(state: &AppState) -> Result<Release, String> {
         ));
     }
     let node: Value = response.json().await.map_err(|e| e.to_string())?;
-    let text = |field: &str| {
-        node.get(field)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned)
-    };
-    let prefix = format!("https://github.com/{REPOSITORY}/releases/");
-    match (text("tag_name"), text("html_url")) {
-        (Some(tag), Some(url)) if url.starts_with(&prefix) => Ok(Release { tag, url }),
-        _ => Err("github release missing tag_name or html_url".into()),
-    }
+    parse_release(&node).ok_or_else(|| "github release without a plain version tag".into())
 }
 
 async fn release_update(state: &AppState, current: &str) -> Option<ReleaseUpdate> {
@@ -192,7 +194,7 @@ async fn release_update(state: &AppState, current: &str) -> Option<ReleaseUpdate
     let release = match cached {
         Some((_, release)) => release,
         None => {
-            let fetched = fetch_release(state)
+            let fetched = fetch_release(&state.http, GITHUB_API)
                 .await
                 .inspect_err(|e| tracing::info!("instance-status.release.fetch_failed err={e}"))
                 .ok();
@@ -390,6 +392,51 @@ mod tests {
         assert!(!is_newer("1.10.0-rc1", "1.2.0"));
         assert!(!is_newer("1.3.0", "dev"));
         assert!(is_newer("1.10.0", "1.9.9"));
+    }
+
+    #[tokio::test]
+    async fn a_moved_repository_still_announces_its_releases() {
+        // What GitHub does after a transfer: the old address redirects to the repository's id,
+        // and the answer names the new owner.
+        let app = axum::Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/releases/latest"),
+                axum::routing::get(|| async {
+                    axum::response::Redirect::permanent("/repositories/1/releases/latest")
+                }),
+            )
+            .route(
+                "/repositories/1/releases/latest",
+                axum::routing::get(|| async {
+                    axum::Json(json!({
+                        "tag_name": "9.9.9",
+                        "html_url": "https://github.com/new-owner/new-name/releases/tag/9.9.9",
+                    }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let http = crate::http_client_builder().build().unwrap();
+        let release = fetch_release(&http, &api).await.unwrap();
+        assert_eq!(release.tag, "9.9.9");
+        assert_eq!(
+            release.url,
+            format!("https://github.com/{REPOSITORY}/releases/tag/9.9.9")
+        );
+    }
+
+    #[test]
+    fn only_a_plain_version_reaches_the_release_link() {
+        assert!(parse_release(&json!({ "tag_name": "v1.3.0" })).is_some());
+        for tag in ["", "nightly-1", "1.2.3/../../evil", "1.2.3?x=1"] {
+            assert!(
+                parse_release(&json!({ "tag_name": tag })).is_none(),
+                "{tag}"
+            );
+        }
+        assert!(parse_release(&json!({})).is_none());
     }
 
     #[test]
