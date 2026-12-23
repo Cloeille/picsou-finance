@@ -1403,6 +1403,18 @@ impl Ctx {
         series.sort();
         series
     }
+
+    /// How many payments with this text are linked to the series.
+    async fn linked(&self, series: i64, text: &str) -> i64 {
+        picsou::db::query_scalar(
+            "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id = $1 AND description LIKE $2",
+        )
+        .bind(series)
+        .bind(format!("%{text}%"))
+        .fetch_one(&self.app.state.db)
+        .await
+        .unwrap()
+    }
 }
 
 #[tokio::test]
@@ -1522,6 +1534,16 @@ async fn successive_contracts_and_two_way_transfers_are_not_joined() {
         c.described(&checking, amount, &[(date, text.as_str())])
             .await;
     }
+    // One reference carries both directions.
+    for (date, amount, reference) in [
+        ("2025-10-10", "-500", "A100"),
+        ("2025-11-10", "500", "A100"),
+        ("2025-12-10", "500", "B200"),
+    ] {
+        let text = format!("VIR SEPA SAM EXAMPLE RUM {reference}");
+        c.described(&checking, amount, &[(date, text.as_str())])
+            .await;
+    }
     let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
     assert_eq!(labels, ["Example Pay Streaming", "Example Pay Music"]);
 }
@@ -1540,7 +1562,8 @@ async fn an_ignored_contract_stays_ignored_while_the_previous_one_leaves_the_win
     assert_eq!(c.detected().await.len(), 1);
     let rest = ["2025-12-05", "2026-01-05"].map(|date| (date, music));
     c.described(&checking, "-11.99", &rest).await;
-    let music_series = c.detected().await[1].0;
+    let series = c.detected().await;
+    let (streaming_series, music_series) = (series[0].0, series[1].0);
     let r = c
         .client
         .post(&format!("/api/recurring/{music_series}/ignore"));
@@ -1552,12 +1575,14 @@ async fn an_ignored_contract_stays_ignored_while_the_previous_one_leaves_the_win
         .await
         .unwrap();
     assert_eq!(c.detected().await, before);
-    let streaming_series = &c.get("/api/recurring?status=CONFIRMED").await[0];
-    assert_eq!(streaming_series["lastSeenDate"], "2025-10-05");
+    assert_eq!(c.linked(streaming_series, "STREAMING").await, 2);
+    assert_eq!(c.linked(music_series, "MUSIC").await, 3);
+    let confirmed = &c.get("/api/recurring?status=CONFIRMED").await[0];
+    assert_eq!(confirmed["lastSeenDate"], "2025-10-05");
 }
 
 /// Both directions have one name, and only one series can bear it: the one already there, else the
-/// income.
+/// one regular alone, else the income.
 #[tokio::test]
 async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     let c = ctx().await;
@@ -1574,12 +1599,23 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
         ["2025-11-01", "2025-12-01", "2026-01-01"],
     );
     monthly("JANE EXAMPLE", "-200", tenth).await;
-    assert_eq!(c.detected().await.len(), 1);
+    monthly("KIM EXAMPLE", "-200", tenth).await;
+    assert_eq!(c.detected().await.len(), 2);
+    // This income has no reference, so it is regular alone.
+    let income = first.map(|date| (date, "VIR SEPA KIM EXAMPLE"));
+    c.described(&checking, "500", &income).await;
+    // Both are new: the one regular alone comes before the income.
+    let expense = tenth.map(|date| (date, "VIR SEPA LEE EXAMPLE"));
+    c.described(&checking, "-200", &expense).await;
+    monthly("LEE EXAMPLE", "500", first).await;
     monthly("JANE EXAMPLE", "500", first).await;
     monthly("JOHN SAMPLE", "-200", tenth).await;
     monthly("JOHN SAMPLE", "500", first).await;
     let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
-    assert_eq!(labels, ["Jane Example", "John Sample"]);
+    assert_eq!(
+        labels,
+        ["Jane Example", "Kim Example", "Lee Example", "John Sample"]
+    );
     let mut amounts: Vec<(String, String)> = c
         .get("/api/recurring")
         .await
@@ -1591,7 +1627,7 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     amounts.sort();
     assert_eq!(
         amounts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(),
-        ["-200.00", "500.00"]
+        ["-200.00", "500.00", "-200.00", "-200.00"]
     );
 }
 
@@ -1648,14 +1684,41 @@ async fn a_renamed_or_ignored_series_is_continued_when_the_reference_starts_to_c
     assert_eq!(sport[0]["lastSeenDate"], "2025-12-05");
 
     // It keeps the new ones, to be known by them later.
-    let linked: i64 = picsou::db::query_scalar(
-        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id = $1",
-    )
-    .bind(press)
-    .fetch_one(&c.app.state.db)
-    .await
-    .unwrap();
-    assert_eq!(linked, 5);
+    assert_eq!(c.linked(press, "EXAMPLE PRESS").await, 5);
+
+    // Another payee bears the name the member gave: the series stays with its own payments.
+    let other = [
+        ("2025-10-20", "D100"),
+        ("2025-11-20", "E200"),
+        ("2025-12-20", "F300"),
+    ];
+    monthly("SPORT", "-80", &other).await;
+    assert_eq!(c.detected().await, expected);
+    assert_eq!(c.linked(gym, "EXAMPLE GYM").await, 5);
+    assert_eq!(c.linked(gym, "SEPA SPORT").await, 0);
+}
+
+/// The member named a payment made through a wallet after the shop, then pays the shop directly.
+#[tokio::test]
+async fn a_series_that_ended_leaves_its_label_to_the_payee_who_bears_it() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let wallet =
+        ["2025-07-05", "2025-08-05", "2025-09-05"].map(|date| (date, "PRLV SEPA EXAMPLE WALLET"));
+    c.described(&checking, "-10", &wallet).await;
+    let id = c.detected().await[0].0;
+    let renamed = json!({"label": "Example Music", "expectedAmount": -10, "cadence": "MONTHLY", "nextDueDate": "2025-10-05"});
+    let r = c.client.put(&format!("/api/recurring/{id}")).json(&renamed);
+    assert_eq!(r.send().await.status, 200);
+
+    let direct =
+        ["2025-10-20", "2025-11-20", "2025-12-20"].map(|date| (date, "PRLV SEPA EXAMPLE MUSIC"));
+    c.described(&checking, "-10", &direct).await;
+    let series = c.detected().await;
+    let labels: Vec<&str> = series.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(labels, ["Example Music", "Example Wallet"]);
+    assert_eq!(c.linked(id, "EXAMPLE MUSIC").await, 3);
+    assert_eq!(c.detected().await, series, "a second run changes nothing");
 }
 
 #[tokio::test]

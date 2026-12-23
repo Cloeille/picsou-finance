@@ -329,8 +329,9 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
 
 /// The regular series among the transactions. Identities that differ only by their references are one
 /// series when their payments in one direction, taken together, are regular, unless two of them are
-/// regular alone, or one at another cadence. Those are contracts with one payee, and each identity
-/// stands for itself. A series that joins an identity regular alone keeps the label of that one.
+/// regular alone, or one at another cadence, or they already belong to two series. Those are contracts
+/// with one payee, and each identity stands for itself. A series that joins an identity regular alone
+/// keeps the label of that one. Identities regular alone come first, then the income.
 fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
     let mut payees: Vec<(_, Vec<Vec<Transaction>>)> = Vec::new();
     for group in group_by_identity(transactions) {
@@ -346,7 +347,7 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
     }
     let mut found = Vec::new();
     let mut joined = Vec::new();
-    for (_, groups) in payees {
+    for ((expense, _), groups) in payees {
         let merged = (groups.len() > 1).then(|| {
             let mut all = groups.concat();
             all.sort_by_key(|t| (t.date, t.id));
@@ -356,7 +357,13 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             .into_iter()
             .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
             .collect();
-        let together = merged.filter(|_| alone.len() < 2).and_then(|all| {
+        let one_contract = |all: &Vec<Transaction>| {
+            let series: HashSet<i64> = all.iter().filter_map(|t| t.recurring_series_id).collect();
+            alone.len() < 2
+                && series.len() < 2
+                && all.iter().all(|t| t.amount.is_sign_negative() == expense)
+        };
+        let together = merged.filter(one_contract).and_then(|all| {
             let mut candidate = analyse(&all)?;
             candidate.label = match alone.first() {
                 Some((c, _)) => c.label.clone(),
@@ -372,16 +379,9 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             None => found.extend(alone),
         }
     }
-    // One label is one series: an identity regular alone comes first, then the direction that already
-    // has a series, then the income.
-    joined.sort_by_key(|(c, payments): &(Candidate, Vec<Transaction>)| {
-        let new = payments.iter().all(|t| t.recurring_series_id.is_none());
-        (new, c.expected_amount.is_sign_negative())
-    });
+    joined.sort_by_key(|(c, _): &(Candidate, _)| c.expected_amount.is_sign_negative());
     found.extend(joined);
-    let mut labels = HashSet::new();
-    found
-        .retain(|(c, _)| !java_is_blank(&c.label) && labels.insert(recurring::label_key(&c.label)));
+    found.retain(|(c, _)| !java_is_blank(&c.label));
     found
 }
 
@@ -401,13 +401,13 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
     let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
-    // Every series with a candidate's own label first, so that no other candidate continues it.
-    let named: Vec<Option<Series>> = candidates
-        .iter()
-        .map(|(candidate, _)| series.remove(&recurring::label_key(&candidate.label)))
-        .collect();
-    for ((candidate, group), named) in candidates.iter().zip(named) {
-        let existing = named.or_else(|| continued(&mut series, group));
+    let mut labels: HashSet<String> = series.keys().cloned().collect();
+    let existing = assign(&mut series, &candidates, today);
+    for ((candidate, group), existing) in candidates.iter().zip(existing) {
+        // One label is one series: a second candidate cannot start another under the same name.
+        if existing.is_none() && !labels.insert(recurring::label_key(&candidate.label)) {
+            continue;
+        }
         if upsert(
             state,
             &mut conn.as_handle(),
@@ -423,6 +423,48 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     }
     conn.commit().await?;
     Ok(upserted)
+}
+
+/// The series each candidate continues; one series goes to one candidate at most. A series goes to
+/// payments already linked to it, those under its label first, else to the candidate with its label.
+/// The links come first because the label may be another payee's: the member can rename a series, and
+/// both directions of one payee share a name. Payments that ended give way to a candidate with the
+/// label, which could not be listed otherwise.
+fn assign(
+    series: &mut HashMap<String, Series>,
+    candidates: &[(Candidate, Vec<Transaction>)],
+    today: NaiveDate,
+) -> Vec<Option<Series>> {
+    type Take<'a> =
+        &'a dyn Fn(&mut HashMap<String, Series>, &Candidate, &[Transaction]) -> Option<Series>;
+    let labelled: Take = &|series, c, _| series.remove(&recurring::label_key(&c.label));
+    let labelled_and_linked: Take = &|series, c, group| {
+        let id = series.get(&recurring::label_key(&c.label))?.id;
+        let linked = group.iter().any(|t| t.recurring_series_id == Some(id));
+        if linked {
+            labelled(series, c, group)
+        } else {
+            None
+        }
+    };
+    let linked: Take = &|series, _, group| continued(series, group);
+    let linked_and_running: Take = &|series, c, group| {
+        let ended = recurring::is_stale(Some(c.next_due), Some(today), c.cadence);
+        if ended {
+            None
+        } else {
+            linked(series, c, group)
+        }
+    };
+    let mut existing = vec![None; candidates.len()];
+    for take in [labelled_and_linked, linked_and_running, labelled, linked] {
+        for (slot, (c, group)) in existing.iter_mut().zip(candidates) {
+            if slot.is_none() {
+                *slot = take(series, c, group);
+            }
+        }
+    }
+    existing
 }
 
 /// Takes the series the group's payments already belong to, when it bears another label: the member

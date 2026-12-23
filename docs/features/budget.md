@@ -539,22 +539,25 @@ silently**, with a safety net so silent ≠ unexplained.
   a counterparty gets a new identity every month. `candidates` therefore looks again at the
   identities that share one payee (`merchants::order_payee`: the words before the first reference).
   They are one series when their payments in one direction, taken together, are regular. When two of
-  them are regular alone, or one at another cadence, they are contracts with one payee, and each
-  identity stands for itself. A series that joins an identity regular alone keeps the label of that
-  one, so that it stays the same series when the contracts later separate. When both directions are
-  regular under one name, only one is listed: the one that already has a series, else the income.
+  them are regular alone, or one at another cadence, or they already belong to two series, they are
+  contracts with one payee, and each identity stands for itself. A series that joins an identity
+  regular alone keeps the label of that one, so that it stays the same series when the contracts
+  later separate. When both directions are regular under one name, only one is listed: the one that
+  already has a series, else an identity regular alone, else the income.
   The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
-  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
-  matches existing series case-insensitively by label (`recurring::by_label` /
-  `(member_id, lower(label))`), else takes the one the group's payments are already linked to
-  (`continued`), so a series that was renamed, or whose references start to change, keeps
-  its id, label and status. One series goes to one group at most. It **never resurrects an
-  `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps
-  `previous_amount` + `price_changed_at`, while linking every grouped row via
-  `transaction.recurring_series_id`.
+  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `assign`
+  gives each group its existing series: the one its payments are already linked to, else the one with
+  its label, case-insensitively (`recurring::by_label` / `(member_id, lower(label))`). A series that
+  was renamed, or whose references start to change, so keeps its id, label and status. While its
+  payments go on, another payee that happens to bear its name neither takes it over nor is listed;
+  once they are `STALE` or no longer regular, that payee gets it. One series goes to one group at
+  most.
+  `upsert` **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`,
+  and on a price step stamps `previous_amount` + `price_changed_at`, while linking every grouped row
+  via `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum
