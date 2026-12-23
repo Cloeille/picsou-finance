@@ -70,6 +70,8 @@ pub enum Asked {
     Window,
     /// Everything since the first trade, by the weekly pass.
     SinceFirstTrade,
+    /// The history of a line known by its ISIN, by its backfill. Nothing else reads that key.
+    IsinHistory,
 }
 
 /// The splits a chart lists, by date. None when the list is there but is no list, or when one of
@@ -214,6 +216,12 @@ pub async fn record(
 ) -> sqlx::Result<()> {
     let day_of = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
     let today = day_of(reading.read_at);
+    // An ISIN says what a member holds: it stays out of the logs, as in the price service.
+    let label = if crate::ledger::instrument::is_isin(ticker) {
+        "an ISIN line"
+    } else {
+        ticker
+    };
     let mut tx = db.begin().await?;
     // Written first: it serialises two readings of one ticker on both engines.
     let before: Established = crate::db::query_as(
@@ -235,10 +243,11 @@ pub async fn record(
     // A reading that starts after the day of the last one leaves a hole. A window keeps the period
     // known before as it was. The weekly pass asks from the first trade, so what it read is all
     // that is needed: it starts the period again, or a line first traded after its last reading
-    // would never be read up to today.
+    // would never be read up to today. So does the backfill of an ISIN, which the weekly pass
+    // never reads: its period would otherwise stay where the first hole left it.
     let from = match (before.checked_from, before.checked_at) {
         (Some(known), Some(at)) if reading.from <= day_of(at) => Some(known.min(reading.from)),
-        (Some(_), Some(_)) => (asked == Asked::SinceFirstTrade).then_some(reading.from),
+        (Some(_), Some(_)) => (asked != Asked::Window).then_some(reading.from),
         _ => Some(reading.from),
     };
     if let Some(from) = from {
@@ -344,7 +353,7 @@ pub async fn record(
         }
         if after.doubtful && !known.doubtful {
             tracing::warn!(
-                "Split of {ticker} on {} is now in doubt: Yahoo changed or withdrew it",
+                "Split of {label} on {} is now in doubt: Yahoo changed or withdrew it",
                 known.ex_date
             );
         }
@@ -380,13 +389,13 @@ pub async fn record(
         // Not expected: once the rows above have moved, the date of every new event is free.
         if inserted == 0 {
             tracing::warn!(
-                "Split of {ticker} on {} not stored: its date is taken",
+                "Split of {label} on {} not stored: its date is taken",
                 split.ex_date
             );
             continue;
         }
         tracing::info!(
-            "Recorded a {}-for-{} split of {ticker} on {}",
+            "Recorded a {}-for-{} split of {label} on {}",
             split.numerator.normalize(),
             split.denominator.normalize(),
             split.ex_date

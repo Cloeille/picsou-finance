@@ -663,7 +663,7 @@ impl PriceService {
                     self.clock.zone(),
                     isin,
                     &reading,
-                    Asked::Window,
+                    Asked::IsinHistory,
                 )
                 .await
             {

@@ -603,27 +603,93 @@ async fn a_split_left_out_once_is_not_doubted_for_a_neighbour_listed_as_before()
 
 #[tokio::test]
 async fn a_bar_dated_at_the_end_of_the_calendar_is_no_reading() {
-    let yahoo = MockServer::start().await;
-    let mut body = chart(&[]);
-    let last_day = DateTime::<Utc>::MAX_UTC - chrono::Duration::hours(12);
-    body["chart"]["result"][0]["timestamp"] = json!([last_day.timestamp()]);
-    body["chart"]["result"][0]["indicators"]["quote"][0]["close"] = json!([25.0]);
-    stub(
-        &yahoo,
-        "ACME",
-        ResponseTemplate::new(200).set_body_json(body),
-        1,
-    )
-    .await;
-    let app = spawn(&yahoo).await;
-
-    let tickers = BTreeSet::from(["ACME".to_owned()]);
-    let prices = app.state.market.prices();
-    let saved = prices
-        .backfill_historical_prices(&tickers, day("2025-11-01"), false)
+    // The last day of the calendar, then its last minutes: in a zone ahead of UTC, those have no
+    // local time at all.
+    for before_the_end in [chrono::Duration::hours(14), chrono::Duration::minutes(30)] {
+        let yahoo = MockServer::start().await;
+        let mut body = chart(&[]);
+        let last = DateTime::<Utc>::MAX_UTC - before_the_end;
+        body["chart"]["result"][0]["timestamp"] = json!([last.timestamp()]);
+        body["chart"]["result"][0]["indicators"]["quote"][0]["close"] = json!([25.0]);
+        stub(
+            &yahoo,
+            "ACME",
+            ResponseTemplate::new(200).set_body_json(body),
+            1,
+        )
         .await;
-    assert_eq!(saved, 0);
-    assert_eq!(checked(&app, "ACME").await, None);
+        let app = TestApp::builder()
+            .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+            .env("APP_TIMEZONE", "Pacific/Auckland")
+            .spawn()
+            .await;
+
+        let tickers = BTreeSet::from(["ACME".to_owned()]);
+        let prices = app.state.market.prices();
+        let saved = prices
+            .backfill_historical_prices(&tickers, day("2025-11-01"), false)
+            .await;
+        assert_eq!(saved, 0);
+        assert_eq!(checked(&app, "ACME").await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_chart_that_starts_after_today_does_not_start_the_period_again() {
+    // The period the weekly pass knows, then an answer whose only bar is dated a year ahead, or
+    // in the last minutes of the calendar.
+    let next_year = day("2027-01-15").and_hms_opt(8, 0, 0).unwrap().and_utc();
+    let the_end = DateTime::<Utc>::MAX_UTC - chrono::Duration::minutes(30);
+    for first_bar in [next_year, the_end] {
+        let yahoo = MockServer::start().await;
+        let mut body = chart(&[]);
+        body["chart"]["result"][0]["timestamp"] = json!([first_bar.timestamp()]);
+        stub(
+            &yahoo,
+            "ACME",
+            ResponseTemplate::new(200).set_body_json(body),
+            1,
+        )
+        .await;
+        let app = TestApp::builder()
+            .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+            .env("APP_TIMEZONE", "Pacific/Auckland")
+            .spawn()
+            .await;
+        let (_, member) = app.create_member("alice", "pw-alice-123").await;
+        let pea = account(&app, member, AccountType::Pea).await;
+        bought(&app, pea, "ACME").await;
+        let last_week = app.state.clock.now() - chrono::Duration::days(7);
+        read_at(&app, last_week, "2025-02-01", &[]).await;
+
+        assert_eq!(splits::refresh_stale(&app.state, 40).await.unwrap(), 0);
+        assert_eq!(checked_from(&app, "ACME").await, day("2025-02-01"));
+        assert_eq!(last_reading(&app, "ACME").await, last_week);
+    }
+}
+
+#[tokio::test]
+async fn the_backfill_of_an_isin_starts_again_a_period_it_cannot_join() {
+    // Nothing else reads the key of an ISIN: its period must not stay where a hole left it.
+    const ISIN: &str = "LU0000000001";
+    let app = TestApp::builder().spawn().await;
+    let zone = app.state.clock.zone();
+    let now = app.state.clock.now();
+    for (read_at, from) in [
+        (now, "2025-01-16"),
+        (now + chrono::Duration::days(400), "2026-02-20"),
+    ] {
+        let reading = SplitReading {
+            from: day(from),
+            read_at,
+            splits: Vec::new(),
+        };
+        splits::record(&app.state.db, zone, ISIN, &reading, Asked::IsinHistory)
+            .await
+            .unwrap();
+        assert_eq!(checked_from(&app, ISIN).await, day(from));
+        assert_eq!(last_reading(&app, ISIN).await, read_at);
+    }
 }
 
 #[tokio::test]
