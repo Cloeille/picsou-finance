@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
+use super::balances::real_currency;
 use super::wire::{lenient_string, parse_big_decimal, truncate_utf16};
 use crate::ledger::bank_import::TransactionData;
 use crate::ledger::sync_values::{java_is_blank, java_trim};
@@ -147,10 +148,11 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
             date: Some(date),
             description: Some(truncate_utf16(&describe(&item), MAX_DESCRIPTION_LENGTH)),
             amount: Some(amount),
+            // `XXX` is no currency: the row takes its account's, as when the bank sends none.
             currency: item
                 .transaction_amount
                 .as_ref()
-                .and_then(|a| a.currency.clone()),
+                .and_then(|a| real_currency(a.currency.as_deref())),
             category: category(&item).map(|c| truncate_utf16(&c, MAX_CATEGORY_LENGTH)),
         });
     }
@@ -260,6 +262,16 @@ mod tests {
         assert_eq!(rows[0].amount, Some("-12.34".parse().unwrap()));
         assert_eq!(rows[1].amount, Some("5.00".parse().unwrap()));
         assert_eq!(rows[0].description.as_deref(), Some("Transaction"));
+    }
+
+    #[test]
+    fn an_entry_without_a_real_currency_carries_none() {
+        let rows = map(json!([
+            {"transaction_amount": {"amount": "5.00", "currency": "XXX"}, "credit_debit_indicator": "DBIT", "booking_date": "2026-01-02"},
+            {"transaction_amount": {"amount": "5.00", "currency": "PLN"}, "credit_debit_indicator": "DBIT", "booking_date": "2026-01-02"}
+        ]));
+        assert_eq!(rows[0].currency, None);
+        assert_eq!(rows[1].currency.as_deref(), Some("PLN"));
     }
 
     #[test]

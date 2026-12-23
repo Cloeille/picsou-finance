@@ -21,17 +21,20 @@ Both providers implement the `BankConnectorPort` interface: `initiateConnection`
 
 The Rust importers read only the fields used for matching and insert rows in
 batches of at most 32. For sidecars, exact provider ids take precedence over a
-legacy content match. A match consumes one stored occurrence. A complete row
-without an id still takes its slot in the synthetic sequence when the currency
-filter skips it, keeping previously stored keys stable.
+legacy content match. A match consumes one stored occurrence.
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. New rows pass through `categorize::auto_categorize` before insertion with `isManual=false`. Enable Banking and SimpleFIN load the member’s rules and merchant data once per sync transaction. The creditor on a debit or debtor on a credit supplies the exact counterparty even when remittance text is present. Resync preserves manual choices. When a deferred card statement arrives, a matching settlement can replace a reproducible automatic category with an internal transfer so the purchases count once. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date, amount and effective currency when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description and effective currency), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. New rows pass through `categorize::auto_categorize` before insertion with `isManual=false`. Enable Banking and SimpleFIN load the member’s rules and merchant data once per sync transaction. The creditor on a debit or debtor on a credit supplies the exact counterparty even when remittance text is present. Resync preserves manual choices. When a deferred card statement arrives, a matching settlement can replace a reproducible automatic category with an internal transfer so the purchases count once. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
-clips description and category to their column widths, skips an amount that does not fit
+keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
+Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
+[budget.md](./budget.md)). A row the bank sends without a currency takes its account's, then
+`EUR`. It clips description and category to their column widths, skips an amount that does not fit
 `numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
-fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
+fingerprint covers the date, amount, description and effective native currency (the account's when
+the bank sends none) and rounds the amount to 8 decimals before hashing, so it matches the stored
+value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped
 keep their status.
@@ -105,7 +108,8 @@ A card (`cash_account_type = CARD`) whose `details` is a known technical token
 `product`, with `Card` as the fallback, because `name` is then the label the holder sees,
 which also tells apart two cards of one joint account (#664). Any other card keeps the usual
 order, where `details` describes the card better than the holder's name.
-On a card, a currency of `XXX` (ISO 4217 "no currency", sent by Boursorama) counts as absent.
+On a card, a currency of `XXX` (ISO 4217 "no currency", sent by Boursorama) counts as absent; on a
+transaction too, whatever the account.
 A card's balance is what it owes, stored negative as on the BPCE and La Banque Postale cards.
 Only an account-scoped balance list can say what a card owes: in the fallback (shared-list) path
 a `CARD` resource is imported as before, as `CHECKING`. "Available" balances (`ITAV`, `CLAV`,
@@ -716,9 +720,9 @@ account's line is the one counted, so every sync leaves the card's synced rows o
 (`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
 recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
 Only when the sync also wrote a current account of the session with synced rows: Enable Banking
-does not say which account a card draws on, so any account both the bank and Picsou call
-`CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
-consented alone, beside a current account deleted here or taken over by hand (both skipped by the
+does not say which account a card draws on, so any account in the card's currency (or stored
+without a real one, `XXX`) that both the bank and Picsou call `CHECKING` stands for it, a card the
+shared-list fallback imports as `CHECKING` included. A card consented alone, beside a current account deleted here or taken over by hand (both skipped by the
 sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
 rows counted, since they are then the purchases' only trace. A hidden current account still
 stands for it: it is often a second connector's copy, whose visible twin counts. Only the card's

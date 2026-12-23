@@ -4,7 +4,7 @@ use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use serde::Serialize;
 
-use super::balances::AccountData;
+use super::balances::{self, AccountData};
 use super::connector::{self, FetchedBalances, InstitutionData, InstitutionQuery};
 use super::entries;
 use super::error::{self, EbError};
@@ -926,7 +926,8 @@ async fn upsert_all(
     // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
     // card still stored as Checking is no current account. One whose rows the bank refused this
     // time still stands for it: the copies of the card's newest rows come with its next read.
-    let mut current_accounts = Vec::new();
+    // Each with its currency: a card is not drawn on an account known to be in another one.
+    let mut current_accounts: Vec<(i64, String)> = Vec::new();
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
@@ -988,7 +989,7 @@ async fn upsert_all(
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
         {
-            current_accounts.push(account.id);
+            current_accounts.push((account.id, account.currency.clone()));
         }
         responses.push(response);
         saved.push(account);
@@ -1030,7 +1031,12 @@ async fn upsert_all(
     }
     for account in &saved {
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
-        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
+        let drawn_on: Vec<i64> = current_accounts
+            .iter()
+            .filter(|(_, currency)| balances::may_share_currency(currency, &account.currency))
+            .map(|(id, _)| *id)
+            .collect();
+        transactions::leave_card_copies_out_of_budget(conn, account, &drawn_on).await?;
     }
     Ok(responses)
 }
