@@ -476,3 +476,72 @@ async fn every_status_preserves_the_last_successful_sync_during_recovery() {
         );
     }
 }
+
+/// The post-commit history sweep of a complete-ledger bank (here Bourso, `bourso_`) must never
+/// fail the sync, like `a_failing_history_sweep_never_fails_the_sync` for `member_sync` (#1447).
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
+    use super::support::{answer, settle, store_session};
+    use picsou::ledger::sidecar::SidecarBank;
+    use rust_decimal::Decimal;
+
+    const BOURSO_URL: &str = "BOURSO_AUTH_URL";
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([{
+            "externalId": "chk-1", "name": "Compte courant", "type": "CHECKING", "balanceEur": 100,
+            "positions": [], "snapshotComplete": true, "iban": "FR7630006000011234567890189",
+            "transactions": []
+        }]),
+    )
+    .await;
+    let app = app_with_sidecar(BOURSO_URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, SidecarBank::Bourso, member_id, "plain-state").await;
+
+    // Break the ledger read the post-commit sweep performs; the import itself never touches the
+    // transaction table when the account lists no rows.
+    picsou::db::query("ALTER TABLE \"transaction\" RENAME COLUMN tx_type TO tx_type_gone")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let queued = client.post("/api/bourso/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+    let status: serde_json::Value = client.get("/api/bourso/status").send().await.json();
+    assert_eq!(
+        status["syncStatus"], "SUCCESS",
+        "a failed history sweep is logged and never changes the sync result"
+    );
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(
+            &app.state, member_id, "bourso_"
+        )
+        .await
+        .is_err(),
+        "the sweep itself can fail"
+    );
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![("2026-01-15".to_string(), "100".parse().unwrap())],
+        "only the sync-written anchor exists: the sweep failed, so no history was reconstructed"
+    );
+}

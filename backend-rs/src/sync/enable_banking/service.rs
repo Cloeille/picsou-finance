@@ -1197,15 +1197,17 @@ async fn upsert_account(
         },
         ..account
     };
-    // The balance becomes today's snapshot — and so the anchor of the history reconstruction —
-    // only when it is a booked balance (CLBD/ITBD). An available/expected balance (XPCD/ITAV)
-    // also counts pending operations, and a day reconstructed from it would be permanently off by
-    // what was pending at connection time (`ON CONFLICT DO NOTHING` keeps the wrong days), so no
-    // anchor is written from it at all (#1447). The account's own balance still follows the
-    // selected type, as before.
-    if let Some(balance) =
-        balance.filter(|_| balances::is_booked_balance_type(data.balance_type.as_deref()))
-    {
+    // On an account the history sweep can reconstruct, the balance becomes today's snapshot —
+    // and so the reconstruction anchor — only when it is a booked balance (CLBD/ITBD). An
+    // available/expected balance (XPCD/ITAV) also counts pending operations, and a day
+    // reconstructed from it would be permanently off by what was pending at connection time
+    // (`ON CONFLICT DO NOTHING` keeps the wrong days), so no anchor is written from it at all
+    // (#1447). Liabilities (cards) are never swept, so their point is always written, whatever
+    // the type. The account's own balance still follows the selected type, as before.
+    if let Some(balance) = balance.filter(|_| {
+        !crate::ledger::reconstruct::is_reconstructable_type(account.account_type)
+            || balances::is_booked_balance_type(data.balance_type.as_deref())
+    }) {
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),

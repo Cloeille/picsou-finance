@@ -1351,3 +1351,66 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
     amounts.sort();
     assert_eq!(amounts, vec![d("7"), d("1700")]);
 }
+
+#[tokio::test]
+async fn renaming_a_pocket_updates_the_wallet_side_legs_ending_in_its_raw_id() {
+    let sidecar = MockServer::start().await;
+    mount_sync(
+        &sidecar,
+        json!([
+            { "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
+              "balance": n("100.00"), "currency": "EUR", "transactions": [
+                { "externalId": "tx-wallet", "date": "2026-09-20", "description": "Top up mb:pocket-1",
+                  "amount": n("-10.00"), "kind": "TRANSFER" }
+              ] },
+            { "externalId": "pocket-1", "name": "Holiday", "type": "CHECKING", "balance": n("10.00"),
+              "currency": "EUR", "parentExternalId": "wallet-1", "transactions": [] }
+        ]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    discover(
+        &app,
+        &client,
+        json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+    )
+    .await;
+    let confirmed = client
+        .post("/api/revolut/sync/confirm")
+        .json(&json!({ "selectedExternalIds": ["wallet-1", "pocket-1"], "remember": false, "voluntary": false }))
+        .send()
+        .await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+
+    // Rename the pocket: the stored id is now prefixed (revolut_pocket-1, #1447), while the
+    // wallet-side leg's description still ends in the raw id (mb:pocket-1).
+    let pocket_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'revolut_pocket-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let renamed = client
+        .put(&format!("/api/accounts/{pocket_id}"))
+        .json(&json!({
+            "name": "Vacances", "type": "CHECKING", "provider": "Revolut",
+            "currency": "EUR", "isManual": false, "currentBalance": 10
+        }))
+        .send()
+        .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.text());
+
+    let wallet_label: Option<String> = picsou::db::query_scalar(
+        "SELECT merchant_label FROM \"transaction\" WHERE description LIKE '%mb:pocket-1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        wallet_label.as_deref(),
+        Some("Vacances"),
+        "the wallet-side leg ending in the raw pocket id gets the new name too"
+    );
+}

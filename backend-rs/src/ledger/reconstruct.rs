@@ -372,7 +372,7 @@ impl PriceRead for FrozenRates {
 /// Whether this account type can be reconstructed from a complete synced ledger: cash accounts
 /// whose balance is a ledger sum (excluding liabilities, whose rows include pending card lines)
 /// and securities wrappers (`Pea`, `CompteTitres`) replayed from their trade stream.
-fn is_reconstructable_type(account_type: AccountType) -> bool {
+pub(crate) fn is_reconstructable_type(account_type: AccountType) -> bool {
     matches!(account_type, AccountType::Pea | AccountType::CompteTitres)
         || (account_type.is_ledger() && !account_type.is_liability())
 }
