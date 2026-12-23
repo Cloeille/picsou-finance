@@ -221,6 +221,17 @@ impl RateLimiter {
         self.probe(policy, key) == Probe::Consumed
     }
 
+    /// The wait before the key's bucket has a token for every limit again, taking none.
+    pub fn wait(&self, policy: &Policy, key: &str) -> Duration {
+        let now = self.clock.now();
+        let stores = self.stores.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut state) = stores.get(policy.name).and_then(|s| s.get(key)).cloned() else {
+            return Duration::ZERO;
+        };
+        state.refill(policy, now);
+        state.wait(policy, now)
+    }
+
     pub fn probe(&self, policy: &Policy, key: &str) -> Probe {
         let now = self.clock.now();
         let mut stores = self.stores.lock().unwrap_or_else(|e| e.into_inner());

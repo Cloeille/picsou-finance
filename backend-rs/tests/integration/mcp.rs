@@ -1980,7 +1980,11 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
             "{tool} unexpected cooldown: {out}"
         );
     }
-    app.clock.advance(Duration::from_secs(15 * 60));
+    // A minute after the fourth, the wait is the day's, not the rest of the 15 minutes.
+    app.clock.advance(Duration::from_secs(60));
+    let fifth = mcp.call_tool_ok(8, "trigger_full_sync", json!({})).await;
+    assert!(fifth.contains("Try again in 1394 min."), "{fifth}");
+    app.clock.advance(Duration::from_secs(14 * 60));
     let fifth = mcp.call_tool_ok(8, "trigger_full_sync", json!({})).await;
     assert!(
         fifth.contains("MCP sync cooldown is shared"),
@@ -2836,6 +2840,113 @@ async fn tools_call_enforces_timeout() {
         is_err && text.to_ascii_lowercase().contains("timed out"),
         "expected timed-out tool error, got is_err={is_err}, text={text:?}"
     );
+}
+
+#[tokio::test]
+async fn a_bank_sync_longer_than_the_tool_call_finishes_on_the_server() {
+    let bridge = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_string("https://user:pass@beta-bridge.simplefin.org/simplefin"),
+        )
+        .mount(&bridge)
+        .await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(1_500))
+                .set_body_json(json!({
+                    "errors": [],
+                    "connections": [{ "conn_id": "C1", "name": "Bank", "org_name": "Bank" }],
+                    "accounts": [{
+                        "id": "A1", "conn_id": "C1", "name": "Checking",
+                        "currency": "USD", "balance": "100.00", "transactions": [],
+                    }],
+                })),
+        )
+        .mount(&bridge)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    app.state.sync.simplefin.route_bridge_to(&bridge.uri());
+    let claim = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        "https://beta-bridge.simplefin.org/simplefin/claim/abc",
+    );
+    let connected = app
+        .login_admin()
+        .await
+        .post("/api/simplefin/connect")
+        .json(&json!({ "token": claim }))
+        .send()
+        .await;
+    assert_eq!(connected.status, StatusCode::NO_CONTENT);
+
+    let (uid, _) = admin_ids(&app).await;
+    let key = app
+        .create_access_key(uid, &["sync:trigger", "sync:read"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    // It may start a sync, not read the status.
+    let trigger_jwt = mint_mcp_jwt(&app, uid, "admin", 0, &["sync:trigger"]).await;
+    let (trigger_only, _) = StreamableClient::connect(&app, &trigger_jwt, "2025-11-25").await;
+
+    app.state
+        .mcp
+        .set_tool_call_timeout(Duration::from_millis(500));
+    let answer = trigger_only
+        .call_tool_ok(1, "trigger_bank_sync", json!({}))
+        .await;
+    assert!(answer.contains("still running"), "{answer}");
+    assert!(!answer.contains("get_sync_status"), "{answer}");
+
+    // The bank answers after the call: its account is imported all the same.
+    timeout(Duration::from_secs(20), async {
+        let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+        assert!(status.ends_with("still running."), "{status}");
+        loop {
+            let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+            if !status.ends_with("still running.") {
+                assert!(status.contains("simplefin: SYNCED"), "{status}");
+                break;
+            }
+            // Few calls: the MCP endpoint limits them.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .expect("the sync went on after the tool call answered");
+    let accounts: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(accounts, 1);
+
+    // Asking again within the cooldown starts nothing and gives the same result.
+    let answer = trigger_only
+        .call_tool_ok(2, "trigger_bank_sync", json!({}))
+        .await;
+    assert!(answer.contains("cooldown"), "{answer}");
+    assert!(answer.contains("simplefin: SYNCED"), "{answer}");
+
+    // One that fits in the call still answers with each source's result.
+    app.state.mcp.set_tool_call_timeout(Duration::from_secs(30));
+    app.clock.advance(Duration::from_secs(15 * 60));
+    let answer = mcp.call_tool_ok(3, "trigger_bank_sync", json!({})).await;
+    assert!(answer.contains("simplefin: SYNCED"), "{answer}");
+
+    // The cooldown runs from the last sync, not from a period of the limiter that ends soon after it.
+    app.clock.advance(Duration::from_secs(29 * 60));
+    let answer = mcp.call_tool_ok(4, "trigger_bank_sync", json!({})).await;
+    assert!(!answer.contains("cooldown"), "{answer}");
+    app.clock.advance(Duration::from_secs(60));
+    let answer = mcp.call_tool_ok(5, "trigger_bank_sync", json!({})).await;
+    assert!(answer.contains("Try again in 14 min."), "{answer}");
 }
 
 // ─── 6. Transaction hook (POST /mcp/hooks/transactions, #721) ───────────────
