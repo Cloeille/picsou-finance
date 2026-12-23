@@ -974,6 +974,126 @@ async fn rules_crud_preview_and_recategorize() {
     assert_eq!(r.status, 422);
 }
 
+/// The member files a row, creates the rule and ticks a similar one, while a run that has just
+/// filed that one elsewhere is not committed yet.
+#[tokio::test]
+async fn a_ticked_row_takes_the_members_category_over_a_run_in_progress() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let other = c.category("Other", "EXPENSE", None).await;
+    let filed = c
+        .tx(&checking, "2026-01-10", "-12", "SYNTHETIC SHOP", None)
+        .await;
+    let ticked = c
+        .tx(&checking, "2026-01-05", "-50", "SYNTHETIC STORE", None)
+        .await;
+
+    let mut run = c.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE \"transaction\" SET category_id = $2 WHERE id = $1")
+        .bind(ticked)
+        .bind(other)
+        .execute(&mut run)
+        .await
+        .unwrap();
+    let path = format!("/api/transactions/{filed}/category");
+    let body = json!({
+        "categoryId": food,
+        "createRule": true,
+        "rulePattern": "synthetic",
+        "ruleMatchType": "KEYWORD",
+        "applyToTransactionIds": [ticked]
+    });
+    let (response, ()) = tokio::join!(c.client.put(&path).json(&body).send(), async {
+        c.app.wait_for_blocked(1).await;
+        run.commit().await.unwrap();
+    });
+    assert_eq!(response.status, 204, "{}", response.text());
+
+    let rows = c
+        .get(&format!("/api/accounts/{}/transactions", checking.id))
+        .await;
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == ticked)
+        .unwrap();
+    assert_eq!(row["categoryId"], food, "the member ticked this row");
+}
+
+/// The member runs the rules again from the "to categorize" page, and files a row by hand while
+/// they run.
+#[tokio::test]
+async fn a_row_filed_by_hand_while_the_rules_run_keeps_the_members_category() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let gifts = c.category("Gifts", "EXPENSE", None).await;
+    let rule = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "synthetic", "categoryId": food}))
+        .send()
+        .await;
+    assert_eq!(rule.status, 201, "{}", rule.text());
+    // The rules go through the newest row first.
+    let newest = c
+        .tx(&checking, "2026-01-10", "-12", "SYNTHETIC SHOP", None)
+        .await;
+    let present = c
+        .tx(&checking, "2026-01-05", "-50", "SYNTHETIC STORE", None)
+        .await;
+
+    // Another write holds the newest row for a moment: the rules have read every row by then.
+    let mut busy = c.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE \"transaction\" SET description = description WHERE id = $1")
+        .bind(newest)
+        .execute(&mut busy)
+        .await
+        .unwrap();
+    let sqlite = c.app.state.db.is_sqlite();
+    let filed = tokio::sync::Notify::new();
+    let (run, by_hand, ()) = tokio::join!(
+        c.client
+            .post("/api/categorization-rules/recategorize")
+            .send(),
+        async {
+            c.app.wait_for_blocked(1).await;
+            let response = c
+                .client
+                .put(&format!("/api/transactions/{present}/category"))
+                .json(&json!({"categoryId": gifts}))
+                .send()
+                .await;
+            filed.notify_one();
+            response
+        },
+        async {
+            if sqlite {
+                // One writer: the member's request waits for this one too.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            } else {
+                filed.notified().await;
+            }
+            busy.commit().await.unwrap();
+        },
+    );
+    assert_eq!(run.status, 200, "{}", run.text());
+    assert_eq!(by_hand.status, 204, "{}", by_hand.text());
+
+    let rows = c
+        .get(&format!("/api/accounts/{}/transactions", checking.id))
+        .await;
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == present)
+        .unwrap();
+    assert_eq!(row["categoryId"], gifts, "the member said it was a gift");
+}
+
 #[tokio::test]
 async fn search_skips_hidden_accounts_unless_asked_and_requires_the_range() {
     let c = ctx().await;

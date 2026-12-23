@@ -229,7 +229,11 @@ impl Recognitions {
 
 /// One row of a full-history reconciliation: a stored row updated in place, or a new one.
 pub enum Upsert {
-    Update(Box<Transaction>),
+    Update {
+        row: Box<Transaction>,
+        /// The category the row had when it was read.
+        read_category: Option<i64>,
+    },
     Insert(Box<NewTransaction>),
 }
 
@@ -263,8 +267,8 @@ pub async fn reconcile_history(
     }
     for upsert in upserts {
         match upsert {
-            Upsert::Update(row) => {
-                transactions::update(&mut *conn, row).await?;
+            Upsert::Update { row, read_category } => {
+                transactions::update_synced(&mut *conn, row, *read_category).await?;
             }
             Upsert::Insert(row) => {
                 transactions::insert(&mut *conn, row, now).await?;

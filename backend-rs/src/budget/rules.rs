@@ -248,11 +248,10 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
     let mut tx = state.db.begin().await?;
     for mut row in repo::uncategorized(&mut tx, member_id).await? {
         let before = row.clone();
-        if categorize::auto_categorize(&mut row, &ctx) {
+        let categorized = categorize::auto_categorize(&mut row, &ctx);
+        if row != before && repo::save_automatic_categorization(&mut tx, &row).await? && categorized
+        {
             assigned += 1;
-        }
-        if row != before {
-            repo::save_categorization(&mut tx, &row).await?;
         }
     }
     tx.commit().await?;

@@ -727,6 +727,13 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 ## Gotchas / Pitfalls
 
 - **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros.
+- **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
+  write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
+  through `transactions::update_synced`, which writes the category only when the sync itself changed
+  it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
+  out a row filed meanwhile; pairing locks the member first, as every import that locks it does. A
+  row a sync replaces by another (an Amex pending charge once posted) hands over the category it
+  read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
   first access. The services are `@Transactional(readOnly = true)` at class level, and the seed
