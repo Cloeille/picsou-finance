@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
 use super::bank_import::fits_ledger_amount;
@@ -19,7 +20,9 @@ use super::model::{
 };
 use super::prices::{PriceNeeds, PriceRead, Quote};
 use super::sync_values::java_is_blank;
-use super::{accounts, holdings, loans, peer_loans, providers, snapshots, transactions};
+use super::{
+    accounts, holdings, loans, peer_loans, providers, reconstruct, snapshots, transactions,
+};
 
 /// How far a quoted line value may stray from the provider's own before the quote is taken for
 /// another instrument's. Two, not the 20 % a day's move would suggest: the provider value dates
@@ -1019,6 +1022,7 @@ fn invests_its_balance(has_lines: bool) -> bool {
 ///   balance to the cent reads the same, so the gain stays 0, never wrong). Without one, it keeps
 ///   the amount its neighbours share: when the points just before and just after, both written
 ///   by a sync or the daily job, know the same amount, nothing was paid in or out between them.
+///   A day a history rebuild drew after the fact serves as neither: it leaves the cash out.
 ///   Otherwise it invests the balance entered and claims no gain: an older point's amount would
 ///   miss the deposits made since, and today's cost basis the purchases made after that day. So
 ///   does one with a line without a cost basis, whose stored amounts are stand-ins. Today, it
@@ -1033,6 +1037,7 @@ fn invests_its_balance(has_lines: bool) -> bool {
 async fn statement_invested(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
+    zone: Tz,
     account: &Account,
     balance_eur: Decimal,
     date: NaiveDate,
@@ -1066,17 +1071,25 @@ async fn statement_invested(
     let known = |s: &BalanceSnapshot| {
         ((s.invested_amount - s.balance).abs() >= Decimal::new(1, 2)).then_some(s.invested_amount)
     };
+    // A day a history rebuild drew after the fact leaves the cash out of its value and its invested
+    // amount (IBKR aside), while the balance entered counts it: keeping that amount would claim the
+    // cash as a gain.
+    let drawn = |s: &BalanceSnapshot| reconstruct::is_drawn(s, zone);
     let at = rows.partition_point(|s| s.date < date);
     let same_day = rows.get(at).filter(|s| s.date == date);
     let after = rows.get(at + usize::from(same_day.is_some()));
-    // Only points a sync or the daily job wrote: statements typed in one sitting before this rule
-    // all share that day's cost basis, which says nothing about what was paid in between them.
-    let written = |s: &&BalanceSnapshot| s.source != SnapshotSource::Manual;
+    // Only points a sync or the daily job wrote on their day: statements typed in one sitting
+    // before this rule all share that day's cost basis, which says nothing about what was paid in
+    // between them.
+    let written = |s: &&BalanceSnapshot| s.source != SnapshotSource::Manual && !drawn(s);
     let shared = || {
         let before = known(rows.get(at.checked_sub(1)?).filter(written)?)?;
         (known(after.filter(written)?)? == before).then_some(before)
     };
-    let kept = same_day.and_then(known).or_else(shared);
+    let kept = same_day
+        .filter(|s| !drawn(s))
+        .and_then(known)
+        .or_else(shared);
     Ok(Some(kept.unwrap_or(balance_eur)))
 }
 
@@ -1090,19 +1103,21 @@ pub async fn upsert_snapshot_from_native(
     native_balance: Decimal,
     date: NaiveDate,
 ) -> sqlx::Result<BalanceSnapshot> {
-    write_from_native(conn, ctx, account, native_balance, date, false).await
+    write_from_native(conn, ctx, account, native_balance, date, None).await
 }
 
 /// [`upsert_snapshot_from_native`] for a balance the member entered, stored with
 /// [`statement_invested`].
+/// `zone` tells the days a history rebuild drew after the fact.
 pub async fn upsert_statement_from_native(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
+    zone: Tz,
     account: &Account,
     native_balance: Decimal,
     date: NaiveDate,
 ) -> sqlx::Result<BalanceSnapshot> {
-    write_from_native(conn, ctx, account, native_balance, date, true).await
+    write_from_native(conn, ctx, account, native_balance, date, Some(zone)).await
 }
 
 async fn write_from_native(
@@ -1111,7 +1126,7 @@ async fn write_from_native(
     account: &Account,
     native_balance: Decimal,
     date: NaiveDate,
-    statement: bool,
+    statement_zone: Option<Tz>,
 ) -> sqlx::Result<BalanceSnapshot> {
     let eur = ctx
         .prices
@@ -1122,10 +1137,9 @@ async fn write_from_native(
             ctx.today,
         )
         .await;
-    let invested = if statement {
-        statement_invested(&mut *conn, ctx, account, eur, date).await?
-    } else {
-        None
+    let invested = match statement_zone {
+        Some(zone) => statement_invested(&mut *conn, ctx, zone, account, eur, date).await?,
+        None => None,
     };
     let snapshot = match invested {
         Some(invested) => {

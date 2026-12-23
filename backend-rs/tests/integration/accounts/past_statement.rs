@@ -73,9 +73,9 @@ async fn a_past_balance_with_lines_keeps_only_the_known_invested_amount_of_its_o
         "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, created_at, updated_at) \
          VALUES ({pea}, 'ZZFAKE', 'Fonds inventé', 10, 200, now(), now());\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({pea}, '2023-01-01', 1000, 800, now(), 'DERIVED'), \
-         ({pea}, '2025-02-01', 1000, 900, now(), 'DERIVED'), \
-         ({pea}, '2025-06-01', 1500, 1200, now(), 'DERIVED')"
+         ({pea}, '2023-01-01', 1000, 800, '2023-01-01T08:00:00Z', 'DERIVED'), \
+         ({pea}, '2025-02-01', 1000, 900, '2025-02-01T08:00:00Z', 'DERIVED'), \
+         ({pea}, '2025-06-01', 1500, 1200, '2025-06-01T08:00:00Z', 'DERIVED')"
     )).await;
     let client = app.login_admin().await;
     assert_eq!(
@@ -255,8 +255,8 @@ async fn a_missing_day_between_two_points_that_know_the_same_amount_keeps_it() {
         "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, created_at, updated_at) \
          VALUES ({pea}, 'ZZFAKE', 'Fonds inventé', 10, 1100, now(), now());\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({pea}, '2025-03-01', 12000, 10000, now(), 'DERIVED'), \
-         ({pea}, '2025-03-03', 12100, 10000, now(), 'DERIVED')"
+         ({pea}, '2025-03-01', 12000, 10000, '2025-03-01T08:00:00Z', 'DERIVED'), \
+         ({pea}, '2025-03-03', 12100, 10000, '2025-03-03T08:00:00Z', 'DERIVED')"
     )).await;
     let client = app.login_admin().await;
     assert_eq!(
@@ -276,7 +276,7 @@ async fn a_line_without_a_cost_basis_keeps_no_stand_in_amount() {
         "INSERT INTO account_holding (account_id, ticker, name, quantity, created_at, updated_at) \
          VALUES ({pea}, 'ZZFAKE', 'Fonds inventé', 10, now(), now());\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({pea}, '2025-06-01', 1000.00, 1000.30, now(), 'DERIVED')"
+         ({pea}, '2025-06-01', 1000.00, 1000.30, '2025-06-01T08:00:00Z', 'DERIVED')"
     )).await;
     let client = app.login_admin().await;
     assert_eq!(
@@ -298,7 +298,7 @@ async fn an_insurer_contract_keeps_its_known_amount_whatever_its_lines_carry() {
          INSERT INTO account_holding (account_id, ticker, name, quantity, provider_value_eur, created_at, updated_at) \
          VALUES ({yomoni}, 'ZZFAKE', 'Fonds inventé', 10, 10000, now(), now());\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({yomoni}, '2025-06-01', 10000, 8000, now(), 'DERIVED')"
+         ({yomoni}, '2025-06-01', 10000, 8000, '2025-06-01T08:00:00Z', 'DERIVED')"
     )).await;
     let client = app.login_admin().await;
     assert_eq!(
@@ -337,9 +337,9 @@ async fn an_amount_within_a_cent_of_its_balance_reads_as_unknown() {
         "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, created_at, updated_at) \
          VALUES ({pea}, 'ZZFAKE', 'Fonds inventé', 10, 200, now(), now());\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({pea}, '2025-06-01', 1000, 1000.0001, now(), 'DERIVED');\
+         ({pea}, '2025-06-01', 1000, 1000.0001, '2025-06-01T08:00:00Z', 'DERIVED');\
          INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
-         ({pea}, '2025-09-01', 1000.00499999, 1000.00500001, now(), 'DERIVED')"
+         ({pea}, '2025-09-01', 1000.00499999, 1000.00500001, '2025-09-01T08:00:00Z', 'DERIVED')"
     )).await;
     let client = app.login_admin().await;
     assert_eq!(
@@ -351,5 +351,34 @@ async fn an_amount_within_a_cent_of_its_balance_reads_as_unknown() {
     assert_eq!(
         enter(&client, pea, 1200, "2025-09-01").await,
         (d("1200"), d("1200"))
+    );
+}
+
+#[tokio::test]
+async fn a_day_a_rebuild_drew_after_the_fact_lends_no_amount() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let cto = account(&app, me, "Compte-titres", "COMPTE_TITRES", "12000").await;
+    // A rebuild drew these days later on, from the securities only: the 2000 of cash is in
+    // neither their value nor their invested amount.
+    exec(&app, &format!(
+        "UPDATE account SET cash_balance = 2000 WHERE id = {cto};\
+         INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, created_at, updated_at) \
+         VALUES ({cto}, 'ZZFAKE', 'Fonds inventé', 10, 800, now(), now());\
+         INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+         ({cto}, '2025-03-01', 10000, 8000, '2025-12-01T08:00:00Z', 'DERIVED'), \
+         ({cto}, '2025-05-01', 10000, 8000, '2025-12-01T08:00:00Z', 'DERIVED'), \
+         ({cto}, '2025-07-01', 10000, 8000, '2025-12-01T08:00:00Z', 'DERIVED')"
+    )).await;
+    let client = app.login_admin().await;
+    assert_eq!(
+        enter(&client, cto, 12000, "2025-03-01").await,
+        (d("12000"), d("12000")),
+        "keeping 8000 would count the cash as a gain"
+    );
+    assert_eq!(
+        enter(&client, cto, 12000, "2025-06-01").await,
+        (d("12000"), d("12000")),
+        "nor may two drawn neighbours lend theirs"
     );
 }

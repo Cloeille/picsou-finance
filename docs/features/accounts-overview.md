@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-22 (a balance entered for a past month keeps that day's invested amount)
+> Last updated: 2026-12-23 (a balance entered for a past month keeps that day's invested amount)
 
 ## Context
 
@@ -183,9 +183,10 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   ledger this holds today too: its balance is computed after the write). On a past day, one with
   lines, or a synced insurer contract that reports its cost basis (CORUM Life, Yomoni, Linxea),
   keeps the invested amount of the point already there that day while it is known (an invested
-  amount equal to its balance means unknown), else the amount its two neighbours share when the
+  amount less than a cent from its balance means unknown), else the amount its two neighbours share when the
   points just before and just after, both written by a sync or the daily job (not typed), know the
-  same one: nothing was paid in or out between them. Otherwise it invests the balance entered and
+  same one: nothing was paid in or out between them. A day a history rebuild drew after the fact
+  counts as neither, since it leaves the cash out while the balance entered counts it. Otherwise it invests the balance entered and
   claims no gain, as it does when a line has no cost basis (its stored amounts are
   stand-ins), even the day before today, so the gain curve can dip to 0 on that day rather
   than show a gain that was made up. Correcting an old balance on an account whose lines have all
