@@ -2,7 +2,9 @@
 //! [`PAGE_WAIT`], counted once for the whole request, then answers with the last recorded prices
 //! while the lookups go on in a task of their own and fill the caches for the next read. What has
 //! nothing to fall back on (no recorded price, no value from the bank, a currency whose rate was
-//! never read) waits up to [`NO_FALLBACK_WAIT`], as leaving it out would lower the total.
+//! never read) waits up to [`NO_FALLBACK_WAIT`], as leaving it out would lower the total. The
+//! ticker an account is counted in waits for its lookup to end: without it, the page would show
+//! the number of units as euros.
 //!
 //! Outside a page read (syncs, imports, the daily snapshot, every other write), [`PagePrices`]
 //! passes straight through to `PriceService`: a stored figure is never computed from a price the
@@ -94,7 +96,8 @@ impl PageRead {
         *self.started.get_or_init(Instant::now)
     }
 
-    /// Never in the past: what a cache holds still gets the moment it takes to come back.
+    /// Never in the past: what a cache holds still gets the moment it takes to come back. Read it
+    /// once per wait, or each answer would grant that moment again.
     fn deadline(&self) -> Instant {
         (self.started() + self.wait).max(Instant::now() + WARM_ANSWER)
     }
@@ -217,12 +220,14 @@ impl PagePrices {
 
     /// Looks the keys up in a task of its own, which outlives the request: `PriceService` caches
     /// each answer and shares a lookup already in flight, so ten pages cost one. The keys without
-    /// a `recorded` price go first: they are the ones a page cannot do without.
+    /// a `recorded` price go first, those that `units` counts an account in before all: they are the
+    /// ones a page cannot do without.
     fn look_up(
         &self,
         kind: Kind,
         keys: BTreeSet<String>,
         recorded: BTreeSet<String>,
+        units: BTreeSet<String>,
         today: NaiveDate,
     ) -> mpsc::UnboundedReceiver<(String, Option<Quote>)> {
         let (answers, receiver) = mpsc::unbounded_channel();
@@ -247,7 +252,9 @@ impl PagePrices {
             } else {
                 let crypto = kind == Kind::Crypto;
                 let mut groups = prices.by_request(keys, crypto).await;
-                groups.sort_by_key(|(group, _)| group.is_subset(&recorded));
+                groups.sort_by_key(|(group, _)| {
+                    (group.is_disjoint(&units), group.is_subset(&recorded))
+                });
                 let (cooldown, dated, recorded_prices) = (&cooldown, &recorded, &recorded_prices);
                 let mut lookups = stream::iter(groups)
                     .map(|(group, on_yahoo)| async move {
@@ -270,6 +277,26 @@ impl PagePrices {
             }
         });
         receiver
+    }
+
+    /// The tickers an account is itself counted in: `to_eur` returns its balance unconverted when
+    /// such a ticker has no quote.
+    async fn units_of_accounts(&self, tickers: &BTreeSet<String>) -> BTreeSet<String> {
+        let keys: Vec<&str> = tickers.iter().map(String::as_str).collect();
+        let rows: sqlx::Result<Vec<String>> = crate::db::query_scalar(
+            "SELECT DISTINCT upper(ticker) FROM account \
+             WHERE upper(ticker) = ANY($1) AND deleted_at IS NULL",
+        )
+        .bind(keys.as_slice())
+        .fetch_all(&self.db)
+        .await;
+        rows.unwrap_or_else(|e| {
+            tracing::warn!("Could not read which tickers accounts are counted in: {e}");
+            // Waiting for them all is slower, never wrong.
+            tickers.iter().cloned().collect()
+        })
+        .into_iter()
+        .collect()
     }
 
     /// The keys whose every line carries the bank's own value: without a quote they keep it. An
@@ -376,8 +403,14 @@ impl PagePrices {
     ) {
         let last_deadline = page.last_deadline();
         let recorded = self.recorded(kind, waiting, today).await;
+        let mut units = match kind {
+            Kind::Ticker => self.units_of_accounts(waiting).await,
+            _ => BTreeSet::new(),
+        };
+        units.retain(|key| !recorded.contains_key(key));
         let dated = recorded.keys().cloned().collect();
-        let mut lookups = self.look_up(kind, waiting.clone(), dated, today);
+        let mut lookups = self.look_up(kind, waiting.clone(), dated, units.clone(), today);
+        let deadline = page.deadline();
         let mut take = |(key, quote): (String, Option<Quote>), waiting: &mut BTreeSet<String>| {
             waiting.remove(&key);
             if let Some(quote) = quote.or_else(|| recorded.get(&key).copied()) {
@@ -385,7 +418,7 @@ impl PagePrices {
             }
         };
         while !waiting.is_empty()
-            && let Ok(Some(answer)) = timeout_at(page.deadline(), lookups.recv()).await
+            && let Ok(Some(answer)) = timeout_at(deadline, lookups.recv()).await
         {
             take(answer, waiting);
         }
@@ -406,6 +439,12 @@ impl PagePrices {
                 break;
             };
             bare.remove(&answer.0);
+            take(answer, waiting);
+        }
+        // Bounded by the timeouts of the sources, as every read was before the page deadline.
+        while !units.is_disjoint(waiting)
+            && let Some(answer) = lookups.recv().await
+        {
             take(answer, waiting);
         }
         if !waiting.is_empty() {
@@ -462,8 +501,9 @@ impl PagePrices {
                 let _ = answers.send(answer);
             }
         });
+        let deadline = page.deadline();
         while !waiting.is_empty()
-            && let Ok(Some((group, fresh))) = timeout_at(page.deadline(), receiver.recv()).await
+            && let Ok(Some((group, fresh))) = timeout_at(deadline, receiver.recv()).await
         {
             waiting.retain(|ticker| !group.contains(ticker));
             known.extend(fresh);

@@ -699,3 +699,67 @@ async fn a_currency_code_in_lower_case_finds_the_rate_already_read() {
     // Let the slow lookup reach its end before the mock counts its calls.
     tokio::time::sleep(SLOW).await;
 }
+
+#[tokio::test]
+async fn an_account_counted_in_units_never_shows_them_as_euros() {
+    let yahoo = MockServer::start().await;
+    // Quoted in dollars: the price, then the rate, take longer together than the ten seconds a
+    // line without a fallback gets.
+    let slow = Duration::from_secs(6);
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/CW8"))
+        .respond_with(ResponseTemplate::new(200).set_delay(slow).set_body_json(
+            json!({"chart": {"result": [{
+                "meta": {"currency": "USD", "regularMarketPrice": 100.0}
+            }], "error": null}}),
+        ))
+        .mount(&yahoo)
+        .await;
+    chart(&yahoo, "USDEUR=X", 0.9, slow, 1).await;
+    let app = app(&yahoo).await;
+    let units = account(&app, "OTHER", "EUR", 10).await;
+    sql(
+        &app,
+        &format!("UPDATE account SET ticker = 'CW8' WHERE id = {units}"),
+    )
+    .await;
+    let admin = app.login_admin().await;
+
+    let (response, _) = timed(&admin, "/api/accounts").await;
+    assert_eq!(total(&response), Decimal::from(900), "not ten euros");
+}
+
+#[tokio::test]
+async fn answers_that_keep_coming_do_not_push_the_deadline_back() {
+    let yahoo = MockServer::start().await;
+    let app = app(&yahoo).await;
+    let id = account(&app, "PEA", "EUR", 0).await;
+    // Four at a time, one answer every 70 ms: sixty of them last more than four seconds.
+    for n in 0..60_u64 {
+        let ticker = format!("T{n:02}");
+        let delay = Duration::from_millis(if n < 4 { 70 * (n + 1) } else { 280 });
+        Mock::given(method("GET"))
+            .and(path(format!("/v8/finance/chart/{ticker}")))
+            .respond_with(ResponseTemplate::new(200).set_delay(delay).set_body_json(
+                json!({"chart": {"result": [{
+                    "meta": {"currency": "EUR", "regularMarketPrice": 100.0}
+                }], "error": null}}),
+            ))
+            .mount(&yahoo)
+            .await;
+        hold(&app, id, &ticker).await;
+        sql(
+            &app,
+            &format!(
+                "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) \
+                 VALUES ('{ticker}', '2026-01-14', 100, now())"
+            ),
+        )
+        .await;
+    }
+    let admin = app.login_admin().await;
+
+    let (response, elapsed) = timed(&admin, "/api/accounts").await;
+    assert_eq!(total(&response), Decimal::from(60_000));
+    assert!(elapsed < Duration::from_secs(3), "waited {elapsed:?}");
+}

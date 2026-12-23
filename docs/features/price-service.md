@@ -26,6 +26,12 @@ deadline shared by all the prices the request asks for, counted from the first o
 - Sixteen rates, and four lookups of each other kind, run at once, those without a fallback first. When more than four such lines
   are silent together (a portfolio just imported, sources down), the next ones may not be asked in
   time: they are missing from that answer, which is marked pending, and come with a later one.
+- **The ticker an account is counted in** waits until its lookup ends, which the timeouts of the
+  sources bound, as before this deadline: its balance is a number of units, and without a price the
+  page would show it as euros.
+- **One answer, one wait**: a request that has such a price to wait for answers as a whole when it
+  comes, its other lines included. Those take any price that arrives meanwhile. Requests without
+  one are not held back.
 - **The lookup goes on** in its own task and fills the usual caches. Lookups were already shared
   per ticker, ISIN and currency, so ten pages asking at once cost one.
 - The response carries **`X-Prices-Pending: true`** when it left a lookup running. The web client
