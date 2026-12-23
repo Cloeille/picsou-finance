@@ -242,10 +242,8 @@ Image reference. Call with (dict "ctx" $ "image" .Values.app.image).
       name: {{ $secret }}
       key: sso-client-secret
       optional: true
-{{- if .Values.nativeSidecars }}
 - name: APP_NATIVE_SIDECARS
-  value: "true"
-{{- end }}
+  value: {{ .Values.nativeSidecars | quote }}
 {{- range $name, $sc := .Values.sidecars }}
 {{- if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name)) }}
 - name: {{ $sc.urlEnv }}

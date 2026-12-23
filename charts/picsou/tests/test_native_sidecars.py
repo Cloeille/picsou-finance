@@ -45,9 +45,9 @@ def _extract_define(text: str, name: str) -> str:
 class NativeSidecarsContractTest(unittest.TestCase):
     """Static contract checks that run without helm/yq binaries."""
 
-    def test_values_yaml_declares_native_sidecars_false_by_default(self):
+    def test_values_yaml_declares_native_sidecars_true_by_default(self):
         values = VALUES_FILE.read_text(encoding="utf-8")
-        self.assertRegex(values, r"(?m)^nativeSidecars:\s*false\s*$")
+        self.assertRegex(values, r"(?m)^nativeSidecars:\s*true\s*$")
         for sidecar, url_env in {**NATIVE_SIDECARS, **BROWSER_AND_OTHER_SIDECARS}.items():
             with self.subTest(sidecar=sidecar):
                 self.assertRegex(values, rf"(?m)^  {re.escape(sidecar)}:\s*$")
@@ -65,12 +65,12 @@ class NativeSidecarsContractTest(unittest.TestCase):
         self.assertIn(".ctx.Values.nativeSidecars", is_native_block)
         self.assertIn("has .name $native", is_native_block)
 
-        # defaultEnv emits APP_NATIVE_SIDECARS="true" when enabled and skips default URLs for native sidecars.
+        # defaultEnv always emits APP_NATIVE_SIDECARS and skips default URLs for native sidecars.
         default_env_idx = helpers.index('define "picsou.app.defaultEnv"')
         default_env_section = helpers[default_env_idx:]
         self.assertRegex(
             default_env_section,
-            r"\{\{-?\s*if\s+\.Values\.nativeSidecars\s*-?\}\}\s*- name:\s*APP_NATIVE_SIDECARS\s+value:\s*\"true\"",
+            r"- name:\s*APP_NATIVE_SIDECARS\s+value:\s*\{\{\s*\.Values\.nativeSidecars \| quote\s*\}\}",
         )
         self.assertIn(
             'if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name))',
@@ -128,10 +128,11 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         )
         return {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
 
-    def test_default_native_sidecars_false_deploys_all_sidecars(self):
-        resources = self.resources()
+    def test_native_sidecars_false_deploys_all_sidecars(self):
+        resources = self.resources("--set", "nativeSidecars=false")
         env = self._app_env(resources)
-        self.assertNotIn("APP_NATIVE_SIDECARS", env)
+        # Said out loud: the binary runs these banks in-process when the variable is missing.
+        self.assertEqual(env["APP_NATIVE_SIDECARS"]["value"], "false")
 
         by_kind = {(r["kind"], r["metadata"]["name"]) for r in resources}
         for sidecar, url_env in NATIVE_SIDECARS.items():
@@ -141,9 +142,8 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
 
-    def test_native_sidecars_true_omits_five_http_sidecars_and_keeps_overrides_and_browsers(self):
+    def test_the_default_omits_five_http_sidecars_and_keeps_overrides_and_browsers(self):
         resources = self.resources(
-            "--set", "nativeSidecars=true",
             "--set", "app.env.BOURSO_AUTH_URL=https://custom-bourso.example",
         )
         env = self._app_env(resources)
