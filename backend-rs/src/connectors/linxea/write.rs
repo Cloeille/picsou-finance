@@ -217,9 +217,9 @@ fn prepare_contract(c: Contract) -> Result<PreparedContract, SyncError> {
     let net_paid_in = usable(c.paid_in_eur)
         .zip(withdrawn)
         .and_then(|(paid, w)| paid.checked_sub(w));
-    let invested = usable(c.gain_eur.and_then(|gain| balance.checked_sub(gain)))
-        .or(usable(net_paid_in))
-        .unwrap_or(balance);
+    let exact_invested =
+        usable(c.gain_eur.and_then(|gain| balance.checked_sub(gain))).or(usable(net_paid_in));
+    let invested = exact_invested.unwrap_or(balance);
     let operations = c
         .operations
         .and_then(|ops| match prepare_operations(&id, ops) {
@@ -232,11 +232,15 @@ fn prepare_contract(c: Contract) -> Result<PreparedContract, SyncError> {
                 None
             }
         });
-    let history = history(
-        c.balance_history.unwrap_or_default(),
-        operations.as_deref(),
-        invested,
-    );
+    let history = exact_invested
+        .map(|invested_now| {
+            history(
+                c.balance_history.unwrap_or_default(),
+                operations.as_deref(),
+                invested_now,
+            )
+        })
+        .unwrap_or_default();
     Ok(PreparedContract {
         external_id: format!("{EXTERNAL_ID_PREFIX}{id}"),
         name: limit(c.name.as_deref(), 100, "Linxea"),
@@ -336,7 +340,7 @@ fn history(
     operations: Option<&[PreparedOperation]>,
     invested_now: Decimal,
 ) -> Vec<HistoryPoint> {
-    let Some(operations) = operations else {
+    let Some(operations) = operations.filter(|ops| !ops.is_empty()) else {
         return Vec::new();
     };
     let flows: Vec<(NaiveDate, Decimal)> = operations
@@ -626,6 +630,13 @@ mod tests {
         assert_eq!(invested("300"), [700, 800].map(Decimal::from));
         let c = one(json!({"operations": null})).unwrap();
         assert!(c.history.is_empty() && c.operations.is_none());
+        let c = one(json!({"operations": []})).unwrap();
+        assert!(c.history.is_empty() && c.operations.as_ref().is_some_and(Vec::is_empty));
+        // Without an established invested baseline (`gainEur` or `paidInEur`), live reporting falls
+        // back to balance, and no guessed historical cost snapshots are derived.
+        let c = one(json!({"gainEur": null, "paidInEur": null})).unwrap();
+        assert_eq!(c.invested_eur, Decimal::from(1100));
+        assert!(c.history.is_empty());
     }
 
     #[test]
