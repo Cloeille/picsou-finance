@@ -79,8 +79,9 @@ is placed axis by axis: on the sector, and apart on the country, the line's own 
 `OK` profile's key or positive slices of that kind); an axis it lacks (no profile, never looked
 up, `NO_DATA`, `FAILED`, or `OK` without that axis) is taken from the instrument it follows, when
 a provider placed that one there. One hop, as for prices. The aliases read are the account owner's, as for the
-valuation, so a co-owner sees the same placement. A ticker held on several accounts is one line
-of the breakdown: the viewer's own alias decides what it follows, else the first co-owner's. An
+valuation. A ticker held on several accounts is one line of the breakdown: if the viewer holds it
+on a visible account of their own, valued or not, their alias decides what it follows, else the first
+co-owner's. An alias of the viewer's that outlived their line is not applied to a co-owner's. An
 axis nothing gives keeps the line's own lookup state (`LOOKUP_FAILED`, `NO_PROFILE` or
 `NO_DATA`). The
 member's own override of the followed instrument is not carried over to the line. The

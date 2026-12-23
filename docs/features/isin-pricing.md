@@ -159,6 +159,11 @@ value, or is left unpriced (#706), never the ticker price.
   ordering of exchanges works for every Irish or Luxembourg fund. The currency of the ISIN's
   market is a property of the instrument, not a guess about which line Yahoo carries.
 - **Cache.** 15 min for a quote, 5 min for a miss, so an unlisted fund is not asked on every render.
+  A miss met while a source was paused is no verdict: it expires when that pause ends, if sooner (10 s at least).
+  The Yahoo source keeps the listing it had found for an ISIN when Yahoo does not answer (a 429, a
+  timeout), and forgets it, pause or not, when Yahoo answers without a price in the reference
+  currency. The daily closes are stored for the ISIN, so their own answer must be in that currency
+  too; otherwise they are refused, and the listing is searched again.
 - **429.** justETF pauses itself for 5 minutes. Yahoo arms the existing `YahooCooldown`.
   Boursorama pauses itself for 5 minutes on a 429 or a 403.
 - **Boursorama windows.** `GetTicksEOD` answers `[]` for any `length` outside
@@ -179,7 +184,7 @@ value, or is left unpriced (#706), never the ticker price.
   still records its price, because a logo is fetched only for a ticker with a recorded price.
 - Past days valued through a wrong ticker are rewritten once per account at startup, see
   [Rewriting wrong history](#rewriting-wrong-history-705).
-- Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss).
+- Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss, less if a source was paused).
 
 ## Key files
 
