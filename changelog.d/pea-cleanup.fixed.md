@@ -1,1 +1,0 @@
-- **Trade Republic** preserves your edits when you take over an old duplicate PEA while a sync is consolidating it.

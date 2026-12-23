@@ -50,8 +50,22 @@ const LOCKED_MARKERS: &[&str] = &["bloqué", "pas autorisé à accéder à ce se
 const ACCESS_LOCKED_MARKERS: &[&str] = &[
     "accès est bloqué",
     "accès a été bloqué",
-    "accès bloqué",
+    BARE_LOCK_MARKER,
     "pas autorisé à accéder à ce service",
+];
+/// Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read as this one at
+/// every login: its pieces count only when new.
+const BARE_LOCK_MARKER: &str = "accès bloqué";
+/// Below another banner, "bloqué" counts only when the banner speaks of signing in: "Votre carte est
+/// bloquée" there says nothing of the password.
+const LOGIN_WORDS: &[&str] = &[
+    "accès",
+    "compte",
+    "identifiant",
+    "mot de passe",
+    "code",
+    "connexion",
+    "espace",
 ];
 
 // ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
@@ -1238,7 +1252,9 @@ fn banners(page: &str) -> Vec<String> {
 /// it names a wrong password or a locked access itself. A wrong
 /// login or password, or a locked access, reads as `INVALID_CREDENTIALS`: the stored password is
 /// forgotten, never replayed against an access CIC locks. Any other banner is the bank refusing
-/// for a reason only its site explains: `ACTION_REQUIRED`.
+/// for a reason only its site explains: `ACTION_REQUIRED`. So is a lock past the first
+/// banner that names nothing of the login: a card said blocked below the refusal says nothing of
+/// the password.
 fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
     let standing: HashSet<String> = banners(login_page).into_iter().collect();
     let messages: Vec<String> = banners(page)
@@ -1248,11 +1264,25 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
     if messages.is_empty() {
         return None;
     }
-    let message = messages.join(" | ");
-    Some(LoginRefusal {
-        code: refusal_code(&message, LOCKED_MARKERS),
-        message,
-    })
+    // An empty banner, such as an icon alone, is not the first word on the refusal.
+    let said: Vec<&str> = messages
+        .iter()
+        .map(String::as_str)
+        .filter(|m| !m.is_empty())
+        .collect();
+    let on_login = |message: &str| {
+        let lower = message.to_lowercase();
+        LOGIN_WORDS.iter().any(|word| lower.contains(word))
+    };
+    let judged: Vec<&str> = said
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| *index == 0 || on_login(message))
+        .map(|(_, message)| *message)
+        .collect();
+    let code = refusal_code(&judged.join(" | "), LOCKED_MARKERS);
+    let message = said.join(" | ");
+    Some(LoginRefusal { code, message })
 }
 
 /// Whether text says, in so many words, that the login or password is wrong or the access
@@ -1311,15 +1341,43 @@ fn text_segments(page: &str) -> Vec<String> {
 
 /// The text a refused login page shows that the login page did not: where the bank says why
 /// when it gives no error banner. Text naming a wrong password or a locked access counts even if
-/// the login page carried it, hidden until the refusal.
+/// the login page carried it, hidden until the refusal, and so does each piece of it when tags
+/// split it.
 fn new_text(login_page: &str, refused: &str) -> Vec<String> {
     let known: HashSet<String> = text_segments(login_page).into_iter().collect();
+    let segments = text_segments(refused);
+    let split = split_refusals(&segments);
     let mut seen = HashSet::new();
-    text_segments(refused)
+    segments
         .into_iter()
-        .filter(|segment| {
-            (!known.contains(segment) || names_a_refusal(segment)) && seen.insert(segment.clone())
+        .enumerate()
+        .filter(|(index, segment)| {
+            split.contains(index)
+                || ((!known.contains(segment) || names_a_refusal(segment))
+                    && seen.insert(segment.clone()))
         })
+        .map(|(_, segment)| segment)
+        .collect()
+}
+
+/// The segments that make up a refusal only together, such as `<b>Mot de passe</b> est faux`: each
+/// piece alone names none, and the login page may show one of them on its own.
+fn split_refusals(segments: &[String]) -> HashSet<usize> {
+    let mut text = String::new();
+    let mut starts = Vec::with_capacity(segments.len());
+    for segment in segments {
+        starts.push(text.len());
+        text.push_str(&segment.to_lowercase());
+        text.push(' ');
+    }
+    let segment_at = |offset: usize| starts.partition_point(|start| *start <= offset) - 1;
+    let markers = BAD_CREDENTIALS_MARKERS.iter().chain(ACCESS_LOCKED_MARKERS);
+    markers
+        .filter(|marker| **marker != BARE_LOCK_MARKER)
+        .flat_map(|marker| text.match_indices(marker))
+        .map(|(at, found)| segment_at(at)..=segment_at(at + found.len() - 1))
+        .filter(|span| span.start() != span.end())
+        .flatten()
         .collect()
 }
 

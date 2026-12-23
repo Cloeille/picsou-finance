@@ -172,6 +172,7 @@ describe('AppSidebar profile switcher', () => {
     useAuthStore.getState().login({ username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' })
     const queryClient = renderSidebar()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    queryClient.setQueryData(['accounts'], [{ name: 'Account of Chloe' }])
 
     await screen.findByText('Chloe')
     expect(listMembers).toHaveBeenCalledTimes(1)
@@ -184,6 +185,8 @@ describe('AppSidebar profile switcher', () => {
 
     await waitFor(() => expect(useProfileStore.getState().activeMemberId).toBe(2))
     expect(invalidateSpy).toHaveBeenCalled()
+    expect(queryClient.getQueryData(['accounts'])).toBeUndefined()
+    queryClient.setQueryData(['accounts'], [{ name: 'Account of Lou' }])
     // The account row now names the profile shown.
     const trigger = screen.getByRole('button', { name: 'nav.account' })
     expect(await within(trigger).findByText('Lou')).toBeInTheDocument()
@@ -194,6 +197,7 @@ describe('AppSidebar profile switcher', () => {
 
     await waitFor(() => expect(useProfileStore.getState().activeMemberId).toBeNull())
     expect(invalidateSpy).toHaveBeenCalledTimes(2)
+    expect(queryClient.getQueryData(['accounts'])).toBeUndefined()
   })
 
   it('auto-resets activeMemberId when the impersonated member is deleted or activated', async () => {
@@ -203,11 +207,14 @@ describe('AppSidebar profile switcher', () => {
     useAuthStore.getState().login({ username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' })
     useProfileStore.getState().setActiveMember(2)
 
-    const queryClient = renderSidebar()
+    const queryClient = makeClient()
+    queryClient.setQueryData(['accounts'], [{ name: 'Account of a member gone' }])
+    renderSidebar(queryClient)
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
     await waitFor(() => expect(useProfileStore.getState().activeMemberId).toBeNull())
     expect(invalidateSpy).toHaveBeenCalled()
+    expect(queryClient.getQueryData(['accounts'])).toBeUndefined()
     expect(await screen.findByText('Chloe')).toBeInTheDocument()
   })
 })

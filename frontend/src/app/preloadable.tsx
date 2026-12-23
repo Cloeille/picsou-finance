@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { RouteFallback } from '@/components/shared/RouteFallback'
-import { clearChunkReloadMarker, retryChunkError } from '@/lib/chunk-reload'
+import { retryChunkError } from '@/lib/chunk-reload'
 
 type PageModule = { default: ComponentType }
 
@@ -30,10 +30,7 @@ export function lazy(load: () => Promise<PageModule>) {
     const [result, setResult] = useState<PageModule | { error: unknown } | null>(() => ready)
 
     useEffect(() => {
-      if (result) {
-        clearChunkReloadMarker()
-        return
-      }
+      if (result) return
 
       // An abandoned navigation can warm the module, but must never mount
       // its page or handle its rejection on behalf of a different route.

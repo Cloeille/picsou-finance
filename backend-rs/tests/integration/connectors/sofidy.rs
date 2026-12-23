@@ -371,6 +371,53 @@ async fn a_linked_fund_no_longer_listed_is_closed_at_zero_and_a_listed_one_updat
 }
 
 #[tokio::test]
+async fn an_account_turned_into_another_type_is_left_alone_and_the_other_funds_still_sync() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let still_listed = linked_position(&app, member_id, "DY", "4", None).await;
+    let no_longer_listed = linked_position(&app, member_id, "EF", "8", None).await;
+    let synced = linked_position(&app, member_id, "SP", "1", None).await;
+    let set_type = async |account: i64, kind: &str| {
+        let body = json!({
+            "name": "Edited", "type": kind, "currency": "EUR", "currentBalance": 7, "isManual": true
+        });
+        let edited = client.put(&format!("/api/accounts/{account}")).json(&body);
+        let edited = edited.send().await;
+        assert_eq!(edited.status, 200, "{}", edited.text());
+    };
+    set_type(still_listed, "PEER_LOAN").await;
+    set_type(no_longer_listed, "PEER_LOAN").await;
+    let mut kept = Vec::new();
+    for account in [still_listed, no_longer_listed] {
+        kept.push(balance(&app, account).await);
+    }
+    let portfolio = snapshot(
+        vec![
+            holding("DY", "SOFIDYNAMIC", "5", Some("260")),
+            holding("SP", "SOFIPRIME", "2", Some("100")),
+        ],
+        "1500",
+    );
+
+    let after = sync_with(&app, &client, member_id, portfolio, &sidecar).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    assert_eq!(balance(&app, synced).await, d("200"));
+    assert_eq!(balance(&app, still_listed).await, kept[0]);
+    assert_eq!(balance(&app, no_longer_listed).await, kept[1]);
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 3);
+
+    set_type(still_listed, "SCPI").await;
+    let queued = client.post("/api/sofidy/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_eq!(balance(&app, still_listed).await, d("1300"));
+}
+
+#[tokio::test]
 async fn a_complete_empty_portfolio_is_a_full_exit_even_without_a_price() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

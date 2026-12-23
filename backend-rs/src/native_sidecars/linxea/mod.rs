@@ -368,7 +368,7 @@ impl Drop for SlotGuard {
         };
         let process_id = std::mem::take(&mut self.process_id);
         runtime.spawn(async move {
-            drop(sidecar.inner.pending.take(&process_id).await);
+            sidecar.inner.pending.cancel(&process_id).await;
         });
     }
 }
@@ -430,7 +430,10 @@ impl NativeLinxea {
             "/complete" => self.complete(parse_body(body)?).await,
             "/cancel" => {
                 let req: ProcessRequest = parse_body(body)?;
-                drop(self.inner.pending.take(process_id(&req.process_id)?).await);
+                self.inner
+                    .pending
+                    .cancel(process_id(&req.process_id)?)
+                    .await;
                 Ok(NativeResponse::no_content())
             }
             _ => self.portfolio(parse_body(body)?).await,
@@ -599,7 +602,7 @@ impl NativeLinxea {
         };
         let sent = self.send_code(client, &mfa_token).await;
         if let Err(err) = sent {
-            drop(self.inner.pending.take(&process_id).await);
+            self.inner.pending.cancel(&process_id).await;
             slot.sidecar = None;
             return Err(err);
         }

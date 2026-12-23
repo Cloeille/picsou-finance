@@ -80,11 +80,12 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
     ("natixis_", ConnectionKind::Natixis),
+    ("linxea_", ConnectionKind::Linxea),
     ("tr_", ConnectionKind::TradeRepublic),
     ("bd_", ConnectionKind::BourseDirect),
     ("bourso_", ConnectionKind::Bourso),
@@ -218,6 +219,7 @@ async fn label(
         }
         K::Cic => providers::CIC.to_owned(),
         K::Natixis => "Natixis Interépargne".to_owned(),
+        K::Linxea => "Linxea".to_owned(),
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
         K::Bourso => "BoursoBank".to_owned(),
@@ -331,18 +333,28 @@ pub async fn delete_account_with_impact(
         };
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
+        Some(ConnectionKind::Fortuneo) => Some(LockedConnection::Fortuneo),
+        Some(ConnectionKind::Ibkr) => Some(LockedConnection::Ibkr),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::PremiereBrique) => Some(LockedConnection::PremiereBrique),
         Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
-        // Serialize with a running CORUM or Louve sync, then read its links again.
+        // Serialize with a running sync that locks the member first, then read its links again.
         state
             .ledger
             .connection_locks
             .lock_member_for_account_deletion(&mut tx.as_handle(), locked, member_id)
             .await?;
         links = scpi_links(&mut tx, member_id).await?;
+    }
+    if let Some(connection) = &connection {
+        state
+            .accounts
+            .connections
+            .lock_connection(&mut tx.as_handle(), connection, member_id)
+            .await?;
     }
     soft_delete(
         &mut tx.as_handle(),

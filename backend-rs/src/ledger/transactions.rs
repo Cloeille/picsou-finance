@@ -26,6 +26,23 @@ pub async fn find_by_id_and_account<'e>(
         .await
 }
 
+/// [`find_by_id_and_account`] for a request that rewrites the row: it stays locked until the
+/// transaction ends. Taken before the account's lock, as an import changes rows, then balances.
+pub async fn lock_by_id_and_account<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// A transaction on any account the member owns.
 pub async fn find_by_id_and_member<'e>(
     db: impl DbExec<'e>,
@@ -331,6 +348,7 @@ pub struct StoredExternalId {
     pub id: i64,
     pub external_id: String,
     pub account_id: i64,
+    pub description: String,
 }
 
 /// The member's rows carrying one of the external ids.
@@ -340,7 +358,8 @@ pub async fn stored_external_ids<'e>(
     external_ids: &[String],
 ) -> sqlx::Result<Vec<StoredExternalId>> {
     crate::db::query_as(
-        "SELECT t.id, t.external_id, t.account_id FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+        "SELECT t.id, t.external_id, t.account_id, t.description FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id \
          WHERE a.member_id = $1 AND a.deleted_at IS NULL AND t.external_id = ANY($2) ORDER BY t.id",
     )
     .bind(member_id)

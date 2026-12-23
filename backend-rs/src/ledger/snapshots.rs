@@ -91,7 +91,8 @@ pub async fn find_by_account_between<'e>(
     .await
 }
 
-/// Rows of the account dated from on, oldest first.
+/// Rows of the account dated from on, oldest first, without the days carried back before a property
+/// or a loan was added (purchase_history).
 pub async fn find_recent_by_account<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
@@ -99,7 +100,7 @@ pub async fn find_recent_by_account<'e>(
 ) -> sqlx::Result<Vec<BalanceSnapshot>> {
     crate::db::query_as(&format!(
         "{} ORDER BY s.date",
-        select("s.account_id = $1 AND s.date >= $2")
+        select("s.account_id = $1 AND s.date >= $2 AND s.carried_back = FALSE")
     ))
     .bind(account_id)
     .bind(from)
@@ -170,7 +171,8 @@ pub struct SnapshotPoint {
     pub invested_amount: Decimal,
 }
 
-/// One index lookup per authorized insurer account, even for long histories.
+/// The last point before `from` of each account given: one index lookup each, even for long
+/// histories.
 pub async fn latest_before<'e>(
     db: impl DbExec<'e>,
     ids: &[i64],
@@ -180,7 +182,7 @@ pub async fn latest_before<'e>(
         return Ok(Vec::new());
     }
     if let [id] = ids {
-        // One contract needs only a direct lookup in the (account_id, date) index.
+        // One account needs only a direct lookup in the (account_id, date) index.
         return crate::db::query_as(
             "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
              WHERE account_id = $1 AND date < $2 ORDER BY date DESC LIMIT 1",
@@ -249,6 +251,28 @@ pub async fn update_derived_balance<'e>(
     .execute(db)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Writes balance and invested amount over the day's row if there is one and it is DERIVED: a
+/// MANUAL statement is left alone.
+pub async fn update_derived_amounts<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    balance: Decimal,
+    invested_amount: Decimal,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET balance = $3, invested_amount = $4 \
+         WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Writes balance and invested amount over an existing row, leaving its source alone.
@@ -439,7 +463,8 @@ pub async fn delete_derived<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<bo
 }
 
 /// AccountService.upsertSnapshot(account, balance, invested, date): updates the day's row in
-/// place, whatever its source, or creates a DERIVED one.
+/// place, whatever its source, or creates a DERIVED one. A day written here is the account's
+/// own, no longer a carried-back one (purchase_history).
 pub async fn upsert(
     conn: &mut DbHandle<'_>,
     account_id: i64,
@@ -454,7 +479,8 @@ pub async fn upsert(
         "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
          VALUES ($1, $2, $3, $4, $5, 'DERIVED') \
          ON CONFLICT (account_id, date) DO UPDATE \
-         SET balance = EXCLUDED.balance, invested_amount = EXCLUDED.invested_amount \
+         SET balance = EXCLUDED.balance, invested_amount = EXCLUDED.invested_amount, \
+         carried_back = FALSE \
          RETURNING {SNAPSHOT_RETURNING}"
     ))
     .bind(account_id)

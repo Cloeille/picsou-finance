@@ -34,7 +34,7 @@ export function MobileBottomNav({ menuOpen, onOpenMenu }: { menuOpen: boolean; o
   return (
     <nav
       aria-label={t('nav.tabBar')}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] lg:hidden"
     >
       {/* Equal columns, except that one never gets narrower than its name: at 360 px a fifth
           is 72 px, and "Presupuesto" needs 80 px with its padding. That column takes them and

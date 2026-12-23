@@ -3,7 +3,6 @@
 //! re-imports the provider's full transaction history.
 
 mod history;
-mod remote_view;
 mod sync;
 
 use serde::Deserialize;
@@ -21,6 +20,7 @@ pub use sync::{
 };
 
 use super::sidecar::keypad::no_store;
+use super::sidecar::remote_view;
 use super::sidecar::web::{SessionStatusResponse, consume};
 use crate::AppState;
 use crate::auth::Auth;
@@ -56,16 +56,19 @@ const HISTORY_RATE_LIMITED: &str =
 
 const INVALID_WEBVIEW_ID: &str = "The American Express request is not valid";
 
-/// The login and password the member lets Picsou store; never printed, never returned.
+/// The login and password the member lets Picsou store; never printed, never returned. Both values
+/// are cleared from memory, in a refused body too; the raw body they came in is not
+/// (docs/features/amex-sidecar.md).
 #[derive(Deserialize)]
 struct AutoReconnectRequest {
-    login: Option<String>,
-    password: Option<String>,
+    login: Option<Zeroizing<String>>,
+    password: Option<Zeroizing<String>>,
 }
 
 impl Validate for AutoReconnectRequest {
     fn validate(&self, e: &mut Errors) {
-        let (login, password) = (self.login.as_deref(), self.password.as_deref());
+        let login = self.login.as_ref().map(|login| login.as_str());
+        let password = self.password.as_ref().map(|password| password.as_str());
         e.not_blank("login", login).size("login", login, 1, 100);
         e.not_blank("password", password)
             .size("password", password, 1, 200);
@@ -196,8 +199,10 @@ async fn enable_auto_reconnect(
         &ip,
         AUTO_RECONNECT_RATE_LIMITED,
     )?;
-    let login = Zeroizing::new(req.login.unwrap_or_default());
-    let password = Zeroizing::new(req.password.unwrap_or_default());
+    let (login, password) = (
+        req.login.unwrap_or_default(),
+        req.password.unwrap_or_default(),
+    );
     Ok(AxumJson(
         sync::enable_auto_reconnect(&state, auth.member_id, &login, &password).await?,
     ))

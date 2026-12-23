@@ -86,7 +86,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   never complete for a member without placements; when a member's last placement ends, it stays at its last
   balance until the member removes it. A family is incomplete when it could not be read (for `PLACEMENTS`, any
   status but 200, a transport error, a time-out or another shape, none of which fails the call), when one of its
-  mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete.
+  mapped products was listed unsupported, or when one of its items has an unreadable product code. `listingComplete` is true when all three are complete. A caller closes accounts per family, from
+  `completeFamilies`, never from `listingComplete`: a member without placements never has a complete listing.
   `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
   changes neither the balances nor completeness.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`

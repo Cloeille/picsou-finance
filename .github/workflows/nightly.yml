@@ -1,0 +1,101 @@
+name: Publish nightly
+
+# Actions > Publish nightly > Run workflow. Points the `nightly` tag of every image at the newest
+# commit of main whose CI run is green. No image is built: that run pushed the `sha-<short>` images
+# (docker.yml), so a nightly is exactly what CI tested
+# (docs/decisions/2026-12-23-stable-and-nightly-channels.md). The desktop app has no such build to
+# reuse: its installers are then built from that commit, about 30 minutes, and replace those of the
+# `nightly` prerelease.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once could leave images of two commits under one tag.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    # The form also offers other branches: their copy of this file must not move the tag.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {actions: read, contents: read, packages: write}
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # No commit to choose: an older one may not know a migration that a nightly install already
+      # applied, and the app then refuses to start.
+      - name: Find the newest green commit of main
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')
+          if [ -z "$sha" ]; then
+            echo "::error::No green CI run on main: there is no tested image to publish"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # The image list of that commit, not of the head: a newer connector has no image yet.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, ref: "${{ steps.commit.outputs.sha }}"}
+      - name: Name the desktop version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          date=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq .commit.committer.date)
+          version=$(python3 .github/scripts/desktop_release.py nightly-version "$date")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point nightly at that commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          repo="$REGISTRY/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          images=$(GITHUB_REPOSITORY="$repo" python3 .github/scripts/sidecars.py --publish | jq -r --arg repo "$repo" \
+            '.[].image, ([.[].base // empty] | unique[] | "\($repo)/sidecar-\(.)")')
+          source="sha-${SHA::7}"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          # Every image is checked before the first tag moves, so a missing one leaves the previous
+          # nightly whole. A run that fails later converges when it is run again.
+          for image in $images; do
+            docker buildx imagetools inspect "$image:$source" > /dev/null
+          done
+          for image in $images; do
+            docker buildx imagetools create --tag "$image:nightly" "$image:$source"
+          done
+          {
+            echo "## nightly is now \`$source\`"
+            echo "[What it adds to $release]($url/compare/$release...$SHA)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # After the images: a failed desktop build leaves them published, and "Re-run failed jobs" builds
+  # the same commit again.
+  desktop:
+    needs: publish
+    permissions: {contents: write}
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      tag: nightly
+      ref: ${{ needs.publish.outputs.sha }}
+      version: ${{ needs.publish.outputs.version }}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "FORTUNEO_AUTH_URL";
@@ -595,6 +596,260 @@ async fn securities_ledger_fields_are_stored_on_the_holdings_ticker() {
             (None, None, None, None, None, None, None),
         ]
     );
+}
+
+fn operation(
+    id: Option<&str>,
+    date: &str,
+    label: &str,
+    amount: &str,
+    tx_type: Option<&str>,
+) -> Value {
+    let mut row = tx(id, date, label, amount);
+    row["type"] = json!(label);
+    row["txType"] = json!(tx_type);
+    row
+}
+
+fn on_instrument(mut row: Value, quantity: &str) -> Value {
+    row["isin"] = json!("FR0000120271");
+    row["quantity"] = n(quantity);
+    row
+}
+
+/// One row per kind of securities operation, and whether it stays inside the account.
+fn securities_ledger(today: chrono::NaiveDate, with_ids: bool) -> Vec<(Value, bool)> {
+    let row = |i: u64, label: &str, amount: &str, tx_type: Option<&str>| {
+        let id = format!("op-{i}");
+        operation(
+            with_ids.then_some(id.as_str()),
+            &day(today, i),
+            label,
+            amount,
+            tx_type,
+        )
+    };
+    vec![
+        (
+            on_instrument(row(1, "ACHAT", "-1000", Some("BUY")), "10"),
+            true,
+        ),
+        (
+            on_instrument(row(2, "VENTE", "500", Some("SELL")), "5"),
+            true,
+        ),
+        (on_instrument(row(3, "TAXE", "-3", Some("FEE")), "10"), true),
+        (row(4, "TAXE SANS TITRE", "-4", Some("FEE")), true),
+        (on_instrument(row(5, "ECHANGE", "0", None), "10"), true),
+        (on_instrument(row(6, "INDEMNISATION", "2", None), "0"), true),
+        (row(7, "OST SANS TITRE", "0", None), true),
+        (
+            on_instrument(row(8, "COUPON", "12", Some("DIVIDEND")), "10"),
+            false,
+        ),
+        (
+            on_instrument(row(9, "ANNUL. COUPON", "-12", Some("DIVIDEND")), "10"),
+            false,
+        ),
+        (row(10, "VERSEMENT", "300", Some("DEPOSIT")), false),
+        (row(11, "RETRAIT", "-40", Some("WITHDRAWAL")), false),
+        (row(12, "MOUVEMENT INCONNU", "-7", None), false),
+    ]
+}
+
+fn expected_flags(ledger: &[(Value, bool)]) -> Vec<(String, bool)> {
+    let mut flags: Vec<(String, bool)> = ledger
+        .iter()
+        .map(|(row, internal)| (row["label"].as_str().unwrap().to_owned(), *internal))
+        .collect();
+    flags.sort();
+    flags
+}
+
+async fn neutral_flags(s: &Synced) -> Vec<(String, bool)> {
+    let mut flags: Vec<(String, bool)> =
+        picsou::db::query_as("SELECT description, budget_neutral FROM \"transaction\"")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    flags.sort();
+    flags
+}
+
+async fn labels_at(s: &Synced, url: &str) -> Vec<String> {
+    let answer = s.client.get(url).send().await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let mut labels: Vec<String> = answer
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["description"].as_str().unwrap().to_owned())
+        .collect();
+    labels.sort();
+    labels
+}
+
+#[tokio::test]
+async fn operations_inside_a_securities_account_stay_out_of_the_budget() {
+    for with_ids in [true, false] {
+        let s = Synced::new().await;
+        let ledger = securities_ledger(s.today(), with_ids);
+        let rows: Vec<Value> = ledger.iter().map(|(row, _)| row.clone()).collect();
+
+        let after = s.sync(json!([pea(vec![], "250", "250", rows)])).await;
+
+        assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+        assert_eq!(
+            neutral_flags(&s).await,
+            expected_flags(&ledger),
+            "ids: {with_ids}"
+        );
+        assert_eq!(
+            labels_at(&s, "/api/transactions/uncategorized").await,
+            [
+                "ANNUL. COUPON",
+                "COUPON",
+                "MOUVEMENT INCONNU",
+                "RETRAIT",
+                "VERSEMENT"
+            ],
+            "the queue to file lists only what counts"
+        );
+        let received = s.client.get("/api/dividends/received").send().await;
+        assert_eq!(received.status, 200, "{}", received.text());
+        assert!(
+            received.text().contains("\"amount\":12"),
+            "the dividend views keep the dividend: {}",
+            received.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cash_account_keeps_every_row_in_the_budget() {
+    let s = Synced::new().await;
+    let ledger = securities_ledger(s.today(), true);
+    let rows: Vec<Value> = ledger.iter().map(|(row, _)| row.clone()).collect();
+
+    let after = s.sync(json!([checking("250", rows)])).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let flags = neutral_flags(&s).await;
+    assert_eq!(flags.len(), ledger.len());
+    assert!(flags.iter().all(|(_, neutral)| !neutral));
+}
+
+#[tokio::test]
+async fn the_next_sync_takes_stored_internal_operations_out_of_the_budget() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let buy = |i: u64, label: &str| {
+        let id = format!("buy-{i}");
+        on_instrument(
+            operation(Some(&id), &day(today, i), label, "-100", Some("BUY")),
+            "1",
+        )
+    };
+    let dividend = |i: u64, label: &str| {
+        let id = format!("div-{i}");
+        operation(Some(&id), &day(today, i), label, "5", Some("DIVIDEND"))
+    };
+    let rows = vec![
+        buy(1, "STORED BUY"),
+        buy(2, "FILED BY HAND"),
+        dividend(3, "LEFT OUT BEFORE"),
+        dividend(4, "COUNTED"),
+        operation(Some("fixed"), &day(today, 5), "RETYPED", "8", Some("SELL")),
+        operation(
+            Some("filed"),
+            &day(today, 6),
+            "FILED THEN RETYPED",
+            "9",
+            Some("SELL"),
+        ),
+    ];
+    let body = |rows: Vec<Value>| json!([pea(vec![], "250", "250", rows)]);
+    s.sync(body(rows.clone())).await;
+    let account = s.account_id().await;
+    let db = &s.app.state.db;
+    // What the versions before the flag stored, and a flag set outside the sync.
+    picsou::db::query("UPDATE \"transaction\" SET budget_neutral = false WHERE tx_type = 'BUY'")
+        .execute(db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_manual = true \
+         WHERE description IN ('FILED BY HAND', 'FILED THEN RETYPED')",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET budget_neutral = true WHERE description = 'LEFT OUT BEFORE'",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, created_at, is_manual, tx_type) \
+         VALUES ($1, $2, 'MANUAL BUY', -10, 'EUR', $3, true, 'BUY')",
+    )
+    .bind(account)
+    .bind(today - chrono::Days::new(1))
+    .bind(s.app.state.clock.now())
+    .execute(db)
+    .await
+    .unwrap();
+
+    let mut rows = rows;
+    rows[4]["txType"] = json!("DIVIDEND");
+    rows[5]["txType"] = json!("DIVIDEND");
+    let after = s.sync(body(rows)).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let flags: Vec<(String, bool)> = [
+        ("COUNTED", false),
+        ("FILED BY HAND", false),
+        ("FILED THEN RETYPED", false),
+        ("LEFT OUT BEFORE", true),
+        ("MANUAL BUY", false),
+        ("RETYPED", false),
+        ("STORED BUY", true),
+    ]
+    .map(|(label, neutral)| (label.to_owned(), neutral))
+    .into();
+    assert_eq!(neutral_flags(&s).await, flags);
+}
+
+#[tokio::test]
+async fn a_deposit_still_pairs_with_the_current_account() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit = operation(Some("in"), &day(today, 2), "VERSEMENT", "300", None);
+    // The same amount, sold the same day: left out, it no longer makes the pair ambiguous.
+    let sale = on_instrument(
+        operation(Some("sale"), &day(today, 2), "VENTE", "300", Some("SELL")),
+        "3",
+    );
+
+    s.sync(json!([
+        checking(
+            "100",
+            vec![tx(Some("out"), &day(today, 3), "VIREMENT PEA", "-300")]
+        ),
+        pea(vec![], "250", "250", vec![deposit, sale])
+    ]))
+    .await;
+
+    let paired: Vec<String> = picsou::db::query_scalar(
+        "SELECT t.description FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE c.kind = 'TRANSFER' ORDER BY t.description",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(paired, ["VERSEMENT", "VIREMENT PEA"]);
 }
 
 #[tokio::test]
@@ -1791,4 +2046,19 @@ async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation
         history_starts(&justetf, TARGET).await,
         vec!["2022-01-01".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([checking(
+            "100",
+            vec![tx(Some("op-1"), "2026-01-10", "COFFEE", "-3.50")]
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/fortuneo", &sidecar, "ft_chk-1").await;
 }

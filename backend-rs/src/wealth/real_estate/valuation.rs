@@ -15,7 +15,7 @@ use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{
     Account, AccountType, ValuationConfidence, ValuationMode, ValuationStatus,
 };
-use crate::ledger::{access, accounts};
+use crate::ledger::{access, accounts, members, valuation};
 use crate::market::cerema::{PropertyKind, ValuationInput, ValuationResult};
 use crate::market::geocoding;
 use crate::market::insee::YearMonth;
@@ -607,7 +607,12 @@ async fn estimate_for(
     let detail = method_detail_json(&raw, &adjusted, reindex_ratio);
     let provider_name = cerema.provider_name();
     let now = state.clock.now();
+    let prices = &*state.ledger.prices;
+    // Whatever the mode: it is read again below, and may have become ESTIMATED meanwhile.
+    valuation::prefetch_for(&mut state.db.pool_handle(), prices, account, today).await?;
     let mut tx = state.db.begin().await?;
+    members::lock_shared(&mut tx, metadata.member_id).await?;
+    accounts::lock(&mut tx, account.id).await?;
     if let Some(geo) = &geocode_update {
         persist_geocode(&mut tx.as_handle(), &metadata, geo, now).await?;
     }
@@ -644,14 +649,24 @@ async fn estimate_for(
     .execute(&mut tx)
     .await?;
 
-    let applied_to_balance = mode == ValuationMode::Estimated;
-    if applied_to_balance {
+    // Read again: the member may have locked the value, or edited the account, while the sources
+    // were answering.
+    let mode = load_metadata(&mut tx, account.id)
+        .await?
+        .map_or(mode, |m| m.valuation_mode);
+    let mut applied_to_balance = false;
+    if mode == ValuationMode::Estimated
+        && let Some(mut valued) = accounts::find_by_id(&mut tx, account.id).await?
+    {
         crate::db::query("UPDATE account SET current_balance = $2, updated_at = $3 WHERE id = $1")
             .bind(account.id)
             .bind(final_value)
             .bind(now)
             .execute(&mut tx)
             .await?;
+        valued.current_balance = final_value;
+        valuation::refresh_today_point(&mut tx.as_handle(), prices, &valued, today).await?;
+        applied_to_balance = true;
     }
     tx.commit().await?;
 
@@ -685,16 +700,24 @@ async fn finish_failed(
     if geocode_update.is_none() && !needs_floor {
         return Ok(response);
     }
+    if needs_floor {
+        let prices = &*state.ledger.prices;
+        let today = state.clock.today();
+        valuation::prefetch_for(&mut state.db.pool_handle(), prices, account, today).await?;
+    }
     let mut tx = state.db.begin().await?;
+    accounts::lock(&mut tx, account.id).await?;
     if let Some(geo) = geocode_update {
         persist_geocode(&mut tx.as_handle(), metadata, geo, state.clock.now()).await?;
     }
-    let response = with_cost_basis_floor(&mut tx.as_handle(), account, metadata, response).await?;
+    let response =
+        with_cost_basis_floor(state, &mut tx.as_handle(), account, metadata, response).await?;
     tx.commit().await?;
     Ok(response)
 }
 
 async fn with_cost_basis_floor(
+    state: &AppState,
     conn: &mut DbHandle<'_>,
     account: &Account,
     metadata: &FullMetadata,
@@ -703,6 +726,13 @@ async fn with_cost_basis_floor(
     if !account.current_balance.is_zero() {
         return Ok(response);
     }
+    // Read again: the member may have typed a value while the sources were answering.
+    let Some(mut account) = accounts::find_by_id(&mut *conn, account.id)
+        .await?
+        .filter(|a| a.current_balance.is_zero())
+    else {
+        return Ok(response);
+    };
     let cost_basis = metadata.cost_basis();
     if cost_basis <= Decimal::ZERO {
         return Ok(response);
@@ -714,8 +744,11 @@ async fn with_cost_basis_floor(
     crate::db::query("UPDATE account SET current_balance = $2 WHERE id = $1")
         .bind(account.id)
         .bind(cost_basis)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
+    account.current_balance = cost_basis;
+    let today = state.clock.today();
+    valuation::refresh_today_point(conn, &*state.ledger.prices, &account, today).await?;
     Ok(response)
 }
 

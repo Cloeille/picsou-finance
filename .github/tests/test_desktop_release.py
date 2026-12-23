@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 from fnmatch import fnmatch
+import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -278,8 +280,25 @@ class DesktopReleaseTest(unittest.TestCase):
             "endpoints": ["https://github.com/o/r/releases/latest/download/latest.json"],
             "windows": {"installMode": "passive"},
         })
+        # Apart from `endpoints`, where a failed check of the releases would fall back to it.
+        self.assertEqual(overlay["plugins"]["picsou"], {
+            "nightlyEndpoint": "https://github.com/o/r/releases/download/nightly/latest.json",
+        })
         with self.assertRaises(SystemExit):
             desktop_release.config("  ", "o/r")
+
+    def test_a_nightly_sits_between_two_releases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frontend").mkdir()
+            (root / "frontend/package.json").write_text('{"version": "1.3.16"}', encoding="utf-8")
+            nightly = desktop_release.nightly_version("2026-12-23T10:16:28Z", root)
+            self.assertEqual(nightly, "1.3.17-nightly.202612231016")
+            # The same instant in another time zone: main has commits from several.
+            self.assertEqual(desktop_release.nightly_version("2026-12-23T11:16:28+01:00", root), nightly)
+            # The updater accepts it, and compares its last part as a number.
+            self.assertEqual(desktop_release.version(nightly), nightly)
+            self.assertTrue(nightly.rsplit(".", 1)[1].isdigit())
 
     def test_latest_json_points_at_each_installer_of_this_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -310,6 +329,12 @@ class DesktopReleaseTest(unittest.TestCase):
                     },
                 },
             })
+            nightly = desktop_release.manifest("nightly", "o/r", installers, now, "1.3.1-nightly.202611152000")
+            self.assertEqual(nightly["version"], "1.3.1-nightly.202611152000")
+            self.assertEqual(nightly["platforms"]["darwin-aarch64"]["url"],
+                             "https://github.com/o/r/releases/download/nightly/Picsou.app.tar.gz")
+            with self.assertRaises(SystemExit):  # `nightly` is no version by itself
+                desktop_release.manifest("nightly", "o/r", installers, now)
             with self.assertRaises(SystemExit):  # a release that lost one installer
                 desktop_release.manifest("v1.3.0", "o/r", {"windows-x86_64": exe}, now)
             Path(f"{exe}.sig").write_text("\n", encoding="utf-8")
@@ -363,6 +388,78 @@ class DesktopReleaseTest(unittest.TestCase):
         self.assertEqual(cargo_step["with"]["path"], ci_cargo_step["with"]["path"])
         self.assertEqual(cargo_step["with"]["key"], ci_cargo_step["with"]["key"])
         self.assertEqual(cargo_step["with"]["restore-keys"], "cargo-registry-${{ runner.os }}-")
+
+
+class NightlyReleaseTest(unittest.TestCase):
+    """The publish job against a fake `gh`: a nightly replaces the previous one, a release does not."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+    VERSION = "1.3.1-nightly.202611152000"
+
+    def publish(self, *, nightly, published=True):
+        """Runs the job's scripts in order and returns the `gh` calls."""
+        steps = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, log = Path(tmp), Path(tmp) / "log"
+            log.touch()
+            (root / ".github").symlink_to(ROOT / ".github")
+            dist = root / "dist"
+            dist.mkdir()
+            names = [name.replace("1.3.0", self.VERSION if nightly else "1.3.0") for name in SAMPLE_RELEASE_ASSETS]
+            for name in names[:-1]:  # latest.json is the job's own
+                (dist / name).write_text("sig", encoding="utf-8")
+            for target, suffix in (("windows-x86_64", ".exe"), ("linux-x86_64", ".AppImage"), ("darwin-aarch64", ".gz")):
+                installer = next(name for name in names if name.endswith(suffix))
+                (dist / f"platform-{target}").write_text(f"{target}={installer}\n", encoding="utf-8")
+            gh = root / "gh"
+            gh.write_text(f"""#!/bin/sh
+echo "$*" | tr '\\n' ' ' >> "{log}"; echo >> "{log}"
+case "$*" in
+  *git/ref/tags/*|"release view nightly -R"*) exit {0 if published else 1};;
+  *"--json assets"*) printf '%s\\n' Picsou_1.3.1-nightly.1_x64-setup.exe latest.json Picsou.app.tar.gz;;
+  *releases/latest*) echo 1.3.0;;
+esac
+""", encoding="utf-8")
+            gh.chmod(0o755)
+            for step in steps:
+                if "run" not in step or (step.get("if") == "inputs.ref" and not nightly):
+                    continue
+                result = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]], cwd=root,
+                    env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                         "TAG": "nightly" if nightly else "1.3.0", "REF": self.SHA if nightly else "refs/tags/1.3.0",
+                         "NIGHTLY_VERSION": self.VERSION if nightly else "", "GITHUB_REPOSITORY": "o/r",
+                         "GITHUB_SERVER_URL": "https://github.com"},
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            latest = json.loads((dist / "latest.json").read_text(encoding="utf-8"))
+            return log.read_text(encoding="utf-8").splitlines(), latest
+
+    def test_a_nightly_moves_the_tag_then_the_installers_then_the_feed(self):
+        calls, latest = self.publish(nightly=True)
+        self.assertEqual(latest["version"], self.VERSION)
+        order = [next(i for i, call in enumerate(calls) if wanted in call) for wanted in (
+            f"-X PATCH repos/o/r/git/refs/tags/nightly -f sha={self.SHA}",
+            f"release upload nightly Picsou-Windows-x64.exe Picsou_{self.VERSION}_x64-setup.exe",
+            "release upload nightly latest.json",
+            "release delete-asset nightly Picsou_1.3.1-nightly.1_x64-setup.exe",
+        )]
+        self.assertEqual(order, sorted(order))
+        # Only the installers of the previous nightly go.
+        self.assertEqual(sum("delete-asset" in call for call in calls), 1)
+        self.assertFalse(any("release create" in call for call in calls))
+
+    def test_the_first_nightly_creates_a_prerelease_that_is_never_the_latest(self):
+        calls, _ = self.publish(nightly=True, published=False)
+        self.assertIn(f"api repos/o/r/git/refs -f ref=refs/tags/nightly -f sha={self.SHA} --silent",
+                      [call.strip() for call in calls])
+        created = next(call for call in calls if "release create" in call)
+        self.assertIn("--prerelease --latest=false", created)
+
+    def test_a_release_only_receives_its_files(self):
+        calls, latest = self.publish(nightly=False)
+        self.assertEqual(latest["version"], "1.3.0")
+        self.assertEqual([call.split()[:3] for call in calls], [["release", "upload", "1.3.0"]] * 2)
 
 
 class DesktopDownloadLinksTest(unittest.TestCase):

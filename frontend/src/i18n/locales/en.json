@@ -595,6 +595,7 @@
       "tier": "Wealth tier",
       "inherit": "Let Picsou decide",
       "inferred": "Detected automatically: {{value}}",
+      "inferredFrom": "Detected automatically from {{source}}: {{value}}",
       "tierHint": "Only set this when the security does not belong to its account's tier — a gold ETC or a bitcoin ETP held in a brokerage account, for instance.",
       "listTitle": "Lines to classify",
       "missing": "Missing: {{fields}}",
@@ -1100,6 +1101,7 @@
     "assetPrice": "Asset price",
     "myPosition": "My position",
     "followedPrice": "Price of {{target}}",
+    "kindFollowed": "{{kind}} (from {{target}})",
     "evolution": "Evolution",
     "capitalInvested": "Capital invested",
     "avgBuyIn": "Avg buy-in",
@@ -1111,6 +1113,7 @@
     "editTitle": "Edit {{ticker}}",
     "perShare": "/ share",
     "insight": {
+      "followed": "Composition of {{target}}",
       "title": "Composition",
       "companies": "Companies",
       "countries": "Countries",
@@ -1734,7 +1737,7 @@
       "exchanges": "Binance, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana…",
       "tr": "Trade Republic",
-      "revolut": "Phone + passcode, on-demand sync",
+      "revolut": "Sign in through a Revolut browser window",
       "bourso": "Current accounts, savings, PEA and securities accounts held at BoursoBank",
       "bourseDirect": "Sync your PEA and securities accounts",
       "degiro": "Sync your DEGIRO securities account",
@@ -1849,6 +1852,7 @@
       "wiseJarsFailed": "The last sync of your Wise Jars failed.",
       "wiseJarsOpen": "Open Wise Jars",
       "proDescription": "Business accounts",
+      "n26SpacesDescription": "Main account only. To get your Spaces too, pick {{country}} as the country.",
       "add": "Add a bank",
       "noAccountsShort": "The bank shared no account with Picsou. Reconnect and tick the accounts to share on your bank's screen."
     },
@@ -1895,13 +1899,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
+      "unavailable": "Revolut sign-in is not available on this install. On Docker, enable the “revolut” Compose profile (the revolut-auth service), then restart.",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
-      "forget": "Forget credentials",
+      "forget": "Forget the Revolut connection",
       "lastSync": "Last sync",
       "notConnected": "Not connected",
       "syncSuccess": "Your accounts are up to date.",
@@ -1913,7 +1915,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut is asking you to prove you are human (captcha), and Picsou cannot do that for you. Sign-in cannot continue. Try again later.",
-        "upstreamFormatChanged": "The sign-in didn't go through. Check your phone number and try again.",
+        "upstreamFormatChanged": "The sign-in didn't go through. Please try again.",
         "authAttemptExpired": "The sign-in attempt expired. Please try again.",
         "sessionExpired": "Your Revolut session has expired. Please reconnect.",
         "serverError": "Unable to reach Revolut. Please try again."
@@ -1930,6 +1932,7 @@
         "noneSelected": "Tick at least one account to import."
       },
       "webview": {
+        "remoteWaiting": "Sign in in the browser below.",
         "hint": "Sign in directly on the official Revolut web app in a dedicated window. Picsou never sees your credentials.",
         "connect": "Sign in to Revolut",
         "reconnect": "Reconnect Revolut",
@@ -2316,7 +2319,7 @@
       "reconnect": "Reconnect on the provider's tab",
       "trManualInfo": "Trade Republic sessions end after about 24 hours. To reconnect, re-enter your PIN or password; the phone number is kept.",
       "trSlowWarning": "Connection may take a few moments, this is normal.",
-      "revolutManualInfo": "Revolut asks for approval on your phone: “Sign in” opens its page to enter your credentials.",
+      "revolutManualInfo": "Revolut sign-in is not available on this install: “Sign in” opens the page that explains how to enable it.",
       "syncOne": "Sync {{name}}",
       "actions": {
         "sync": "Sync",
@@ -2343,8 +2346,9 @@
         "count_one": "{{count}} account skipped, details below.",
         "count_other": "{{count}} accounts skipped, details below.",
         "title": "Skipped in the last sync",
-        "per": "{{name}} could not be read in the last sync; it shows the values from {{date}}.",
+        "account": "{{name}} could not be read in the last sync; it shows the values from {{date}}.",
         "perNew": "A PER could not be read; it is not in Picsou yet.",
+        "accountNew": "An investment account could not be read; it is not in Picsou yet.",
         "thirdParty_one": "{{count}} account BoursoBank aggregates from another bank is not imported; connect that bank directly.",
         "thirdParty_other": "{{count}} accounts BoursoBank aggregates from other banks are not imported; connect those banks directly."
       },
@@ -2881,11 +2885,12 @@
       "screen": "Remote browser",
       "input": "Keyboard input",
       "placeholder": "Type here",
-      "scrollUp": "Scroll up",
-      "scrollDown": "Scroll down",
       "backspace": "Backspace",
       "tab": "Tab",
       "enter": "Enter",
+      "keyboardOpen": "Show the keyboard",
+      "keyboardClose": "Hide the keyboard",
+      "hintDismiss": "Dismiss the hint",
       "hint": "Fetching your code in another app? Come back here, the login waits.",
       "connecting": "Connecting to the remote screen…",
       "reconnecting": "Connection lost. Retrying shortly…"
@@ -2991,12 +2996,6 @@
       "noSession": "No session",
       "sessionActive": "Session active",
       "scope": "Imports current accounts, savings, securities accounts (PEA, securities account) with their positions, life insurance (balance only) and loans, as far as the bank's site exposes them. Products Picsou does not recognise are listed, never guessed.",
-      "notice": {
-        "neverStored": "Your password is never stored: you click it on the bank's own keypad, shown below.",
-        "noRetry": "Only one attempt is made. A wrong password counts against the bank's limit and nothing is retried automatically.",
-        "lockRisk": "Too many wrong attempts can lock your access at the bank.",
-        "unverified": "Not yet verified against a real account: the login page was checked, but the second factor and the data import follow the open-source woob module."
-      },
       "approvalPrompt": "Approve the sign-in in your bank's mobile app.",
       "approvalHint": "This page waits for your approval, then imports your accounts. If no notification appears, check which device is paired with Clé Digitale or open the bank app under Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Time left:",
@@ -3066,7 +3065,8 @@
     "keypad": {
       "incomplete": "Enter every digit before confirming."
     },
-    "fileMissing": "Choose a file first."
+    "fileMissing": "Choose a file first.",
+    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site."
   },
   "settings": {
     "install": {
@@ -3780,6 +3780,7 @@
     "serverError": "Something went wrong on the server. Try again in a moment.",
     "crashTitle": "Something went wrong",
     "crashDesc": "Picsou ran into an unexpected error. Reload the page to carry on.",
+    "chunkDesc": "Part of Picsou could not be loaded. Reload the page. If this message comes back, clear the site's cache in your browser or turn off its extensions.",
     "reload": "Reload page",
     "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back.",
     "notFoundTitle": "Page not found",
@@ -3788,6 +3789,7 @@
     "serverErrorCode": "Error code: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "An action started before the profile change did not go through.",
     "dashboard": {
       "title": "Family",
       "sharedNetWorth": "Shared net worth",
@@ -3929,7 +3931,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Sync all your Revolut assets (accounts, pockets, vaults) with your phone number + passcode and an approval on your mobile."
+          "description": "Sync all your Revolut assets (accounts, pockets, vaults) by signing in to Revolut yourself and approving it on your mobile."
         },
         "fortuneo": {
           "title": "Fortuneo",
@@ -4069,7 +4071,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Nothing to configure here: you'll connect Revolut with your phone number, passcode, and mobile app approval when you add the account.",
+      "body": "Nothing to configure here: you'll sign in to Revolut yourself, in a browser window, and approve it in the mobile app when you add the account.",
       "tip": "Once setup is done, open Accounts, click Add account, and choose Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"
@@ -4838,7 +4840,10 @@
       "install": "Install",
       "installing": "Installing…",
       "checking": "Checking…",
-      "checkFailed": "Could not check for updates."
+      "checkFailed": "Could not check for updates.",
+      "nightly": "Nightly versions",
+      "nightlyHint": "Get new features before the stable version, with a higher risk of bugs. If you turn this off, Picsou keeps its current version until the next stable one.",
+      "nightlyNotSaved": "Your choice could not be saved."
     }
   }
 }

@@ -6,7 +6,10 @@ use std::time::Duration;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, app_with_sidecar, d, member, session_of, settle, store_session};
+use super::support::{
+    admin, answer, app_with_sidecar, check_kept_by_hand, d, member, session_of, settle,
+    store_session,
+};
 use rust_decimal::Decimal;
 
 const URL: &str = "BOURSE_DIRECT_AUTH_URL";
@@ -675,4 +678,20 @@ async fn startup_recovery_fails_in_flight_syncs() {
     assert_eq!(after["syncStatus"], "FAILED");
     assert_eq!(after["lastSyncError"], "INTERNAL_ERROR");
     assert_eq!(after["isActive"], true);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([account(
+            vec![position(None, "ACME", "10", "1000")],
+            "1000",
+            "0"
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/bourse-direct", &sidecar, "bd_pea-123").await;
 }

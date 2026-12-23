@@ -585,6 +585,7 @@
       "tier": "Vermögensstufe",
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
+      "inferredFrom": "Automatisch erkannt über {{source}}: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
       "listTitle": "Einzuordnende Positionen",
       "missing": "Fehlt: {{fields}}",
@@ -1090,6 +1091,7 @@
     "assetPrice": "Kurs",
     "myPosition": "Meine Position",
     "followedPrice": "Kurs von {{target}}",
+    "kindFollowed": "{{kind}} (über {{target}})",
     "evolution": "Entwicklung",
     "capitalInvested": "Investiertes Kapital",
     "avgBuyIn": "Ø Kaufkurs",
@@ -1101,6 +1103,7 @@
     "editTitle": "{{ticker}} bearbeiten",
     "perShare": "/ Anteil",
     "insight": {
+      "followed": "Zusammensetzung von {{target}}",
       "title": "Zusammensetzung",
       "companies": "Unternehmen",
       "countries": "Länder",
@@ -1366,7 +1369,7 @@
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
       "property": "Haus, Wohnung, Grundstück…",
-      "revolut": "Phone + passcode, on-demand sync",
+      "revolut": "Anmeldung bei Revolut in einem Browserfenster",
       "fortuneo": "Fortuneo-Konten synchronisieren",
       "caisseEpargne": "Girokonto, Livret A, LDDS, PEL, LEP, PER, Lebensversicherung, Kredite und Karten bei der Caisse d'Epargne",
       "banquePopulaire": "Girokonto, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgeld, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire",
@@ -1464,6 +1467,7 @@
       "wiseJarsFailed": "Die letzte Synchronisierung Ihrer Wise Jars ist fehlgeschlagen.",
       "wiseJarsOpen": "Wise Jars öffnen",
       "proDescription": "Geschäftskonten",
+      "n26SpacesDescription": "Nur das Hauptkonto. Für Ihre Spaces wählen Sie das Land {{country}}.",
       "add": "Bank hinzufügen",
       "noAccountsShort": "Die Bank hat kein Konto mit Picsou geteilt. Verbinden Sie sich erneut und wählen Sie auf der Seite Ihrer Bank die Konten aus, die geteilt werden sollen."
     },
@@ -1886,7 +1890,7 @@
       "trManualInfo": "Trade-Republic-Sitzungen enden nach etwa 24 Stunden. Gib zum erneuten Verbinden deine PIN oder dein Passwort ein; die Telefonnummer bleibt gespeichert.",
       "trSlowWarning": "Die Verbindung kann einen Moment dauern, das ist normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut verlangt eine Bestätigung auf deinem Telefon: „Anmelden“ öffnet die Seite für deine Zugangsdaten.",
+      "revolutManualInfo": "Die Revolut-Anmeldung ist bei dieser Installation nicht verfügbar: „Anmelden“ öffnet die Seite, die erklärt, wie du sie aktivierst.",
       "syncOne": "{{name}} synchronisieren",
       "actions": {
         "sync": "Synchronisieren",
@@ -1913,8 +1917,9 @@
         "count_one": "{{count}} Konto übersprungen, Details unten.",
         "count_other": "{{count}} Konten übersprungen, Details unten.",
         "title": "Bei der letzten Synchronisierung übersprungen",
-        "per": "{{name}} konnte bei der letzten Synchronisierung nicht gelesen werden; angezeigt werden die Werte vom {{date}}.",
+        "account": "{{name}} konnte bei der letzten Synchronisierung nicht gelesen werden; angezeigt werden die Werte vom {{date}}.",
         "perNew": "Ein PER konnte nicht gelesen werden; er ist noch nicht in Picsou.",
+        "accountNew": "Ein Anlagekonto konnte nicht gelesen werden; es ist noch nicht in Picsou.",
         "thirdParty_one": "{{count}} Konto einer anderen Bank, das BoursoBank aggregiert, wird nicht importiert; verbinden Sie diese Bank direkt.",
         "thirdParty_other": "{{count}} Konten anderer Banken, die BoursoBank aggregiert, werden nicht importiert; verbinden Sie diese Banken direkt."
       },
@@ -2307,11 +2312,12 @@
       "screen": "Remote-Browser",
       "input": "Tastatureingabe",
       "placeholder": "Hier tippen",
-      "scrollUp": "Nach oben scrollen",
-      "scrollDown": "Nach unten scrollen",
       "backspace": "Rücktaste",
       "tab": "Tabulator",
       "enter": "Eingabe",
+      "keyboardOpen": "Tastatur anzeigen",
+      "keyboardClose": "Tastatur ausblenden",
+      "hintDismiss": "Hinweis schließen",
       "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
       "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
       "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
@@ -2368,13 +2374,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
+      "unavailable": "Die Revolut-Anmeldung ist bei dieser Installation nicht verfügbar. Aktiviere unter Docker das Compose-Profil „revolut“ (den Dienst revolut-auth) und starte neu.",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
-      "forget": "Forget credentials",
+      "forget": "Revolut-Verbindung vergessen",
       "lastSync": "Last sync",
       "notConnected": "Not connected",
       "syncSuccess": "Your accounts are up to date.",
@@ -2386,7 +2390,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut verlangt einen Menschlichkeitsnachweis (Captcha), den Picsou nicht für dich erledigen kann. Die Anmeldung kann nicht fortgesetzt werden. Versuche es später erneut.",
-        "upstreamFormatChanged": "Die Anmeldung hat nicht geklappt. Prüfe deine Telefonnummer und versuche es erneut.",
+        "upstreamFormatChanged": "Die Anmeldung hat nicht geklappt. Versuche es erneut.",
         "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte versuche es erneut.",
         "sessionExpired": "Deine Revolut-Sitzung ist abgelaufen. Bitte verbinde dich erneut.",
         "serverError": "Revolut ist nicht erreichbar. Bitte versuche es erneut."
@@ -2403,6 +2407,7 @@
         "noneSelected": "Wähle mindestens ein Konto zum Importieren."
       },
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen Revolut Webportal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei Revolut anmelden",
         "reconnect": "Revolut erneut verbinden",
@@ -2606,12 +2611,6 @@
       "noSession": "Keine Sitzung",
       "sessionActive": "Sitzung aktiv",
       "scope": "Importiert Girokonten, Sparprodukte, Depots (PEA, Wertpapierdepot) mit ihren Positionen, Lebensversicherung (nur Saldo) und Kredite, soweit die Website der Bank sie anzeigt. Produkte, die Picsou nicht kennt, werden aufgelistet, nie geraten.",
-      "notice": {
-        "neverStored": "Dein Passwort wird nie gespeichert: Du klickst es auf der Tastatur der Bank, die unten angezeigt wird.",
-        "noRetry": "Es gibt nur einen Versuch. Ein falsches Passwort zählt für das Limit der Bank und nichts wird automatisch wiederholt.",
-        "lockRisk": "Zu viele falsche Versuche können Deinen Zugang bei der Bank sperren.",
-        "unverified": "Noch nicht an einem echten Konto geprüft: Die Anmeldeseite wurde geprüft, die Zwei-Faktor-Anmeldung und der Import folgen dem Open-Source-Modul woob."
-      },
       "approvalPrompt": "Bestätige die Anmeldung in der mobilen App Deiner Bank.",
       "approvalHint": "Diese Seite wartet auf Deine Bestätigung und importiert dann Deine Konten. Wenn keine Benachrichtigung erscheint, prüfe das mit Clé Digitale verknüpfte Gerät oder öffne die Banking-App unter Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Verbleibende Zeit:",
@@ -2681,7 +2680,8 @@
     "keypad": {
       "incomplete": "Gib alle Ziffern ein, bevor du bestätigst."
     },
-    "fileMissing": "Wähle zuerst eine Datei."
+    "fileMissing": "Wähle zuerst eine Datei.",
+    "unverifiedConnector": "Dieser Connector wurde noch nicht an einem echten Konto geprüft. Vergleiche Deine Salden mit denen auf der Website der Bank."
   },
   "settings": {
     "install": {
@@ -3361,6 +3361,7 @@
     "serverError": "Auf dem Server ist ein Fehler aufgetreten. Versuche es gleich noch einmal.",
     "crashTitle": "Etwas ist schiefgelaufen",
     "crashDesc": "Picsou ist auf einen unerwarteten Fehler gestoßen. Lade die Seite neu, um weiterzumachen.",
+    "chunkDesc": "Ein Teil von Picsou konnte nicht geladen werden. Lade die Seite neu. Erscheint diese Meldung wieder, leere den Cache der Website in deinem Browser oder deaktiviere seine Erweiterungen.",
     "reload": "Seite neu laden",
     "degradedModeHint": "Die angezeigten Zahlen sind womöglich nicht aktuell, und manche Aktionen schlagen fehl, bis die Verbindung wiederhergestellt ist.",
     "notFoundTitle": "Seite nicht gefunden",
@@ -3369,6 +3370,7 @@
     "serverErrorCode": "Fehlercode: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Eine vor dem Profilwechsel gestartete Aktion ist fehlgeschlagen.",
     "dashboard": {
       "title": "Familie",
       "sharedNetWorth": "Geteiltes Vermögen",
@@ -3526,7 +3528,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Sync all your Revolut assets (accounts, pockets, vaults) with your phone number + passcode and an approval on your mobile."
+          "description": "Synchronisiere alle deine Revolut-Werte (Konten, Pockets, Vaults), indem du dich selbst bei Revolut anmeldest und es auf dem Handy bestätigst."
         },
         "bnp": {
           "title": "BNP Paribas / Hello bank!",
@@ -3681,7 +3683,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Hier gibt es nichts zu konfigurieren: Du verbindest Revolut mit deiner Telefonnummer, deinem Passcode und der Freigabe in der App, sobald du das Konto hinzufügst.",
+      "body": "Hier gibt es nichts zu konfigurieren: Du meldest dich beim Hinzufügen des Kontos selbst in einem Browserfenster bei Revolut an und bestätigst es in der mobilen App.",
       "tip": "Öffne nach der Einrichtung Konten, klicke auf Konto hinzufügen und wähle Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"
@@ -4838,7 +4840,10 @@
       "install": "Installieren",
       "installing": "Wird installiert…",
       "checking": "Suche läuft…",
-      "checkFailed": "Updates konnten nicht geprüft werden."
+      "checkFailed": "Updates konnten nicht geprüft werden.",
+      "nightly": "Nightly-Versionen",
+      "nightlyHint": "Erhalte Neuerungen vor der stabilen Version, mit höherem Fehlerrisiko. Wenn du das ausschaltest, behält Picsou seine aktuelle Version bis zur nächsten stabilen Version.",
+      "nightlyNotSaved": "Deine Auswahl konnte nicht gespeichert werden."
     }
   }
 }

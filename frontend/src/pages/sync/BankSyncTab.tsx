@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
@@ -100,7 +101,14 @@ interface BankSyncTabProps {
   onOpenWiseJars?: () => void
 }
 
+/**
+ * The code a bank's return address carries works once, for the member who asked for it. Kept
+ * outside the component: a change of profile starts the page over at that same address.
+ */
+const sentCodes = new WeakMap<QueryClient, string>()
+
 export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
+  const queryClient = useQueryClient()
   const { t } = useTranslation()
   const [searchParams] = useSearchParams()
   const location = useLocation()
@@ -119,7 +127,9 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
   const [retryingIds, setRetryingIds] = useState<Set<number>>(() => new Set())
   const [authWindowOpen, setAuthWindowOpen] = useState(false)
   const [reconnectingWindowId, setReconnectingWindowId] = useState<number | null>(null)
-  const handledCode = useRef<string | null>(null)
+  const handledCode = useRef(sentCodes.get(queryClient) ?? null)
+  /** The code this page finds already sent when it starts over: its address has nothing left to say. */
+  const spentCode = useRef(sentCodes.get(queryClient) ?? null)
   const handledError = useRef<string | null>(null)
 
   const { mutate: completeSync } = useCompleteBankSync()
@@ -158,8 +168,14 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
     const code = searchParams.get('code')
     if (code && code !== handledCode.current) {
       handledCode.current = code
+      sentCodes.set(queryClient, code)
       setCallbackStatus('completing')
       completeCallback(code, searchParams.get('state'))
+      return
+    }
+    if (code && code === spentCode.current) {
+      spentCode.current = null
+      cleanBankCallbackUrl()
       return
     }
     const oauthError = searchParams.get('error')
@@ -174,7 +190,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       setCallbackError(detail, null)
       cleanBankCallbackUrl()
     }
-  }, [searchParams, completeCallback, setCallbackError, cleanBankCallbackUrl])
+  }, [searchParams, completeCallback, setCallbackError, cleanBankCallbackUrl, queryClient])
 
   const { data: connections, isLoading: connectionsLoading } = useBankSyncStatus()
   const initiateMutation = useInitiateBankSync()
