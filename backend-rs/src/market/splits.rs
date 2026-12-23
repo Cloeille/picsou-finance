@@ -63,6 +63,15 @@ pub struct SplitReading {
     pub splits: Vec<Split>,
 }
 
+/// What a reading was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// Some days of prices, by a backfill.
+    Window,
+    /// Everything since the first trade, by the weekly pass.
+    SinceFirstTrade,
+}
+
 /// The splits a chart lists, by date. None when the list is there but is no list, or when one of
 /// them has no readable date or ratio: the answer is then no reading at all, never "no split".
 /// Yahoo dates an event at the market open: its day is the exchange's, not the UTC one, which is
@@ -196,7 +205,13 @@ impl StoredSplit {
 /// possible replacement instead. A reading on a later day that lists it as stored clears the
 /// doubt. An answer received just before the last one recorded is ignored ([`LATE_ANSWER`]). The
 /// days are those of `zone`, the application's, as the first day of a reading is.
-pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> sqlx::Result<()> {
+pub async fn record(
+    db: &Db,
+    zone: Tz,
+    ticker: &str,
+    reading: &SplitReading,
+    asked: Asked,
+) -> sqlx::Result<()> {
     let day_of = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
     let today = day_of(reading.read_at);
     let mut tx = db.begin().await?;
@@ -217,10 +232,13 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
     {
         return tx.commit().await;
     }
-    // A window that starts after the day of the last reading leaves a hole: the period known before
-    // stays as it was, until the weekly pass reads the whole of it again.
+    // A reading that starts after the day of the last one leaves a hole. A window keeps the period
+    // known before as it was. The weekly pass asks from the first trade, so what it read is all
+    // that is needed: it starts the period again, or a line first traded after its last reading
+    // would never be read up to today.
     let from = match (before.checked_from, before.checked_at) {
-        (Some(known), Some(at)) => (reading.from <= day_of(at)).then(|| known.min(reading.from)),
+        (Some(known), Some(at)) if reading.from <= day_of(at) => Some(known.min(reading.from)),
+        (Some(_), Some(_)) => (asked == Asked::SinceFirstTrade).then_some(reading.from),
         _ => Some(reading.from),
     };
     if let Some(from) = from {
@@ -271,6 +289,20 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
         }
     }
 
+    // Only what this reading brought, changed or brought back may be what became of a split it
+    // leaves out: an event listed as it was stored and trusted says nothing about its neighbour.
+    let changed: Vec<Split> = stored
+        .iter()
+        .filter_map(|known| {
+            let seen = matched.get(&known.id)?;
+            let steady = !known.doubtful
+                && known.missed_reads == 0
+                && seen.ex_date == known.ex_date
+                && seen.same_ratio(&known.split());
+            (!steady).then_some(*seen)
+        })
+        .chain(new.iter().copied())
+        .collect();
     for known in &stored {
         let before = known.split();
         let mut after = known.clone();
@@ -303,7 +335,7 @@ pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> 
                 if first_today || known.missed_reads == 0 {
                     after.missed_reads = known.missed_reads.saturating_add(1);
                 }
-                let replaced = matched.values().chain(&new).any(|n| n.may_replace(&before));
+                let replaced = changed.iter().any(|n| n.may_replace(&before));
                 after.doubtful |= replaced || after.missed_reads >= MISSED_READS_BEFORE_DOUBT;
             }
         }
@@ -380,9 +412,9 @@ struct Checked {
 /// traded: the replay takes its prices. So does a line brought in by an untyped movement of
 /// shares (an exchange or a conversion), which the replay counts too. Left out: a ticker the coin
 /// registry knows, priced by CoinGecko, and the lines of accounts never priced from market
-/// quotes, whose codes may be another company's symbol. Never asked goes first, held before sold,
-/// then the longest unread. Stops as soon as the Yahoo cooldown is armed. Returns how many were
-/// read.
+/// quotes, whose codes may be another company's symbol. Never asked goes first, held before sold
+/// (what a held line follows is held), then the longest unread. Stops as soon as the Yahoo
+/// cooldown is armed. Returns how many were read.
 pub async fn refresh_stale(state: &AppState, limit: usize) -> AppResult<usize> {
     let cooldown = state.market.cooldown();
     if cooldown.active() {
@@ -419,10 +451,20 @@ pub async fn refresh_stale(state: &AppState, limit: usize) -> AppResult<usize> {
             .into_iter()
             .map(|c| (c.ticker.clone(), c))
             .collect();
+    // The instrument a held line follows values that line: it is held too.
+    let followed: Vec<String> = crate::db::query_scalar(
+        "SELECT DISTINCT UPPER(p.target) FROM account_holding h \
+         JOIN account a ON a.id = h.account_id \
+         JOIN price_alias p ON p.member_id = a.member_id AND UPPER(p.ticker) = UPPER(h.ticker) \
+         WHERE a.deleted_at IS NULL",
+    )
+    .fetch_all(&state.db)
+    .await?;
     let held: HashSet<String> = crate::ledger::holdings::distinct_market_priced_tickers(&state.db)
         .await?
         .into_iter()
         .map(|t| t.to_uppercase())
+        .chain(followed)
         .collect();
     let now = state.clock.now();
     let today = state.clock.today();
@@ -466,7 +508,8 @@ pub async fn refresh_stale(state: &AppState, limit: usize) -> AppResult<usize> {
         let now = state.clock.now();
         match reading {
             Ok(reading) => {
-                match record(&state.db, state.clock.zone(), &line.ticker, &reading).await {
+                let (zone, asked) = (state.clock.zone(), Asked::SinceFirstTrade);
+                match record(&state.db, zone, &line.ticker, &reading, asked).await {
                     Ok(()) => read += 1,
                     // Answered but not stored: it keeps its place.
                     Err(e) => {

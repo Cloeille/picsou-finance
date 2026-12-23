@@ -19,12 +19,15 @@ therefore told from "never asked", and a failed request is never read as "no spl
 Splits come from two places:
 
 - **The price backfill.** Its daily chart request also asks for `events=split`, at no extra request.
+  The backfill of an ISIN priced through its Yahoo listing stores the splits of that answer under
+  the ISIN, as its prices are.
 - **A weekly pass**, Sunday at 04:45 (`weekly-splits`), for the tickers whose prices are already
   stored and are not asked again. It covers every ticker bought or sold outside crypto accounts,
   sold lines included, those received in an exchange or a conversion, and the instrument such a
   line follows through a price alias: at most 40 per
-  pass, never read first (held before sold), then the longest unread. It stops at the first 429. The request starts the day before the month of the first trade, so the exact day
-  stays local.
+  pass, never read first (held before sold, and what a held line follows is held), then the
+  longest unread. It stops at the first 429. The request starts the day before the month of the
+  first trade, so the exact day stays local.
 
 ### Key files
 
@@ -47,10 +50,12 @@ Splits come from two places:
   of shares does not change.
 - A stored split follows Yahoo, but a contradiction makes it doubtful: another ratio on its date,
   two readings in a row on different days that cover its date without listing it, or a single one
-  that lists instead the same ratio within a month, or another ratio within five days. A reading
-  on a later day that lists it as stored, on the same date, clears the doubt. The day of a reading is
-  the one its answer was received on, in the application's time zone. An answer received less than
-  an hour before the last one recorded is ignored; an older one means the clock was set back.
+  that lists instead the same ratio within a month, or another ratio within five days. Only an
+  event that reading brings, changes or brings back counts: a neighbour listed as it was stored
+  and trusted says nothing. A reading on a later day that lists it as stored, on the same date,
+  clears the doubt. The day of a reading is the one its answer was received on, in the
+  application's time zone. An answer received less than an hour before the last one recorded is
+  ignored; an older one means the clock was set back.
 - An event with the same ratio within five days of a stored one is the same event: the row takes
   the new date. The ratio decides, because a company can split and spin off in one week.
 - A ticker of the coin registry is never read, whatever its account: Yahoo may list a company under
@@ -65,11 +70,13 @@ Splits come from two places:
   The same ratio listed twice that day counts once: 2:1, 1.1:1 and 2:1 give 2.2, not 4.4.
 - Only the weekly pass asks for the whole period, so only it moves `last_pass_at`. A backfill of a
   few days must not make a ticker look freshly read.
-- A reading that starts after the day of the previous one leaves a hole. The period known before is
-  kept as it was, until the next weekly pass reads the whole of it again.
+- A reading that starts after the day of the previous one leaves a hole. A backfill keeps the period
+  known before as it was. The weekly pass asks from the first trade, so it starts the period again
+  from what it read: a line first traded after its last reading is then read up to today.
 - An event is dated on its exchange (`meta.gmtoffset`): a Sydney open is the day before in UTC.
-- A line known only by its ISIN is not read yet. Its price history goes through the Yahoo symbol of
-  the ISIN (`isin_prices`), and the splits listed in that answer are not kept.
+- A line known only by its ISIN is not read by the weekly pass. Its price history goes through the
+  Yahoo symbol of the ISIN (`isin_prices`): only the splits that answer lists are stored, for the
+  days it covers, and none when justETF or Boursorama gave the history.
 
 ## Tests
 

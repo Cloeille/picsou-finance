@@ -961,18 +961,16 @@ impl YahooFinance {
             .unwrap_or_default()
     }
 
-    /// `historical_prices_eur` of a listing that must trade in `reference`: None when the answer
+    /// `historical_series_eur` of a listing that must trade in `reference`: None when the answer
     /// is in another currency, or names none.
-    pub async fn listing_history_eur(
+    pub async fn listing_series_eur(
         &self,
         symbol: &str,
         reference: &str,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Option<Vec<(NaiveDate, Decimal)>> {
-        self.closes_eur(symbol, Some(reference), from, to)
-            .await
-            .map(|(closes, _)| closes)
+    ) -> Option<(Vec<(NaiveDate, Decimal)>, Option<SplitReading>)> {
+        self.closes_eur(symbol, Some(reference), from, to).await
     }
 
     async fn closes_eur(
@@ -1041,7 +1039,8 @@ impl YahooFinance {
                     .and_then(|c| {
                         let first = first_covered(c).and_then(day_of)?;
                         Some(SplitReading {
-                            from: first.max(from) + chrono::Days::new(1),
+                            // Yahoo may date a bar at the end of the calendar.
+                            from: first.max(from).checked_add_days(chrono::Days::new(1))?,
                             read_at,
                             splits: splits::parse(c, read_at)?,
                         })

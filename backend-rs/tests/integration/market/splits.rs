@@ -7,12 +7,14 @@ use chrono::{DateTime, NaiveDate, Utc};
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{AccountType, HoldingDraft, NewTransaction, TransactionType};
 use picsou::ledger::{holdings, transactions};
-use picsou::market::splits::{self, Split, SplitReading, StoredSplit};
+use picsou::market::splits::{self, Asked, Split, SplitReading, StoredSplit};
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use crate::writer_free::{Slow, stays_writable_while};
 
 fn d(value: &str) -> Decimal {
     value.parse().unwrap()
@@ -123,7 +125,8 @@ async fn read_at(
         read_at,
         splits: listed.to_vec(),
     };
-    splits::record(&app.state.db, app.state.clock.zone(), "ACME", &reading)
+    let zone = app.state.clock.zone();
+    splits::record(&app.state.db, zone, "ACME", &reading, Asked::Window)
         .await
         .unwrap();
     stored(app, "ACME").await
@@ -564,6 +567,96 @@ async fn a_reading_that_starts_after_the_last_one_does_not_vouch_for_the_hole() 
     assert_eq!(last_reading(&app, "ACME").await, known);
 }
 
+#[tokio::test]
+async fn the_weekly_pass_starts_again_a_period_it_cannot_join() {
+    let yahoo = MockServer::start().await;
+    let ok = ResponseTemplate::new(200).set_body_json(chart(&[]));
+    stub(&yahoo, "ACME", ok, 1).await;
+    let app = spawn(&yahoo).await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    let pea = account(&app, member, AccountType::Pea).await;
+    // Last read before the line was first traded.
+    let before_the_trade = day("2025-01-10").and_hms_opt(12, 0, 0).unwrap().and_utc();
+    read_at(&app, before_the_trade, "2024-01-01", &[]).await;
+    bought(&app, pea, "ACME").await;
+
+    assert_eq!(splits::refresh_stale(&app.state, 40).await.unwrap(), 1);
+    // From the first bar of the chart, up to now: the days before the trade are not needed.
+    assert_eq!(checked_from(&app, "ACME").await, day("2025-11-03"));
+    assert_eq!(last_reading(&app, "ACME").await, app.state.clock.now());
+}
+
+#[tokio::test]
+async fn a_split_left_out_once_is_not_doubted_for_a_neighbour_listed_as_before() {
+    // A split and a spin-off in one week: two events, both stored.
+    let app = TestApp::builder().spawn().await;
+    let both = [
+        split("2025-06-02", "2", "1"),
+        split("2025-06-05", "1100", "1000"),
+    ];
+    read(&app, "2025-01-01", &both).await;
+    let rows = read_on(&app, 7, "2025-01-01", &both[1..]).await;
+    assert_eq!((rows[0].missed_reads, rows[0].doubtful), (1, false));
+    // A second reading without it is what doubts it.
+    assert!(read_on(&app, 14, "2025-01-01", &both[1..]).await[0].doubtful);
+}
+
+#[tokio::test]
+async fn a_bar_dated_at_the_end_of_the_calendar_is_no_reading() {
+    let yahoo = MockServer::start().await;
+    let mut body = chart(&[]);
+    let last_day = DateTime::<Utc>::MAX_UTC - chrono::Duration::hours(12);
+    body["chart"]["result"][0]["timestamp"] = json!([last_day.timestamp()]);
+    body["chart"]["result"][0]["indicators"]["quote"][0]["close"] = json!([25.0]);
+    stub(
+        &yahoo,
+        "ACME",
+        ResponseTemplate::new(200).set_body_json(body),
+        1,
+    )
+    .await;
+    let app = spawn(&yahoo).await;
+
+    let tickers = BTreeSet::from(["ACME".to_owned()]);
+    let prices = app.state.market.prices();
+    let saved = prices
+        .backfill_historical_prices(&tickers, day("2025-11-01"), false)
+        .await;
+    assert_eq!(saved, 0);
+    assert_eq!(checked(&app, "ACME").await, None);
+}
+
+#[tokio::test]
+async fn the_splits_of_the_listing_an_isin_is_priced_by_are_stored_under_the_isin() {
+    const ISIN: &str = "LU0000000001";
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"quotes": [
+            {"symbol": "ACME.PA", "longname": "Acme", "isYahooFinance": true}
+        ]})))
+        .mount(&yahoo)
+        .await;
+    // The quote that finds the listing, then its history.
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/ACME.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chart(&[("2025-12-10", 1.0, 25.0)])))
+        .mount(&yahoo)
+        .await;
+    let app = spawn(&yahoo).await;
+
+    let prices = app.state.market.prices();
+    let saved = prices
+        .backfill_isin_history(&BTreeSet::from([ISIN.to_owned()]), day("2025-11-01"))
+        .await;
+    assert_eq!(saved, 2);
+    let rows = stored(&app, ISIN).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ex_date, day("2025-12-10"));
+    assert_eq!((rows[0].numerator, rows[0].denominator), (d("1"), d("25")));
+    assert!(stored(&app, "ACME.PA").await.is_empty());
+}
+
 async fn bought(app: &TestApp, account_id: i64, ticker: &str) {
     let now = app.state.clock.now();
     let mut tx = NewTransaction::new(account_id, day("2025-02-14"), ticker, d("0"));
@@ -776,6 +869,59 @@ async fn the_weekly_pass_reads_the_instrument_a_line_follows() {
 
     assert_eq!(splits::refresh_stale(&app.state, 40).await.unwrap(), 2);
     assert_eq!(stored(&app, "TARGET").await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_instrument_a_held_line_follows_is_read_with_the_held_lines() {
+    let yahoo = MockServer::start().await;
+    let ok = || ResponseTemplate::new(200).set_body_json(chart(&[]));
+    stub(&yahoo, "LINE", ok(), 1).await;
+    stub(&yahoo, "TARGET", ok(), 1).await;
+    // Sold: it waits for the next pass, though its name comes before TARGET.
+    stub(&yahoo, "SOLD", ok(), 0).await;
+    let app = spawn(&yahoo).await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    let pea = account(&app, member, AccountType::Pea).await;
+    bought(&app, pea, "LINE").await;
+    bought(&app, pea, "SOLD").await;
+    let draft = HoldingDraft {
+        ticker: "LINE".to_owned(),
+        quantity: d("10"),
+        ..Default::default()
+    };
+    holdings::insert(&app.state.db, pea, &draft, app.state.clock.now())
+        .await
+        .unwrap();
+    picsou::db::query("INSERT INTO price_alias (member_id, ticker, target) VALUES ($1, $2, $3)")
+        .bind(member)
+        .bind("LINE")
+        .bind("TARGET")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    assert_eq!(splits::refresh_stale(&app.state, 2).await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn the_database_stays_writable_while_the_splits_are_read() {
+    let yahoo = MockServer::start().await;
+    let listed = chart(&[("2025-06-10", 1.0, 25.0)]);
+    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(listed));
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/ACME"))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = spawn(&yahoo).await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    let pea = account(&app, member, AccountType::Pea).await;
+    bought(&app, pea, "ACME").await;
+
+    let pass = splits::refresh_stale(&app.state, 40);
+    let read = stays_writable_while(&app.state.db, &asked, pass).await;
+    assert_eq!(read.unwrap(), 1);
+    assert_eq!(stored(&app, "ACME").await.len(), 1);
 }
 
 #[tokio::test]
