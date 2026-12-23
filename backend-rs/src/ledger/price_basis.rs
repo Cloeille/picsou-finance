@@ -48,7 +48,9 @@ pub struct Period {
 /// held is valued at today's prices. Each purchase or
 /// sale in euros with a unit price and a stored price of its day gives one ratio, stored over
 /// paid. With one order, only a ratio beyond [`AGREE`] counts: no session moves a price that far.
-/// With several, they must agree around their median; a median within [`SAME`] changes nothing.
+/// With several, they must agree around their median (the mean of the two in the middle for an
+/// even count); a median within [`SAME`] changes nothing. The other holdings of the line are not
+/// asked: each is judged on its own orders.
 pub fn of_closed_holdings(
     trades: &[&Transaction],
     prices: &HashMap<(String, NaiveDate), Decimal>,
@@ -132,15 +134,22 @@ fn ratio(tx: &Transaction, prices: &HashMap<(String, NaiveDate), Decimal>) -> Op
 fn basis(ratios: &[Decimal]) -> Option<Basis> {
     let mut sorted = ratios.to_vec();
     sorted.sort();
-    let median = *sorted.get(sorted.len().checked_sub(1)? / 2)?;
-    let beyond = |ratio: Decimal, factor: Decimal| !within(ratio, median, factor);
+    // The two in the middle: the same one twice for an odd count.
+    let low = *sorted.get(sorted.len().checked_sub(1)? / 2)?;
+    let high = *sorted.get(sorted.len() / 2)?;
+    let median = low.checked_add(high)?.checked_div(Decimal::TWO)?;
+    // Against both, so that two orders are compared with each other and not with their mean.
+    let beyond = |factor: Decimal| {
+        sorted
+            .iter()
+            .any(|ratio| !within(*ratio, low, factor) || !within(*ratio, high, factor))
+    };
     let same = within(median, Decimal::ONE, SAME);
     match sorted.len() {
         // Alone, it is compared with a price that would be the same.
         1 => (!within(median, Decimal::ONE, AGREE)).then_some(Basis::Ratio(median)),
-        _ if same && sorted.iter().any(|r| beyond(*r, BREAK)) => Some(Basis::Unknown),
-        _ if same => None,
-        _ if sorted.iter().any(|r| beyond(*r, AGREE)) => Some(Basis::Unknown),
+        _ if same => beyond(BREAK).then_some(Basis::Unknown),
+        _ if beyond(AGREE) => Some(Basis::Unknown),
         _ => Some(Basis::Ratio(median)),
     }
 }
@@ -264,6 +273,25 @@ mod tests {
         assert_eq!(
             judged(&orders, &stored),
             [period("2020-01-06", "2020-03-02", Basis::Ratio(d("6")))]
+        );
+    }
+
+    #[test]
+    fn an_even_number_of_orders_gives_the_mean_of_the_two_in_the_middle() {
+        // Bought where the source shows 6 times the price paid, sold where it shows 7 times:
+        // neither is the basis more than the other.
+        let orders = [buy("2020-01-06", "10", "1"), sell("2020-03-02", "10", "1")];
+        let stored = [("2020-01-06", "6"), ("2020-03-02", "7")];
+        assert_eq!(
+            judged(&orders, &stored),
+            [period("2020-01-06", "2020-03-02", Basis::Ratio(d("6.5")))]
+        );
+        // Two orders are compared with each other, not with their mean: bought before a 2-for-1
+        // split the ledger does not show, sold after it.
+        let stored = [("2020-01-06", "0.5"), ("2020-03-02", "1")];
+        assert_eq!(
+            judged(&orders, &stored),
+            [period("2020-01-06", "2020-03-02", Basis::Unknown)]
         );
     }
 

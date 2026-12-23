@@ -348,8 +348,10 @@ euros with a stored price of its day gives a ratio, stored over paid
 (`ledger/price_basis.rs`). A line bought at 2.00
 on a day the source now shows at 50.00, because of a rights issue it never
 listed, gives 25; when the orders of the holding agree, its days are valued at
-the stored price divided by their median ratio, so 100 shares are worth 200 that
-day, not 5,000. The stored prices are not modified, and the invested amount,
+the stored price divided by their median ratio (the mean of the two middle ones
+for an even count), so 100 shares are worth 200 that day, not 5,000. An order is
+compared with the middle ratios themselves, so two orders are compared with
+each other. The stored prices are not modified, and the invested amount,
 which never came from them, does not change.
 
 | Orders with a stored price of their day | Median ratio | Outcome |
@@ -368,7 +370,9 @@ reconstruction drew on such a day stays, even through a rebuild. Two cases keep
 their stored prices: the holding still open (what is held is valued on today's
 basis, and a fraction of a share left is held), and an order in another
 currency (its ratio would mix in the exchange rate). The days before a split
-replayed under the line's own ticker are a closed holding like another. A
+replayed under the line's own ticker are a closed holding like another. Each
+holding is judged on its own orders: the ratio of another holding of the same
+line is not used, even when it has more orders to go by. A
 holding valued on another basis, or left out, is logged in one line with its
 ticker, dates and ratio, at info level by a rebuild and at debug level by the
 replay after a sync.
