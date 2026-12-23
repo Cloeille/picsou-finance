@@ -4,7 +4,7 @@ use picsou::connectors::revolut;
 use picsou::ledger::sidecar::SyncStatus;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
@@ -975,7 +975,7 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
             .post("/api/revolut/sync/confirm")
             .json(&json!({
                 "selectedExternalIds": ["wallet-forget"],
-                    "voluntary": false
+                "voluntary": false
             }))
             .send()
             .await
@@ -1126,4 +1126,107 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
     let mut amounts: Vec<Decimal> = balances(&app).await.into_iter().map(|b| b.1).collect();
     amounts.sort();
     assert_eq!(amounts, vec![d("7"), d("1700")]);
+}
+
+#[tokio::test]
+async fn an_older_client_sending_the_former_login_fields_stores_nothing() {
+    let sidecar = MockServer::start().await;
+    mount_sync(
+        &sidecar,
+        json!([
+            { "externalId": "w-old", "name": "Revolut EUR", "type": "CHECKING", "balance": n("10"), "currency": "EUR", "transactions": [] }
+        ]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let accepted = client
+        .post("/api/revolut/sync")
+        .json(&json!({ "phoneNumber": PHONE, "passcode": PASSCODE }))
+        .send()
+        .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.text());
+    settle(&app).await;
+    let sent: Vec<Value> = sidecar
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/sync")
+        .map(|request| request.body_json().unwrap())
+        .collect();
+    assert_eq!(sent, vec![json!({ "memberId": member_id.to_string() })]);
+
+    let confirmed = client
+        .post("/api/revolut/sync/confirm")
+        .json(&json!({ "selectedExternalIds": ["w-old"], "remember": true, "voluntary": true }))
+        .send()
+        .await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM revolut_session WHERE credentials_enc IS NOT NULL OR remember_credentials"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&app, "SELECT count(*) FROM revolut_session").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn sync_sends_the_sidecar_key_and_reports_a_refused_key_as_such() {
+    let sidecar = MockServer::start().await;
+    let app = picsou::testing::TestApp::builder()
+        .with_admin()
+        .env(URL, sidecar.uri())
+        .env("APP_SIDECAR_API_KEY", "test-key")
+        .spawn()
+        .await;
+    let (client, _) = admin(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/sync"))
+        .and(header("X-Picsou-Sidecar-Key", "test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "accounts": [] })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    assert_eq!(discover(&app, &client).await["done"], true);
+    sidecar.verify().await;
+
+    sidecar.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/sync"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .insert_header("WWW-Authenticate", "Picsou-Sidecar-Key")
+                .set_body_json(json!({ "detail": "UNAUTHORIZED" })),
+        )
+        .mount(&sidecar)
+        .await;
+    let refused = discover(&app, &client).await;
+    assert_eq!(refused["done"], true, "{refused}");
+    assert_eq!(refused["errorCode"], "SIDECAR_UNAUTHORIZED", "{refused}");
+}
+
+#[tokio::test]
+async fn sync_without_a_revolut_login_on_this_install_never_calls_out() {
+    let app = picsou::testing::TestApp::builder()
+        .with_admin()
+        .env(URL, "native")
+        .spawn()
+        .await;
+    let (client, _) = admin(&app).await;
+
+    let progress = discover(&app, &client).await;
+    assert_eq!(progress["done"], true, "{progress}");
+    assert_eq!(
+        progress["error"],
+        "Revolut sign-in is not available on this install.",
+        "{progress}"
+    );
 }

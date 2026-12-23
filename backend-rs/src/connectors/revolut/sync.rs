@@ -45,7 +45,8 @@ const REMOTE_ATTEMPT_SECONDS: i64 = 660;
 /// hook harvests (bounded at `COMPLETE_TIMEOUT_SECONDS` = 900 s there), so a valid attempt can
 /// outlast `REMOTE_ATTEMPT_SECONDS`. 900 s plus a minute of margin keeps the pending entry alive.
 const REMOTE_FETCHING_ATTEMPT_SECONDS: i64 = 960;
-const REMOTE_NEEDS_SIGN_IN: &str = "Sign in to Revolut from the Sync page to refresh";
+const SIGN_IN_UNAVAILABLE: &str = "Revolut sign-in is not available on this install.";
+const NEEDS_SIGN_IN: &str = "Sign in to Revolut from the Sync page to refresh";
 
 /// Picsou Desktop: the interactive login runs in the app's own WebView, through the Tauri bridge.
 fn is_desktop(state: &AppState) -> bool {
@@ -320,6 +321,10 @@ fn friendly(code: &str) -> &str {
 pub async fn discover(state: &AppState, member_id: i64) {
     let progress = &state.connectors.seams.revolut_progress;
     let outcome = JobError::caught(async {
+        // Without a sidecar or a Desktop bridge there is no login, so nothing to ask for.
+        if !webview_supported(state) {
+            return Err(JobError::Sync(SyncError::uncoded(SIGN_IN_UNAVAILABLE)));
+        }
         let harvested = adapter::sync(state, member_id).await?;
         let preview = build_preview(state, &harvested, member_id).await?;
         Ok::<_, JobError>((harvested, preview))
@@ -1265,7 +1270,7 @@ fn call_error_kind(error: &CallError) -> &'static str {
 /// only be refused and never reaches it. A connected member is asked to sign in again.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
     match find_session(&state.db, member_id).await {
-        Ok(Some(_)) => result(SyncStatus::NeedsReauth, REMOTE_NEEDS_SIGN_IN),
+        Ok(Some(_)) => result(SyncStatus::NeedsReauth, NEEDS_SIGN_IN),
         Ok(None) => result(SyncStatus::SkippedNotConnected, "Not connected"),
         Err(e) => {
             tracing::error!(

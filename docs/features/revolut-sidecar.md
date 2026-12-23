@@ -221,8 +221,8 @@ authentication, `/health`, and sanitized logging.
   guard, phase/countdown/count, + Revolut's harvested-but-unpersisted discovery held in memory between
   discover and confirm). `dto/{SyncProgress,DiscoveredRevolutAccount}.java`, `service/sync/{SyncProvider,
   RevolutSyncPhase}.java`, `backend-rs/src/connectors/sidecar/jobs.rs` (`revolutSyncExecutor`).
-- `backend-rs/src/connectors/revolut/sync.rs` — `sync` (synchronous, scheduler), `discover` (background
-  harvest), `confirmSync(selected, voluntary)` (additive upsert of the selection), IBAN-first upsert.
+- `backend-rs/src/connectors/revolut/sync.rs` — `discover` (background harvest, refused at once
+  when the install has no Revolut login), `resync_reporting` (the scheduler: never calls the sidecar), `confirmSync(selected, voluntary)` (additive upsert of the selection), IBAN-first upsert.
 - `backend-rs/src/connectors/revolut/mod.rs` — `/api/revolut/{sync→202,sync/progress,sync/confirm,status,session}`.
 - `backend-rs/src/accounts/dashboard.rs` — excludes pocket children from net-worth AND from the
   history account-id set (the latter fixes a double-count once real pocket balances flow).

@@ -670,7 +670,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         syncLouveMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
       case 'revolut':
-        // Remembered credentials: a blank body makes the backend fall back to them. The spinner
+        // Desktop: the WebView session is still open, so the backend harvests again. The spinner
         // stays on until the discover → confirm effect below finishes or fails.
         clearRowError()
         prevRevolutRunningRef.current = undefined

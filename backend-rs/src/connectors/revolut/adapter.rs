@@ -189,7 +189,7 @@ fn map_status(status: StatusCode, member_id: i64) -> JobError {
 }
 
 /// Polls the sidecar's phase every two seconds and forwards it to the member's progress; a failed
-/// poll is skipped, and a member with no job registered (the scheduler's resync) ignores it.
+/// poll is skipped, and a member with no job registered ignores it.
 async fn poll_progress(state: AppState, http: SidecarHttp, member_id: i64) {
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + POLL_DELAY, POLL_PERIOD);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
