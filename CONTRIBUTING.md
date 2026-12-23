@@ -143,7 +143,8 @@ the checklist below.
    schema change, and agree on the approach before writing it. Check
    [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated. Proposals from
    contributors get the `awaiting-go` label automatically, and a maintainer removes it when the
-   approach is agreed, which is the go.
+   approach is agreed, which is the go. A ready `feat` pull request that links no agreed issue goes
+   back to draft, with a comment that says how to continue.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
@@ -231,6 +232,23 @@ If you used them, list them in the pull request description.
   and open the pull request against `main`.
 - Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md): *what* and *why*, the issue it
   closes, what you tested, and what a self-review found.
+
+### After you open it
+
+Every hour, `pr_triage.py` puts one label on each pull request from outside the maintainers, so that
+everybody sees whose turn it is:
+
+| Label | Who acts | When |
+|---|---|---|
+| `waiting: author` | you | CI or `rules` is red, the branch conflicts with `main`, or a maintainer spoke last |
+| `waiting: live check` | you, or any customer of the bank | the "Live check" block has empty answers (rule 9) |
+| `waiting: maintainer` | a maintainer | nothing is missing |
+| `waiting: queue` | nobody yet | you already have three older pull requests waiting for a maintainer |
+| `ready to merge` | a maintainer | the current commit is approved and CI is green |
+
+A push or a comment from you gives the turn back to the maintainers. Maintainers work from
+[the oldest `waiting: maintainer`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22waiting%3A+maintainer%22+sort%3Acreated-asc)
+and [`ready to merge`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22ready+to+merge%22).
 
 ## Security issues
 
