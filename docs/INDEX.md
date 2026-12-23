@@ -113,6 +113,7 @@
 | 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
 | 2026-12-14 | [La Première Brique loans as the lines of one account](./decisions/2026-12-14-premiere-brique-one-account.md) | Proposed |
 | 2026-12-14 | [Crowdfunding loans stored per account, read under `/api/accounts/{id}`](./decisions/2026-12-14-crowdfunding-loans.md) | Proposed |
+| 2026-12-14 | [Revolut login through a remote Firefox the member drives, without Camoufox](./decisions/2026-12-14-revolut-remote-browser-login.md) | Active |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
 | 2026-12-23 | [One CI run of `main` at a time, macOS once a night](./decisions/2026-12-23-one-main-ci-run-at-a-time.md) | Active |
 

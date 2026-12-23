@@ -1225,13 +1225,17 @@ export interface RevolutSessionStatus {
   connected: boolean
   remembered: boolean
   lastSyncedAt: string | null
-  /** Present and true on Picsou Desktop where native OS WebView login is available. */
+  /** Present and true when an interactive login is available: the Desktop WebView or the remote browser. */
   webviewLoginSupported?: boolean
+  /** True in Docker/server remote-browser mode: no quick sync, every sync is a new interactive login. */
+  remoteLogin?: boolean
 }
 
 export interface RevolutWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the tab (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface RevolutWebviewStatusResponse {
