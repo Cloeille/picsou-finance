@@ -1014,8 +1014,9 @@ async fn a_failing_history_sweep_never_fails_the_connection() {
         .await;
     mount_ninety_day_ledger(&b, "sess-1").await;
 
-    // Break the member row lock the sweep takes; the connection path itself never reads it.
-    picsou::db::query("ALTER TABLE family_member RENAME COLUMN avatar_color TO avatar_color_gone")
+    // Break the member row lock the sweep takes; the connection path itself never reads
+    // family_member.created_at (auth selects display_name/avatar_color/is_managed only).
+    picsou::db::query("ALTER TABLE family_member RENAME COLUMN created_at TO created_at_gone")
         .execute(&b.app.state.db)
         .await
         .unwrap();

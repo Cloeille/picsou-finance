@@ -1350,14 +1350,6 @@ async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
         .execute(&app.state.db)
         .await
         .unwrap();
-    assert!(
-        picsou::ledger::reconstruct::reconstruct_provider_accounts(
-            &app.state, member_id, "bourso_"
-        )
-        .await
-        .is_err(),
-        "the sweep itself can fail"
-    );
 
     let queued = client.post("/api/bourso/sync").send().await;
     assert_eq!(queued.status, 202, "{}", queued.text());
@@ -1366,6 +1358,14 @@ async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
         status(&client).await["syncStatus"],
         "SUCCESS",
         "a failed history sweep is logged and never changes the sync result"
+    );
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(
+            &app.state, member_id, "bourso_"
+        )
+        .await
+        .is_err(),
+        "the sweep itself can fail"
     );
 
     let account_id: i64 = picsou::db::query_scalar(

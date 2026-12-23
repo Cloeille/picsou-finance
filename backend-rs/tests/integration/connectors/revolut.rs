@@ -1265,7 +1265,7 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
     };
     import(&["pocket-1"], true).await;
     assert_eq!(nested().await, 1);
-    keep_by_hand(&app, &client, "wallet-1").await;
+    keep_by_hand(&app, &client, "revolut_wallet-1").await;
 
     // Left unticked, as an account now kept by hand may be.
     import(&["pocket-1"], false).await;
@@ -1276,9 +1276,9 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
     assert_eq!(
         balances(&app).await,
         vec![
-            ("pocket-1".into(), d("50")),
-            ("pocket-2".into(), d("50")),
-            ("wallet-1".into(), d("7")),
+            ("revolut_pocket-1".into(), d("50")),
+            ("revolut_pocket-2".into(), d("50")),
+            ("revolut_wallet-1".into(), d("7")),
         ]
     );
 }
@@ -1324,26 +1324,29 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
     };
     import("1500.00").await;
     // A peer loan is in EUR and keeps the IBAN its wallet shares with the EUR one.
-    keep_by_hand(&app, &client, "rev-usd").await;
+    keep_by_hand(&app, &client, "revolut_rev-usd").await;
 
     import("1600.00").await;
 
-    assert_left_alone(&app, "rev-usd").await;
+    assert_left_alone(&app, "revolut_rev-usd").await;
     assert_eq!(
         balances(&app).await,
-        vec![("rev-eur".into(), d("1600")), ("rev-usd".into(), d("7")),]
+        vec![
+            ("revolut_rev-eur".into(), d("1600")),
+            ("revolut_rev-usd".into(), d("7")),
+        ]
     );
 
     // The EUR wallet as Enable Banking brought it, under an id of its own: still found behind the
     // older account kept by hand that shares its IBAN, not duplicated.
     picsou::db::query(
-        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'rev-eur'",
+        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'revolut_rev-eur'",
     )
     .execute(&app.state.db)
     .await
     .unwrap();
     import("1700.00").await;
-    assert_left_alone(&app, "rev-usd").await;
+    assert_left_alone(&app, "revolut_rev-usd").await;
     let mut amounts: Vec<Decimal> = balances(&app).await.into_iter().map(|b| b.1).collect();
     amounts.sort();
     assert_eq!(amounts, vec![d("7"), d("1700")]);
