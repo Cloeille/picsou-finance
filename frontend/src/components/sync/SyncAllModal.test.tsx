@@ -123,6 +123,9 @@ let revolutProgress: Record<string, unknown>
 
 const REVOLUT_NOT_REMEMBERED = { connected: false, remembered: false, lastSyncedAt: null }
 const REVOLUT_REMEMBERED = { connected: false, remembered: true, lastSyncedAt: '2026-08-10T08:00:00Z' }
+const REVOLUT_REMOTE_CONNECTED = {
+  connected: true, remembered: false, lastSyncedAt: '2026-08-10T08:00:00Z', webviewLoginSupported: true, remoteLogin: true,
+}
 const REVOLUT_RUNNING = {
   running: true, phase: 'LOGIN', elapsedSeconds: 1, remainingSeconds: null,
   accountsFound: null, done: false, error: null, errorCode: null, discovered: [],
@@ -412,6 +415,63 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     await waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith('/tr/auth/complete', { processId: 'process-123' }, expect.any(Object)),
     )
+  })
+
+  it('keeps waiting when the phone drops the request, until the session says it is connected', async () => {
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/tr/auth/initiate') {
+        return Promise.resolve({
+          data: { processId: 'process-123', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      }
+      return Promise.reject(new Error('Network Error'))
+    })
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(screen.getByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+
+      trStatus = { ...TR_NO_SESSION, isActive: true, syncStatus: 'RUNNING', connectedAt: '2026-07-08T08:01:00Z' }
+      await vi.advanceTimersByTimeAsync(3_000)
+      await waitFor(() => expect(screen.queryByText('sync.tr.appConfirmPrompt')).not.toBeInTheDocument())
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+      expect(apiPost.mock.calls.filter(([url]) => url === '/tr/auth/complete')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves a new attempt alone when the wait of the abandoned one is over', async () => {
+    const answers = [
+      { processId: 'process-1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+      { processId: 'process-2', flow: 'otp', countdownInSeconds: 120, startedAt: '2026-07-08T08:01:00Z' },
+    ]
+    apiPost.mockImplementation((url: string) => url === '/tr/auth/initiate'
+      ? Promise.resolve({ data: answers.shift() })
+      : Promise.reject(new Error('Network Error')))
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+
+      await openTrFormAndFillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByLabelText('sync.tr.tan')).toBeInTheDocument()
+
+      await vi.advanceTimersByTimeAsync(170_000)
+      expect(screen.getByLabelText('sync.tr.tan')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('moves to the TAN step without an error message when initiation succeeds', async () => {
@@ -1269,6 +1329,20 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+  })
+
+  it('sends a connected remote-browser Revolut row to its tab and leaves it out of "Sync all"', async () => {
+    revolutStatus = REVOLUT_REMOTE_CONNECTED
+    const onOpenChange = vi.fn()
+
+    await clickSyncAll(onOpenChange)
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+
+    const row = (await screen.findByText('Revolut')).closest('li') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.openRevolut' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))
     expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
   })
 

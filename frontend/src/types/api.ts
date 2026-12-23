@@ -1104,6 +1104,8 @@ export type TrSessionStatus = SidecarSessionStatusOf<
   {
     /** Phone stored with the session (e.g. `+33 * ** ** ** 78`), `null` when none: reconnect needs it. */
     maskedPhone: string | null
+    /** When the login that stored this session ended, `null` without a session. A sync never moves it. */
+    connectedAt: string | null
   }
 >
 
@@ -1119,6 +1121,8 @@ export interface TrAuthInitResponse {
   flow: TrAuthFlow
   /** How long the member has to confirm in the app. */
   countdownInSeconds: number
+  /** On the clock of the status's `connectedAt`. */
+  startedAt: string
 }
 
 /**
@@ -1221,13 +1225,17 @@ export interface RevolutSessionStatus {
   connected: boolean
   remembered: boolean
   lastSyncedAt: string | null
-  /** Present and true on Picsou Desktop where native OS WebView login is available. */
+  /** Present and true when an interactive login is available: the Desktop WebView or the remote browser. */
   webviewLoginSupported?: boolean
+  /** True in Docker/server remote-browser mode: no quick sync, every sync is a new interactive login. */
+  remoteLogin?: boolean
 }
 
 export interface RevolutWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the tab (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface RevolutWebviewStatusResponse {

@@ -1,4 +1,4 @@
--- Account cash history (SQLite counterpart: V25__account_cash_history.sql).
+-- Account cash history (SQLite counterpart: V26__account_cash_history.sql).
 --
 -- The cash of a securities account at the end of each day it moved, in euros, as read from the
 -- provider's own cash page (Fortuneo). The history reconstruction adds to each day it draws the

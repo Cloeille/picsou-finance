@@ -15,7 +15,8 @@ use super::model::{
 use super::port::{self, ExchangePort, FetchError};
 use super::store::{self, SessionDraft};
 use crate::AppState;
-use crate::db::AsDbHandle;
+use crate::connectors::sidecar::removals::SignIn;
+use crate::db::{AsDbHandle, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::{HALF_UP, set_scale};
@@ -147,6 +148,8 @@ pub async fn add_exchange(
         api_passphrase: passphrase,
         region,
     };
+    let removals = &state.connectors.removals;
+    let sign_in = removals.sign_in(exchange.as_str(), member_id);
     match adapter.test_connection(&credentials).await {
         Ok(true) => {}
         Ok(false) => return Err(connection_error(exchange)),
@@ -186,7 +189,11 @@ pub async fn add_exchange(
         exchange,
         member_id,
         &credentials,
-        Target::Save { existing, draft },
+        Target::Save {
+            existing,
+            draft,
+            sign_in,
+        },
     )
     .await?;
     respond(state, &account).await
@@ -241,12 +248,13 @@ async fn respond(state: &AppState, account: &Account) -> AppResult<Value> {
 }
 
 /// Which session a sync writes: one already saved, or credentials to save in the same
-/// transaction (addExchange).
+/// transaction (addExchange), unless the connection was removed since `sign_in`.
 enum Target<'a> {
     Existing(i64),
     Save {
         existing: Option<i64>,
         draft: SessionDraft<'a>,
+        sign_in: SignIn,
     },
 }
 
@@ -254,7 +262,12 @@ enum Target<'a> {
 /// anything else is logged and replaced by the generic "try again later".
 enum Failure {
     Specific(String),
-    Coded { code: &'static str, detail: String },
+    Coded {
+        code: &'static str,
+        detail: String,
+    },
+    /// The member deleted the exchange's account, which no sync brings back.
+    AccountDeleted,
     Generic(String),
 }
 
@@ -280,6 +293,12 @@ impl From<AppError> for Failure {
     }
 }
 
+fn removed(exchange: ExchangeType, during: &str) -> Failure {
+    Failure::Specific(format!(
+        "The {exchange} connection was removed during the {during}."
+    ))
+}
+
 /// Marks the session ERROR once the sync's transaction is over (a no-op for a session whose
 /// insert was rolled back) and turns the failure into its 422.
 async fn fail(
@@ -301,6 +320,17 @@ async fn fail(
         Failure::Coded { code, detail } => {
             tracing::warn!("Crypto exchange sync failed for {exchange}: {detail}");
             coded_sync_error(code, detail)
+        }
+        Failure::AccountDeleted => {
+            let mut message = format!(
+                "Your {exchange} account was deleted. Restore it in Settings, Workspace & System, \
+                 Deleted accounts, then try again."
+            );
+            // Removing an exchange deletes its account too: connecting it again has no session yet.
+            if session_id.is_some() {
+                message += &format!(" To stop syncing it, remove the {exchange} connection.");
+            }
+            sync_error(message)
         }
         Failure::Generic(cause) => {
             tracing::error!("Crypto exchange sync failed for {exchange}: {cause}");
@@ -351,12 +381,18 @@ async fn run_sync(
         Ok(tx) => tx,
         Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
     };
+    // The session first, then its account: the order a removal takes them in.
     let outcome = async {
         let session_id = match &target {
-            Target::Existing(id) => *id,
-            Target::Save { existing, draft } => {
-                store::save_session(&mut tx, *existing, draft, now).await?
+            Target::Existing(id) => {
+                store::lock_session(&mut tx, *id, member_id)
+                    .await?
+                    .ok_or_else(|| removed(exchange, "sync"))?
+                    .id
             }
+            Target::Save {
+                existing, draft, ..
+            } => store::save_session(&mut tx, *existing, draft, now).await?,
         };
         let account = apply(
             &mut tx.as_handle(),
@@ -372,18 +408,40 @@ async fn run_sync(
         Ok::<_, Failure>(account)
     }
     .await;
-    match outcome {
-        Ok(account) => match tx.commit().await {
-            Ok(()) => Ok(account),
-            Err(e) => Err(fail(state, exchange, committed_id, e.into()).await),
-        },
+    let removals = &state.connectors.removals;
+    let bank = exchange.as_str();
+    let failure = match outcome {
+        Ok(account) => {
+            let committed = match &target {
+                Target::Existing(_) => tx.commit().await.map(|()| true),
+                Target::Save { sign_in, .. } => {
+                    removals
+                        .commit_unless_removed(tx, *sign_in, bank, member_id)
+                        .await
+                }
+            };
+            match committed {
+                Ok(true) => return Ok(account),
+                Ok(false) => removed(exchange, "sign-in"),
+                Err(e) => e.into(),
+            }
+        }
         Err(failure) => {
             if let Err(e) = tx.rollback().await {
                 tracing::warn!("Rollback of the {exchange} sync failed: {e}");
             }
-            Err(fail(state, exchange, committed_id, failure).await)
+            // The removal deleted the account too, and that is what stopped the import.
+            match &target {
+                Target::Save { sign_in, .. }
+                    if removals.removed_since(*sign_in, bank, member_id) =>
+                {
+                    removed(exchange, "sign-in")
+                }
+                _ => failure,
+            }
         }
-    }
+    };
+    Err(fail(state, exchange, committed_id, failure).await)
 }
 
 /// The positions, their sum per asset, the EUR price of each asset that has one, and the tickers
@@ -501,10 +559,7 @@ async fn apply(
                 tracing::info!(
                     "Crypto exchange: account externalId={external_id} was soft-deleted, skipping sync"
                 );
-                return Err(Failure::Specific(format!(
-                    "This account's history was deleted. Remove the {exchange} session in Settings → Crypto \
-                     to stop syncing it."
-                )));
+                return Err(Failure::AccountDeleted);
             }
             members::find_by_id(&mut *conn, member_id)
                 .await?
@@ -581,10 +636,15 @@ async fn apply(
 pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) -> AppResult<()> {
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
-    let session = store::session_of_member(&mut tx, session_id, member_id)
+    let session = store::lock_session(&mut tx, session_id, member_id)
         .await?
         .ok_or_else(session_not_found)?;
-    let external_id = ExchangeType::parse(&session.exchange_type).map_or_else(
+    let exchange = ExchangeType::parse(&session.exchange_type);
+    if let Some(exchange) = exchange {
+        let removals = &state.connectors.removals;
+        removals.record(exchange.as_str(), member_id).await;
+    }
+    let external_id = exchange.map_or_else(
         || {
             format!(
                 "crypto_exchange_{}",
@@ -602,6 +662,20 @@ pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) 
     tx.commit().await?;
     tracing::info!("Removed exchange session {session_id} and soft-deleted its account");
     Ok(())
+}
+
+/// For the deletion of the exchange's last account: whether a session was removed.
+pub async fn delete_connection<'e>(
+    state: &AppState,
+    db: impl DbExec<'e>,
+    exchange_type: &str,
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    if let Some(exchange) = ExchangeType::parse(exchange_type) {
+        let removals = &state.connectors.removals;
+        removals.record(exchange.as_str(), member_id).await;
+    }
+    store::delete_by_type(db, exchange_type, member_id).await
 }
 
 /// Every session of the member, each in its own transaction; the failed exchanges are named,

@@ -2,12 +2,16 @@ import type { TFunction } from 'i18next'
 import type { RevolutSessionStatus, SyncProgress } from '@/types/api'
 
 /**
- * Whether Revolut can quick-sync without another interactive login: either stored credentials
- * (server mode) or an active desktop WebView session. Shared between `RevolutTab` and
+ * Whether Revolut can quick-sync without another interactive login: stored credentials or an
+ * active desktop WebView session. Never in remote-browser mode (Docker/server): the sidecar
+ * hands the harvested data over once, so every sync is a new login. Shared between `RevolutTab` and
  * `SyncAllModal` so the two surfaces agree on readiness.
  */
 export function isRevolutReady(status: RevolutSessionStatus | undefined): boolean {
-  return status?.remembered === true || (status?.webviewLoginSupported === true && status?.connected === true)
+  return (
+    status?.remembered === true
+    || (status?.webviewLoginSupported === true && status.connected === true && status.remoteLogin !== true)
+  )
 }
 
 /**

@@ -1,4 +1,4 @@
--- PostgreSQL V178__account_cash_history: the cash of a securities account at the end of each day
+-- PostgreSQL V179__account_cash_history: the cash of a securities account at the end of each day
 -- it moved, in euros, as read from the provider's cash page.
 CREATE TABLE account_cash_history (
     account_id INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,

@@ -1,0 +1,1 @@
+- **Removing Wise, SimpleFIN or a crypto exchange while it connects (#1524).** The connection no longer comes back when the provider answers late, and a sync that was running stops writing. Deleting its last account during a sync no longer fails from time to time.

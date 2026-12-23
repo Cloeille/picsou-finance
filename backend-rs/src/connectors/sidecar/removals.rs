@@ -3,7 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// By bank, as its connection is named in the database, and member.
+use crate::db::DbTx;
+
+/// By bank, as its connection is named in the database, or by source or exchange for a connection
+/// made with a token, and member.
 type Connections = HashMap<(&'static str, i64), Connection>;
 
 /// Sign-ins a member can leave waiting for a code; past that, the oldest is forgotten.
@@ -89,6 +92,24 @@ impl Removals {
     /// commit in between: no removal is recorded meanwhile.
     pub async fn storing(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.storing.lock().await
+    }
+
+    /// Commits the transaction that stores a connection, unless it was removed since `sign_in`:
+    /// nothing is stored then. Whether it was stored.
+    pub async fn commit_unless_removed(
+        &self,
+        tx: DbTx<'_>,
+        sign_in: SignIn,
+        bank: &'static str,
+        member_id: i64,
+    ) -> sqlx::Result<bool> {
+        let _storing = self.storing().await;
+        if self.removed_since(sign_in, bank, member_id) {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     pub fn removed_since(&self, sign_in: SignIn, bank: &'static str, member_id: i64) -> bool {

@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 
-# Same shape as ci.yml: only a pull request's stale run is cancelled.
+# Same groups as ci.yml: a pull request's stale run is cancelled, and main analyses its newest commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

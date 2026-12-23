@@ -1,0 +1,27 @@
+{
+  "policies": {
+    "DisableDeveloperTools": true,
+    "BlockAboutConfig": true,
+    "BlockAboutProfiles": true,
+    "BlockAboutAddons": true,
+    "BlockAboutSupport": true,
+    "AllowFileSelectionDialogs": false,
+    "WebsiteFilter": {
+      "Block": ["<all_urls>"],
+      "Exceptions": [
+        "https://revolut.com/*",
+        "https://*.revolut.com/*",
+        "https://hcaptcha.com/*",
+        "https://*.hcaptcha.com/*"
+      ]
+    },
+    "DisableAppUpdate": true,
+    "DisableFeedbackCommands": true,
+    "DisablePasswordReveal": true,
+    "OfferToSaveLogins": false,
+    "PasswordManagerEnabled": false,
+    "DisableProfileImport": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true
+  }
+}

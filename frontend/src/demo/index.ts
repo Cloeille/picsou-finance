@@ -2069,17 +2069,18 @@ const demoTrStatus = {
   lastSyncCompletedAt: null,
   lastSyncError: null,
   maskedPhone: '+33 * ** ** ** 78',
+  connectedAt: null,
 }
 handlers.set(key('GET', '/tr/status'), () => demoTrStatus)
 
 // Trade Republic - initiate auth
 handlers.set(key('POST', '/tr/auth/initiate'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - reconnect with the stored phone (PIN or password only)
 handlers.set(key('POST', '/tr/auth/reconnect'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - complete auth
