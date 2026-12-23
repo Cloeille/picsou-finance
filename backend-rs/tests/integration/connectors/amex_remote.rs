@@ -537,7 +537,7 @@ async fn the_view_takes_its_https_origin_from_a_proxy_that_forwards_wss() {
 }
 
 #[derive(Clone, Default)]
-struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
 impl Write for LogBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -550,17 +550,17 @@ impl Write for LogBuffer {
 }
 
 impl LogBuffer {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
     }
 }
 
-struct CaptureGuard {
+pub(crate) struct CaptureGuard {
     _subscriber: tracing::subscriber::DefaultGuard,
     _lock: tokio::sync::MutexGuard<'static, ()>,
 }
 
-async fn capture_logs() -> (LogBuffer, CaptureGuard) {
+pub(crate) async fn capture_logs() -> (LogBuffer, CaptureGuard) {
     let lock = crate::LOG_CAPTURE.lock().await;
     let logs = LogBuffer::default();
     let writer = logs.clone();
