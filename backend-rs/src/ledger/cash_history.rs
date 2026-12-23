@@ -66,6 +66,21 @@ pub fn merged(stored: &CashByDay, read: &CashByDay) -> CashByDay {
         .collect()
 }
 
+/// What to store after a read: `after`, except on the days `kept`, whose drawn figure still counts
+/// the cash of `before`. The stored cash of a day is thus always the one its figure counts, and a
+/// later read that finds another one draws the day again.
+pub fn keeping(after: &CashByDay, before: &CashByDay, kept: &[NaiveDate]) -> CashByDay {
+    let mut cash = after.clone();
+    // The day after a kept one goes on with the cash now known.
+    for next in kept.iter().filter_map(|day| day.succ_opt()) {
+        cash.entry(next).or_insert_with(|| on(after, next));
+    }
+    for day in kept {
+        cash.insert(*day, on(before, *day));
+    }
+    cash
+}
+
 /// Stores `read` over the account's days from its first one, as [`merged`] does.
 pub async fn store(conn: &mut DbHandle<'_>, account_id: i64, read: &CashByDay) -> sqlx::Result<()> {
     let Some(first) = read.keys().next() else {

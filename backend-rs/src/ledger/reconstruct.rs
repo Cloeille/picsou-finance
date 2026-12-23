@@ -175,12 +175,10 @@ pub enum Redrawn {
 /// In both exceptions the day takes the replay's figures. It keeps its own if the replay has none,
 /// or if shares it held have left since without a trade and the replay values it otherwise.
 ///
-/// - The day's cash was known and did not change: the row is left alone, unless it is one of those
-///   kept without their cash, which shows when the replay's securities are, to the cent, the whole
-///   row, value and basis. It then gets its cash.
-///
 /// No row is removed; a day before the first trade, a point a sync wrote on its own day and a MANUAL
-/// row are not touched. Returns how many days were written.
+/// row are not touched. Returns how many days were written, and the days kept: their figure still
+/// counts the cash known before, which the caller stores for them ([`cash_history::keeping`]) so
+/// that the next sync sees the difference again.
 #[allow(clippy::too_many_arguments)]
 async fn draw_with_cash(
     conn: &mut DbHandle<'_>,
@@ -191,7 +189,7 @@ async fn draw_with_cash(
     now: DateTime<Utc>,
     zone: Tz,
     (before, after): (&CashByDay, &CashByDay),
-) -> AppResult<usize> {
+) -> AppResult<(usize, Vec<NaiveDate>)> {
     let trades: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
@@ -202,7 +200,7 @@ async fn draw_with_cash(
         })
         .collect();
     let Some(from) = trades.iter().map(|tx| tx.date).min() else {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     };
     let replay = securities(conn, account, prices, ledger, as_of, zone, after, true).await?;
     let replayed: HashMap<NaiveDate, &NewSnapshot> =
@@ -211,7 +209,7 @@ async fn draw_with_cash(
         snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
             .await?;
     let known = |cash: &CashByDay, day: NaiveDate| cash.range(..=day).next().is_some();
-    let (mut corrected, mut kept) = (0, 0);
+    let (mut corrected, mut kept) = (0, Vec::new());
     for row in stored
         .iter()
         .filter(|row| is_drawn(row, zone) && known(after, row.date))
@@ -220,35 +218,29 @@ async fn draw_with_cash(
             cash_history::on(before, row.date),
             cash_history::on(after, row.date),
         );
-        let day = replayed.get(&row.date);
-        let without_cash = day.is_some_and(|day| {
-            day.balance - is == row.balance && day.invested_amount - is == row.invested_amount
-        });
         let was_known = known(before, row.date);
         let late_trade = || {
             trades
                 .iter()
                 .any(|tx| tx.date <= row.date && tx.created_at > row.created_at)
         };
-        let figures = if was_known && was == is {
-            if !without_cash {
-                continue;
-            }
-            day.map(|day| (day.balance, day.invested_amount))
-        } else if was_known || late_trade() {
+        if was_known && was == is {
+            continue;
+        }
+        let figures = if was_known || late_trade() {
             // Shares gone since without a trade are taken off every past day: a replay that then
             // values the day's securities otherwise than they were drawn may be the wrong one.
-            day.filter(|day| {
-                !replay.trimmed.contains(&row.date)
-                    || day.balance - is == row.balance
-                    || day.balance - is == row.balance - was
-            })
-            .map(|day| (day.balance, day.invested_amount))
+            replayed
+                .get(&row.date)
+                .filter(|day| {
+                    !replay.trimmed.contains(&row.date) || day.balance - is == row.balance - was
+                })
+                .map(|day| (day.balance, day.invested_amount))
         } else {
             Some((row.balance + is, row.invested_amount + is))
         };
         let Some((balance, invested)) = figures else {
-            kept += 1;
+            kept.push(row.date);
             continue;
         };
         if (balance, invested) != (row.balance, row.invested_amount) {
@@ -256,10 +248,11 @@ async fn draw_with_cash(
             corrected += 1;
         }
     }
-    if kept > 0 {
+    if !kept.is_empty() {
         tracing::warn!(
-            "{kept} past day(s) of account {} could not be drawn again after a late operation, and \
-             keep their balance until a replay agrees with it",
+            "{} past day(s) of account {} could not be drawn again after a late operation, and keep \
+             their balance until they can be",
+            kept.len(),
             account.id
         );
     }
@@ -270,7 +263,8 @@ async fn draw_with_cash(
         .filter(|day| !taken.contains(&day.date))
         .cloned()
         .collect();
-    Ok(corrected + persist(conn, account, &holes, now).await?)
+    let filled = persist(conn, account, &holes, now).await?;
+    Ok((corrected + filled, kept))
 }
 
 /// Whether a reconstruction drew a day of the account before `as_of`: a row
@@ -672,7 +666,7 @@ async fn sweep(
                     AccountType::Pea | AccountType::CompteTitres
                 )
             {
-                let written = draw_with_cash(
+                let (written, kept) = draw_with_cash(
                     &mut savepoint.as_handle(),
                     account,
                     &prices,
@@ -683,7 +677,10 @@ async fn sweep(
                     (stored_cash, &cash),
                 )
                 .await?;
-                cash_history::store(&mut savepoint.as_handle(), account.id, read_cash).await?;
+                let counted = cash_history::keeping(&cash, stored_cash, &kept);
+                if counted != *stored_cash {
+                    cash_history::store(&mut savepoint.as_handle(), account.id, &counted).await?;
+                }
                 return Ok(Some(written));
             }
             reconstruct_with_ledger(

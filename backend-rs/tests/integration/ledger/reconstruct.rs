@@ -5063,3 +5063,125 @@ async fn an_ibkr_account_keeps_its_own_pass() {
     // Its days are drawn again with that cash by the IBKR import, once, not by this sweep.
     assert_eq!(snapshots_of(&app, pea.id).await, drawn);
 }
+
+/// Takes the prices of these days away, or gives them back.
+async fn prices_away(app: &TestApp, days: &[u64], away: bool) {
+    let (from, to) = if away {
+        ("SPLIT", "AWAY")
+    } else {
+        ("AWAY", "SPLIT")
+    };
+    for day in days {
+        picsou::db::query("UPDATE price_snapshot SET ticker = $1 WHERE ticker = $2 AND date = $3")
+            .bind(to)
+            .bind(from)
+            .bind(days_ago(*day))
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    }
+}
+
+async fn balances_only(app: &TestApp, pea: &Account) -> Vec<Decimal> {
+    balances_of(app, pea.id)
+        .await
+        .into_iter()
+        .map(|(_, balance)| balance)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_known_cash_that_changes_without_a_price_is_counted_when_the_price_is_back() {
+    // Days kept one after the other, then apart: the day after each goes on with the new cash.
+    for missing in [&[1][..], &[4, 3], &[4, 2]] {
+        let (app, member) = app().await;
+        let pea = pea_split_since(&app, member, &[(4, "100")]).await;
+        holds(&app, &pea, "SPLIT", "100").await;
+        assert_eq!(balances_only(&app, &pea).await[..4], ["1000"; 4].map(d));
+
+        prices_away(&app, missing, true).await;
+        let read = || Some(cash(&[(4, "120")]));
+        let written = 4 - missing.len();
+        assert_eq!(sync_with_cash(&app, member, &pea, read()).await, written);
+        let expected = [4, 3, 2, 1].map(|ago| {
+            d(if missing.contains(&ago) {
+                "1000"
+            } else {
+                "1020"
+            })
+        });
+        assert_eq!(balances_only(&app, &pea).await[..4], expected);
+        // Asked again without a price, then a sync that could not read the page.
+        assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 0);
+        assert_eq!(sync_with_cash(&app, member, &pea, None).await, 0);
+
+        prices_away(&app, missing, false).await;
+
+        assert_eq!(
+            sync_with_cash(&app, member, &pea, read()).await,
+            missing.len()
+        );
+        let drawn = snapshots_of(&app, pea.id).await;
+        for day in &drawn[..4] {
+            assert_eq!((day.1, day.2), (d("1020"), d("1020")));
+        }
+        for _ in 0..3 {
+            assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 0);
+        }
+        assert_eq!(snapshots_of(&app, pea.id).await, drawn);
+    }
+}
+
+#[tokio::test]
+async fn a_day_kept_with_wrong_shares_gets_both_the_shares_and_the_cash() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[]).await;
+    // Ten more shares stored after the days were drawn, while yesterday has no price.
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "SPLIT",
+        "10",
+        "9",
+    )
+    .await;
+    stored_an_hour_later(&app, "quantity = 10").await;
+    holds(&app, &pea, "SPLIT", "110").await;
+    prices_away(&app, &[1], true).await;
+    let read = || Some(cash(&[(4, "50")]));
+    sync_with_cash(&app, member, &pea, read()).await;
+    assert_eq!(
+        balances_only(&app, &pea).await[..4],
+        ["950", "1040", "1040", "900"].map(d)
+    );
+
+    prices_away(&app, &[1], false).await;
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 1);
+
+    assert_eq!(balances_only(&app, &pea).await[3], d("1040"));
+}
+
+#[tokio::test]
+async fn an_alias_rebuild_during_the_wait_is_completed_by_the_next_sync() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[(4, "100")]).await;
+    holds(&app, &pea, "SPLIT", "100").await;
+    prices_away(&app, &[1], true).await;
+    let read = || Some(cash(&[(4, "120")]));
+    sync_with_cash(&app, member, &pea, read()).await;
+    prices_away(&app, &[1], false).await;
+
+    // Drawn with the cash its figure counted, as every other day.
+    reconstruct::rebuild_securities_history(&app.state, member, "SPLIT")
+        .await
+        .unwrap();
+    assert_eq!(
+        balances_only(&app, &pea).await[..4],
+        ["1020", "1020", "1020", "1000"].map(d)
+    );
+
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 1);
+    assert_eq!(balances_only(&app, &pea).await[..4], ["1020"; 4].map(d));
+}
