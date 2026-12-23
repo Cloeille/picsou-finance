@@ -12,7 +12,7 @@ use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 fn d(value: &str) -> Decimal {
     value.parse().unwrap()
@@ -108,12 +108,22 @@ async fn read(app: &TestApp, from: &str, listed: &[Split]) -> Vec<StoredSplit> {
 
 /// A reading made `later` days after the TestApp clock.
 async fn read_on(app: &TestApp, later: i64, from: &str, listed: &[Split]) -> Vec<StoredSplit> {
-    let now = app.state.clock.now() + chrono::Duration::days(later);
+    let at = app.state.clock.now() + chrono::Duration::days(later);
+    read_at(app, at, from, listed).await
+}
+
+async fn read_at(
+    app: &TestApp,
+    read_at: DateTime<Utc>,
+    from: &str,
+    listed: &[Split],
+) -> Vec<StoredSplit> {
     let reading = SplitReading {
         from: day(from),
+        read_at,
         splits: listed.to_vec(),
     };
-    splits::record(&app.state.db, "ACME", &reading, now)
+    splits::record(&app.state.db, app.state.clock.zone(), "ACME", &reading)
         .await
         .unwrap();
     stored(app, "ACME").await
@@ -232,6 +242,81 @@ async fn a_replacement_brought_by_a_short_reading_doubts_the_split_before_its_wi
 }
 
 #[tokio::test]
+async fn a_doubt_brought_by_a_short_reading_is_not_cleared_the_same_day() {
+    let app = TestApp::builder().spawn().await;
+    let first = split("2025-06-02", "2", "1");
+    read(&app, "2025-01-01", &[first]).await;
+    // Another event with the same ratio, in a window that leaves the first one out.
+    let other = split("2025-06-25", "2", "1");
+    assert!(read_on(&app, 7, "2025-06-04", &[other]).await[0].doubtful);
+    let both = [first, other];
+    assert!(read_on(&app, 7, "2025-01-01", &both).await[0].doubtful);
+    assert!(!read_on(&app, 8, "2025-01-01", &both).await[0].doubtful);
+}
+
+#[tokio::test]
+async fn an_answer_recorded_after_midnight_counts_for_the_day_it_was_received() {
+    let yahoo = MockServer::start().await;
+    let app = spawn(&yahoo).await;
+    let known = split("2025-12-10", "1", "25");
+    // In doubt since today.
+    read(&app, "2025-01-01", &[split("2025-12-10", "1", "20")]).await;
+    assert!(read(&app, "2025-01-01", &[known]).await[0].doubtful);
+
+    let mut body = chart(&[("2025-12-10", 1.0, 25.0)]);
+    body["chart"]["result"][0]["meta"]["currency"] = json!("USD");
+    let ok = ResponseTemplate::new(200).set_body_json(body);
+    stub(&yahoo, "ACME", ok, 1).await;
+    // The day ends while the exchange rate is awaited.
+    let clock = app.clock.clone();
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(move |_: &Request| {
+            clock.advance(std::time::Duration::from_secs(86_400));
+            ResponseTemplate::new(200).set_body_json(chart(&[]))
+        })
+        .expect(1)
+        .mount(&yahoo)
+        .await;
+    let received = app.state.clock.now();
+
+    let tickers = BTreeSet::from(["ACME".to_owned()]);
+    let prices = app.state.market.prices();
+    let saved = prices
+        .backfill_historical_prices(&tickers, day("2025-11-01"), false)
+        .await;
+    assert_eq!(saved, 2);
+    assert!(app.state.clock.now() > received);
+    assert!(stored(&app, "ACME").await[0].doubtful);
+    assert_eq!(last_reading(&app, "ACME").await, received);
+}
+
+#[tokio::test]
+async fn an_older_answer_recorded_last_neither_confirms_nor_goes_back() {
+    let app = TestApp::builder().spawn().await;
+    read(&app, "2025-01-01", &[split("2025-06-10", "1", "25")]).await;
+    let changed = [split("2025-06-10", "1", "20")];
+    assert!(read_on(&app, 8, "2025-01-01", &changed).await[0].doubtful);
+    let latest = last_reading(&app, "ACME").await;
+    assert!(read_on(&app, 7, "2025-01-01", &changed).await[0].doubtful);
+    assert_eq!(last_reading(&app, "ACME").await, latest);
+}
+
+#[tokio::test]
+async fn the_day_of_a_reading_is_the_one_of_the_application_zone() {
+    let app = TestApp::builder()
+        .env("APP_TIMEZONE", "Pacific/Auckland")
+        .spawn()
+        .await;
+    // 13:00 UTC on the 15th is the 16th in Auckland, where the line is listed that day.
+    let first = day("2026-01-15").and_hms_opt(13, 0, 0).unwrap().and_utc();
+    read_at(&app, first, "2026-01-16", &[]).await;
+    let next = first + chrono::Duration::days(7);
+    read_at(&app, next, "2026-01-16", &[]).await;
+    assert_eq!(last_reading(&app, "ACME").await, next);
+}
+
+#[tokio::test]
 async fn a_split_that_comes_back_to_its_first_date_is_trusted_there() {
     let app = TestApp::builder().spawn().await;
     let mut rows = Vec::new();
@@ -299,6 +384,39 @@ async fn an_unreadable_event_is_not_taken_for_no_split() {
     assert_eq!(checked(&app, "ACME").await, None);
     assert_eq!(splits::refresh_stale(&app.state, 40).await.unwrap(), 0);
     assert_eq!(checked(&app, "ACME").await, Some(false));
+}
+
+#[tokio::test]
+async fn a_split_list_of_another_type_is_not_taken_for_no_split() {
+    let with_events = |events: Value| {
+        let mut body = chart(&[]);
+        body["chart"]["result"][0]["events"] = events;
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    for (events, is_a_reading) in [
+        (json!({"splits": [1]}), false),
+        (json!({"splits": "none"}), false),
+        (json!([1]), false),
+        (json!({"splits": {}}), true),
+        (json!({"splits": null}), true),
+        (json!({}), true),
+        (json!(null), true),
+    ] {
+        let yahoo = MockServer::start().await;
+        stub(&yahoo, "ACME", with_events(events.clone()), 1).await;
+        let app = spawn(&yahoo).await;
+        app.state
+            .market
+            .prices()
+            .backfill_historical_prices(
+                &BTreeSet::from(["ACME".to_owned()]),
+                day("2025-11-01"),
+                false,
+            )
+            .await;
+        let expected = is_a_reading.then_some(true);
+        assert_eq!(checked(&app, "ACME").await, expected, "{events}");
+    }
 }
 
 #[tokio::test]

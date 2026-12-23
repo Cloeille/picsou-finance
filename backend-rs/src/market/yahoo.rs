@@ -1027,12 +1027,14 @@ impl YahooFinance {
                     }
                 }
                 let zone = self.clock.zone();
+                // Before the exchange rate is awaited: the answer is evidence of this day.
+                let read_at = self.clock.now();
                 let day_of = |epoch| {
                     DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&zone).date_naive())
                 };
                 // A chart without a single bar vouches for nothing. Nor does it for the days before
-                // its first one: a named range, or a share listed later. The first day is not vouched for: an exchange
-                // ahead of this zone may have opened before the window did.
+                // its first one: a named range, or a share listed later. The first day is not
+                // vouched for: an exchange ahead of this zone may have opened before the window did.
                 let reading = chart
                     .as_ref()
                     .filter(|_| to >= self.clock.today())
@@ -1040,7 +1042,8 @@ impl YahooFinance {
                         let first = first_covered(c).and_then(day_of)?;
                         Some(SplitReading {
                             from: first.max(from) + chrono::Days::new(1),
-                            splits: splits::parse(c, self.clock.now())?,
+                            read_at,
+                            splits: splits::parse(c, read_at)?,
                         })
                     })
                     .filter(|reading| reading.from <= self.clock.today());
@@ -1085,9 +1088,11 @@ impl YahooFinance {
             Ok(chart) => chart
                 .and_then(|chart| {
                     let first = DateTime::from_timestamp(first_covered(&chart)?, 0)?;
+                    let read_at = self.clock.now();
                     Some(SplitReading {
                         from: first.with_timezone(&zone).date_naive().max(from),
-                        splits: splits::parse(&chart, self.clock.now())?,
+                        read_at,
+                        splits: splits::parse(&chart, read_at)?,
                     })
                 })
                 .ok_or_else(|| YahooError::Transport("empty or unreadable chart".to_owned())),

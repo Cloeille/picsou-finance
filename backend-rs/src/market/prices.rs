@@ -521,7 +521,7 @@ impl PriceService {
             let (series, splits) = self.historical_prices(&ticker, &crypto, from, to).await;
             if let Some(reading) = splits
                 && let Err(e) =
-                    super::splits::record(&self.db, &ticker, &reading, self.clock.now()).await
+                    super::splits::record(&self.db, self.clock.zone(), &ticker, &reading).await
             {
                 tracing::warn!("Could not record the splits of {ticker}: {e}");
             }

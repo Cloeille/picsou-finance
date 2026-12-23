@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::metals;
 use super::num::{json_decimal, json_i64};
@@ -46,19 +47,21 @@ pub struct StoredSplit {
     pub denominator: Decimal,
     pub doubtful: bool,
     pub missed_reads: i32,
-    /// The day of the last reading that covered it.
+    /// The day of the last reading that covered it, or cast doubt on it.
     pub read_on: NaiveDate,
 }
 
-/// The splits of one chart answer, and the first day it can vouch for.
+/// The splits of one chart answer, the first day it can vouch for, and when it was received: what
+/// is done with it afterwards (an exchange rate, say) may end on a later day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitReading {
     pub from: NaiveDate,
+    pub read_at: DateTime<Utc>,
     pub splits: Vec<Split>,
 }
 
-/// The splits a chart lists, by date. None when one of them has no readable date or ratio: the
-/// answer is then no reading at all, never "no split".
+/// The splits a chart lists, by date. None when the list is there but is no list, or when one of
+/// them has no readable date or ratio: the answer is then no reading at all, never "no split".
 /// Yahoo dates an event at the market open: its day is the exchange's, not the UTC one, which is
 /// the day before in Sydney. Two events of one day (a split and a spin-off) are one ratio: the
 /// prices are adjusted for both. A split announced for a later day is left for a later reading.
@@ -80,12 +83,11 @@ pub(super) fn parse(chart: &Value, now: DateTime<Utc>) -> Option<Vec<Split>> {
     };
     let today = day_at(now.timestamp());
     let mut by_date: BTreeMap<NaiveDate, Vec<Split>> = BTreeMap::new();
-    let events = chart
-        .pointer("/events/splits")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|events| events.values());
-    for event in events {
+    let listed = match object_or_absent(chart.get("events"))? {
+        Some(events) => object_or_absent(events.get("splits"))?,
+        None => None,
+    };
+    for event in listed.into_iter().flat_map(Map::values) {
         let ex_date = event.get("date").and_then(json_i64).and_then(day_at)?;
         // Not read at all: what Yahoo says of it may still change.
         if today.is_some_and(|today| ex_date > today) {
@@ -117,6 +119,14 @@ pub(super) fn parse(chart: &Value, now: DateTime<Utc>) -> Option<Vec<Split>> {
         splits.push(all);
     }
     Some(splits)
+}
+
+/// A field that must hold an object: Some(None) when it is absent, None when it is something else.
+fn object_or_absent(field: Option<&Value>) -> Option<Option<&Map<String, Value>>> {
+    match field {
+        None | Some(Value::Null) => Some(None),
+        Some(found) => found.as_object().map(Some),
+    }
 }
 
 /// Whether NUMERIC(20, 8) holds it as a ratio's term.
@@ -181,14 +191,10 @@ impl StoredSplit {
 /// and ratio, but any contradiction marks it doubtful: another ratio, two readings in a row on
 /// different days without it ([`MISSED_READS_BEFORE_DOUBT`]), or one reading that lists a
 /// possible replacement instead. A reading on a later day that lists it as stored clears the
-/// doubt.
-pub async fn record(
-    db: &Db,
-    ticker: &str,
-    reading: &SplitReading,
-    now: DateTime<Utc>,
-) -> sqlx::Result<()> {
-    let today = now.date_naive();
+/// doubt. The days are those of `zone`, the application's, as the first day of a reading is.
+pub async fn record(db: &Db, zone: Tz, ticker: &str, reading: &SplitReading) -> sqlx::Result<()> {
+    let day_of = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive();
+    let today = day_of(reading.read_at);
     let mut tx = db.begin().await?;
     // Written first: it serialises two readings of one ticker on both engines.
     let before: Established = crate::db::query_as(
@@ -202,9 +208,7 @@ pub async fn record(
     // A window that starts after the day of the last reading leaves a hole: the period known before
     // stays as it was, until the weekly pass reads the whole of it again.
     let from = match (before.checked_from, before.checked_at) {
-        (Some(known), Some(at)) => {
-            (reading.from <= at.date_naive()).then(|| known.min(reading.from))
-        }
+        (Some(known), Some(at)) => (reading.from <= day_of(at)).then(|| known.min(reading.from)),
         _ => Some(reading.from),
     };
     if let Some(from) = from {
@@ -213,7 +217,12 @@ pub async fn record(
         )
         .bind(ticker)
         .bind(from)
-        .bind(now)
+        // An answer received earlier may be recorded after a later one.
+        .bind(
+            before
+                .checked_at
+                .map_or(reading.read_at, |at| at.max(reading.read_at)),
+        )
         .execute(&mut tx)
         .await?;
     }
@@ -258,30 +267,33 @@ pub async fn record(
     for known in &stored {
         let before = known.split();
         let mut after = known.clone();
-        let first_today = known.read_on != today;
+        let later_day = known.read_on < today;
         match matched.get(&known.id) {
             Some(seen) => {
                 after.missed_reads = 0;
-                after.read_on = today;
+                after.read_on = known.read_on.max(today);
                 if !seen.same_ratio(&before) {
                     after.numerator = seen.numerator;
                     after.denominator = seen.denominator;
                     after.doubtful = true;
-                } else if first_today && seen.ex_date == known.ex_date {
+                } else if later_day && seen.ex_date == known.ex_date {
                     // Listed as stored, on a later day. A moved date is confirmed by the next one.
                     after.doubtful = false;
                 }
                 after.ex_date = seen.ex_date;
             }
             // Out of the window asked: the reading says nothing about it, unless it brings a new
-            // event that may be this one.
+            // event that may be this one. That day cannot clear the doubt it brought.
             None if known.ex_date < reading.from => {
-                after.doubtful |= new.iter().any(|n| n.may_replace(&before));
+                if new.iter().any(|n| n.may_replace(&before)) {
+                    after.doubtful = true;
+                    after.read_on = known.read_on.max(today);
+                }
             }
             None => {
-                after.read_on = today;
+                after.read_on = known.read_on.max(today);
                 // At most one a day: two restarts in a minute are one piece of evidence.
-                if first_today || known.missed_reads == 0 {
+                if later_day || known.missed_reads == 0 {
                     after.missed_reads = known.missed_reads.saturating_add(1);
                 }
                 let replaced = matched.values().chain(&new).any(|n| n.may_replace(&before));
@@ -322,7 +334,7 @@ pub async fn record(
         .bind(split.numerator)
         .bind(split.denominator)
         .bind(today)
-        .bind(now)
+        .bind(reading.read_at)
         .execute(&mut tx)
         .await?
         .rows_affected();
@@ -446,14 +458,16 @@ pub async fn refresh_stale(state: &AppState, limit: usize) -> AppResult<usize> {
             .await;
         let now = state.clock.now();
         match reading {
-            Ok(reading) => match record(&state.db, &line.ticker, &reading, now).await {
-                Ok(()) => read += 1,
-                // Answered but not stored: it keeps its place.
-                Err(e) => {
-                    tracing::warn!("Could not record the splits of {}: {e}", line.ticker);
-                    continue;
+            Ok(reading) => {
+                match record(&state.db, state.clock.zone(), &line.ticker, &reading).await {
+                    Ok(()) => read += 1,
+                    // Answered but not stored: it keeps its place.
+                    Err(e) => {
+                        tracing::warn!("Could not record the splits of {}: {e}", line.ticker);
+                        continue;
+                    }
                 }
-            },
+            }
             // Not the ticker's fault: it keeps its place.
             Err(_) if cooldown.active() => continue,
             Err(e) => tracing::warn!("Split lookup failed for {}: {e}", line.ticker),

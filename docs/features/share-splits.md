@@ -48,7 +48,8 @@ Splits come from two places:
 - A stored split follows Yahoo, but a contradiction makes it doubtful: another ratio on its date,
   two readings in a row on different days that cover its date without listing it, or a single one
   that lists instead the same ratio within a month, or another ratio within five days. A reading
-  on a later day that lists it as stored, on the same date, clears the doubt.
+  on a later day that lists it as stored, on the same date, clears the doubt. The day of a reading is
+  the one its answer was received on, in the application's time zone.
 - An event with the same ratio within five days of a stored one is the same event: the row takes
   the new date. The ratio decides, because a company can split and spin off in one week.
 - A ticker of the coin registry is never read, whatever its account: Yahoo may list a company under
@@ -57,8 +58,10 @@ Splits come from two places:
   starts at its first trade day, and an older split is neither confirmed nor missed.
 - The lines of accounts never priced from market quotes (`providers::NEVER_MARKET_PRICED`, synced
   Linxea contracts) are not read: their codes may be another company's symbol.
-- An answer with an event that cannot be read (no date, a zero ratio) counts as no reading.
+- An answer with an event that cannot be read (no date, a zero ratio), or whose list of splits is
+  not an object, counts as no reading.
 - Two events on one day are stored as one ratio, their product: the prices are adjusted for both.
+  The same ratio listed twice that day counts once: 2:1, 1.1:1 and 2:1 give 2.2, not 4.4.
 - Only the weekly pass asks for the whole period, so only it moves `last_pass_at`. A backfill of a
   few days must not make a ticker look freshly read.
 - A reading that starts after the day of the previous one leaves a hole. The period known before is

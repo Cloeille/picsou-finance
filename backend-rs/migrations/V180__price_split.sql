@@ -4,8 +4,9 @@
 -- for 1-for-25). Yahoo adjusts its past prices for them, while a ledger keeps the quantities as
 -- they were traded. Yahoo files a spin-off here too (1100 for 1000, say): its price is adjusted, its
 -- share count is not. doubtful: Yahoo has since given another ratio for the event, left it out of
--- missed_reads readings in a row that covered its date, or listed instead one that may replace it. read_on: the day of the last reading
--- that covered it, so that two readings of one day count once.
+-- missed_reads readings in a row that covered its date, or listed instead one that may replace it.
+-- read_on: the day of the last reading that covered it or cast doubt on it, so that two readings of
+-- one day count once.
 CREATE TABLE IF NOT EXISTS price_split (
     id           BIGSERIAL      PRIMARY KEY,
     ticker       VARCHAR(30)    NOT NULL,

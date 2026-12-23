@@ -430,9 +430,10 @@ async fn crypto_learning_guards_with_yahoo_dominance_and_drops_old_stock_snapsho
     };
     let reading = picsou::market::splits::SplitReading {
         from: "2025-01-01".parse().unwrap(),
+        read_at: app.state.clock.now(),
         splits: vec![split],
     };
-    picsou::market::splits::record(&app.state.db, "NEWC", &reading, app.state.clock.now())
+    picsou::market::splits::record(&app.state.db, app.state.clock.zone(), "NEWC", &reading)
         .await
         .unwrap();
 
