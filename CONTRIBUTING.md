@@ -92,7 +92,7 @@ Documentation lives in `docs/` and is written in **English**:
   your diff against `origin/main`.
 - **Keep `main` releasable.** Only complete slices merge, with no feature-flag framework. A change
   that needs several pull requests keeps its later parts in draft until they are ready to ship.
-- **One release a week**, unless a security or data-loss fix cannot wait.
+- **One release every week or two**, unless a security or data-loss fix cannot wait.
 - **Version numbers.** Every release bumps the patch number (`1.3.2`, `1.3.3`, …). A minor bump
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
