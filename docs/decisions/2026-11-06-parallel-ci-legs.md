@@ -127,7 +127,8 @@ A draft too large for the path filter (3000 files) runs everything, as any such 
   every `backend-rs/**` PR (proving the shell builds and links, and catching missing
   `desktop/src-tauri/Cargo.lock` updates). Windows and macOS now run on PRs only when `desktop/**`,
   the Python/Playwright pins or shared desktop sidecar libraries under `services/base/`, or
-  `*workflows` change, and continue to run on every push to `main`.
+  `*workflows` change, and continue to run on every push to `main` (macOS every night since
+  [2026-12-23](./2026-12-23-one-main-ci-run-at-a-time.md)).
 - **`release-deployment` scoped on PRs (#1009):** since moving to the Rust backend, physical schema
   parity and the `picsou migrate`/`verify` CLI are already covered by `backend-rs` integration tests
   on PostgreSQL 16 and SQLite. To avoid leaving a blind spot on the production Vite bundle, the
