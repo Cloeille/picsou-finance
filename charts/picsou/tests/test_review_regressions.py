@@ -277,6 +277,17 @@ class ReviewRegressionsTest(unittest.TestCase):
         )
         self.assertNotIn("shareProcessNamespace", revolut["spec"]["template"]["spec"])
 
+    def test_camoufox_sidecars_get_the_memory_compose_gives_them(self):
+        limits = {
+            r["metadata"]["name"]: r["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"]
+            for r in self.resources()
+            if r["kind"] == "Deployment" and r["metadata"]["name"].endswith("-auth")
+        }
+        self.assertEqual(
+            {name for name, memory in limits.items() if memory == "2Gi"},
+            {"picsou-bnp-auth", "picsou-bricks-auth", "picsou-premiere-brique-auth", "picsou-revolut-auth"},
+        )
+
     def test_amex_auth_mounts_an_in_memory_dev_shm_sized_like_compose(self):
         def amex(resources):
             deployment = next(

@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-mod euro_info_login;
+pub(crate) mod euro_info_login;
 
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")

@@ -4,7 +4,9 @@ use rust_decimal::Decimal;
 use serde_json::json;
 use wiremock::MockServer;
 
-use super::support::{admin, answer, app_with_sidecar, count, d, fail, member, n};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, count, d, fail, keep_by_hand, member, n,
+};
 
 const URL: &str = "DEGIRO_AUTH_URL";
 
@@ -607,4 +609,20 @@ async fn an_old_portfolio_response_cannot_expire_or_overwrite_a_new_login() {
         let report = results.iter().find(|r| r.source == "degiro").unwrap();
         assert_eq!(report.status, SyncStatus::Skipped, "stale {code}");
     }
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    let (app, _) = connected(&sidecar).await;
+    let client = app.login_admin().await;
+    answer(&sidecar, "/portfolio", portfolio()).await;
+    assert_eq!(client.post("/api/degiro/sync").send().await.status, 200);
+    keep_by_hand(&app, &client, "degiro-portfolio").await;
+
+    let synced = client.post("/api/degiro/sync").send().await;
+
+    assert_eq!(synced.status, 200, "{}", synced.text());
+    assert_eq!(synced.json()["type"], "PEER_LOAN");
+    assert_left_alone(&app, "degiro-portfolio").await;
 }

@@ -2,6 +2,7 @@
 
 mod okx;
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use chrono::NaiveDate;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::exchanges;
@@ -1446,4 +1447,29 @@ async fn a_kraken_nano_holding_synced_before_the_xno_rename_keeps_its_cost_basis
         )],
         "the NANO holding carries over to XNO with the member's cost basis"
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone() {
+    let server = MockServer::start().await;
+    binance_quantity(&server, "1", "0").await;
+    let app = app_with(&server).await;
+    price(&app, "BTC", "50000").await;
+    let client = app.login_admin().await;
+    let added = add_binance(&client).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let session_id: i64 = picsou::db::query_scalar("SELECT id FROM crypto_exchange_session")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    keep_by_hand(&app, &client, "crypto_exchange_binance").await;
+
+    let response = client
+        .post(&format!("{EXCHANGE}/{session_id}/sync"))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json()["type"], "PEER_LOAN");
+    assert_left_alone(&app, "crypto_exchange_binance").await;
 }

@@ -602,6 +602,22 @@ class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
                 await _collect_accounts(client, today=TODAY)
         self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
 
+    async def test_a_redirect_to_the_sign_in_or_logout_page_expires_the_session(self):
+        for location in ("/se-deconnecter?expire=1", "https://clients.boursobank.com/connexion/"):
+            for page in ("/trading/accounts/summary/", "/positions"):
+                with self.subTest(location=location, page=page):
+                    usual = per_handler()
+
+                    def handler(request, page=page, location=location, usual=usual):
+                        if page in request.url.path:
+                            return httpx.Response(302, headers={"Location": location})
+                        return usual(request)
+
+                    async with build_client(handler) as client:
+                        with self.assertRaises(HTTPException) as raised:
+                            await _collect_accounts(client, today=TODAY)
+                    self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
     async def test_a_trading_board_outage_fails_the_whole_sync(self):
         # Not "the PEA is worth its cash now": that would write a false loss
         # into the net-worth series.
@@ -611,13 +627,27 @@ class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
         self.assertEqual(raised.exception.headers, {"X-Picsou-Upstream-Transient": "1"})
 
-    async def test_a_portfolio_that_does_not_reconcile_is_refused(self):
+    async def test_an_unreadable_securities_account_is_skipped_and_the_other_accounts_still_sync(self):
         truncated = json.loads(json.dumps(TRADING_SUMMARY))
         truncated[1]["positions"] = []
-        async with build_client(default_handler(trading=truncated)) as client:
-            with self.assertRaises(AccountsFormatError) as raised:
-                await _collect_accounts(client, today=TODAY)
-        self.assertEqual(raised.exception.code, "PORTFOLIO_INCOMPLETE")
+        cases = (
+            ("PORTFOLIO_INCOMPLETE", default_handler(trading=truncated)),
+            ("UPSTREAM_FORMAT_CHANGED", default_handler(trading={"unexpected": True})),
+            ("UPSTREAM_FORMAT_CHANGED", default_handler(trading_status=404)),
+        )
+        for reason, handler in cases:
+            with self.subTest(reason=reason):
+                skipped = []
+                with self.assertLogs("bourso-auth", level="WARNING") as logs:
+                    async with build_client(handler) as client:
+                        accounts = await _collect_accounts(client, today=TODAY, skipped=skipped)
+                # Never a PEA emptied or worth its cash: the backend keeps the last values.
+                self.assertEqual({"CHECKING", "LDDS"}, {account.type for account in accounts})
+                self.assertIn(
+                    SkippedAccount(kind="ACCOUNT_UNREADABLE", reason=reason, externalId=f"bourso_{PEA_ID}"),
+                    skipped,
+                )
+                self.assertFalse(any("143" in line or "140 000" in line for line in logs.output))
 
     async def test_collect_accounts_uses_injected_today_for_movement_window(self):
         # MOVEMENTS_HTML carries "2 octobre 2026": even when the wall clock is

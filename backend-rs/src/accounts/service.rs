@@ -585,7 +585,7 @@ pub async fn update(
     // imported balance becomes the statement the ledger is anchored on, so manual rows count from
     // there. Synced loans and real-estate accounts ignore req.is_manual (legacy form submits always
     // sent true for LOAN and REAL_ESTATE); any other synced account rejects take-over explicitly
-    // because only Enable Banking skips manual accounts on re-sync.
+    // because only Enable Banking lists accounts whose balance it does not refresh.
     let taken_over = if !account.is_manual
         && req.is_manual
         && !matches!(

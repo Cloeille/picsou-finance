@@ -158,6 +158,10 @@ and `euro_information/testing.py`). CI mounts the helpers read-only for image te
 they are absent from published images. The shared packages (`picsou_sidecar`,
 `euro_information`) live in the `python` base, so `chromium`, `camoufox` and every
 sidecar built on them get them.
+`picsou_sidecar.remote_browser` is the Firefox-over-VNC login shared by the sidecars whose
+login refuses an automated browser (Xvnc and Firefox processes, profile readers, attempts and
+the `/remote/*` router; each service supplies a `Bank` and its own Firefox policy file). It needs
+Firefox and Xvnc in the sidecar's own image, not in the base: see [AMEX](amex-sidecar.md).
 
 The publish workflow pushes `sidecar-python`, `sidecar-chromium` and
 `sidecar-camoufox` first, then passes their immutable digests to the sidecar
@@ -317,7 +321,7 @@ cannot read the app's `/data/.secrets/` volume.
 
 - **Internal database network (`db-net`).** In `docker/docker-compose.yml`, `db` attaches only to the internal `db-net` bridge network, shared exclusively with `app`. Connector sidecars, `proxy`, and `ollama` cannot reach `db:5432` over the `default` network. Existing deployments upgraded with `docker/deploy.sh` keep working without recreating `db` immediately because `app` remains attached to `default` as well; run `docker compose -f docker/docker-compose.yml up -d db` once to move an existing `db` container onto `db-net`.
 - **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` with proxies bypassed. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
-- **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
+- **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), Camoufox sidecars (`2g`: `bnp-auth`, `bricks-auth`, `premiere-brique-auth` and `revolut-auth`, whose browser was measured between 1.2 and 1.8 GiB, #1254), the other browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
 
 ### Secrets and the trusted proxy
 

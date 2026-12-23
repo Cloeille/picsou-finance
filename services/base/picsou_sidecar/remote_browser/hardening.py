@@ -1,10 +1,10 @@
-"""Process hardening for the sidecar, applied once at startup."""
+"""Process hardening for the remote-browser sidecars, applied once at startup."""
 
 import ctypes
 import logging
 import sys
 
-log = logging.getLogger("amex-auth")
+log = logging.getLogger(__name__)
 
 PR_SET_DUMPABLE = 4
 
@@ -26,5 +26,5 @@ def make_undumpable() -> bool:
     except (OSError, AttributeError):
         done = False
     if not done:
-        log.warning("AMEX sidecar could not clear the dumpable flag")
+        log.warning("Sidecar could not clear the dumpable flag")
     return done

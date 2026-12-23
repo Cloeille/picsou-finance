@@ -2,9 +2,11 @@
 
 Firefox writes the open tabs to `sessionstore-backups/recovery.jsonlz4` about
 every second (`browser.sessionstore.interval`), and its cookies to
-`cookies.sqlite`. Reading those two files tells which page the card member is on
+`cookies.sqlite`. Reading those two files tells which page the member is on
 and what session they hold, without Marionette, remote debugging or Playwright
-attached to the browser (which Akamai detects, #604).
+attached to the browser (which the banks' bot defences detect, #604, #241).
+
+What counts as a signed-in page, and which domain's cookies matter, is per bank.
 """
 
 import json
@@ -14,15 +16,11 @@ import sqlite3
 import tempfile
 import time
 from typing import Any
-from urllib.parse import urlsplit
 
 MOZLZ4_MAGIC = b"mozLz40\0"
 # A session file is a few hundred KiB; the bound only stops a corrupt size field from allocating.
 MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024
 
-AMEX_DOMAIN = "americanexpress.com"
-DASHBOARD_HOST = "global.americanexpress.com"
-DASHBOARD_PATH_PREFIXES = ("/dashboard", "/overview")
 SESSION_RELATIVE_PATH = os.path.join("sessionstore-backups", "recovery.jsonlz4")
 
 USER_JS = """\
@@ -144,21 +142,10 @@ def selected_tab_url(session: dict[str, Any]) -> str | None:
     return url if isinstance(url, str) else None
 
 
-def is_dashboard_url(url: str | None) -> bool:
-    """A logged-in page: the dashboard or overview on the servicing host. Path only, never the query."""
-    if not url:
-        return False
-    parts = urlsplit(url)
-    return (
-        parts.scheme == "https"
-        and (parts.hostname or "").lower() == DASHBOARD_HOST
-        and parts.path.startswith(DASHBOARD_PATH_PREFIXES)
-    )
-
-
-def is_amex_domain(domain: str) -> bool:
+def domain_matches(domain: str, root: str) -> bool:
+    """True when a cookie's `domain` is `root` or one of its subdomains."""
     host = domain.lstrip(".").lower()
-    return host == AMEX_DOMAIN or host.endswith("." + AMEX_DOMAIN)
+    return host == root or host.endswith("." + root)
 
 
 def _cookie(name: str, value: str, domain: str, path: str, expires: int, http_only: bool, secure: bool) -> dict[str, Any]:
@@ -191,7 +178,7 @@ def sqlite_cookies(profile_dir: str, now: float | None = None) -> list[dict[str,
     if not os.path.exists(source):
         return []
     now = time.time() if now is None else now
-    with tempfile.TemporaryDirectory(prefix="amex-cookies-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="firefox-cookies-") as scratch:
         target = os.path.join(scratch, "cookies.sqlite")
         # Firefox owns these files and may checkpoint, rename or delete them at any moment.
         try:
@@ -230,12 +217,12 @@ def sqlite_cookies(profile_dir: str, now: float | None = None) -> list[dict[str,
     return cookies
 
 
-def merge_amex_cookies(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The `*.americanexpress.com` cookies of every group, the later group winning on name, domain and path."""
+def merge_cookies(root: str, *groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The cookies of `root` and its subdomains from every group, the later group winning on name, domain and path."""
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for group in groups:
         for cookie in group:
-            if is_amex_domain(cookie["domain"]):
+            if domain_matches(cookie["domain"], root):
                 merged[(cookie["name"], cookie["domain"].lstrip("."), cookie["path"])] = cookie
     return list(merged.values())
 

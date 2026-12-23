@@ -182,7 +182,7 @@ pub async fn latest_before<'e>(
         return Ok(Vec::new());
     }
     if let [id] = ids {
-        // One contract needs only a direct lookup in the (account_id, date) index.
+        // One account needs only a direct lookup in the (account_id, date) index.
         return crate::db::query_as(
             "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
              WHERE account_id = $1 AND date < $2 ORDER BY date DESC LIMIT 1",

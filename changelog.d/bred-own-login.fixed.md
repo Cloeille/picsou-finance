@@ -1,0 +1,1 @@
+- **BRED is no longer offered in the Banque Populaire connector (#1298).** BRED customers sign in on bred.fr, which this connector does not support: choosing it always ended with "format changed".

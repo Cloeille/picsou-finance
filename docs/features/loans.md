@@ -57,8 +57,8 @@ and terms that never repay, whose capital outgrows a stored balance, leave the p
 exists. A scheduled loan is also carried back to its start date (`ledger/purchase_history.rs`):
 one DERIVED point at `start_date` with `borrowedAmount`, then one per instalment date with the
 schedule's remaining capital. History is read by changes, so a point per instalment is enough: a
-property's or a loan's last point before the displayed window seeds it (`history_changes`), as an
-insurer's last statement does, so a purchase older than the window still counts in it.
+property's or a loan's last point before the displayed window seeds it (`history_changes`), as any
+account's does, so a purchase older than the window still counts in it.
 
 - **Only before the account's own history.** The points stop before its first other point (a typed
   statement, the creation-day or daily snapshot, a synced day, a history rebuilt from transactions

@@ -8,8 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
-    sync_stored,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session, sync_stored,
 };
 
 const URL: &str = "AMUNDI_AUTH_URL";
@@ -357,4 +357,27 @@ async fn savings_import_makes_one_scheduled_read_without_explicit_retry_support(
     assert_eq!(after["isActive"], true);
     assert!(after.get("lastSuccessfulSyncAt").is_none());
     assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!([plan(
+            "p1",
+            "1000",
+            vec![line(
+                "FR0010000001",
+                "C1",
+                "Fonds A",
+                "100",
+                "1000",
+                Some("200")
+            )]
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "amundi_p1").await;
 }

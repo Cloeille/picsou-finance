@@ -244,7 +244,7 @@ class ProfileLockTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result, "fake-camoufox")
                 launcher.assert_called_once_with(
                     headless=True,
-                    humanize=True,
+                    humanize=1.5,
                     os="linux",
                     locale="fr-FR",
                     timezone_id="Europe/Paris",

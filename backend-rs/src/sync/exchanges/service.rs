@@ -466,10 +466,15 @@ async fn apply(
     let nothing_priced = !quantities.is_empty() && prices.is_empty();
     let external_id = exchange.external_id();
 
-    // Nothing valued: refuse when there is a balance to overwrite (a zero snapshot is never
-    // revisited); on the first sync create the account unvalued and write no snapshot.
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &external_id, member_id).await?;
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, exchange.as_str())
+    {
+        return Ok(account.clone());
+    }
+    // Nothing valued: refuse when there is a balance to overwrite (a zero snapshot is never
+    // revisited); on the first sync create the account unvalued and write no snapshot.
     if nothing_priced && existing.is_some() {
         return Err(Failure::Specific(format!(
             "No EUR price available for any asset held on this exchange -- refusing to record a zero \

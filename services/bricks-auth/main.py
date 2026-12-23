@@ -74,8 +74,9 @@ RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 # The backend connector waits 150 s for `/portfolio`. Opening the page can take 60 s
 # (navigation and challenge) and closing it 15 s: the reads, one per contract, get 60.
 PORTFOLIO_READ_BUDGET_SECONDS = 60
-# One headful Camoufox read a portfolio at about 980 MiB of anonymous memory in the
-# 1 GiB container (measured 2026-12-02): a second browser would get it OOM-killed.
+# One headful Camoufox read a portfolio at about 980 MiB of anonymous memory (measured
+# 2026-12-02), others reached 1.8 GiB (#1254): a second browser would get the 2 GiB
+# container OOM-killed.
 MAX_CONCURRENT_BROWSERS = 1
 _browsers = 0
 _browser_lock = asyncio.Lock()
