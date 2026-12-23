@@ -176,7 +176,7 @@ docker compose -f docker/docker-compose.yml pull    # fetch the published images
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-> The compose file pins `:latest`, the highest release tag. To follow the bleeding edge instead, override with `:nightly`, which follows `main` and may carry migrations not yet released, or pin a release such as `:1.0.0`.
+> You get the newest release (`:latest`, also named `:stable`), about one every week or two. To try the next version early, set `PICSOU_TAG=nightly` in `docker/.env`, then `pull` and `up -d` again. Back up first: a nightly may carry migrations not yet released, and an older version refuses to start on a migrated database, so you stay on `nightly` until the next release. `PICSOU_TAG` also pins a release, such as `PICSOU_TAG=1.3.0`. See [release channels](docs/features/docker-deployment.md#release-channels).
 >
 > Building from source instead of pulling? Run `docker compose -f docker/docker-compose.yml up --build` — the `build:` sections are kept for contributors.
 

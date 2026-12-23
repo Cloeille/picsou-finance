@@ -35,7 +35,7 @@ into place: both `x86_64` and `arm64` Camoufox archives and each default addon
 XPI at a fixed AMO version. Download or digest verification failures fail the
 build; no token is baked into the image and no IP-geolocation database is
 installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly).
-A version tag `1.1.0` publishes `:1.1.0`; `:latest` moves only to the highest
+A version tag `1.1.0` publishes `:1.1.0`; `:latest` and `:stable` move only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
 For a pinned release deployment, override their image values with
@@ -641,6 +641,26 @@ docker save ghcr.io/cloeille/picsou-finance:latest \
 docker load < picsou-release.tar.gz
 ```
 
+### Release channels
+
+| Channel | Tag | What it is | When it moves |
+|---|---|---|---|
+| Stable | `stable`, also named `latest` | the newest release | at each release, about every week or two |
+| Nightly | `nightly` | a commit of `main` whose CI run is green | when a maintainer runs **Publish nightly** |
+| One version | `1.3.0`, `1.3`, `1`, `sha-<short>` | that release, line or commit | see the tags in `docker.yml` |
+
+`PICSOU_TAG` in `docker/.env` picks the tag of the app and of every connector in both Compose files. The
+default is `latest`. The app and its connectors must run the same version, so set the variable
+rather than the tag of one image.
+
+A nightly may carry migrations that no release has yet. Back up first, and expect to stay on `nightly`
+until the next release: an older image [refuses to start](#starting-an-older-image-on-a-newer-database) on
+a database that a newer one migrated.
+
+To publish a nightly, run Actions > **Publish nightly** > **Run workflow**. The run takes the newest green commit
+of `main`, and its summary links what that commit adds to the last release. The app shows
+`nightly-<short sha>` as its version ([why it works this way](../decisions/2026-12-23-stable-and-nightly-channels.md)).
+
 ### Pulling from GHCR
 
 The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
@@ -649,12 +669,11 @@ The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
 from `services/*-auth` by `.github/scripts/sidecars.py`) **only after CI is green**: backend tests, frontend
 lint/typecheck/unit, Playwright e2e, every sidecar's image tests, the Compose sidecar build
 and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow on a successful `push` to `main` or a
-version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
+version tag — not on pull requests, so a failing test never produces `sha-<short>` / `latest` / `stable` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
 Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
-keeps its place, so `nightly` never goes back to an older commit, and a commit merged in a burst may
-have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
+keeps its place, so a commit merged in a burst may have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
 
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
@@ -686,7 +705,7 @@ run can satisfy the required `ci-ok`.
 To deploy from the registry instead of building or loading a tar.gz:
 
 ```bash
-# Replace 1.1.0 with the desired tag (nightly, latest, or semver).
+# Replace 1.1.0 with the desired tag (nightly, stable, latest, or semver).
 docker pull ghcr.io/cloeille/picsou-finance:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/tr-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/revolut-auth:1.1.0
@@ -705,11 +724,11 @@ docker pull ghcr.io/cloeille/picsou-finance/degiro-auth:1.1.0
 ```
 
 Tag scheme:
-- `main` push (CI green) → `nightly` + `sha-<short>`
+- `main` push (CI green) → `sha-<short>`; [Publish nightly](#release-channels) then names one of them `nightly`
 - version tag (`1.0.0` or `v1.0.0`, CI green) → semver (`1.0.0`, `1.0`), plus `1` when it is
-  the highest release of its major and `latest` when it is the highest stable tag. A patch of an
+  the highest release of its major, and `latest` and `stable` when it is the highest stable tag. A patch of an
   older line (`1.0.19` after `1.1.0`) or a prerelease (`1.2.0-rc.1`) leaves both where they are.
-- `latest` never follows `main`: a revert on `main` would hand installs that auto-update
+- `latest` and `stable` never follow `main`: a revert on `main` would hand installs that auto-update
   `:latest` an image with fewer migrations than their database already ran (#553).
 - feature-branch pushes no longer publish an image (open a PR to run CI; build
   locally if you need a one-off image)
