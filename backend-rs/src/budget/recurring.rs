@@ -360,6 +360,16 @@ pub async fn list_for(
     Ok(series.iter().map(|s| response(s, Some(today))).collect())
 }
 
+/// One series of the member, also when the budget leaves it out (see [`COUNTED`]).
+pub async fn get_for(
+    state: &AppState,
+    member_id: i64,
+    id: i64,
+) -> AppResult<RecurringSeriesResponse> {
+    let series = require_series(state, id, member_id).await?;
+    Ok(response(&series, Some(state.clock.today())))
+}
+
 async fn find_all(
     State(state): State<AppState>,
     auth: Auth,

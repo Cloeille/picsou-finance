@@ -1443,7 +1443,12 @@ async fn a_series_seen_only_in_an_uncounted_copy_leaves_the_recurring_totals() {
         );
     }
 
-    // The label of a series left out is free again, for a new series and for a renamed one.
+    // The label of a series left out is free again, even ignored, for a new series and for a renamed one.
+    set(
+        "UPDATE recurring_series SET status = 'IGNORED' WHERE id IN \
+         (SELECT recurring_series_id FROM \"transaction\" WHERE account_id = $1)",
+    )
+    .await;
     set("UPDATE account SET hidden = true WHERE id = $1").await;
     let typed = |label: &str| json!({"label": label, "expectedAmount": 10, "cadence": "MONTHLY", "nextDueDate": "2026-02-01"});
     let added = c.client.post("/api/recurring").json(&typed("Acme"));
