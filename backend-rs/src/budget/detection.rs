@@ -328,18 +328,24 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
 }
 
 /// The regular series among the transactions. Identities that differ only by their references are one
-/// series when their payments, taken together, are regular at the cadence of each one that is regular
-/// alone. Otherwise they are several contracts with one payee, and each identity stands for itself.
+/// series when their payments in one direction, taken together, are regular, unless two of them are
+/// regular alone, or one at another cadence. Those are contracts with one payee, and each identity
+/// stands for itself.
 fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
-    let mut payees: Vec<(String, Vec<Vec<Transaction>>)> = Vec::new();
+    let mut payees: Vec<((bool, String), Vec<Vec<Transaction>>)> = Vec::new();
     for group in group_by_identity(transactions) {
-        let payee = normalise(group.last().and_then(payee_label).as_deref());
+        let Some(latest) = group.last() else { continue };
+        let payee = (
+            latest.amount.is_sign_negative(),
+            normalise(payee_label(latest).as_deref()),
+        );
         match payees.iter_mut().find(|(key, _)| *key == payee) {
             Some((_, groups)) => groups.push(group),
             None => payees.push((payee, vec![group])),
         }
     }
     let mut found = Vec::new();
+    let mut joined = Vec::new();
     for (_, groups) in payees {
         let merged = (groups.len() > 1).then(|| {
             let mut all = groups.concat();
@@ -350,7 +356,7 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             .into_iter()
             .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
             .collect();
-        let together = merged.and_then(|all| {
+        let together = merged.filter(|_| alone.len() < 2).and_then(|all| {
             let mut candidate = analyse(&all)?;
             candidate.label = all.last().and_then(payee_label)?;
             alone
@@ -359,10 +365,12 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
                 .then_some((candidate, all))
         });
         match together {
-            Some(one) => found.push(one),
+            Some(one) => joined.push(one),
             None => found.extend(alone),
         }
     }
+    // Last, so that a joined group never takes the label of an identity that is regular alone.
+    found.extend(joined);
     let mut labels = HashSet::new();
     found
         .retain(|(c, _)| !java_is_blank(&c.label) && labels.insert(recurring::label_key(&c.label)));

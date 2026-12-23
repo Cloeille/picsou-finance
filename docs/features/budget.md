@@ -538,9 +538,9 @@ silently**, with a safety net so silent ≠ unexplained.
   Some banks put a new reference in the text of each payment, so a transfer or direct debit without
   a counterparty gets a new identity every month. `candidates` therefore looks again at the
   identities that share one payee (`merchants::order_payee`: the words before the first reference).
-  They are one series when their payments, taken together, are regular at the cadence of each one
-  that is regular alone. Otherwise, as for two contracts with one payee, each identity stands for
-  itself.
+  They are one series when their payments in one direction, taken together, are regular. When two of
+  them are regular alone, or one at another cadence, they are contracts with one payee, and each
+  identity stands for itself.
   The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
@@ -550,8 +550,9 @@ silently**, with a safety net so silent ≠ unexplained.
   `(member_id, lower(label))`), else takes the one the group's payments are already linked to or
   named after (`continued`), so a series that was renamed, or whose references start to change, keeps
   its id, label and status. One series goes to one group at most. It **never resurrects an
-  `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
-  linking every grouped row via `transaction.recurring_series_id`.
+  `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps
+  `previous_amount` + `price_changed_at`, while linking every grouped row via
+  `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum

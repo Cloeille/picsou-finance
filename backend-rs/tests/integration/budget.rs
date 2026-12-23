@@ -1501,6 +1501,31 @@ async fn contracts_with_one_payee_stay_apart_and_never_share_a_series() {
     assert_eq!(series[0].0, kept);
 }
 
+/// One contract ends and another starts with the same payee, and money goes both ways with a friend:
+/// neither is one series.
+#[tokio::test]
+async fn successive_contracts_and_two_way_transfers_are_not_joined() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let streaming = "PRLV SEPA EXAMPLE PAY 10234567 STREAMING";
+    let music = "PRLV SEPA EXAMPLE PAY 10234567 MUSIC";
+    let first = ["2025-08-05", "2025-09-05", "2025-10-05"].map(|date| (date, streaming));
+    let second = ["2025-11-05", "2025-12-05", "2026-01-05"].map(|date| (date, music));
+    c.described(&checking, "-12.99", &first).await;
+    c.described(&checking, "-11.99", &second).await;
+    for (date, amount, reference) in [
+        ("2025-12-01", "500", "AB123"),
+        ("2025-12-15", "-500", "AB124"),
+        ("2025-12-29", "500", "AB125"),
+    ] {
+        let text = format!("VIR SEPA JANE EXAMPLE Réf {reference}");
+        c.described(&checking, amount, &[(date, text.as_str())])
+            .await;
+    }
+    let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
+    assert_eq!(labels, ["Example Pay Streaming", "Example Pay Music"]);
+}
+
 /// The label a group gets may change: the series the member renamed or ignored must stay the one.
 #[tokio::test]
 async fn a_renamed_or_ignored_series_is_continued_when_the_reference_starts_to_change() {
