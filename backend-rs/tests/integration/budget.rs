@@ -2064,3 +2064,73 @@ async fn trade_republic_trades_flow_as_investments_and_stay_out_of_spending() {
     let unspent_after = flow_after["links"].as_array().unwrap().last().unwrap();
     assert_eq!(d(&num(&unspent_after["value"])), d("1450"));
 }
+
+/// Alice, with a dollar worth 0.90 EUR. The server answers as long as it is kept.
+async fn with_a_dollar_rate() -> (wiremock::MockServer, Ctx) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.9]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let client = app.login("alice", "password-1234").await;
+    let c = Ctx {
+        app,
+        member,
+        client,
+    };
+    (yahoo, c)
+}
+
+/// The total is in euros, the row in the currency it names.
+#[tokio::test]
+async fn a_dollar_purchase_on_the_category_page_keeps_its_amount_and_currency_together() {
+    let (_yahoo, c) = with_a_dollar_rate().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let mut diner = NewTransaction::new(checking.id, day("2026-01-06"), "Diner", d("-100"));
+    diner.category_id = Some(food);
+    diner.native_currency = "USD".to_owned();
+    transactions::insert(&c.app.state.db, &diner, epoch())
+        .await
+        .unwrap();
+
+    let detail = c.get(&format!("/api/spending/category/{food}")).await;
+    assert_eq!(d(&num(&detail["total"])), d("-90"), "{detail}");
+    let row = &detail["transactions"][0];
+    assert_eq!(d(&num(&row["amount"])), d("-100"));
+    assert_eq!(row["nativeCurrency"], "USD");
+}
+
+/// The calendar adds everything up in euros: a card that will debit 100 dollars weighs 90.
+#[tokio::test]
+async fn a_dollar_cards_payment_due_weighs_its_euros_in_the_calendar() {
+    let (_yahoo, c) = with_a_dollar_rate().await;
+    let card = c.account("Dollar card", AccountType::CreditCard).await;
+    picsou::db::query(
+        "UPDATE account SET currency = 'USD', payment_due_date = '2026-01-25', \
+         payment_due_amount = 100 WHERE id = $1",
+    )
+    .bind(card.id)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    let calendar = c.get("/api/recurring/calendar").await;
+    assert_eq!(calendar[0]["seriesId"], -card.id, "{calendar}");
+    assert_eq!(d(&num(&calendar[0]["expectedAmount"])), d("-90"));
+}

@@ -31,7 +31,7 @@ fn is_eur(currency: &str) -> bool {
     currency.is_empty() || currency.eq_ignore_ascii_case("EUR")
 }
 
-async fn amount_in_eur(
+pub(super) async fn amount_in_eur(
     prices: &dyn PriceRead,
     today: NaiveDate,
     amount: Decimal,
