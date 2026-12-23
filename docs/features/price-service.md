@@ -30,8 +30,10 @@ deadline shared by all the prices the request asks for, counted from the first o
   sources bound, as before this deadline: its balance is a number of units, and without a price the
   page would show it as euros.
 - **One answer, one wait**: a request that has such a price to wait for answers as a whole when it
-  comes, its other lines included. Those take any price that arrives meanwhile. Requests without
-  one are not held back.
+  comes, its other lines included. The other tickers asked with it take a price that arrives
+  meanwhile; ISIN lines, coins on crypto accounts and rates keep what they were settled with. An
+  account the answer leaves out (hidden, say) counts too when a line shown has the same ticker.
+  Other requests are not held back.
 - **The lookup goes on** in its own task and fills the usual caches. Lookups were already shared
   per ticker, ISIN and currency, so ten pages asking at once cost one.
 - The response carries **`X-Prices-Pending: true`** when it left a lookup running. The web client
