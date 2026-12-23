@@ -216,7 +216,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                         self.assertEqual(services[name]["environment"]["APP_SIDECAR_API_KEY"], "${APP_SIDECAR_API_KEY:-}")
 
     def test_sqlite_compose_wires_every_non_native_browser_sidecar_behind_profiles(self):
-        # APP_NATIVE_SIDECARS=true only covers the pure-HTTP connectors in NATIVE_SIDECAR_SERVICES.
+        # The app runs only the pure-HTTP connectors of NATIVE_SIDECAR_SERVICES by itself.
         # Every browser-based connector (Chromium and Camoufox, including tr-auth) must be defined
         # identically to docker-compose.yml behind its opt-in profile so SQLite installs can sync it.
         config_text = BACKEND_CONFIG.read_text(encoding="utf-8")
@@ -240,7 +240,8 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("tr-auth", expected_browser_sidecars)
         self.assertEqual(actual_sqlite_sidecars, expected_browser_sidecars)
-        self.assertEqual(sqlite_services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
+        for services in (pg_services, sqlite_services):
+            self.assertEqual(services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
         self.assertNotIn("depends_on", sqlite_services["app"])
         self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net"})
 

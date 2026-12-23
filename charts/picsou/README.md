@@ -405,17 +405,17 @@ sidecars:
 
 Five pure-HTTP bank connectors (`bourso-auth`, `cic-auth`, `cmes-auth`,
 `degiro-auth`, and `natixis-auth`) are compiled natively into the Rust app
-binary. By default `nativeSidecars` stays `false` for backwards compatibility
-until the next release. Set `nativeSidecars: true` to run those five connectors
-in-process and stop deploying their deprecated Python sidecar pods. Sofidy
-runs in-process by default, with no sidecar pod and no `nativeSidecars` needed (an
+binary and run there by default. Set `nativeSidecars: false` to deploy and use their
+Python sidecar pods instead, for example if one of these banks stops syncing; the next
+release removes these pods. Sofidy
+always runs in-process, with no sidecar pod (an
 explicit `app.env.SOFIDY_AUTH_URL=http://…` still routes it to a service you run yourself):
 
 ```yaml
-nativeSidecars: true
+nativeSidecars: false
 ```
 
-When `nativeSidecars: true`:
+With the default, `nativeSidecars: true`:
 
 - The app container receives `APP_NATIVE_SIDECARS="true"`.
 - No Deployment, Service, NetworkPolicy, or default `<BANK>_AUTH_URL` variable
@@ -579,7 +579,7 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `app.enableBanking.existingSecret` | `""` | Secret holding the Enable Banking private key, mounted `0440` root:`fsGroup`; rendering fails without `app.podSecurityContext.fsGroup` |
 | `app.persistence.size` | `1Gi` | `/data` volume (generated secrets, keys) |
 | `ingress.*` / `httpRoute.*` | disabled | Exposure, TLS on the controller |
-| `nativeSidecars` | `false` | Run the 5 pure-HTTP bank connectors natively in-process (`APP_NATIVE_SIDECARS=true`) and omit their Python sidecar pods |
+| `nativeSidecars` | `true` | Run the 5 pure-HTTP bank connectors in the app; `false` deploys their Python sidecar pods instead |
 | `sidecars.<name>.enabled` | `true` | Deploy this sidecar |
 | `postgresql.enabled` | `true` | Bundled single-instance PostgreSQL |
 | `postgresql.pgdata` | `/var/lib/postgresql/data/pgdata` | Data directory inside the volume; set `/var/lib/postgresql/data` for Compose root-layout imports |
