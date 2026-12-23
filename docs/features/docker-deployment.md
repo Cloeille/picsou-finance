@@ -4,7 +4,7 @@
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default with `APP_NATIVE_SIDECARS=true`, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -242,6 +242,10 @@ list when you use the bundled proxy. Do not pass `--profile` on these commands. 
 profile selection replaces `COMPOSE_PROFILES`, even when that environment variable lists every
 connector.
 
+`bourso`, `cic`, `cmes`, `degiro` and `natixis` run inside the app on every stack
+([ADR](../decisions/2026-12-23-native-banks-by-default.md)), like Sofidy. Their services and profiles stay for one
+release and serve only with `APP_NATIVE_SIDECARS=false`.
+
 - A disabled connector's service is still resolved by Compose: its variables are
   interpolated, so no sidecar uses `${VAR:?}`. A required variable there would make
   every install need it, connectors or not.
@@ -269,9 +273,7 @@ connector.
 
 #### SQLite Compose stack (`docker/compose.sqlite.yml`)
 
-`docker/compose.sqlite.yml` defaults `APP_NATIVE_SIDECARS=true`, so the 5 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`) run natively in-process inside `app`, like Sofidy on every stack, with no extra containers and no profile required.
-
-`APP_NATIVE_SIDECARS=true` does **not** cover browser-based connectors — including Trade Republic (`tr-auth`, Chromium). To sync any browser-based connector on SQLite, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
+`docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
 - **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
 - **Remote Firefox profiles (2):** `amex`, `revolut`
@@ -532,7 +534,7 @@ and HTTPS API response through the deployment script.
 
 - `docker/Dockerfile` — main image, 3-stage build
 - `docker/docker-compose.yml` — orchestration (app + proxy + opt-in connector sidecars + PostgreSQL + volumes)
-- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app with `APP_NATIVE_SIDECARS=true` + opt-in browser connector sidecars + volumes)
+- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app + opt-in browser connector sidecars + volumes)
 - `docker/Caddyfile` — optional TLS terminator (profile `tls`)
 - `services/tr-auth/Dockerfile` — tr-auth sidecar image
 - `services/bourse-direct-auth/Dockerfile` — Bourse Direct sidecar image
