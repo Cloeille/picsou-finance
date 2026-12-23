@@ -543,18 +543,24 @@ silently**, with a safety net so silent ≠ unexplained.
   contracts with one payee, and each identity stands for itself. A series that joins an identity
   regular alone keeps the label of that one, so that it stays the same series when the contracts
   later separate. A contract that takes over from another with the same payee, amount and rhythm looks
-  like a changed reference: when the earlier one was ignored, it can stay ignored too. When both
-  directions are regular under one name, only one is listed: the one that already has a series,
-  else an identity regular alone, else the income.
+  like a changed reference: it takes the earlier one's series, with the name the member gave it, and
+  can stay ignored when that one was. Internal transfers are left out of this second look
+  (`internal_transfers`: a transfer category, or none yet and the other leg in another account that
+  is no loan, within `MAX_DAY_GAP` days): both legs bear the member's name, and the incoming one
+  would be an income.
+  When both directions are regular under one name, only one is listed: the one that already has a
+  series, else an identity regular alone, else the income.
   The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `assign`
   gives each group its existing series: the one its payments are already linked to, else the one with
-  its label, case-insensitively (`recurring::by_label` / `(member_id, lower(label))`), a group of
-  the same direction first. A series that was renamed, or whose references start to change, so
-  keeps its id, label and status. While its payments go on, another payee that happens to bear its
+  its label and direction, case-insensitively (`recurring::by_label` / `(member_id, lower(label))`),
+  else, while its payments go on, one typed by hand under a name no payment bears (`typed_alike`:
+  same direction, cadence and amount, due the same day give or take 3), so a salary typed because it
+  was never detected does not count twice. A series that was renamed, or whose references start to
+  change, so keeps its id, label and status. While its payments go on, another payee that happens to bear its
   name neither takes it over nor is listed; once they are `STALE` or no longer regular, that payee
   gets it. One series goes to one group at most.
   `upsert` **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`,

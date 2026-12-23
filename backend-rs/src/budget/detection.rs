@@ -16,13 +16,15 @@ use super::repo;
 use crate::AppState;
 use crate::db::{AsDbHandle, DbHandle};
 use crate::error::AppResult;
-use crate::ledger::merchants;
-use crate::ledger::model::{RecurringCadence, Transaction};
+use crate::ledger::model::{AccountType, RecurringCadence, Transaction};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
+use crate::ledger::{accounts, merchants, transfers};
 
 const MIN_OCCURRENCES: usize = 3;
 const LOOKBACK_DAYS: u64 = 400;
 const RECENT_WINDOW: usize = 4;
+/// How far apart the due day typed by hand and the detected one may be.
+const TYPED_DUE_DAYS: i64 = 3;
 const AUTO_CONFIRM_MIN_OCCURRENCES: usize = 3;
 
 fn dec(text: &str) -> Decimal {
@@ -327,12 +329,52 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
     })
 }
 
+/// The rows of a transfer category, and those without a category whose other leg is in another
+/// account: a first import is detected before its transfers are categorised. That leg has no category
+/// either, or a transfer one when the money comes in, since a false income costs more than a missed
+/// bill. A loan's side of a repayment is no other leg, as when transfers are paired.
+fn internal_transfers(
+    transactions: &[Transaction],
+    categories: &HashSet<i64>,
+    loans: &HashSet<i64>,
+) -> HashSet<i64> {
+    let mut legs: HashMap<Decimal, Vec<&Transaction>> = HashMap::new();
+    for t in transactions {
+        let candidate = t.category_id.is_none_or(|id| categories.contains(&id));
+        if candidate && !loans.contains(&t.account_id) {
+            legs.entry(t.amount).or_default().push(t);
+        }
+    }
+    let has_other_leg = |t: &Transaction| {
+        legs.get(&-t.amount).is_some_and(|legs| {
+            legs.iter().any(|leg| {
+                leg.account_id != t.account_id
+                    && (leg.category_id.is_none() || t.amount.is_sign_positive())
+                    && (leg.date - t.date).num_days().unsigned_abs() <= transfers::MAX_DAY_GAP
+            })
+        })
+    };
+    transactions
+        .iter()
+        .filter(|t| match t.category_id {
+            Some(id) => categories.contains(&id),
+            None => has_other_leg(t),
+        })
+        .map(|t| t.id)
+        .collect()
+}
+
 /// The regular series among the transactions. Identities that differ only by their references are one
 /// series when their payments in one direction, taken together, are regular, unless two of them are
 /// regular alone, or one at another cadence, or they already belong to two series. Those are contracts
-/// with one payee, and each identity stands for itself. A series that joins an identity regular alone
+/// with one payee, and each identity stands for itself. Internal transfers are not joined: both legs
+/// bear the member's name, and one would be an income. A series that joins an identity regular alone
 /// keeps the label of that one. Identities regular alone come first, then the income.
-fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
+fn candidates(
+    transactions: Vec<Transaction>,
+    transfers: &HashSet<i64>,
+) -> Vec<(Candidate, Vec<Transaction>)> {
+    let is_transfer = |t: &Transaction| transfers.contains(&t.id);
     let mut payees: Vec<(_, Vec<Vec<Transaction>>)> = Vec::new();
     for group in group_by_identity(transactions) {
         let Some(latest) = group.last() else { continue };
@@ -350,6 +392,7 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
     for ((expense, _), groups) in payees {
         let merged = (groups.len() > 1).then(|| {
             let mut all = groups.concat();
+            all.retain(|t| !is_transfer(t));
             all.sort_by_key(|t| (t.date, t.id));
             all
         });
@@ -361,6 +404,7 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             let series: HashSet<i64> = all.iter().filter_map(|t| t.recurring_series_id).collect();
             alone.len() < 2
                 && series.len() < 2
+                && !alone.iter().any(|(_, group)| group.iter().any(is_transfer))
                 && all.iter().all(|t| t.amount.is_sign_negative() == expense)
         };
         let together = merged.filter(one_contract).and_then(|all| {
@@ -392,9 +436,23 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         .unwrap_or(NaiveDate::MIN);
     let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
     repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
+    let categories: Vec<i64> = transactions.iter().filter_map(|t| t.category_id).collect();
+    let categories = transfers::transfer_category_ids(&state.db, &categories).await?;
+    let loans: HashSet<i64> = accounts::find_visible_by_member(&state.db, member_id)
+        .await?
+        .into_iter()
+        .filter(|a| matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan))
+        .map(|a| a.id)
+        .collect();
+    let transfers = internal_transfers(&transactions, &categories, &loans);
+    let payees: HashSet<String> = transactions
+        .iter()
+        .filter_map(payee_label)
+        .map(|payee| recurring::label_key(&payee))
+        .collect();
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
-    let candidates = candidates(transactions);
+    let candidates = candidates(transactions, &transfers);
     if candidates.is_empty() {
         return Ok(0);
     }
@@ -402,7 +460,7 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let mut conn = state.db.begin().await?;
     let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
     let mut labels: HashSet<String> = series.keys().cloned().collect();
-    let existing = assign(&mut series, &candidates, today);
+    let existing = assign(&mut series, &candidates, &payees, today);
     for ((candidate, group), existing) in candidates.iter().zip(existing) {
         // One label is one series: a second candidate cannot start another under the same name.
         if existing.is_none() && !labels.insert(recurring::label_key(&candidate.label)) {
@@ -425,41 +483,40 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     Ok(upserted)
 }
 
-/// The series each candidate continues; one series goes to one candidate at most. A series goes to
-/// payments already linked to it, those under its label first, else to the candidate with its label.
-/// The links come first because the label may be another payee's: the member can rename a series, and
-/// both directions of one payee share a name. For the same reason a label goes to the direction of its
-/// series first. Payments that ended give way to a candidate with the label, which could not be listed
-/// otherwise.
+/// The series each candidate continues; one series goes to one candidate at most. In order: the one
+/// with its label its payments are linked to, the one they are linked to, the one with its label and
+/// direction, and one typed by hand under a name no payment bears, while the payments go on. The
+/// links come before the label because the label may be another payee's: the member can rename a
+/// series, and both directions of one payee share a name. Payments that ended still give way to a
+/// payee with that label, which could not be listed otherwise.
 fn assign(
     series: &mut HashMap<String, Series>,
     candidates: &[(Candidate, Vec<Transaction>)],
+    payees: &HashSet<String>,
     today: NaiveDate,
 ) -> Vec<Option<Series>> {
     type Take<'a> =
         &'a dyn Fn(&mut HashMap<String, Series>, &Candidate, &[Transaction]) -> Option<Series>;
-    let rules: [Take; 5] = [
+    let labels: HashSet<String> = candidates
+        .iter()
+        .map(|(c, _)| recurring::label_key(&c.label))
+        .collect();
+    let ended = |c: &Candidate| recurring::is_stale(Some(c.next_due), Some(today), c.cadence);
+    let rules: [Take; 4] = [
         &|series, c, group| {
             labelled(series, c, |s| {
                 group.iter().any(|t| t.recurring_series_id == Some(s.id))
             })
         },
-        &|series, c, group| {
-            let ended = recurring::is_stale(Some(c.next_due), Some(today), c.cadence);
-            if ended {
-                None
-            } else {
-                continued(series, group)
-            }
-        },
+        &|series, c, group| continued(series, group, |label| !(ended(c) && labels.contains(label))),
+        &|series, c, _| labelled(series, c, |s| same_direction(s, c)),
         &|series, c, _| {
-            let expense = c.expected_amount.is_sign_negative();
-            labelled(series, c, |s| {
-                s.expected_amount.is_sign_negative() == expense
-            })
+            let typed = series
+                .iter()
+                .filter(|(label, s)| !ended(c) && !payees.contains(*label) && typed_alike(s, c));
+            let label = typed.min_by_key(|(_, s)| s.id)?.0.clone();
+            series.remove(&label)
         },
-        &|series, c, _| labelled(series, c, |_| true),
-        &|series, _, group| continued(series, group),
     ];
     let mut existing = vec![None; candidates.len()];
     for take in rules {
@@ -486,16 +543,43 @@ fn labelled(
     }
 }
 
+fn same_direction(s: &Series, c: &Candidate) -> bool {
+    s.expected_amount.is_sign_negative() == c.expected_amount.is_sign_negative()
+}
+
+/// Whether the member typed this payment by hand under another name: never detected, same direction,
+/// cadence and amount, and due the same day give or take [`TYPED_DUE_DAYS`].
+fn typed_alike(s: &Series, c: &Candidate) -> bool {
+    let same_day = |typed: NaiveDate| {
+        let (mut early, late) = (typed.min(c.next_due), typed.max(c.next_due));
+        while (late - early).num_days() > TYPED_DUE_DAYS {
+            early = recurring::next(c.cadence, early);
+        }
+        (early - late).num_days() <= TYPED_DUE_DAYS
+    };
+    s.confidence.is_none()
+        && s.status == RecurringStatus::Confirmed
+        && s.cadence == c.cadence
+        && same_direction(s, c)
+        && !is_price_change(Some(s.expected_amount), c.expected_amount)
+        && s.next_due_date.is_some_and(same_day)
+}
+
 /// Takes the series the group's payments already belong to, when it bears another label: the member
 /// renamed it, or the bank started or stopped changing the reference. The latest linked payment
 /// decides.
-fn continued(series: &mut HashMap<String, Series>, group: &[Transaction]) -> Option<Series> {
+fn continued(
+    series: &mut HashMap<String, Series>,
+    group: &[Transaction],
+    fits: impl Fn(&str) -> bool,
+) -> Option<Series> {
     let label = group
         .iter()
         .rev()
         .filter_map(|t| t.recurring_series_id)
         .find_map(|id| series.iter().find(|(_, s)| s.id == id))
-        .map(|(label, _)| label.clone())?;
+        .map(|(label, _)| label.clone())
+        .filter(|label| fits(label))?;
     series.remove(&label)
 }
 

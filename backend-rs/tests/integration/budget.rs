@@ -1600,13 +1600,7 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     );
     monthly("JANE EXAMPLE", "-200", tenth).await;
     monthly("KIM EXAMPLE", "-200", tenth).await;
-    // Typed by hand, so no payment is linked to it: it goes to the direction it was typed with.
-    let typed = json!({"label": "Ann Example", "expectedAmount": -200, "cadence": "MONTHLY", "nextDueDate": "2026-01-10"});
-    let r = c.client.post("/api/recurring").json(&typed).send().await;
-    assert_eq!(r.status, 201, "{}", r.text());
-    assert_eq!(c.detected().await.len(), 3);
-    monthly("ANN EXAMPLE", "-200", tenth).await;
-    monthly("ANN EXAMPLE", "500", first).await;
+    assert_eq!(c.detected().await.len(), 2);
     // This income has no reference, so it is regular alone.
     let income = first.map(|date| (date, "VIR SEPA KIM EXAMPLE"));
     c.described(&checking, "500", &income).await;
@@ -1620,13 +1614,7 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
     assert_eq!(
         labels,
-        [
-            "Ann Example",
-            "Jane Example",
-            "Kim Example",
-            "Lee Example",
-            "John Sample"
-        ]
+        ["Jane Example", "Kim Example", "Lee Example", "John Sample"]
     );
     let mut amounts: Vec<(String, String)> = c
         .get("/api/recurring")
@@ -1639,7 +1627,7 @@ async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
     amounts.sort();
     assert_eq!(
         amounts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(),
-        ["-200.00", "-200.00", "500.00", "-200.00", "-200.00"]
+        ["-200.00", "500.00", "-200.00", "-200.00"]
     );
 }
 
@@ -1731,6 +1719,148 @@ async fn a_series_that_ended_leaves_its_label_to_the_payee_who_bears_it() {
     assert_eq!(labels, ["Example Music", "Example Wallet"]);
     assert_eq!(c.linked(id, "EXAMPLE MUSIC").await, 3);
     assert_eq!(c.detected().await, series, "a second run changes nothing");
+}
+
+impl Ctx {
+    /// Three payments whose reference changes every time, and from one account to the other.
+    async fn changing(&self, account: &Account, amount: &str, payee: &str, dates: [&str; 3]) {
+        for (i, date) in dates.into_iter().enumerate() {
+            let text = format!("VIR SEPA {payee} Réf AB{}00{i}", account.id);
+            self.described(account, amount, &[(date, text.as_str())])
+                .await;
+        }
+    }
+
+    async fn typed(&self, label: &str, amount: i64, due: &str) -> i64 {
+        let typed = json!({"label": label, "expectedAmount": amount, "cadence": "MONTHLY", "nextDueDate": due});
+        let r = self.client.post("/api/recurring").json(&typed).send().await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        r.json()["id"].as_i64().unwrap()
+    }
+
+    async fn expected_amounts(&self) -> Vec<(i64, String)> {
+        let list = self.get("/api/recurring").await;
+        let mut amounts: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["id"].as_i64().unwrap(), num(&s["expectedAmount"])))
+            .collect();
+        amounts.sort();
+        amounts
+    }
+}
+
+/// A first import is detected before its transfers are categorised, so the other leg is enough; an
+/// account outside Picsou has none, so the category is.
+#[tokio::test]
+async fn a_transfer_between_own_accounts_is_not_joined_into_an_income() {
+    let dates = ["2025-11-02", "2025-12-02", "2026-01-02"];
+    for (sent, received) in [(Some(false), false), (Some(true), false), (None, true)] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        let savings = c.account("Savings", AccountType::Savings).await;
+        let own = c.category("Own accounts", "TRANSFER", None).await;
+        if sent.is_some() {
+            c.changing(&checking, "-300", "JANE EXAMPLE", dates).await;
+        }
+        c.changing(&savings, "300", "JANE EXAMPLE", dates).await;
+        for (account, filed) in [(&checking, sent == Some(true)), (&savings, received)] {
+            if filed {
+                picsou::db::query(
+                    "UPDATE \"transaction\" SET category_id = $1 WHERE account_id = $2",
+                )
+                .bind(own)
+                .bind(account.id)
+                .execute(&c.app.state.db)
+                .await
+                .unwrap();
+            }
+        }
+        assert_eq!(c.detected().await, [], "{sent:?} {received}");
+    }
+}
+
+/// Neither the loan's side of a repayment nor a transfer of the same amount makes a bill a transfer.
+#[tokio::test]
+async fn a_bill_is_not_a_transfer_because_of_an_equal_amount_elsewhere() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let loan = c.account("Loan", AccountType::Loan).await;
+    let savings = c.account("Savings", AccountType::Savings).await;
+    let own = c.category("Own accounts", "TRANSFER", None).await;
+    let dates = ["2025-11-02", "2025-12-02", "2026-01-02"];
+    c.changing(&checking, "-900", "EXAMPLE LENDER", dates).await;
+    c.changing(&checking, "-50", "EXAMPLE POWER", dates).await;
+    for (i, date) in dates.into_iter().enumerate() {
+        c.tx(&loan, date, "900", &format!("Repayment {i}"), None)
+            .await;
+        c.tx(&savings, date, "50", &format!("Saved {i}"), Some(own))
+            .await;
+    }
+    let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
+    assert!(labels.contains(&"Example Lender".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"Example Power".to_owned()), "{labels:?}");
+}
+
+/// The detected payments continue what the member typed under another name, in place of a second one.
+#[tokio::test]
+async fn a_salary_typed_by_hand_is_not_counted_twice_once_it_is_detected() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let salary = c.typed("Salaire", 2000, "2025-11-28").await;
+    // Each differs from the salary by one thing: amount, day, direction.
+    let bonus = c.typed("Bonus", 300, "2026-01-27").await;
+    let rent = c.typed("Rent received", 2000, "2026-01-10").await;
+    let loan = c.typed("Loan", -2000, "2026-01-27").await;
+    let dates = ["2025-10-27", "2025-11-27", "2025-12-27"];
+    c.changing(&checking, "2010", "ACME PAYROLL", dates).await;
+    for _ in 0..2 {
+        c.detected().await;
+        assert_eq!(
+            c.expected_amounts().await,
+            [
+                (salary, "2010.00".to_owned()),
+                (bonus, "300.00".to_owned()),
+                (rent, "2000.00".to_owned()),
+                (loan, "-2000.00".to_owned()),
+            ]
+        );
+    }
+    assert_eq!(c.linked(salary, "ACME PAYROLL").await, 3);
+}
+
+/// Neither payments that ended nor another payee's take what the member typed.
+#[tokio::test]
+async fn a_series_typed_by_hand_is_not_taken_by_other_payments() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let salary = c.typed("Salaire", 2000, "2026-01-27").await;
+    let ended = ["2025-05-27", "2025-06-27", "2025-07-27"];
+    c.changing(&checking, "2000", "OLD PAYROLL", ended).await;
+    let music = c.typed("Example Music", -13, "2026-02-05").await;
+    c.tx(&checking, "2026-01-05", "-13", "Example Music", None)
+        .await;
+    for date in ["2025-11-03", "2025-12-03", "2026-01-03"] {
+        c.tx(&checking, date, "-13", "Example Video", None).await;
+    }
+    let labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
+    assert_eq!(
+        labels,
+        ["Salaire", "Example Music", "Example Video", "Old Payroll"]
+    );
+    assert_eq!(c.linked(salary, "").await + c.linked(music, "").await, 0);
+}
+
+#[tokio::test]
+async fn an_expense_typed_by_hand_does_not_become_an_income() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let id = c.typed("Ann Example", -200, "2026-01-20").await;
+    let dates = ["2025-11-01", "2025-12-01", "2026-01-01"];
+    c.changing(&checking, "500", "ANN EXAMPLE", dates).await;
+    c.detected().await;
+    assert_eq!(c.expected_amounts().await, [(id, "-200.00".to_owned())]);
 }
 
 #[tokio::test]
