@@ -58,6 +58,8 @@ pub struct SessionStatusResponse {
     pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub masked_phone: Option<String>,
+    /// When the member's login stored this session. A sync never moves it.
+    pub connected_at: Option<DateTime<Utc>>,
 }
 
 impl SessionStatusResponse {
@@ -70,6 +72,7 @@ impl SessionStatusResponse {
             last_successful_sync_at: None,
             last_sync_error: None,
             masked_phone: None,
+            connected_at: None,
         }
     }
 }
@@ -81,6 +84,9 @@ pub struct AuthInitResponse {
     pub process_id: Option<String>,
     pub flow: Option<String>,
     pub countdown_in_seconds: Option<i32>,
+    /// On the clock of `connected_at`: a page whose `complete` answer is lost tells by it the
+    /// session this login stored from an older one, which stays active until then (#1476).
+    pub started_at: DateTime<Utc>,
 }
 
 /// What a sync fetched: the accounts, their resolved tickers (so the commit makes no network
@@ -340,6 +346,7 @@ pub async fn initiate_auth(
         process_id: result.process_id,
         flow: result.flow,
         countdown_in_seconds: result.countdown_in_seconds,
+        started_at: state.clock.now(),
     })
 }
 
@@ -445,6 +452,7 @@ fn to_status(state: &AppState, session: &SidecarSession) -> SessionStatusRespons
         last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         masked_phone: mask_phone(phone_of(state, session).as_deref()),
+        connected_at: Some(session.created_at),
     }
 }
 

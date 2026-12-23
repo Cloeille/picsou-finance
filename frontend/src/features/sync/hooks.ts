@@ -4,6 +4,7 @@ import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/reac
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { type LostConfirmationHandlers, useLostConfirmation } from './use-lost-confirmation'
 import {
   bankSyncApi,
   trApi,
@@ -202,6 +203,26 @@ export function useCompleteTrAuth() {
     // No `tan` for the in-app confirmation: the request stays open until the member confirms.
     mutationFn: ({ processId, tan }: { processId: string; tan?: string }) => trApi.completeAuth(processId, tan),
     invalidates: [syncKeys.tr(), ...ACCOUNT_VIEWS],
+  })
+}
+
+/** The backend waits 150 s at most for the confirmation. */
+const TR_LOST_CONFIRMATION_WAIT_MS = 150_000
+
+/**
+ * Follows the login started at `startedAt`. A member can log in again over a session that still works,
+ * which stays active until the new one replaces it: an older session does not count.
+ */
+export function useLostTrConfirmation(waiting: boolean) {
+  const watch = useLostConfirmation(waiting)
+  return (startedAt: string, handlers: LostConfirmationHandlers) => watch({
+    readStatus: async (timeoutMs) => {
+      const { isActive, connectedAt } = await trApi.getSessionStatusWithin(timeoutMs)
+      return { isActive: isActive && !!connectedAt && Date.parse(connectedAt) >= Date.parse(startedAt) }
+    },
+    waitMs: TR_LOST_CONFIRMATION_WAIT_MS,
+    refreshes: [syncKeys.tr(), ...ACCOUNT_VIEWS],
+    ...handlers,
   })
 }
 
