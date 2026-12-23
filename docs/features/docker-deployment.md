@@ -649,6 +649,10 @@ and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow 
 version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
+Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
+keeps its place, so `nightly` never goes back to an older commit, and a commit merged in a burst may
+have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
+
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
 or the CI workflow select all connectors, as do branch pushes, tags and pull requests with
@@ -673,7 +677,8 @@ Docker publication runs up to 12 image builds at once. These limits apply per ru
 Other workflows and simultaneous PRs still compete for the same account capacity.
 
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
-so it is the one check branch protection needs.
+so it is the one CI check branch protection needs. A draft reports it as `ci-ok-draft`: only a full
+run can satisfy the required `ci-ok`.
 
 To deploy from the registry instead of building or loading a tar.gz:
 

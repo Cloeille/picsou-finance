@@ -1,0 +1,36 @@
+name: Dependabot merge
+
+# Merges Dependabot's minor and patch groups once their whole CI run is green (dependabot_merge.py
+# holds the conditions). A merge made with GITHUB_TOKEN starts no CI run on main: the next push to
+# main tests and publishes the updates.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    # The whole run, not only `ci-ok`: a desktop update must also pass the desktop jobs.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    # One merge at a time: two groups can touch the same lockfile.
+    concurrency: {group: dependabot-merge, cancel-in-progress: false}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: write, pull-requests: write}
+    steps:
+      # The default branch's script. Never check out the pull request here: this token can write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/scripts}
+      - name: Merge the update if it needs no maintainer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 .github/scripts/dependabot_merge.py

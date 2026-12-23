@@ -115,6 +115,7 @@
 | 2026-12-14 | [Crowdfunding loans stored per account, read under `/api/accounts/{id}`](./decisions/2026-12-14-crowdfunding-loans.md) | Proposed |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
 | 2026-12-23 | [Five banks run in the app by default, with one release to go back](./decisions/2026-12-23-native-banks-by-default.md) | Active |
+| 2026-12-23 | [One CI run of `main` at a time, macOS once a night](./decisions/2026-12-23-one-main-ci-run-at-a-time.md) | Active |
 
 ## Feature notes
 
@@ -126,7 +127,7 @@
 | Feature | Last updated | Note |
 |---------|-------------|------|
 | Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
-| Desktop app (Linux shell) | 2026-12-14 | [desktop-app.md](./features/desktop-app.md) |
+| Desktop app (Linux shell) | 2026-12-23 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-12-14 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
 | MCP server + scoped access-keys | 2026-12-15 | [mcp-server.md](./features/mcp-server.md) |
