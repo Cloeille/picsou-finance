@@ -1526,6 +1526,58 @@ async fn successive_contracts_and_two_way_transfers_are_not_joined() {
     assert_eq!(labels, ["Example Pay Streaming", "Example Pay Music"]);
 }
 
+/// A contract that ends still has a payment or two in the window while the next one goes on.
+#[tokio::test]
+async fn an_ignored_contract_stays_ignored_while_the_previous_one_leaves_the_window() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let streaming = "PRLV SEPA EXAMPLE PAY 10234567 STREAMING";
+    let music = "PRLV SEPA EXAMPLE PAY 10234567 MUSIC";
+    let first = ["2025-08-05", "2025-09-05", "2025-10-05"].map(|date| (date, streaming));
+    c.described(&checking, "-12.99", &first).await;
+    c.described(&checking, "-11.99", &[("2025-11-05", music)])
+        .await;
+    assert_eq!(c.detected().await.len(), 1);
+    let rest = ["2025-12-05", "2026-01-05"].map(|date| (date, music));
+    c.described(&checking, "-11.99", &rest).await;
+    let music_series = c.detected().await[1].0;
+    let r = c
+        .client
+        .post(&format!("/api/recurring/{music_series}/ignore"));
+    assert_eq!(r.send().await.status, 200);
+    let before = c.detected().await;
+
+    picsou::db::query("DELETE FROM \"transaction\" WHERE date = '2025-08-05'")
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(c.detected().await, before);
+    let streaming_series = &c.get("/api/recurring?status=CONFIRMED").await[0];
+    assert_eq!(streaming_series["lastSeenDate"], "2025-10-05");
+}
+
+/// Both directions have one name, and only one series can bear it: always the income.
+#[tokio::test]
+async fn monthly_transfers_both_ways_with_one_person_keep_one_direction() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for (date, amount, reference) in [
+        ("2025-10-10", "-200", "AB121"),
+        ("2025-11-01", "500", "AB122"),
+        ("2025-11-10", "-200", "AB123"),
+        ("2025-12-01", "500", "AB124"),
+        ("2025-12-10", "-200", "AB125"),
+        ("2026-01-01", "500", "AB126"),
+    ] {
+        let text = format!("VIR SEPA JANE EXAMPLE Réf {reference}");
+        c.described(&checking, amount, &[(date, text.as_str())])
+            .await;
+    }
+    assert_eq!(c.detected().await.len(), 1);
+    let series = &c.get("/api/recurring").await[0];
+    assert_eq!(num(&series["expectedAmount"]), "500.00");
+}
+
 /// The label a group gets may change: the series the member renamed or ignored must stay the one.
 #[tokio::test]
 async fn a_renamed_or_ignored_series_is_continued_when_the_reference_starts_to_change() {

@@ -330,7 +330,7 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
 /// The regular series among the transactions. Identities that differ only by their references are one
 /// series when their payments in one direction, taken together, are regular, unless two of them are
 /// regular alone, or one at another cadence. Those are contracts with one payee, and each identity
-/// stands for itself.
+/// stands for itself. A series that joins an identity regular alone keeps the label of that one.
 fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
     let mut payees: Vec<((bool, String), Vec<Vec<Transaction>>)> = Vec::new();
     for group in group_by_identity(transactions) {
@@ -358,7 +358,10 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             .collect();
         let together = merged.filter(|_| alone.len() < 2).and_then(|all| {
             let mut candidate = analyse(&all)?;
-            candidate.label = all.last().and_then(payee_label)?;
+            candidate.label = match alone.first() {
+                Some((c, _)) => c.label.clone(),
+                None => all.last().and_then(payee_label)?,
+            };
             alone
                 .iter()
                 .all(|(c, _)| c.cadence == candidate.cadence)
@@ -369,7 +372,9 @@ fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction
             None => found.extend(alone),
         }
     }
-    // Last, so that a joined group never takes the label of an identity that is regular alone.
+    // One label is one series: an identity regular alone comes first, then the income, whatever
+    // the oldest payment in the window.
+    joined.sort_by_key(|(c, _): &(Candidate, _)| c.expected_amount.is_sign_negative());
     found.extend(joined);
     let mut labels = HashSet::new();
     found
@@ -419,21 +424,14 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 
 /// Takes the series the group's payments already belong to, when it bears another label: the member
 /// renamed it, or the bank started or stopped changing the reference. The latest linked payment
-/// decides, then the label of the latest one, which an old ignored series may be known by alone.
+/// decides.
 fn continued(series: &mut HashMap<String, Series>, group: &[Transaction]) -> Option<Series> {
-    let linked = group
+    let label = group
         .iter()
         .rev()
         .filter_map(|t| t.recurring_series_id)
         .find_map(|id| series.iter().find(|(_, s)| s.id == id))
-        .map(|(label, _)| label.clone());
-    let label = linked.or_else(|| {
-        group
-            .iter()
-            .rev()
-            .map(|t| recurring::label_key(&clean_label(t)))
-            .find(|label| series.contains_key(label))
-    })?;
+        .map(|(label, _)| label.clone())?;
     series.remove(&label)
 }
 

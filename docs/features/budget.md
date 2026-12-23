@@ -540,15 +540,16 @@ silently**, with a safety net so silent ≠ unexplained.
   identities that share one payee (`merchants::order_payee`: the words before the first reference).
   They are one series when their payments in one direction, taken together, are regular. When two of
   them are regular alone, or one at another cadence, they are contracts with one payee, and each
-  identity stands for itself.
+  identity stands for itself. A series that joins an identity regular alone keeps the label of that
+  one, so that it stays the same series when the contracts later separate.
   The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
   matches existing series case-insensitively by label (`recurring::by_label` /
-  `(member_id, lower(label))`), else takes the one the group's payments are already linked to or
-  named after (`continued`), so a series that was renamed, or whose references start to change, keeps
+  `(member_id, lower(label))`), else takes the one the group's payments are already linked to
+  (`continued`), so a series that was renamed, or whose references start to change, keeps
   its id, label and status. One series goes to one group at most. It **never resurrects an
   `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps
   `previous_amount` + `price_changed_at`, while linking every grouped row via
