@@ -174,8 +174,17 @@ the checklist below.
 9. **Bank connectors** (`services/*-auth`, adapters, importers): use synthetic fixtures only.
    Never commit or paste a real account number, IBAN, balance, name, session, cookie, token,
    screenshot, HAR or log from a real account, in the code, the tests, the description or the
-   comments. A connector cannot be merged on tests alone: the maintainer runs it once against a
-   real account, so open the issue first to agree on who can do that.
+   comments. Then check it on a real account:
+   - **You, or any customer of the bank who agrees, run the branch** and fill in the "Live check"
+     block of the pull request template. No maintainer needs an account at the bank. The block
+     takes "yes", "no" or "not tried", never an amount, a date, a name, a log or a screenshot.
+   - **A fix to how Picsou reads data that the bank already sends** needs no live check: a
+     synthetic fixture of the same shape, failing without the fix, is enough.
+   - **When nobody can run it**, a maintainer may merge on the tests, and the pull request says so.
+     A new connector then ships marked as unverified: pass `unverified` to its panel and say it at
+     the top of its feature note. The first successful live check removes both. A change to an
+     existing sign-in must not retry a refused password or code by itself, since that can lock
+     the customer out, and its issue stays open until a customer confirms it.
 10. **Docs and i18n travel with the code** (see [Documentation](#documentation) and
     [Conventions](#conventions)): feature note, ADR, all four locale files.
 

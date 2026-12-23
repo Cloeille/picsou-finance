@@ -248,7 +248,8 @@ Two owner-assisted runs exercised the connector against a real BNP Paribas accou
 `mabanqueprivee.bnpparibas`, for product families 1 and 2: on 2026-11-09 outside Docker (macOS, pinned
 Camoufox release) and on 2026-11-20 inside the shipped Docker `bnp-auth` image (Linux Camoufox under
 Xvfb, residential network). Everything else is either checked on the **public** pages with a real browser
-(nothing typed), or **unverified**.
+(nothing typed), or **unverified**. The sign-in form says so when the member picks Hello bank!, a brand that
+no real account has exercised (`unverified` on `ConnectorStatus`).
 
 **Verified in the owner-assisted runs:**
 

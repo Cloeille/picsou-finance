@@ -106,6 +106,8 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
+  /** Says that nobody has run this connector on a real account yet (CONTRIBUTING.md, rule 9). */
+  unverified?: boolean
   /** An extra login-form choice merged into the initiate payload. */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
@@ -159,6 +161,7 @@ export function SidecarSessionPanel({
   loginIcon: LoginIcon,
   appPush = false,
   otpRetryable = false,
+  unverified = false,
   extraField,
   extraInput,
   rememberCredentials = false,
@@ -448,7 +451,12 @@ export function SidecarSessionPanel({
 
   return (
     <div className="flex flex-col gap-6">
-      <ConnectorStatus connected={connected} activeLabel={t(key("sessionActive"))} scope={t(key("scope"))}>
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t(key("sessionActive"))}
+        scope={t(key("scope"))}
+        unverified={unverified}
+      >
         {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
           <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>
         )}

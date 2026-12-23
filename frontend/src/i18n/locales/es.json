@@ -2612,12 +2612,6 @@
       "noSession": "Sin sesión",
       "sessionActive": "Sesión activa",
       "scope": "Importa cuentas corrientes, ahorro, cuentas de valores (PEA, cuenta de valores) con sus posiciones, seguro de vida (solo saldo) y préstamos, en la medida en que el sitio del banco los muestre. Los productos que Picsou no reconoce se listan, nunca se adivinan.",
-      "notice": {
-        "neverStored": "Tu contraseña nunca se guarda: la pulsas en el teclado del propio banco, mostrado abajo.",
-        "noRetry": "Solo se hace un intento. Una contraseña errónea cuenta para el límite del banco y no se reintenta nada automáticamente.",
-        "lockRisk": "Demasiados intentos fallidos pueden bloquear tu acceso en el banco.",
-        "unverified": "Aún no verificado con una cuenta real: se revisó la página de inicio de sesión, pero el segundo factor y la importación siguen el módulo de código abierto woob."
-      },
       "approvalPrompt": "Aprueba el inicio de sesión en la aplicación móvil de tu banco.",
       "approvalHint": "Esta página espera tu aprobación y luego importa tus cuentas. Si no aparece ninguna notificación, comprueba qué dispositivo está vinculado a Clé Digitale o abre la aplicación en Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Tiempo restante:",
@@ -2687,7 +2681,8 @@
     "keypad": {
       "incomplete": "Introduce todas las cifras antes de validar."
     },
-    "fileMissing": "Elige primero un archivo."
+    "fileMissing": "Elige primero un archivo.",
+    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco."
   },
   "settings": {
     "install": {
