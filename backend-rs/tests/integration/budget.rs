@@ -1370,6 +1370,200 @@ async fn detection_falls_back_to_description_without_merchant_label_or_counterpa
     assert_eq!(bob.get("/api/recurring").send().await.json(), json!([]));
 }
 
+impl Ctx {
+    /// Payments the bank describes without naming the payee apart, enriched as an import does.
+    async fn described(&self, account: &Account, amount: &str, rows: &[(&str, &str)]) {
+        for (date, description) in rows {
+            let mut row = NewTransaction::new(account.id, day(date), *description, d(amount));
+            row.merchant_label = Some(picsou::ledger::merchants::normalize(
+                None,
+                Some(description),
+            ));
+            transactions::insert(&self.app.state.db, &row, epoch())
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Runs the detection, then reads each series as (id, label, status), oldest first.
+    async fn detected(&self) -> Vec<(i64, String, String)> {
+        let r = self.client.post("/api/recurring/detect").send().await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        let mut series: Vec<_> = self
+            .get("/api/recurring")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let text = |field: &str| s[field].as_str().unwrap().to_owned();
+                (s["id"].as_i64().unwrap(), text("label"), text("status"))
+            })
+            .collect();
+        series.sort();
+        series
+    }
+}
+
+#[tokio::test]
+async fn detection_sees_through_a_reference_that_changes_every_month() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    c.described(
+        &checking,
+        "2000",
+        &[
+            ("2025-10-27", "VIR SEPA ACME PAYROLL OFFICE REMUNERATION DU 10/2025. SERVICE : 123 GESTION : 456-789 1A0000000 PAYES 2025-10-27-00000001 Réf ABCD98Y600000001XYZ"),
+            ("2025-11-27", "VIR SEPA ACME PAYROLL OFFICE REMUNERATION DU 11/2025. SERVICE : 123 GESTION : 456-789 1A0000000 PAYES 2025-11-27-00000002 Réf ABCD98Y600000002XYZ"),
+            ("2025-12-27", "VIR SEPA ACME PAYROLL OFFICE REMUNERATION DU 12/2025. SERVICE : 123 GESTION : 456-789 1A0000000 PAYES 2025-12-27-00000003 Réf ABCD98Y600000003XYZ"),
+        ],
+    )
+    .await;
+    c.described(
+        &checking,
+        "-30",
+        &[
+            ("2025-10-05", "PRLV SEPA EXAMPLE TELECOM 04xxxxx000 FR26100000000001 RUM ABCD0O4GOM000"),
+            ("2025-11-05", "PRLV SEPA EXAMPLE TELECOM EXAMPLE TELE 04xxxxx000 FR26110000000002 RUM ABCD0O4GOM000"),
+            ("2025-12-05", "PRLV SEPA EXAMPLE TELECOM 04xxxxx000 FR26120000000003 RUM ABCD0O4GOM000"),
+        ],
+    )
+    .await;
+    c.described(
+        &checking,
+        "-10",
+        &[
+            ("2025-10-08", "PRLV SEPA EXAMPLE MOBILE SA Votre abonnement mobile: 06XXXXX000 (fac ture: 5318000001) 4926245FBM001SDT RUM EPCB000000000000000"),
+            ("2025-11-08", "PRLV SEPA EXAMPLE MOBILE SA Votre abonnement mobile: 06XXXXX000 (fac ture: 5318000002) 4926245FBM002SDT RUM EPCB000000000000000"),
+            ("2025-12-08", "PRLV SEPA EXAMPLE MOBILE SA Votre abonnement mobile: 06XXXXX000 (fac ture: 5318000003) 4926245FBM003SDT RUM EPCB000000000000000"),
+        ],
+    )
+    .await;
+    c.described(
+        &checking,
+        "-50",
+        &[
+            ("2025-10-12", "VIR SEPA shared account example bank Echeance pret assurance Réf : SCT406180000000000000000001"),
+            ("2025-11-12", "VIR SEPA shared account example bank Echeance pret assurance Réf : SCT406180000000000000000002"),
+            ("2025-12-12", "VIR SEPA shared account example bank Echeance pret assurance Réf : SCT406180000000000000000003"),
+        ],
+    )
+    .await;
+
+    let mut labels: Vec<String> = c.detected().await.into_iter().map(|s| s.1).collect();
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            "Acme Payroll Office Remuneration Du",
+            "Example Mobile Sa Votre Abonnement Mobile",
+            "Example Telecom",
+            "Shared Account Example Bank Echeance Pret Assurance",
+        ]
+    );
+}
+
+/// Two contracts with one payee share its name, and only their references tell them apart.
+#[tokio::test]
+async fn contracts_with_one_payee_stay_apart_and_never_share_a_series() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for (day, contract) in [("05", "A100"), ("20", "B200")] {
+        let text = format!("PRLV SEPA EXAMPLE ENERGY RUM {contract}");
+        let dates = ["2025-10", "2025-11", "2025-12"].map(|month| format!("{month}-{day}"));
+        let rows = dates.each_ref().map(|date| (date.as_str(), text.as_str()));
+        c.described(&checking, "-40", &rows).await;
+    }
+    let series = c.detected().await;
+    let labels: Vec<&str> = series.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Example Energy Rum A100", "Example Energy Rum B200"]
+    );
+
+    // Both contracts point at one series that bears neither name: one continues it, not both.
+    let (kept, dropped) = (series[0].0, series[1].0);
+    for sql in [
+        "UPDATE \"transaction\" SET recurring_series_id = $1",
+        "UPDATE recurring_series SET label = 'Energy' WHERE id = $1",
+    ] {
+        picsou::db::query(sql)
+            .bind(kept)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+    }
+    let r = c.client.delete(&format!("/api/recurring/{dropped}"));
+    assert_eq!(r.send().await.status, 204);
+    let series = c.detected().await;
+    let labels: Vec<&str> = series.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(labels, ["Energy", "Example Energy Rum B200"]);
+    assert_eq!(series[0].0, kept);
+}
+
+/// The label a group gets may change: the series the member renamed or ignored must stay the one.
+#[tokio::test]
+async fn a_renamed_or_ignored_series_is_continued_when_the_reference_starts_to_change() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let monthly = async |payee: &str, amount: &str, months: &[(&str, &str)]| {
+        for (date, reference) in months {
+            let text = format!("PRLV SEPA {payee} RUM {reference}");
+            c.described(&checking, amount, &[(*date, text.as_str())])
+                .await;
+        }
+    };
+    let same = [
+        ("2025-08-05", "A100"),
+        ("2025-09-05", "A100"),
+        ("2025-10-05", "A100"),
+    ];
+    monthly("EXAMPLE GYM", "-30", &same).await;
+    monthly("EXAMPLE PRESS", "-9", &same).await;
+    let before = c.detected().await;
+    let labels: Vec<&str> = before.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(labels, ["Example Gym Rum A100", "Example Press Rum A100"]);
+    let (gym, press) = (before[0].0, before[1].0);
+    let renamed = json!({"label": "Sport", "expectedAmount": -30, "cadence": "MONTHLY", "nextDueDate": "2025-11-05"});
+    let r = c.client.put(&format!("/api/recurring/{gym}"));
+    assert_eq!(r.json(&renamed).send().await.status, 200);
+    let r = c.client.post(&format!("/api/recurring/{press}/ignore"));
+    assert_eq!(r.send().await.status, 200);
+    // Ignored long ago, it was linked only to payments that are now too old to be read.
+    picsou::db::query(
+        "UPDATE \"transaction\" SET recurring_series_id = NULL WHERE recurring_series_id = $1",
+    )
+    .bind(press)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    let changing = [("2025-11-05", "B200"), ("2025-12-05", "C300")];
+    monthly("EXAMPLE GYM", "-30", &changing).await;
+    monthly("EXAMPLE PRESS", "-9", &changing).await;
+    let expected = [
+        (gym, "Sport".to_owned(), "CONFIRMED".to_owned()),
+        (
+            press,
+            "Example Press Rum A100".to_owned(),
+            "IGNORED".to_owned(),
+        ),
+    ];
+    assert_eq!(c.detected().await, expected);
+    let sport = c.get("/api/recurring?status=CONFIRMED").await;
+    assert_eq!(sport[0]["lastSeenDate"], "2025-12-05");
+
+    // It keeps the new ones, to be known by them later.
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id = $1",
+    )
+    .bind(press)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 5);
+}
+
 #[tokio::test]
 async fn recurring_label_matching_is_unicode_case_insensitive() {
     let c = ctx().await;

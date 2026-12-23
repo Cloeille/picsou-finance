@@ -6,7 +6,7 @@
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -87,6 +87,16 @@ fn resolved_label(tx: &Transaction) -> Option<String> {
 /// description.
 pub fn identity_key(tx: &Transaction) -> String {
     normalise(resolved_label(tx).as_deref())
+}
+
+/// The label without the references of a payment known by its description only, else the usual one.
+fn payee_label(tx: &Transaction) -> Option<String> {
+    if tx.counterparty.as_deref().is_none_or(java_is_blank)
+        && let Some(payee) = merchants::order_payee(&tx.description)
+    {
+        return Some(payee);
+    }
+    resolved_label(tx)
 }
 
 /// Groups by identity in first-seen order, each group by date then id.
@@ -317,6 +327,48 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
     })
 }
 
+/// The regular series among the transactions. Identities that differ only by their references are one
+/// series when their payments, taken together, are regular at the cadence of each one that is regular
+/// alone. Otherwise they are several contracts with one payee, and each identity stands for itself.
+fn candidates(transactions: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
+    let mut payees: Vec<(String, Vec<Vec<Transaction>>)> = Vec::new();
+    for group in group_by_identity(transactions) {
+        let payee = normalise(group.last().and_then(payee_label).as_deref());
+        match payees.iter_mut().find(|(key, _)| *key == payee) {
+            Some((_, groups)) => groups.push(group),
+            None => payees.push((payee, vec![group])),
+        }
+    }
+    let mut found = Vec::new();
+    for (_, groups) in payees {
+        let merged = (groups.len() > 1).then(|| {
+            let mut all = groups.concat();
+            all.sort_by_key(|t| (t.date, t.id));
+            all
+        });
+        let alone: Vec<(Candidate, Vec<Transaction>)> = groups
+            .into_iter()
+            .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
+            .collect();
+        let together = merged.and_then(|all| {
+            let mut candidate = analyse(&all)?;
+            candidate.label = all.last().and_then(payee_label)?;
+            alone
+                .iter()
+                .all(|(c, _)| c.cadence == candidate.cadence)
+                .then_some((candidate, all))
+        });
+        match together {
+            Some(one) => found.push(one),
+            None => found.extend(alone),
+        }
+    }
+    let mut labels = HashSet::new();
+    found
+        .retain(|(c, _)| !java_is_blank(&c.label) && labels.insert(recurring::label_key(&c.label)));
+    found
+}
+
 /// Scans the last 400 days and upserts the detected series; returns how many were written.
 pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<i32> {
     let from = today
@@ -326,24 +378,24 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
-    let candidates: Vec<(Candidate, Vec<Transaction>)> = group_by_identity(transactions)
-        .into_iter()
-        .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
-        .filter(|(candidate, _)| !java_is_blank(&candidate.label))
-        .collect();
+    let candidates = candidates(transactions);
     if candidates.is_empty() {
         return Ok(0);
     }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
-    // Read once, then kept current as candidates are saved, so a later candidate with the
-    // same label sees the series an earlier one wrote, as a fresh read would.
     let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
-    for (candidate, group) in &candidates {
+    // Every series with a candidate's own label first, so that no other candidate continues it.
+    let named: Vec<Option<Series>> = candidates
+        .iter()
+        .map(|(candidate, _)| series.remove(&recurring::label_key(&candidate.label)))
+        .collect();
+    for ((candidate, group), named) in candidates.iter().zip(named) {
+        let existing = named.or_else(|| continued(&mut series, group));
         if upsert(
             state,
             &mut conn.as_handle(),
-            &mut series,
+            existing,
             member_id,
             candidate,
             group,
@@ -357,20 +409,39 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     Ok(upserted)
 }
 
+/// Takes the series the group's payments already belong to, when it bears another label: the member
+/// renamed it, or the bank started or stopped changing the reference. The latest linked payment
+/// decides, then the label of the latest one, which an old ignored series may be known by alone.
+fn continued(series: &mut HashMap<String, Series>, group: &[Transaction]) -> Option<Series> {
+    let linked = group
+        .iter()
+        .rev()
+        .filter_map(|t| t.recurring_series_id)
+        .find_map(|id| series.iter().find(|(_, s)| s.id == id))
+        .map(|(label, _)| label.clone());
+    let label = linked.or_else(|| {
+        group
+            .iter()
+            .rev()
+            .map(|t| recurring::label_key(&clean_label(t)))
+            .find(|label| series.contains_key(label))
+    })?;
+    series.remove(&label)
+}
+
 async fn upsert(
     state: &AppState,
     conn: &mut DbHandle<'_>,
-    known: &mut HashMap<String, Series>,
+    existing: Option<Series>,
     member_id: i64,
     c: &Candidate,
     group: &[Transaction],
 ) -> AppResult<bool> {
-    let key = recurring::label_key(&c.label);
-    let existing = known.get(&key).cloned();
-    if existing
+    if let Some(ignored) = existing
         .as_ref()
-        .is_some_and(|s| s.status == RecurringStatus::Ignored)
+        .filter(|s| s.status == RecurringStatus::Ignored)
     {
+        link(conn, ignored.id, group).await?;
         return Ok(false);
     }
     let mut series = match existing {
@@ -418,8 +489,11 @@ async fn upsert(
         series.auto_confirmed = true;
     }
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
-    series.id = id;
-    known.insert(key, series);
+    link(conn, id, group).await?;
+    Ok(true)
+}
+
+async fn link(conn: &mut DbHandle<'_>, id: i64, group: &[Transaction]) -> AppResult<()> {
     let to_link: Vec<i64> = group
         .iter()
         .filter(|t| t.recurring_series_id != Some(id))
@@ -432,7 +506,7 @@ async fn upsert(
             .execute(&mut *conn)
             .await?;
     }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]

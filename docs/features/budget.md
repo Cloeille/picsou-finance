@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -535,13 +535,22 @@ silently**, with a safety net so silent ≠ unexplained.
   `merchant_label` or `counterparty`) therefore still group across varying dates and reference
   numbers and merge with later enriched rows; blank descriptions are skipped, while opaque dated
   rows whose stripping removes everything fall back to their trimmed text and stay separate.
+  Some banks put a new reference in the text of each payment, so a transfer or direct debit without
+  a counterparty gets a new identity every month. `candidates` therefore looks again at the
+  identities that share one payee (`merchants::order_payee`: the words before the first reference).
+  They are one series when their payments, taken together, are regular at the cadence of each one
+  that is regular alone. Otherwise, as for two contracts with one payee, each identity stands for
+  itself.
+  The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
   matches existing series case-insensitively by label (`recurring::by_label` /
-  `(member_id, lower(label))`), **never resurrects an `IGNORED` series**, auto-confirms only what
-  is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
+  `(member_id, lower(label))`), else takes the one the group's payments are already linked to or
+  named after (`continued`), so a series that was renamed, or whose references start to change, keeps
+  its id, label and status. One series goes to one group at most. It **never resurrects an
+  `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
   linking every grouped row via `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
@@ -719,7 +728,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
 | Safety net: a silent price step said on its row, every silent action reversible from the row and from the notice | Silent ≠ unexplained; every silent action is reversible where the series is. "Added automatically" on every row was dropped in the 2026-12 redesign: it repeated itself down the list | Trust the math with no recourse; a separate feed under the page, which repeated the rows (the MCP tools keep it) |
-| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
+| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)`, then one payee whose references change | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |
 | **DuckDuckGo** keyless icon service behind `MerchantLogoPort` | No API key or quota to manage in a self-hosted app; privacy-aligned; swappable in a single adapter | Google s2 favicons (routes every brand through Google), Clearbit / Brandfetch (API key + commercial terms) |
@@ -767,8 +776,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 - The cycle is **not** the calendar month; `cycleStartDay` 28 clamps to a short month's last day.
 - Recurring detection needs **≥3 regular occurrences** with a stable amount; auto-confirm
   additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity resolves
-  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`,
-  deduped case-insensitively per member via `(member_id, lower(label))`.
+  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`, then
+  joins the identities of one payee that differ only by their references. Series are deduped
+  case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
