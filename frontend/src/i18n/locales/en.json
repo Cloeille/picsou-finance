@@ -1858,6 +1858,7 @@
       "wiseJarsFailed": "The last sync of your Wise Jars failed.",
       "wiseJarsOpen": "Open Wise Jars",
       "proDescription": "Business accounts",
+      "n26SpacesDescription": "Main account only. To get your Spaces too, pick {{country}} as the country.",
       "add": "Add a bank",
       "noAccountsShort": "The bank shared no account with Picsou. Reconnect and tick the accounts to share on your bank's screen."
     },
@@ -2352,8 +2353,9 @@
         "count_one": "{{count}} account skipped, details below.",
         "count_other": "{{count}} accounts skipped, details below.",
         "title": "Skipped in the last sync",
-        "per": "{{name}} could not be read in the last sync; it shows the values from {{date}}.",
+        "account": "{{name}} could not be read in the last sync; it shows the values from {{date}}.",
         "perNew": "A PER could not be read; it is not in Picsou yet.",
+        "accountNew": "An investment account could not be read; it is not in Picsou yet.",
         "thirdParty_one": "{{count}} account BoursoBank aggregates from another bank is not imported; connect that bank directly.",
         "thirdParty_other": "{{count}} accounts BoursoBank aggregates from other banks are not imported; connect those banks directly."
       },
@@ -3790,6 +3792,7 @@
     "serverError": "Something went wrong on the server. Try again in a moment.",
     "crashTitle": "Something went wrong",
     "crashDesc": "Picsou ran into an unexpected error. Reload the page to carry on.",
+    "chunkDesc": "Part of Picsou could not be loaded. Reload the page. If this message comes back, clear the site's cache in your browser or turn off its extensions.",
     "reload": "Reload page",
     "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back.",
     "notFoundTitle": "Page not found",

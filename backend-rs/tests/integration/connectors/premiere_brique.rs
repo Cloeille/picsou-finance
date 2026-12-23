@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, d, fail, n, seed_relabelled, session_of, settle,
-    store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, d, fail, n, seed_relabelled,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
@@ -1799,6 +1799,40 @@ async fn the_wallets_own_interest_is_capital_income_typed_interest() {
     );
 }
 
+/// The gross amount is right either way, and nothing on a stored row says that it was rounded (#1342).
+#[tokio::test]
+async fn a_split_rounded_from_a_near_line_stays_once_the_schedule_states_the_exact_one() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let mut repayment = operation("rep", "REPAYMENT", "60.00", "2026-12-04T05:47:00+01:00");
+    repayment["project"] = json!("Projet Alpha");
+    repayment["instalmentNumber"] = json!(2);
+    let read = |gross: &str, parts: [&str; 4]| {
+        let mut body = snapshot(
+            vec![loan("L1", "Projet Alpha", "500", "460")],
+            "60",
+            Some(vec![]),
+        );
+        body["walletOperations"] = json!([repayment]);
+        body["instalments"] = json!([instalment("Projet Alpha", 2, true, "2026-12-04", parts)]);
+        body["instalments"][0]["amountEur"] = n(gross);
+        body
+    };
+
+    // 3 cents from the only line of its rank: its capital, the rest as interest.
+    let rounded = read("60.03", ["40", "20.03", "0", "0"]);
+    let exact = read("60.00", ["40.02", "19.98", "0", "0"]);
+    two_syncs(&app, &sidecar, rounded, exact).await;
+
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("REPAYMENT rep (capital)".to_owned(), d("40")),
+            ("REPAYMENT rep".to_owned(), d("20")),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_twice() {
     let sidecar = MockServer::start().await;
@@ -1986,9 +2020,16 @@ async fn a_pending_repayment_of_another_project_at_the_same_second_is_not_counte
     ];
     answer(&sidecar, "/portfolio", read(done, "20")).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    let rows = wallet_transactions(&app).await;
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(total(rows), d("20.00"));
+    // Each under its own name: the one stored first keeps its number.
+    let mut rows = wallet_transactions(&app).await;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("REPAYMENT a".to_owned(), d("10.00")),
+            ("REPAYMENT b".to_owned(), d("10.00")),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -3725,4 +3766,11 @@ async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
     );
     let (other, _) = super::support::member(&app, "other-member").await;
     assert_eq!(other.get(&path).send().await.status, 404);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "20", Some(vec![]))).await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "premiere_brique_wallet").await;
 }

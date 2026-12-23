@@ -7,8 +7,10 @@ asserted here; the second factor is a heuristic and is only tested as "never gue
 import asyncio
 import base64
 import json
+import sys
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
@@ -1517,6 +1519,17 @@ class FlowTest(unittest.TestCase):
                 patch.object(bank, "fetch_json", broken), self.assertRaises(HTTPException) as caught:
             run(self.client.accounts(bank.encode_session(BNP, self.SESSION_JAR, None)))
         self.assertEqual(caught.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+
+class LaunchTest(unittest.TestCase):
+    def test_the_cursor_setting_is_a_duration_the_browser_accepts(self):
+        camoufox = MagicMock()
+        camoufox.return_value.__aenter__ = AsyncMock(return_value=MagicMock(new_context=AsyncMock(return_value=MagicMock(
+            route=AsyncMock(), route_web_socket=AsyncMock(), new_page=AsyncMock()))))
+        with patch.dict(sys.modules, {"camoufox": MagicMock(), "camoufox.async_api": SimpleNamespace(AsyncCamoufox=camoufox)}):
+            run(bank.launch(BNP))
+        # `True` would reach the browser as a boolean, which it refuses (#1206).
+        self.assertIsInstance(camoufox.call_args.kwargs["humanize"], float)
 
 
 class FetchTest(unittest.TestCase):

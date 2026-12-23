@@ -521,7 +521,7 @@ async fn a_purchase_before_the_window_counts_from_the_windows_first_day() {
     assert_eq!(d(&num(&alone[0]["total"])), d("240000"));
     assert_eq!(alone.as_array().unwrap().len(), 2);
 
-    // So it does next to an account opened within the window, not one whose balance is unknown.
+    // So it does next to an account opened within the window, or one with an earlier balance.
     let cash = create(&admin, "Courant", "CHECKING", 500).await;
     let path = format!("/api/history?accountIds={house},{cash}&months=12");
     let both: Value = admin.get(&path).send().await.json();
@@ -535,7 +535,8 @@ async fn a_purchase_before_the_window_counts_from_the_windows_first_day() {
     )
     .await;
     let both: Value = admin.get(&path).send().await.json();
-    assert_eq!(both[0]["date"], "2026-01-15");
+    assert_eq!(both[0]["date"], "2025-01-15");
+    assert_eq!(d(&num(&both[0]["total"])), d("240400"));
 }
 
 #[tokio::test]

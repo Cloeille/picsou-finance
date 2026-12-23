@@ -27,6 +27,7 @@ use crate::accounts::security::{
     WeightedSlice as AccountWeightedSlice,
 };
 use crate::clock::AppClock;
+use crate::connectors;
 use crate::connectors::corum::scpi_funds::RecordedScpiFunds;
 use crate::connectors::seams::{
     AccountResponses as ConnectorAccountResponses, BankLogos as ConnectorBankLogos,
@@ -35,6 +36,7 @@ use crate::connectors::seams::{
     ScpiProvider as ConnectorScpiProvider, SecurityIdentities as ConnectorSecurityIdentities,
     SymbolCatalog, SyncedFund as ConnectorSyncedFund,
 };
+use crate::connectors::sidecar::session;
 use crate::error::{AppError, AppResult};
 use crate::ledger::instrument::{TickerResult, is_isin};
 use crate::ledger::model::{Account, AccountType};
@@ -540,8 +542,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
     fn requires_lock(&self, kind: ConnectionKind) -> bool {
         matches!(
             kind,
-            ConnectionKind::Cmes
+            ConnectionKind::Bnp
+                | ConnectionKind::Cmes
                 | ConnectionKind::Cic
+                | ConnectionKind::Lbp
                 | ConnectionKind::Natixis
                 | ConnectionKind::TradeRepublic
         )
@@ -553,6 +557,8 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         };
         use ConnectionKind as K;
         match kind {
+            K::Bnp => RemovalLock::new(kind, connectors::bnp::write_lock_owned(&state).await),
+            K::Lbp => RemovalLock::new(kind, connectors::lbp::write_lock_owned(&state).await),
             K::Cmes => {
                 RemovalLock::new(kind, state.connectors.cmes_logins.write_lock_owned().await)
             }
@@ -571,6 +577,60 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             ),
             _ => RemovalLock::none(),
         }
+    }
+
+    async fn lock_connection(
+        &self,
+        conn: &mut DbHandle<'_>,
+        connection: &ConnectionRef,
+        member_id: i64,
+    ) -> AppResult<()> {
+        use ConnectionKind as K;
+        if let Some(bank) = sidecar_bank(connection.kind) {
+            session::find_for_update(conn, bank, member_id).await?;
+            return Ok(());
+        }
+        match connection.kind {
+            K::Lbp => connectors::lbp::lock_session(conn, member_id).await?,
+            K::Degiro => {
+                crate::db::query("SELECT id FROM degiro_session WHERE member_id = $1 FOR UPDATE")
+                    .bind(member_id)
+                    .fetch_optional(conn)
+                    .await?;
+            }
+            K::Wallet => {
+                if let Ok(wallet_id) = connection.discriminator.parse::<i64>() {
+                    crate::sync::wallets::lock_wallet(conn, wallet_id, member_id).await?;
+                }
+            }
+            K::Wise => {
+                crate::db::query("SELECT id FROM wise_connection WHERE member_id = $1 FOR UPDATE")
+                    .bind(member_id)
+                    .fetch_optional(conn)
+                    .await?;
+            }
+            K::Simplefin => {
+                crate::db::query(
+                    "SELECT id FROM simplefin_connection WHERE member_id = $1 FOR UPDATE",
+                )
+                .bind(member_id)
+                .fetch_optional(conn)
+                .await?;
+            }
+            K::Exchange => {
+                crate::db::query(
+                    "SELECT id FROM crypto_exchange_session \
+                     WHERE exchange_type = $1 AND member_id = $2 FOR UPDATE",
+                )
+                .bind(&connection.discriminator)
+                .bind(member_id)
+                .fetch_all(conn)
+                .await?;
+            }
+            // The syncs of the others write the accounts first, or lock the member before both.
+            _ => {}
+        }
+        Ok(())
     }
 
     async fn remove(
@@ -605,68 +665,64 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 true
             }
             K::Exchange => {
-                let id: Option<i64> = crate::db::query_scalar(
-                    "SELECT id FROM crypto_exchange_session WHERE exchange_type = $1 AND member_id = $2",
-                )
-                .bind(&connection.discriminator)
-                .bind(member_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-                let Some(id) = id else {
-                    return Ok(RemovedConnection::simple(false));
-                };
-                crate::db::query("DELETE FROM crypto_exchange_session WHERE id = $1")
-                    .bind(id)
-                    .execute(&mut *conn)
-                    .await?;
-                true
+                let exchange = &connection.discriminator;
+                crate::sync::exchanges::delete_connection(&state, conn, exchange, member_id).await?
             }
-            K::Amundi => delete_sidecar(&mut *conn, SidecarBank::Amundi, member_id).await?,
+            K::Amundi => delete_sidecar(&state, &mut *conn, SidecarBank::Amundi, member_id).await?,
             K::Cmes => {
                 debug_assert!(lock.covers(K::Cmes));
                 state.connectors.cmes_logins.forget_member(member_id);
-                delete_sidecar(&mut *conn, SidecarBank::Cmes, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::Cmes, member_id).await?
             }
             K::Cic => {
                 debug_assert!(lock.covers(K::Cic));
                 state.connectors.cic_logins.forget_member(member_id);
-                delete_sidecar(&mut *conn, SidecarBank::Cic, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::Cic, member_id).await?
             }
             K::Natixis => {
                 debug_assert!(lock.covers(K::Natixis));
                 state.connectors.natixis_logins.forget_member(member_id);
-                delete_sidecar(&mut *conn, SidecarBank::Natixis, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::Natixis, member_id).await?
             }
-            K::Linxea => delete_sidecar(&mut *conn, SidecarBank::Linxea, member_id).await?,
+            K::Linxea => delete_sidecar(&state, &mut *conn, SidecarBank::Linxea, member_id).await?,
             K::TradeRepublic => {
                 debug_assert!(lock.covers(K::TradeRepublic));
-                state.connectors.trade_republic.bump_generation(member_id);
-                delete_sidecar(&mut *conn, SidecarBank::TradeRepublic, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::TradeRepublic, member_id).await?
             }
             K::BourseDirect => {
-                delete_sidecar(&mut *conn, SidecarBank::BourseDirect, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::BourseDirect, member_id).await?
             }
-            K::Bourso => delete_sidecar(&mut *conn, SidecarBank::Bourso, member_id).await?,
-            K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
-            K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
-            K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
-            K::Bricks => delete_sidecar(&mut *conn, SidecarBank::Bricks, member_id).await?,
+            K::Bourso => delete_sidecar(&state, &mut *conn, SidecarBank::Bourso, member_id).await?,
+            K::Fortuneo => {
+                delete_sidecar(&state, &mut *conn, SidecarBank::Fortuneo, member_id).await?
+            }
+            K::Corum => delete_sidecar(&state, &mut *conn, SidecarBank::Corum, member_id).await?,
+            K::Bnp => {
+                debug_assert!(lock.covers(K::Bnp));
+                let webviews = connectors::bnp::forget_member(&state, member_id);
+                let removed =
+                    delete_sidecar(&state, &mut *conn, SidecarBank::Bnp, member_id).await?;
+                let state = state.clone();
+                return Ok(RemovedConnection {
+                    removed,
+                    after_commit: Some(Box::new(move || {
+                        tokio::spawn(async move {
+                            connectors::bnp::cancel_webviews(&state, webviews).await;
+                        });
+                    })),
+                });
+            }
+            K::Bricks => delete_sidecar(&state, &mut *conn, SidecarBank::Bricks, member_id).await?,
             K::PremiereBrique => {
                 // A sign-in still waiting on the sidecar must not bring the connection back: the
                 // member lock orders this removal with the sign-in's own check and insert.
                 crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
-                crate::connectors::premiere_brique::forget_member(&state, member_id);
-                delete_sidecar(&mut *conn, SidecarBank::PremiereBrique, member_id).await?
+                delete_sidecar(&state, &mut *conn, SidecarBank::PremiereBrique, member_id).await?
             }
-            K::Degiro => {
-                let rows = crate::db::query("DELETE FROM degiro_session WHERE member_id = $1")
-                    .bind(member_id)
-                    .execute(&mut *conn)
-                    .await?
-                    .rows_affected();
-                rows > 0
-            }
+            K::Degiro => connectors::degiro::remove_session(&state, &mut *conn, member_id).await?,
             K::Lbp => {
+                debug_assert!(lock.covers(K::Lbp));
+                connectors::lbp::forget_member(&state, member_id);
                 let rows = crate::db::query("DELETE FROM lbp_session WHERE member_id = $1")
                     .bind(member_id)
                     .execute(&mut *conn)
@@ -683,16 +739,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 rows > 0
             }
             K::Simplefin => {
-                let rows =
-                    crate::db::query("DELETE FROM simplefin_connection WHERE member_id = $1")
-                        .bind(member_id)
-                        .execute(&mut *conn)
-                        .await?
-                        .rows_affected();
-                rows > 0
+                crate::sync::simplefin::delete_connection(&state, conn, member_id).await?
             }
             K::Yomoni => crate::sync::yomoni::delete_connection(&mut *conn, member_id).await?,
-            K::Wise => crate::sync::wise::delete_connection(&mut *conn, member_id).await?,
+            K::Wise => crate::sync::wise::delete_connection(&state, conn, member_id).await?,
             K::Louve => {
                 let removal =
                     crate::sync::louve::service::delete_connection_in(&state, conn, member_id)
@@ -717,18 +767,46 @@ impl ConnectionRemoval for SyncConnectionRemoval {
     }
 }
 
+/// The bank whose `sidecar_session` row a connection is.
+fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
+    use ConnectionKind as K;
+    match kind {
+        K::Amundi => Some(SidecarBank::Amundi),
+        K::Bnp => Some(SidecarBank::Bnp),
+        K::BourseDirect => Some(SidecarBank::BourseDirect),
+        K::Bourso => Some(SidecarBank::Bourso),
+        K::Bricks => Some(SidecarBank::Bricks),
+        K::Cic => Some(SidecarBank::Cic),
+        K::Cmes => Some(SidecarBank::Cmes),
+        K::Corum => Some(SidecarBank::Corum),
+        K::Fortuneo => Some(SidecarBank::Fortuneo),
+        K::Linxea => Some(SidecarBank::Linxea),
+        K::Natixis => Some(SidecarBank::Natixis),
+        K::PremiereBrique => Some(SidecarBank::PremiereBrique),
+        K::TradeRepublic => Some(SidecarBank::TradeRepublic),
+        K::Degiro
+        | K::EnableBanking
+        | K::Exchange
+        | K::Ibkr
+        | K::Lbp
+        | K::Louve
+        | K::Simplefin
+        | K::Wallet
+        | K::Wise
+        | K::Yomoni => None,
+    }
+}
+
+/// Deletes the session row, locked since the deletion started, and voids the sign-ins in flight.
 async fn delete_sidecar(
+    state: &AppState,
     exec: impl crate::db::DbExec<'_>,
     bank: SidecarBank,
     member_id: i64,
 ) -> AppResult<bool> {
-    let rows = crate::db::query("DELETE FROM sidecar_session WHERE bank = $1 AND member_id = $2")
-        .bind(bank.as_str())
-        .bind(member_id)
-        .execute(exec)
-        .await?
-        .rows_affected();
-    Ok(rows > 0)
+    let removals = &state.connectors.removals;
+    removals.record(bank.as_str(), member_id).await;
+    Ok(session::delete_of_member(exec, bank, member_id).await?)
 }
 
 // ---------------------------------------------------------------------------

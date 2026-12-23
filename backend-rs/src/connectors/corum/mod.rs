@@ -12,8 +12,7 @@ pub mod life;
 pub mod operations;
 pub mod scpi_funds;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::collections::HashSet;
 
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
@@ -54,12 +53,6 @@ const AUTH_RATE_LIMITED: &str =
     "Too many CORUM authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
     "Too many CORUM synchronization requests. Please wait before retrying.";
-
-/// Bumped by a disconnect: a login still waiting on CORUM when the connection was removed carries
-/// an older generation and stores nothing. Keyed by the app instance as well, since several apps
-/// share one process in tests.
-static GENERATIONS: LazyLock<Mutex<HashMap<(usize, i64), u64>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -136,23 +129,6 @@ fn template() -> SyncTemplate<Strategy> {
     SyncTemplate::new(BANK, Strategy, true)
 }
 
-fn generation_key(state: &AppState, member_id: i64) -> (usize, i64) {
-    (std::ptr::from_ref(&state.connectors) as usize, member_id)
-}
-
-fn generations() -> std::sync::MutexGuard<'static, HashMap<(usize, i64), u64>> {
-    GENERATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn generation(state: &AppState, member_id: i64) -> u64 {
-    generations()
-        .get(&generation_key(state, member_id))
-        .copied()
-        .unwrap_or(0)
-}
-
 async fn authenticate_handler(
     State(state): State<AppState>,
     auth: Auth,
@@ -195,7 +171,7 @@ pub async fn authenticate(
     remember: bool,
     member_id: i64,
 ) -> AppResult<StatusResponse> {
-    let started = generation(state, member_id);
+    let sign_in = template().sign_in(state, member_id);
     let plain_state = non_blank(
         adapter::authenticate(state, login, password).await?,
         "CORUM did not return a session",
@@ -207,7 +183,8 @@ pub async fn authenticate(
     };
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    if generation(state, member_id) != started {
+    let removals = &state.connectors.removals;
+    if removals.removed_since(sign_in, BANK.as_str(), member_id) {
         return Err(error(
             SidecarErrorCode::SessionExpired,
             "The CORUM connection was removed during the login",
@@ -270,17 +247,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 /// Deletes the session and its stored credentials; a login still waiting on CORUM stores
 /// nothing once it lands. Whether there was a session to delete.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    let mut tx = state.db.begin().await?;
-    members::lock_or_throw(&mut tx, member_id).await?;
-    *generations()
-        .entry(generation_key(state, member_id))
-        .or_insert(0) += 1;
-    let existing = session::find_for_update(&mut tx, BANK, member_id).await?;
-    if let Some(existing) = &existing {
-        session::delete(&mut tx, existing.id).await?;
-    }
-    tx.commit().await?;
-    Ok(existing.is_some())
+    template().clear(state, member_id).await
 }
 
 /// The daily sync's entry (track T8): an active session is queued, and logs in again by itself

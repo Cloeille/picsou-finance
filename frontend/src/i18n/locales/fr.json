@@ -1858,6 +1858,7 @@
       "wiseJarsFailed": "La dernière synchronisation de vos Jars Wise a échoué.",
       "wiseJarsOpen": "Ouvrir Wise Jars",
       "proDescription": "Comptes professionnels",
+      "n26SpacesDescription": "Compte principal seul. Pour avoir aussi vos Espaces, choisissez le pays {{country}}.",
       "add": "Ajouter une banque",
       "noAccountsShort": "La banque n'a partagé aucun compte avec Picsou. Reconnectez-vous et cochez les comptes à partager sur l'écran de votre banque."
     },
@@ -2352,8 +2353,9 @@
         "count_one": "{{count}} compte ignoré, détail ci-dessous.",
         "count_other": "{{count}} comptes ignorés, détail ci-dessous.",
         "title": "Ignorés lors de la dernière synchronisation",
-        "per": "{{name}} n'a pas pu être lu lors de la dernière synchronisation ; il affiche les valeurs du {{date}}.",
+        "account": "Picsou n'a pas pu lire {{name}} lors de la dernière synchronisation ; ses valeurs datent du {{date}}.",
         "perNew": "Un PER n'a pas pu être lu ; il n'est pas encore dans Picsou.",
+        "accountNew": "Un placement n'a pas pu être lu ; il n'est pas encore dans Picsou.",
         "thirdParty_one": "{{count}} compte agrégé par BoursoBank depuis une autre banque n'est pas importé ; connectez cette banque directement.",
         "thirdParty_other": "{{count}} comptes agrégés par BoursoBank depuis d'autres banques ne sont pas importés ; connectez ces banques directement."
       },
@@ -3790,6 +3792,7 @@
     "serverError": "Une erreur s'est produite sur le serveur. Réessayez dans un instant.",
     "crashTitle": "Une erreur est survenue",
     "crashDesc": "Picsou a rencontré une erreur inattendue. Rechargez la page pour reprendre.",
+    "chunkDesc": "Une partie de Picsou n'a pas pu se charger. Rechargez la page. Si ce message revient, videz le cache du site dans votre navigateur ou désactivez ses extensions.",
     "reload": "Recharger la page",
     "degradedModeHint": "Les chiffres affichés peuvent dater, et certaines actions échoueront tant que la connexion n'est pas rétablie.",
     "notFoundTitle": "Page introuvable",

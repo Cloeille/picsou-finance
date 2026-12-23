@@ -1473,6 +1473,7 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proDescription": "Cuentas de empresa",
+      "n26SpacesDescription": "Solo la cuenta principal. Para tener también tus Espacios, elige el país {{country}}.",
       "add": "Añadir un banco",
       "noAccountsShort": "El banco no compartió ninguna cuenta con Picsou. Vuelva a conectarse y marque las cuentas que compartir en la pantalla de su banco."
     },
@@ -1922,8 +1923,9 @@
         "count_one": "{{count}} cuenta omitida, detalle abajo.",
         "count_other": "{{count}} cuentas omitidas, detalle abajo.",
         "title": "Omitidas en la última sincronización",
-        "per": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
+        "account": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
         "perNew": "No se pudo leer un PER; aún no está en Picsou.",
+        "accountNew": "No se pudo leer una cuenta de inversión; aún no está en Picsou.",
         "thirdParty_one": "{{count}} cuenta de otro banco agregada por BoursoBank no se importa; conecte ese banco directamente.",
         "thirdParty_other": "{{count}} cuentas de otros bancos agregadas por BoursoBank no se importan; conecte esos bancos directamente."
       },
@@ -3371,6 +3373,7 @@
     "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
     "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
+    "chunkDesc": "No se ha podido cargar una parte de Picsou. Recarga la página. Si este mensaje vuelve a aparecer, borra la caché del sitio en tu navegador o desactiva sus extensiones.",
     "reload": "Recargar página",
     "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
     "notFoundTitle": "Página no encontrada",

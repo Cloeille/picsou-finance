@@ -1,0 +1,1 @@
+- **Merchant names with an asterisk keep the name you know (#959).** `AIRBNB * ABCDEF` now reads Airbnb and `UBER *LIME HELP` reads Uber, while `PAYPAL *SPOTIFY` still reads Spotify. Run the categorisation again to update the operations that are not categorised yet.
