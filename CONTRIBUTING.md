@@ -92,7 +92,7 @@ Documentation lives in `docs/` and is written in **English**:
   your diff against `origin/main`.
 - **Keep `main` releasable.** Only complete slices merge, with no feature-flag framework. A change
   that needs several pull requests keeps its later parts in draft until they are ready to ship.
-- **One release a week**, unless a security or data-loss fix cannot wait.
+- **One release every week or two**, unless a security or data-loss fix cannot wait.
 - **Version numbers.** Every release bumps the patch number (`1.3.2`, `1.3.3`, …). A minor bump
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
@@ -114,6 +114,10 @@ Documentation lives in `docs/` and is written in **English**:
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
      notes. Publishing the GitHub Release starts the desktop installers workflow.
+- **Channels.** A release is the stable channel (`latest` and `stable`), about one every week or two. Between
+  releases, publish a nightly when `main` has something worth trying: Actions > **Publish nightly** >
+  **Run workflow** points `nightly` at the newest green commit of `main`. It creates no tag, no GitHub Release and
+  no desktop installer ([why](docs/decisions/2026-12-23-stable-and-nightly-channels.md)).
 - **Maintenance branches (`release/x.y`).** Cut from a release tag only for a security or
   data-loss fix to an already published version. A maintenance branch never contains a migration
   (a fix that needs one ships forward from `main`), and its GitHub Release is not marked latest

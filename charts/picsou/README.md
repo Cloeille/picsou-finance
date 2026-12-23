@@ -33,7 +33,8 @@ prerelease tags (for example, `1.3.0-rc.1` leads to `1.3.1-main.…`). This keep
 new main builds above published release candidates.
 With Argo CD, `targetRevision: "1.*"` follows releases and `">=0.0.0-0"` follows
 main. A chart published from main pins the images of its own commit rather than
-`nightly`, so a given chart version always deploys the same code.
+`nightly`, so a given chart version always deploys the same code. The `nightly` images
+move only when a maintainer publishes one, so this channel is ahead of them.
 
 A typical `values.yaml`:
 
@@ -55,7 +56,8 @@ ingress:
 ```
 
 From a checkout of the repository, the chart describes `main` and runs the
-`nightly` images:
+`nightly` images, which can be older than your checkout (set `global.imageTag` to the
+`sha-<short>` of a commit to match it):
 
 ```bash
 helm install picsou ./charts/picsou -n picsou --create-namespace \
