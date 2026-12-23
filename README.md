@@ -231,8 +231,8 @@ Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 `APP_NATIVE_SIDECARS=true` only covers the 5 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`). Sofidy runs in-process by default, on every stack, with no `APP_NATIVE_SIDECARS` needed; an explicit `SOFIDY_AUTH_URL=http://…` still routes it to a container you run yourself. Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
 
 - **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
-- **Camoufox profiles:** `bnp`, `revolut`
-- **Firefox over VNC profile** (a plain Firefox the member drives): `amex`
+- **Camoufox profile:** `bnp`
+- **Firefox over VNC profiles** (a plain Firefox the member drives): `amex`, `revolut`
 
 To enable one or more browser connectors on SQLite (or `all-connectors` for all 11), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
 
