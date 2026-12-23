@@ -26,6 +26,8 @@ class PrepareReleaseTest(unittest.TestCase):
         for name in FILES:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
+        shutil.copytree(ROOT / "docs", self.root / "docs", ignore=shutil.ignore_patterns("screenshots", "briefs"))
+        (self.root / "docs/lessons/2030-01-01-new.md").write_text("# Lesson: a new note\n", encoding="utf-8")
         (self.root / "changelog.d").mkdir()
         (self.root / "changelog.d/x.fixed.md").write_text("- A fix.\n", encoding="utf-8")
         # On a release branch the real entry may still hold its TODO: write it here.
@@ -43,6 +45,7 @@ class PrepareReleaseTest(unittest.TestCase):
         self.assertEqual(release.prepare(self.root, "2030-01-02", "99.0.1"), "99.0.1")
         self.assertIn("## [99.0.1] — 2030-01-02\n\n### Fixed\n\n", self.read("CHANGELOG.md"))
         self.assertEqual(list((self.root / "changelog.d").iterdir()), [])
+        self.assertIn("| [A new note](./lessons/2030-01-01-new.md) |", self.read("docs/INDEX.md"))
         entry = release.ENTRY.search(self.read(FILES[2])).group(1)
         self.assertIn("version: '99.0.1',\n  date: '2030-01-02',", entry)
         self.assertEqual(entry.count(release.TODO), 2 * len(release.LOCALES))

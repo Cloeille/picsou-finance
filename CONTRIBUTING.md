@@ -106,8 +106,8 @@ Documentation lives in `docs/` and is written in **English**:
   1. Merge what is ready on `main`.
   2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)
      (or `make prepare-release` locally; the version defaults to the next patch). It moves the
-     `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, archives
-     the current What's New entry and pushes `chore/release-x.y.z`. Its summary links the next two
+     `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, refreshes
+     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its summary links the next two
      actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
      `frontend/src/lib/whats-new-latest.ts`), then open the pull request. Merge it.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
@@ -169,7 +169,8 @@ the checklist below.
 7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
    fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
    only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
-   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+   the other types the reviewer checks it. Do not edit the tables of
+   [`docs/INDEX.md`](docs/INDEX.md): each release rewrites them from the header of each note.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and

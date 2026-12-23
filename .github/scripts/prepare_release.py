@@ -3,9 +3,9 @@
   prepare_release.py [VERSION]            (`make prepare-release [VERSION=x.y.z]`)
 
 VERSION defaults to the next patch of frontend/package.json. Moves the changelog fragments into a
-dated section, writes the version into the frontend, desktop and backend manifests, archives the
-current What's New entry and leaves a new one filled with TODO, which `make test-repo` refuses.
-Prints the version. The tag and the publication stay with the maintainer (`make release`).
+dated section, writes the version into the frontend, desktop and backend manifests, refreshes the
+tables of docs/INDEX.md, archives the current What's New entry and leaves a new one filled with
+TODO, which `make test-repo` refuses. Prints the version. The tag and the publication stay with the maintainer (`make release`).
 """
 
 from datetime import datetime, timezone
@@ -16,6 +16,7 @@ import sys
 
 import changelog
 import desktop_release
+import docs_index
 
 ROOT = Path(__file__).resolve().parents[2]
 TODO = "TODO"
@@ -62,9 +63,12 @@ def prepare(root, date, version=None):
             (root / "CHANGELOG.md").read_text(encoding="utf-8"), root / "changelog.d", version, date)
     except ValueError as error:
         raise SystemExit(str(error)) from None
+    index = root / "docs/INDEX.md"
+    tables = docs_index.render(index.read_text(encoding="utf-8"), root / "docs")
     desktop_release.stamp(version, root / "desktop/src-tauri", root / "backend-rs")
     package.write_text(text.replace(f'"version": "{current}"', f'"version": "{version}"', 1), encoding="utf-8")
     (root / "CHANGELOG.md").write_text(notes, encoding="utf-8")
+    index.write_text(tables, encoding="utf-8")
     for path, content in zip((latest, archive), entries):
         path.write_text(content, encoding="utf-8")
     for fragment in used:
