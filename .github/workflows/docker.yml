@@ -1,7 +1,8 @@
 name: Build & publish Docker images
 
 # Called by CI after backend + frontend + e2e + every published sidecar are green.
-# No workflow_dispatch: a manual run would publish latest/nightly without that gate.
+# No workflow_dispatch: a manual run would publish images without that gate. nightly.yml moves
+# the `nightly` tag by hand, only onto images that a green run published here.
 on:
   workflow_call:
 
@@ -118,9 +119,9 @@ jobs:
           images: ${{ steps.names.outputs.python }}
           flavor: latest=false
           tags: |
-            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
+            type=raw,value=stable,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
@@ -150,9 +151,9 @@ jobs:
           images: ${{ steps.names.outputs.chromium }}
           flavor: latest=false
           tags: |
-            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
+            type=raw,value=stable,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
@@ -182,9 +183,9 @@ jobs:
           images: ${{ steps.names.outputs.camoufox }}
           flavor: latest=false
           tags: |
-            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
+            type=raw,value=stable,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
@@ -263,12 +264,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Tag strategy (applied to every matrix image):
-      #   - push on main             -> nightly
+      #   - push on main             -> sha-<short> alone, which nightly.yml can name `nightly`
       #   - push on any other branch -> branch name (e.g. 1.0.0, feature-foo)
       #   - push of a version tag    -> the semver (e.g. 1.0.0), plus 1.0 when it is
       #                                 the highest of its minor, 1 when it is the
-      #                                 highest of its major, and latest when it is
-      #                                 the highest stable tag
+      #                                 highest of its major, and latest and stable, two
+      #                                 names of one channel, when it is the highest
+      #                                 stable tag
       # flavor latest=false: metadata-action would otherwise tag latest on every
       # semver tag, an older patch release included.
       - name: Extract metadata
@@ -279,9 +281,9 @@ jobs:
           # metadata-action emits the pinned sha/semver tag and lowercases image names.
           flavor: latest=false
           tags: |
-            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ needs.base.outputs.latest == 'true' }}
+            type=raw,value=stable,enable=${{ needs.base.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ needs.base.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ needs.base.outputs.latest-major == 'true' }}

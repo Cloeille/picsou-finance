@@ -526,7 +526,14 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
 
   return (
     <div className="flex flex-col gap-6">
-      <ConnectorStatus connected={connected} activeLabel={t("sync.bnp.sessionActive")} scope={t("sync.bnp.scope")}>
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t("sync.bnp.sessionActive")}
+        scope={t("sync.bnp.scope")}
+        // Real accounts were read at BNP Paribas only. The status does not name the brand of an open
+        // session, so the note stays with the sign-in form.
+        unverified={showForm && brand === "hellobank"}
+      >
         {isSyncing && (
           <ConnectorNote>{syncStatus === "QUEUED" ? t("sync.bnp.queued") : t("sync.bnp.syncing")}</ConnectorNote>
         )}

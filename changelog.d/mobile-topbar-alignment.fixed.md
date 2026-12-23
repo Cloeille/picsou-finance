@@ -1,1 +1,0 @@
-- **The mobile header lines up with the page (#1420).** The logo and privacy button now follow the same margins as the content on phones and tablets.

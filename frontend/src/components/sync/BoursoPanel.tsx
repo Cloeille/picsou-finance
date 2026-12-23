@@ -86,8 +86,8 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   // What the last sync left out, shown while the session is active and that sync succeeded.
   const skipped = connected && syncStatus === "SUCCESS" ? (status.data?.skipped ?? []) : []
-  const skippedPers = skipped.filter((entry) => entry.kind === "PER_UNREADABLE")
-  const thirdPartyCount = skipped.length - skippedPers.length
+  const unreadable = skipped.filter((entry) => entry.kind !== "THIRD_PARTY")
+  const thirdPartyCount = skipped.length - unreadable.length
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
 
@@ -135,15 +135,17 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
         <ConnectorSection className="gap-2">
           <Text weight="medium">{t("sync.bourso.skipped.title")}</Text>
           <ul className="flex flex-col gap-1">
-            {skippedPers.map((entry, index) => (
+            {unreadable.map((entry, index) => (
               <li key={index}>
                 <Text type="supporting" color="secondary">
                   {entry.accountName && entry.lastSyncedAt
-                    ? t("sync.bourso.skipped.per", {
+                    ? t("sync.bourso.skipped.account", {
                         name: entry.accountName,
                         date: formatDate(entry.lastSyncedAt),
                       })
-                    : t("sync.bourso.skipped.perNew")}
+                    : t(entry.kind === "PER_UNREADABLE"
+                        ? "sync.bourso.skipped.perNew"
+                        : "sync.bourso.skipped.accountNew")}
                 </Text>
               </li>
             ))}

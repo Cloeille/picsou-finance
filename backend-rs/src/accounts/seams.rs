@@ -157,6 +157,7 @@ pub enum ConnectionKind {
     Corum,
     Louve,
     Natixis,
+    Linxea,
     Lbp,
     Bnp,
     Bricks,
@@ -221,6 +222,18 @@ pub trait ConnectionRemoval: Send + Sync {
     /// transaction. Keep the returned [`RemovalLock`] alive until after `tx.commit()`.
     async fn lock_for_removal(&self, _kind: ConnectionKind) -> RemovalLock {
         RemovalLock::none()
+    }
+
+    /// Locks the connection's row until the transaction ends. Call it before writing any of its
+    /// accounts: a sync locks that row first too, and in the other order each would wait for the
+    /// other.
+    async fn lock_connection(
+        &self,
+        _conn: &mut DbHandle<'_>,
+        _connection: &ConnectionRef,
+        _member_id: i64,
+    ) -> AppResult<()> {
+        Ok(())
     }
 
     async fn remove(

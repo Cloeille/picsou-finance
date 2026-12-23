@@ -890,10 +890,12 @@ async fn reconcile_full_history(
             None => {
                 let mut row = new_row(account, tx);
                 recognised.restore_on(&mut row, dividend_categories);
+                row.budget_neutral = writer::is_internal(account.account_type, &row);
                 upserts.push(Upsert::Insert(Box::new(row)));
             }
             Some(mut row) => {
                 let recognition = Recognition::of(&row);
+                let was_internal = writer::is_internal(account.account_type, &row);
                 row.date = tx.date;
                 row.description = description_of(tx);
                 row.amount = tx.amount;
@@ -907,6 +909,13 @@ async fn reconcile_full_history(
                 row.fees = tx.fees;
                 if let Some(recognition) = recognition {
                     recognition.restore_on(&mut row, dividend_categories);
+                }
+                // Rows stored before the flag was written get it here. A row filed by hand keeps
+                // its place, and a flag this rule did not set is never cleared.
+                if writer::is_internal(account.account_type, &row) {
+                    row.budget_neutral |= !row.category_manual;
+                } else if was_internal {
+                    row.budget_neutral = false;
                 }
                 upserts.push(Upsert::Update(Box::new(row)));
             }
@@ -935,6 +944,7 @@ async fn replace_recent_transactions(
         let mut row = new_row(account, tx);
         row.external_id = None;
         recognised.restore_on(&mut row, dividend_categories);
+        row.budget_neutral = writer::is_internal(account.account_type, &row);
         to_insert.push(row);
     }
     writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;

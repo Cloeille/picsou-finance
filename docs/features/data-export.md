@@ -239,7 +239,6 @@ Frontend:
 ## Documentation
 
 - This file (`docs/features/data-export.md`).
-- Update `docs/INDEX.md` to add the entry under "Feature notes".
 - No ADR — synchronous streaming + per-entity exporter is a routine pattern, no new architectural decision worth recording.
 
 ## Links

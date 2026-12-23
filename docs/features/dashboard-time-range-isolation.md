@@ -14,10 +14,14 @@ figure's change, the curve and the pinned accounts' performance. The `range` sta
 The dashboard fetches its payload once via `useDashboard()` (no range parameter). The backend returns 12 months of top-level net-worth history (`netWorthHistory`, `split=false`).
 
 Both the dashboard and `/api/history` walk the snapshot dates in order. Each account keeps
-its latest weighted balance and invested amount until the next observation. Only insurer
-contracts can carry a statement in from before the window. A single contract uses a direct
-date lookup. Several contracts share one query for their latest statements.
-Those statements add no dates to the chart. Live valuations replace any point for today.
+its latest weighted balance and invested amount until the next observation. The last point an
+account has before the window is carried into it, so an account updated rarely does not start at
+zero (#1300). When at least one account has such a point, the curve opens on the window's first
+day, so a purchase older than the window ([loans.md](./loans.md), #1490) or an account with no
+point inside still draws a line. That is the window the API is asked for: a shorter period is cut
+from it in the browser (`pointsInRange`), and starts at its first reading. A single account uses a
+direct date lookup. Several accounts share one query for their latest points. Live valuations
+replace any point for today.
 
 - In the default **net worth** mode for `1M`, `3M` and `1Y`, `WealthCard` filters `data.netWorthHistory` client-side (`pointsInRange`) and disables the separate `useHistory` query — eliminating a redundant `/api/history` round-trip on initial load and making range switches instant without unmounting the page.
 - `useHistory` is only enabled when the chart needs data outside that 12-month net-worth window: `ALL` (1200 months), or a filtered wealth mode (`gross` / `financial`). Both `useHistory` and `usePnl` preserve previous data across range changes for the same account set (`placeholderData`) so switching ranges never flashes a skeleton or bleeds another account's values.

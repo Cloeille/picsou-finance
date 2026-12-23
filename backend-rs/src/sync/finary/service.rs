@@ -22,7 +22,7 @@ use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::model::{Account, NewTransaction};
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::valuation;
-use crate::ledger::{manual_ledger, members};
+use crate::ledger::{manual_ledger, members, purchase_history};
 
 const ACCOUNT_CATEGORIES: [&str; 10] = [
     "checkings",
@@ -733,6 +733,10 @@ async fn execute_in(
                 now,
             )
             .await?;
+        } else {
+            // The rebuild does it too: the mapped balance may bring another currency (#1490).
+            purchase_history::refresh(&mut *conn, &*state.ledger.prices, &account, today, now)
+                .await?;
         }
 
         imported.push(ImportedAccountSummary {

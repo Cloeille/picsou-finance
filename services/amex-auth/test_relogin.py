@@ -1,6 +1,7 @@
 """Automatic relogin: RFB events, outcome mapping, the typist's order, the route. No Firefox, no network."""
 
 import asyncio
+import dataclasses
 import logging
 import os
 import socketserver
@@ -10,12 +11,12 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from picsou_sidecar import KEY_HEADER
 
 import a11y
-import display
 import main
 import relogin
 import remote
@@ -31,7 +32,7 @@ def field(element_id, x=100, y=100, role="entry", **extra):
             "x": x, "y": y, "w": 200, "h": 30, "text_len": 0, **extra}
 
 
-def snapshot(*elements, url=display.LOGIN_URL):
+def snapshot(*elements, url=relogin.LOGIN_URL):
     return {"elements": list(elements), "url": url, "titles": []}
 
 
@@ -210,6 +211,27 @@ class FillerTest(RunTestCase):
                 self.assertEqual(clicks[1], ("click", 10, 20))
                 self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
 
+    async def test_a_continue_modal_over_the_form_is_clicked_before_typing(self):
+        modal = snapshot(*FORM["elements"], field("", 7, 8, role="push button", name="Continue"))
+        await self.drive(Script(modal, FORM, FORM))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8), ("click", 10, 20), ("click", 30, 40)])
+        self.assertLess(self.log.index(("click", 7, 8)), self.log.index(("type", LOGIN)))
+
+    async def test_a_continue_button_that_stays_beside_the_form_does_not_block_it(self):
+        page = snapshot(*FORM["elements"], field("", 7, 8, role="push button", name="Continue"))
+        await self.drive(Script(page))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8)] * 3 + [("click", 10, 20), ("click", 30, 40)])
+        self.assertIn(("type", PASSWORD), self.log)
+
+    async def test_windows_closed_before_the_form_do_not_count_against_the_one_over_it(self):
+        button = field("", 7, 8, role="push button", name="Continue")
+        alone, over = snapshot(button), snapshot(*FORM["elements"], button)
+        await self.drive(Script(alone, alone, alone, over, FORM, FORM))
+        clicks = [e for e in self.log if e[0] == "click"]
+        self.assertEqual(clicks, [("click", 7, 8)] * 4 + [("click", 10, 20), ("click", 30, 40)])
+
     async def test_a_form_on_another_page_gets_nothing(self):
         for url in (
             None, "https://evil.example/fr-fr/account/login/", "http://www.americanexpress.com/fr-fr/account/login/",
@@ -355,7 +377,7 @@ class AttemptReloginTest(AttemptTestCase):
 
     async def test_a_relogin_leaves_a_live_manual_sign_in_alone(self):
         manual = await self.attempts.start("member-1", 412, 860)
-        with self.assertRaises(remote.HTTPException) as caught:
+        with self.assertRaises(HTTPException) as caught:
             await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
         self.assertEqual(caught.exception.status_code, 503)
         self.assertEqual((await self.attempts.status(manual.process_id))["status"], "WAITING_LOGIN")
@@ -371,7 +393,7 @@ class AttemptReloginTest(AttemptTestCase):
     async def test_a_plain_start_is_not_accessible_and_has_no_typist(self):
         attempt = await self.attempts.start("member-1", 412, 860)
         self.assertFalse(self.launcher.accessible)
-        self.assertIsNone(attempt.filler)
+        self.assertIsNone(attempt.companion)
 
     async def test_the_dashboard_ends_done_and_stops_the_typist(self):
         from test_remote import write_amex_cookie
@@ -382,17 +404,17 @@ class AttemptReloginTest(AttemptTestCase):
         self.assertIn("sessionState", body)
         await attempt.stopping
         self.assertEqual(self.launcher.displays[0].stopped, 1)
-        self.assertTrue(attempt.filler.done())
+        self.assertTrue(attempt.companion.done())
 
     async def test_a_slow_session_read_on_the_dashboard_is_not_failed_by_the_typist(self):
         """The outcome timeout runs out while the watcher still reads the session (FETCHING): DONE, not FAILED."""
-        read = self.attempts._session_state
+        read = self.attempts.bank.complete
 
-        async def slow_read(profile_dir):
+        async def slow_read(attempt, cookies):
             await asyncio.sleep(0.5)
-            return await read(profile_dir)
+            return await read(attempt, cookies)
 
-        self.attempts._session_state = slow_read
+        self.attempts.bank = dataclasses.replace(self.attempts.bank, complete=slow_read)
         self.scan.snapshots = [FORM]
         with patch.object(relogin, "OUTCOME_WAIT_SECONDS", 0.2):
             attempt = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
@@ -415,7 +437,7 @@ class AttemptReloginTest(AttemptTestCase):
         attempt = await self.attempts.start("member-1", 1280, 900, (LOGIN, PASSWORD))
         await self.attempts.cancel(attempt.process_id)
         await asyncio.sleep(0.05)
-        self.assertTrue(attempt.filler.done())
+        self.assertTrue(attempt.companion.done())
 
     async def test_logs_never_carry_the_credentials(self):
         records = []
@@ -450,20 +472,20 @@ class ReloginRouteTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
-        for target in (
-            patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY, "AMEX_PROFILES_DIR": self.root.name}),
-            patch.object(remote, "attempts", remote.Attempts()),
-        ):
-            target.start()
-            self.addCleanup(target.stop)
         self.launcher = FakeLauncher()
-        remote.attempts.launcher = self.launcher
-        self.headers = {KEY_HEADER: KEY}
 
         async def refuse(path):
             raise ConnectionRefusedError
 
-        remote.attempts.connect = refuse
+        for target in (
+            patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY, "AMEX_PROFILES_DIR": self.root.name}),
+            patch.object(remote.attempts, "items", {}),
+            patch.object(remote.attempts, "launcher", self.launcher),
+            patch.object(remote.attempts, "connect", refuse),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        self.headers = {KEY_HEADER: KEY}
 
     def test_relogin_answers_like_start_and_uses_the_default_desktop_viewport(self):
         with TestClient(main.app) as client:
@@ -603,17 +625,17 @@ class LoginUrlTest(unittest.TestCase):
     def test_default_is_the_real_login_page(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AMEX_LOGIN_URL", None)
-            self.assertEqual(display.login_url(), display.LOGIN_URL)
+            self.assertEqual(relogin.login_url(), relogin.LOGIN_URL)
 
     def test_only_a_file_url_overrides_it(self):
         with patch.dict(os.environ, {"AMEX_LOGIN_URL": "file:///spike/page.html"}):
-            self.assertEqual(display.login_url(), "file:///spike/page.html")
+            self.assertEqual(relogin.login_url(), "file:///spike/page.html")
         for value in (
             "https://evil.example/login", "http://x", "", "javascript:alert(1)", "https://[x",
             "file://evil.example/login.html", "file:relative.html", "file:///spike/page.html\n", "fi\tle:///x",
         ):
             with self.subTest(value=value), patch.dict(os.environ, {"AMEX_LOGIN_URL": value}):
-                self.assertEqual(display.login_url(), display.LOGIN_URL)
+                self.assertEqual(relogin.login_url(), relogin.LOGIN_URL)
 
 
 if __name__ == "__main__":

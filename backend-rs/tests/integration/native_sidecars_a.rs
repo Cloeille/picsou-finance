@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-mod euro_info_login;
+pub(crate) mod euro_info_login;
 
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")
@@ -1416,6 +1416,17 @@ fn sofidy_positions_parser_covers_all_validation_rules() {
     );
     assert!(
         sofidy::parse_portfolio(&sofidy_page(&row, &sofidy_total_row("3.00000", "300.01"))).is_ok()
+    );
+
+    // A fund row with no product code is a format change, not a row to drop
+    assert_eq!(
+        sofidy::parse_portfolio(&sofidy_page(
+            &row.replace("Code_Produit=XY", "Code=XY"),
+            &tot
+        ))
+        .unwrap_err()
+        .code,
+        "UPSTREAM_FORMAT_CHANGED"
     );
 
     // Duplicate fund codes, comma-formatted numbers, truncated row -> UPSTREAM_FORMAT_CHANGED

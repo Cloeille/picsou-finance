@@ -12,6 +12,7 @@ use rust_decimal::Decimal;
 use super::decimal::{HALF_UP, divide};
 use super::model::{Account, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
+use super::purchase_history;
 use super::snapshots;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -274,5 +275,8 @@ pub async fn reconstruct_snapshots_from_db(
         }
         query.execute(&mut *conn).await?;
     }
+    // The rebuild replaced every DERIVED row, the schedule's included: a loan's days before its
+    // rebuilt history come from its schedule again (#1490).
+    purchase_history::refresh(conn, prices, account, today, now).await?;
     Ok(plan.inserts.len())
 }

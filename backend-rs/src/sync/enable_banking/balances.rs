@@ -36,6 +36,8 @@ pub struct AccountDetails {
     /// Enable Banking's fingerprint of the account identification: the same for every statement
     /// resource of one card, whatever its uid.
     pub identification_hash: Option<String>,
+    /// The maximum credit or overdraft allowed on the account.
+    pub credit_limit: Option<BalanceAmount>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -535,7 +537,7 @@ fn select_balance<'a>(
     ownership_complete: bool,
 ) -> Result<&'a BalanceItem, EbError> {
     if c.selection != Selection::Fallback {
-        return preferred_account(uid, &c.items);
+        return preferred_account(uid, c);
     }
     let label = balance_label(&c.items)?;
     // A shared list can have one generic label, so response shape cannot prove ownership.
@@ -552,33 +554,54 @@ fn select_balance<'a>(
             "Enable Banking returned ambiguous account balances; cannot establish fallback ownership",
         ));
     }
-    preferred_account(uid, &c.items)
+    preferred_account(uid, c)
 }
 
-fn preferred_account<'a>(uid: &str, items: &'a [BalanceItem]) -> Result<&'a BalanceItem, EbError> {
-    let selected = preferred(items)?;
+fn preferred_account<'a>(uid: &str, c: &'a Candidates) -> Result<&'a BalanceItem, EbError> {
+    let selected = preferred(&c.items)?;
     let is_zero_clbd = selected.balance_type.as_deref() == Some("CLBD")
         && amount_of(uid, selected)? == Decimal::ZERO;
-    if !is_zero_clbd {
+    // What is available on a card is the credit left, never what it owes.
+    if !is_zero_clbd || c.details.as_ref().is_some_and(is_card) {
         return Ok(selected);
     }
 
-    // Some ASPSPs report a placeholder zero closing balance while the single
-    // available balance carries the real amount. Only substitute an unambiguous
-    // non-zero ITAV; a genuine zero account and conflicting alternatives keep CLBD.
-    let mut alternatives = items.iter().filter(|item| {
-        item.balance_type.as_deref() == Some("ITAV")
-            && match amount_of(uid, item) {
-                Ok(amount) => amount != Decimal::ZERO,
-                Err(_) => false,
-            }
-    });
-    if let Some(alternative) = alternatives.next()
-        && alternatives.next().is_none()
-    {
-        return Ok(alternative);
+    // Some ASPSPs report a placeholder zero closing balance while the single available balance
+    // carries the real amount. Only an unambiguous non-zero ITAV reveals it; a genuine zero account
+    // and conflicting alternatives keep CLBD.
+    let readable = |kind: &'static str| {
+        c.items.iter().filter_map(move |item| {
+            let amount = amount_of(uid, item).ok()?;
+            (item.balance_type.as_deref() == Some(kind)).then_some((item, amount))
+        })
+    };
+    let mut non_zero = readable("ITAV").filter(|(_, amount)| *amount != Decimal::ZERO);
+    let (Some((available, amount)), None) = (non_zero.next(), non_zero.next()) else {
+        return Ok(selected);
+    };
+    // Without the placeholder, the usual order decides. What it ranks above ITAV counts no credit:
+    // a zero there confirms that the account is empty.
+    for kind in ["XPCD", "ITBD"] {
+        let mut ranked = readable(kind);
+        match (ranked.next(), ranked.next()) {
+            (Some((item, _)), None) => return Ok(item),
+            (Some(_), Some(_)) => return Ok(selected),
+            (None, _) => {}
+        }
     }
-    Ok(selected)
+    if is_whole_overdraft(c.details.as_ref(), amount) {
+        return Ok(selected);
+    }
+    Ok(available)
+}
+
+/// Whether `available` is the whole authorised overdraft of an account, which is then empty. Any other
+/// amount can be the member's own money: nothing in the answer says whether it counts the overdraft.
+fn is_whole_overdraft(details: Option<&AccountDetails>, available: Decimal) -> bool {
+    details
+        .and_then(|d| d.credit_limit.as_ref()?.amount.as_deref())
+        .and_then(|limit| parse_big_decimal(java_trim(limit)))
+        == Some(available)
 }
 
 fn balance_label(items: &[BalanceItem]) -> Result<&str, EbError> {
@@ -748,6 +771,92 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(amounts(&result), [("a".into(), "123.45".into())]);
+    }
+
+    /// The balance kept for one account whose closing booked balance is zero.
+    async fn with_a_zero_clbd(details: Value, others: &[(&str, &str)], scope: Scope) -> String {
+        let mut balances = vec![balance(None, "0.00", "CLBD")];
+        balances.extend(
+            others
+                .iter()
+                .map(|(kind, amount)| balance(None, amount, kind)),
+        );
+        let result = run(
+            vec![("a", details)],
+            vec![("a", Value::Array(balances))],
+            scope,
+        )
+        .await
+        .unwrap();
+        result[0].balance.unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn an_overdraft_available_on_an_empty_account_is_not_its_balance() {
+        let limit = |amount: &str| json!({"details": "Compte", "credit_limit": {"currency": "EUR", "amount": amount}});
+        let unreadable = json!({"details": "Compte", "credit_limit": {"currency": "EUR"}});
+        for (details, available, expected) in [
+            (limit("500.00"), "500.00", "0.00"),
+            (limit("500"), "500.00", "0.00"),
+            // Another amount, or a limit nobody can read: the closing balance is a placeholder.
+            (limit("500.00"), "480.00", "480.00"),
+            (limit("500.00"), "1700.00", "1700.00"),
+            (unreadable, "500.00", "500.00"),
+            (limit("0.00"), "500.00", "500.00"),
+            (limit("500.00"), "-20.00", "-20.00"),
+        ] {
+            assert_eq!(
+                with_a_zero_clbd(
+                    details.clone(),
+                    &[("ITAV", available)],
+                    Scope::AccountScoped
+                )
+                .await,
+                expected,
+                "{details} {available}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_balance_ranked_above_itav_replaces_a_zero_clbd_first() {
+        let details = || json!({"details": "Compte"});
+        for (others, expected) in [
+            (vec![("ITAV", "600.00"), ("ITBD", "100.00")], "100.00"),
+            (
+                vec![("ITAV", "600.00"), ("ITBD", "100.00"), ("XPCD", "90.00")],
+                "90.00",
+            ),
+            (
+                vec![("ITAV", "600.00"), ("ITBD", "0.00"), ("XPCD", "0.00")],
+                "0.00",
+            ),
+            (
+                vec![("ITAV", "600.00"), ("ITBD", "100.00"), ("ITBD", "200.00")],
+                "0.00",
+            ),
+            // Nothing says that the closing balance is a placeholder.
+            (vec![("ITBD", "100.00")], "0.00"),
+        ] {
+            assert_eq!(
+                with_a_zero_clbd(details(), &others, Scope::AccountScoped).await,
+                expected,
+                "{others:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_credit_left_on_a_card_of_a_shared_list_is_not_its_balance() {
+        assert_eq!(
+            with_a_zero_clbd(
+                json!({"details": "Carte", "cash_account_type": "CARD"}),
+                &[("ITAV", "1500.00")],
+                Scope::Unknown,
+            )
+            .await,
+            "0.00"
+        );
     }
 
     #[tokio::test]

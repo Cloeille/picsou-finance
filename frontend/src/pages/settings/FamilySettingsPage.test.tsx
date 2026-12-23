@@ -32,10 +32,11 @@ vi.mock('@/features/accounts/hooks', () => ({
   }),
 }))
 vi.mock('@/features/goals/hooks', () => ({ useGoals: () => ({ data: [{ id: 20, name: 'Holidays' }] }) }))
-const { toast } = vi.hoisted(() => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
+const { toast } = vi.hoisted(() => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), getToasts: () => [] }) }))
 vi.mock('sonner', () => ({ toast }))
 
 const { FamilySettingsPage } = await import('./FamilySettingsPage')
+const { readAsNewProfile } = await import('@/features/family/profile-switch')
 const { useAuthStore } = await import('@/stores/auth-store')
 
 const fs = en.family.settings
@@ -60,6 +61,7 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 /** The sharing choice of one kind of resource, named after it. */
@@ -108,6 +110,18 @@ describe('FamilySettingsPage', () => {
     renderPage()
 
     expect(screen.queryByRole('button', { name: fs.membersOpen })).not.toBeInTheDocument()
+  })
+
+  it("offers no choice on the previous member's sharing while the next member's loads", async () => {
+    const queryClient = renderPage()
+    const accounts = await share(fs.accountsShareLabel)
+    await waitFor(() => expect(within(accounts).getByRole('radio', { name: fs.shareAll })).toBeChecked())
+
+    // A click here would save a list made from A's level for B.
+    family.getSharingSettings.mockReturnValue(new Promise(() => {}))
+    act(() => readAsNewProfile(queryClient))
+    await waitFor(() => expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument())
+    expect(family.updateSharingSettings).not.toHaveBeenCalled()
   })
 
   it('starts a chosen list from what "share all" covered, hidden accounts left out', async () => {

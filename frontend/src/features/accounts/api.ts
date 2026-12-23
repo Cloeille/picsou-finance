@@ -49,9 +49,10 @@ export const accountsApi = {
     api.get<Array<{ timestamp: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/intraday`, {
       params: line ? lineParams(line) : undefined,
     }).then(r => r.data),
-  securityInsight: (ticker: string, name?: string | null) =>
+  // With `line`, the instrument the line's price follows stands in when its own insight is empty.
+  securityInsight: (ticker: string, name?: string | null, line?: PriceLine | null) =>
     api.get<SecurityInsight>(`/securities/${encodeURIComponent(ticker)}/insight`, {
-      params: name ? { name } : undefined,
+      params: name || line ? { ...(name ? { name } : {}), ...lineParams(line) } : undefined,
     }).then(r => r.data),
   addSnapshot: (id: number, balance: number, date: string) =>
     api.post<BalanceSnapshot>(`/accounts/${id}/history`, { balance, date }).then(r => r.data),

@@ -26,4 +26,12 @@ describe('ConnectorStatus', () => {
     expect(screen.queryByText('Connected')).not.toBeInTheDocument()
     expect(screen.getByText('Last sync: today')).toBeInTheDocument()
   })
+
+  it('says that a connector was never run on a real account, before any session exists', () => {
+    const { rerender } = render(<ConnectorStatus connected={false} activeLabel="Connected" unverified />)
+    expect(screen.getByText('sync.unverifiedConnector')).toBeInTheDocument()
+
+    rerender(<ConnectorStatus connected activeLabel="Connected" />)
+    expect(screen.queryByText('sync.unverifiedConnector')).not.toBeInTheDocument()
+  })
 })

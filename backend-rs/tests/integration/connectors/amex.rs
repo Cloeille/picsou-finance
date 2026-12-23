@@ -7,7 +7,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, member, n, session_of, settle,
+    store_session,
 };
 
 const URL: &str = "AMEX_AUTH_URL";
@@ -877,4 +878,19 @@ async fn start_webview_racing_a_disconnect_cancels_the_opened_bank_window() {
     );
     assert_eq!(client.delete("/api/amex/session").send().await.status, 204);
     sidecar.verify().await;
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([card(
+            vec![tx("2026-01-10", "COFFEE", "-3.50", "posted")],
+            true
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/amex", &sidecar, "amex_card-1").await;
 }

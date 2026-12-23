@@ -55,7 +55,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 | `components/sync/CryptoExchangeForm.tsx` (Astryx: exchange list, region list, secret with an eye) | `ExchangeWizard` | `CryptoExchangeTab` |
 | `components/sync/CryptoWalletForm.tsx` (Astryx: network segments, address, optional label) | `WalletWizard` | `CryptoWalletTab` |
 | `components/sync/TradeRepublicLogin.tsx` | `TradeRepublicWizard` | `TradeRepublicTab` |
-| `features/sync/use-revolut-discovery.ts` + `components/sync/RevolutCredentialsForm.tsx` | `RevolutWizard` | `RevolutTab` |
+| `features/sync/use-revolut-discovery.ts` | `RevolutWizard` | `RevolutTab` |
 | `features/sync/use-finary-import.ts` + `components/sync/FinaryImportSteps.tsx` | `FinaryWizard` | `FinaryTab` |
 
 What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.

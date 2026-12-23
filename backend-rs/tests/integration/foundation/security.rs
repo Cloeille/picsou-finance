@@ -514,11 +514,6 @@ fn a_startup_warning_is_logged_on_one_line() {
 
     let dir = std::env::temp_dir().join(format!("picsou-log-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_picsou"))
         .env_clear()
         .env(
@@ -528,7 +523,7 @@ fn a_startup_warning_is_logged_on_one_line() {
         .env("JWT_SECRET", picsou::testing::JWT_SECRET)
         .env("CRYPTO_ENCRYPTION_KEY", picsou::testing::CRYPTO_KEY)
         .env("SERVER_ADDRESS", "127.0.0.1")
-        .env("SERVER_PORT", port.to_string())
+        .env("SERVER_PORT", "0")
         .env("APP_STARTUP_SYNC_ENABLED", "false")
         .env("APP_UPDATE_CHECK_ENABLED", "false")
         .env("NO_COLOR", "1")

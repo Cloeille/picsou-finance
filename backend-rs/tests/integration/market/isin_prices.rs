@@ -807,3 +807,358 @@ async fn concurrent_isin_quotes_coalesce_and_recover_from_leader_cancellation() 
     assert_eq!(recovered.unwrap().price_eur, dec("42.50"));
     assert_eq!(source2.calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn a_miss_during_a_yahoo_pause_is_asked_again_once_the_pause_ends() {
+    let server = MockServer::start().await;
+    mount_search(&server, &["BNKE.PA"]).await;
+    mount_chart(&server, "BNKE.PA", 4.41, "EUR").await;
+    let (fixed, app_clock) = clock();
+    let cooldown = Arc::new(YahooCooldown::new(app_clock.clone()));
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown.clone(),
+        app_clock.clone(),
+    );
+    let unlisted = Fake::new("Boursorama", None, &[]);
+    let service = IsinPriceService::new(
+        vec![
+            Arc::new(YahooIsinPriceSource::new(Arc::new(yahoo))),
+            unlisted.clone(),
+        ],
+        app_clock,
+    );
+    cooldown.arm(Some("60"));
+
+    // During the pause the miss is kept: the other sources are not asked on every render.
+    assert!(service.quote(LU).await.is_none());
+    assert!(service.quote(LU).await.is_none());
+    assert_eq!(unlisted.calls(), 1);
+
+    // Well before a real miss would expire.
+    fixed.advance(std::time::Duration::from_secs(61));
+    let quote = service.quote(LU).await.expect("a quote after the pause");
+    assert_eq!(quote.price_eur, dec("4.41"));
+}
+
+/// A source without a price whose answer takes `takes`.
+struct Slow {
+    clock: Arc<FixedClock>,
+    takes: std::time::Duration,
+}
+
+#[async_trait]
+impl IsinPriceSource for Slow {
+    fn name(&self) -> &'static str {
+        "Slow"
+    }
+
+    async fn quote(&self, _isin: &str) -> Option<IsinQuote> {
+        self.clock.advance(self.takes);
+        None
+    }
+
+    async fn daily_history(
+        &self,
+        _isin: &str,
+        _from: NaiveDate,
+        _to: NaiveDate,
+    ) -> BTreeMap<NaiveDate, Decimal> {
+        BTreeMap::new()
+    }
+}
+
+#[tokio::test]
+async fn a_pause_that_ends_while_a_later_source_answers_leaves_no_miss_behind() {
+    let server = MockServer::start().await;
+    mount_search(&server, &["BNKE.PA"]).await;
+    mount_chart(&server, "BNKE.PA", 4.41, "EUR").await;
+    let (fixed, app_clock) = clock();
+    let cooldown = Arc::new(YahooCooldown::new(app_clock.clone()));
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown.clone(),
+        app_clock.clone(),
+    );
+    let service = IsinPriceService::new(
+        vec![
+            Arc::new(YahooIsinPriceSource::new(Arc::new(yahoo))),
+            Arc::new(Slow {
+                clock: fixed.clone(),
+                takes: std::time::Duration::from_secs(6),
+            }),
+        ],
+        app_clock,
+    );
+    cooldown.arm(Some("5"));
+
+    // Kept for the ten-second floor, not for the five minutes of a real miss.
+    assert!(service.quote(LU).await.is_none());
+    fixed.advance(std::time::Duration::from_secs(9));
+    assert!(service.quote(LU).await.is_none());
+    fixed.advance(std::time::Duration::from_secs(2));
+    assert!(service.quote(LU).await.is_some());
+}
+
+#[tokio::test]
+async fn a_miss_during_a_justetf_pause_expires_with_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/etfs/IE00B4L5Y983/quote"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+    mount_justetf(&server, "quote", QUOTE_LU1829219390).await;
+    let (fixed, app_clock) = clock();
+    let source =
+        JustEtfIsinPriceSource::new(reqwest::Client::new(), &server.uri(), app_clock.clone());
+    let service = IsinPriceService::new(vec![Arc::new(source)], app_clock);
+    // Another security meets the limit and starts the five-minute pause.
+    assert!(service.quote("IE00B4L5Y983").await.is_none());
+
+    fixed.advance(std::time::Duration::from_secs(290));
+    assert!(service.quote(LU).await.is_none());
+    fixed.advance(std::time::Duration::from_secs(11));
+    assert!(service.quote(LU).await.is_some());
+}
+
+#[tokio::test]
+async fn a_429_on_the_known_listing_does_not_forget_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(yahoo_search(&["BNKE.PA"])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // Quoted, then rate-limited once, then quoted again.
+    for limited in [false, true] {
+        let answer = if limited {
+            ResponseTemplate::new(429).insert_header("Retry-After", "60")
+        } else {
+            ResponseTemplate::new(200).set_body_json(yahoo_chart(4.41, "EUR"))
+        };
+        Mock::given(method("GET"))
+            .and(path("/v8/finance/chart/BNKE.PA"))
+            .respond_with(answer)
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    mount_chart(&server, "BNKE.PA", 4.5, "EUR").await;
+    let source = yahoo_source(&server);
+
+    assert!(source.quote(LU).await.is_some());
+    assert!(source.quote(LU).await.is_none());
+    // The known listing is asked without a search, so even the pause does not hide its price.
+    let quote = source.quote(LU).await.expect("the known listing");
+    assert_eq!(quote.price_eur, dec("4.5"));
+}
+
+#[tokio::test]
+async fn a_miss_during_a_boursorama_pause_expires_with_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/recherche/"))
+        .respond_with(ResponseTemplate::new(403))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount_carmignac(&server, json_body(EOD_CARMIGNAC)).await;
+    let (fixed, app_clock) = clock();
+    let source = BoursoramaIsinPriceSource::new(&server.uri(), app_clock.clone());
+    let service = IsinPriceService::new(vec![Arc::new(source)], app_clock);
+    // Another security is refused and starts the five-minute pause.
+    assert!(service.quote(LU).await.is_none());
+
+    fixed.advance(std::time::Duration::from_secs(290));
+    assert!(service.quote(CARMIGNAC).await.is_none());
+    fixed.advance(std::time::Duration::from_secs(11));
+    assert!(service.quote(CARMIGNAC).await.is_some());
+}
+
+#[tokio::test]
+async fn a_yahoo_pause_does_not_shorten_the_miss_of_an_isin_yahoo_never_prices() {
+    let server = MockServer::start().await;
+    let (fixed, app_clock) = clock();
+    let cooldown = Arc::new(YahooCooldown::new(app_clock.clone()));
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown.clone(),
+        app_clock.clone(),
+    );
+    let unlisted = Fake::new("Boursorama", None, &[]);
+    let service = IsinPriceService::new(
+        vec![
+            Arc::new(YahooIsinPriceSource::new(Arc::new(yahoo))),
+            unlisted.clone(),
+        ],
+        app_clock,
+    );
+    cooldown.arm(Some("60"));
+
+    // No reference currency is known for its market, so Yahoo is not asked, pause or not.
+    assert!(service.quote("KYG9830T1067").await.is_none());
+    fixed.advance(std::time::Duration::from_secs(61));
+    assert!(service.quote("KYG9830T1067").await.is_none());
+    assert_eq!(unlisted.calls(), 1);
+}
+
+#[tokio::test]
+async fn a_pause_armed_elsewhere_does_not_stop_at_a_listing_in_another_currency() {
+    let server = MockServer::start().await;
+    let source_clock = clock().1;
+    let cooldown = Arc::new(YahooCooldown::new(source_clock.clone()));
+    mount_search(&server, &["MULYF", "BNKE.PA"]).await;
+    // A logo lookup is refused while the first listing answers: the pause starts under way.
+    let armed = cooldown.clone();
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/MULYF"))
+        .respond_with(move |_: &wiremock::Request| {
+            armed.arm(Some("60"));
+            ResponseTemplate::new(200).set_body_json(yahoo_chart(437.0, "USD"))
+        })
+        .mount(&server)
+        .await;
+    mount_chart(&server, "BNKE.PA", 4.41, "EUR").await;
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown,
+        source_clock,
+    );
+
+    let quote = YahooIsinPriceSource::new(Arc::new(yahoo)).quote(LU).await;
+
+    assert_eq!(quote.expect("the euro listing").price_eur, dec("4.41"));
+}
+
+/// A Yahoo source that has found BNKE.PA for `LU`, and whose next answers for it are `then`.
+async fn source_that_knows_bnke(
+    server: &MockServer,
+    then: &[ResponseTemplate],
+) -> (Arc<YahooCooldown>, YahooIsinPriceSource) {
+    mount_search(server, &["BNKE.PA"]).await;
+    mount_chart(server, "USDEUR=X", 0.9, "EUR").await;
+    let found = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.41, "EUR"));
+    for answer in std::iter::once(&found).chain(then) {
+        Mock::given(method("GET"))
+            .and(path("/v8/finance/chart/BNKE.PA"))
+            .respond_with(answer.clone())
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+    let app_clock = clock().1;
+    let cooldown = Arc::new(YahooCooldown::new(app_clock.clone()));
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown.clone(),
+        app_clock,
+    );
+    let source = YahooIsinPriceSource::new(Arc::new(yahoo));
+    assert!(source.quote(LU).await.is_some());
+    (cooldown, source)
+}
+
+/// The same symbol, now quoted in dollars.
+fn moved_to_dollars() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+        "meta": {"regularMarketPrice": 437.0, "currency": "USD"},
+        "timestamp": [1_795_132_800_i64, 1_795_219_200_i64],
+        "indicators": {"quote": [{"close": [436.0, 437.0]}]}
+    }]}}))
+}
+
+/// The closes of a remembered listing are stored for the ISIN, for every member: none may come
+/// from a listing Yahoo now quotes in another currency, even if a pause blocks the search.
+#[tokio::test]
+async fn a_known_listing_that_changed_currency_gives_no_history_during_a_pause() {
+    let server = MockServer::start().await;
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[moved_to_dollars(), moved_to_dollars()]).await;
+
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+    assert_eq!(history, BTreeMap::new());
+}
+
+#[tokio::test]
+async fn a_history_in_another_currency_is_refused_when_no_quote_saw_the_change() {
+    let server = MockServer::start().await;
+    let limited = ResponseTemplate::new(429).insert_header("Retry-After", "60");
+    let (_, source) = source_that_knows_bnke(&server, &[limited, moved_to_dollars()]).await;
+    assert!(source.quote(LU).await.is_none());
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+
+    assert_eq!(history, BTreeMap::new());
+}
+
+#[tokio::test]
+async fn a_known_listing_yahoo_fails_to_answer_for_is_kept() {
+    let server = MockServer::start().await;
+    let again = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.5, "EUR"));
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[ResponseTemplate::new(500), again]).await;
+
+    // The pause blocks the search: only the remembered listing can answer.
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+    let quote = source.quote(LU).await.expect("the known listing");
+    assert_eq!(quote.price_eur, dec("4.5"));
+}
+
+#[tokio::test]
+async fn a_known_listing_yahoo_no_longer_knows_is_forgotten() {
+    let server = MockServer::start().await;
+    let again = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.5, "EUR"));
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[ResponseTemplate::new(404), again]).await;
+
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+    assert!(source.quote(LU).await.is_none());
+}
+
+#[tokio::test]
+async fn a_history_in_another_currency_is_read_from_the_listing_that_replaced_it() {
+    let server = MockServer::start().await;
+    for symbols in [&["BNKE.PA"][..], &["BNKE.PA", "NEW.PA"][..]] {
+        Mock::given(method("GET"))
+            .and(path("/v1/finance/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(yahoo_search(symbols)))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/NEW.PA"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"regularMarketPrice": 4.41, "currency": "EUR"},
+                "timestamp": [1_795_132_800_i64],
+                "indicators": {"quote": [{"close": [4.4]}]}
+            }]}})),
+        )
+        .mount(&server)
+        .await;
+    let (_, source) =
+        source_that_knows_bnke(&server, &[moved_to_dollars(), moved_to_dollars()]).await;
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+
+    assert_eq!(history, BTreeMap::from([(day(2026, 11, 20), dec("4.4"))]));
+}
