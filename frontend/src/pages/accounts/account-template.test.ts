@@ -41,15 +41,30 @@ describe('monthFlows', () => {
         { date: '2025-12-10', amount: 999 },
       ],
       '2026-12-16',
+      'EUR',
     )
-    expect(flows).toEqual({ month: '2026-12-01', incoming: 2500, outgoing: 100 })
+    expect(flows).toEqual({ month: '2026-12-01', totals: [{ currency: 'EUR', incoming: 2500, outgoing: 100 }] })
+  })
+
+  it("never adds a row in another currency to the account's own", () => {
+    const flows = monthFlows(
+      [
+        { date: '2026-12-02', amount: -5000, nativeCurrency: 'HUF' },
+        { date: '2026-12-03', amount: -80.5, nativeCurrency: 'EUR' },
+      ],
+      '2026-12-16',
+      'EUR',
+    )
+    expect(flows.totals).toEqual([
+      { currency: 'EUR', incoming: 0, outgoing: 80.5 },
+      { currency: 'HUF', incoming: 0, outgoing: 5000 },
+    ])
   })
 
   it('is zero both ways on a month without movements', () => {
-    expect(monthFlows([{ date: '2026-11-02', amount: 10 }], '2026-12-01')).toEqual({
+    expect(monthFlows([{ date: '2026-11-02', amount: 10 }], '2026-12-01', 'EUR')).toEqual({
       month: '2026-12-01',
-      incoming: 0,
-      outgoing: 0,
+      totals: [{ currency: 'EUR', incoming: 0, outgoing: 0 }],
     })
   })
 })
