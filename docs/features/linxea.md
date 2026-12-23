@@ -1,6 +1,6 @@
 # Feature: Linxea sync (assurance vie and PER)
 
-> Last updated: 2026-12-21
+> Last updated: 2026-12-23
 
 ## Context
 

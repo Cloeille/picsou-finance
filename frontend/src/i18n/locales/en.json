@@ -3073,7 +3073,7 @@
       "login": "Identifier (e-mail or client number)",
       "password": "Password",
       "otpCode": "Code received by e-mail",
-      "otpPrompt": "Enter the code Linxea just sent you by email. Picsou asks Linxea to remember this device for 30 days.",
+      "otpPrompt": "Enter the code Linxea just sent you by e-mail. Picsou asks Linxea to remember this device for 30 days.",
       "connect": "Connect",
       "connecting": "Connecting…",
       "validate": "Validate code",

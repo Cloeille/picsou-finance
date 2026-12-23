@@ -165,7 +165,6 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   cic: PiggyBank,
 }
 
-
 /**
  * The Sync-page tab a row's button opens instead of syncing in place, or undefined when the
  * row syncs inline. Single source of truth for both the row button (`handleSync`) and the
