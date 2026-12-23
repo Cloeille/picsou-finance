@@ -442,6 +442,42 @@ async fn sync_creates_a_checking_account_with_its_bank_balance_and_transactions(
     assert!(status["lastSyncedAt"].as_str().unwrap().ends_with('Z'));
 }
 
+/// SimpleFIN names one currency for the whole account, and lists its history at each sync: a
+/// corrected currency must not store that history again.
+#[tokio::test]
+async fn an_account_whose_currency_is_corrected_keeps_each_operation_once() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    let listed_in = |currency: &str| {
+        let mut listed = account("A1", currency, "100.00");
+        listed["transactions"] = json!([{
+            "id": "TX-OLD", "posted": POSTED - 60 * 86_400, "amount": "-40.00",
+            "description": "Old purchase", "payee": "Shop Test"
+        }]);
+        account_set(vec![listed])
+    };
+    f.accounts_answer(200, listed_in("USD")).await;
+    let first = f.sync().await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let id = first.json()[0]["id"].as_i64().unwrap();
+
+    f.accounts_answer(200, listed_in("CAD")).await;
+    let second = f.sync().await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.text());
+
+    let rows = f
+        .admin
+        .get(&format!("/api/accounts/{id}/transactions"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        rows.as_array().unwrap().len(),
+        1,
+        "the member made one purchase: {rows}"
+    );
+}
+
 #[tokio::test]
 async fn a_resync_keeps_the_members_type_and_inserts_nothing_new() {
     let f = Fixture::new().await;

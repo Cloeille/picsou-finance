@@ -817,3 +817,46 @@ async fn counterparty_lookup_matches_accented_unicode_case_insensitively() {
     .unwrap();
     assert_eq!(linked_ids, vec![counterparties[0].0, counterparties[0].0]);
 }
+
+/// A bank row on a euro account, in another currency than the account.
+async fn forint_row(f: &Fixture, account_id: i64, amount: &str) -> i64 {
+    let id = bank_row(f, account_id, amount, "VIR Carol").await;
+    picsou::db::query("UPDATE \"transaction\" SET native_currency = 'HUF' WHERE id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    id
+}
+
+/// A loan is kept in euros: a row in another currency on a euro account would lend, or pay back,
+/// as many euros as it has forints.
+#[tokio::test]
+async fn a_row_in_another_currency_neither_funds_nor_repays_a_loan() {
+    let f = Fixture::new().await;
+    let (loan, _) = f.loan(0.0).await;
+    let bank = f
+        .account("Banque", AccountType::Checking, false, "EUR")
+        .await;
+    let out = forint_row(&f, bank, "-5000").await;
+    let incoming = forint_row(&f, bank, "500").await;
+
+    let lent = f
+        .admin
+        .post("/api/peer-loans/from-transaction")
+        .json(&json!({"transactionId": out, "beneficiary": "Carol"}))
+        .send()
+        .await;
+    assert_eq!(lent.status, 400, "{}", lent.text());
+    let repaid = f
+        .admin
+        .post(&format!(
+            "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
+        ))
+        .json(&json!({"transactionId": incoming}))
+        .send()
+        .await;
+    assert_eq!(repaid.status, 400, "{}", repaid.text());
+    let owed = d(&num(&f.detail(loan).await["principalRemaining"]));
+    assert_eq!(owed, d("1000"));
+}

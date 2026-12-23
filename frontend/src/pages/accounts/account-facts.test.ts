@@ -22,10 +22,20 @@ describe('nativeBalanceFact', () => {
 
 describe('monthFlowFacts', () => {
   it("names the month and formats both sums in the account's own currency, neither coloured", () => {
-    const facts = monthFlowFacts({ month: '2026-12-01', incoming: 2500, outgoing: 100 }, 'décembre', 'USD', t, money)
+    const facts = monthFlowFacts({ month: '2026-12-01', totals: [{ currency: 'USD', incoming: 2500, outgoing: 100 }] }, 'décembre', t, money)
     expect(facts.map((f) => [f.id, f.label, f.value, f.sign])).toEqual([
       ['incoming', 'accounts.monthIncoming(décembre)', money.amount(2500, 'USD'), undefined],
       ['outgoing', 'accounts.monthOutgoing(décembre)', money.amount(100, 'USD'), undefined],
+    ])
+  })
+
+  it('adds a line for another currency, only the way it moved', () => {
+    const totals = [{ currency: 'EUR', incoming: 0, outgoing: 80.5 }, { currency: 'HUF', incoming: 0, outgoing: 5000 }]
+    const facts = monthFlowFacts({ month: '2026-12-01', totals }, 'décembre', t, money)
+    expect(facts.map((f) => [f.id, f.value])).toEqual([
+      ['incoming', money.amount(0, 'EUR')],
+      ['outgoing', money.amount(80.5, 'EUR')],
+      ['outgoing-HUF', money.amount(5000, 'HUF')],
     ])
   })
 })

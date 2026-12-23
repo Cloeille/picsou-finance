@@ -198,7 +198,8 @@ curves of the same estimate and listed an empty ledger and monthly statements un
 - **No curve for a saw.** A current account's balance rises with each pay and falls through the
   month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
   and change out, and a current account shows instead what came in and went out this month
-  (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
+  (`monthFlows`), counted in the account's currency once its ledger holds a transaction. Rows in
+  another currency have their own line, and are never added to the account's.
 - **Sections under the summary.** A loan has no ledger; under its summary come its schedule and
   its terms (`LoanDetailSection`, see [loans.md](./loans.md)). A loan to a relative has none
   either: its capital against the plan, its terms and its repayments (`PeerLoanDetailSection`).

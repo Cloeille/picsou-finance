@@ -86,7 +86,14 @@ pub async fn import_fetched(
     if account.external_account_id.is_none() || fetched.is_empty() {
         return Ok(0);
     }
-    let mut to_insert = select_new(&mut *conn, account, window_start, fetched).await?;
+    let mut to_insert = select_new(
+        &mut *conn,
+        account,
+        window_start,
+        fetched,
+        CurrencyScope::Row,
+    )
+    .await?;
     save_all(
         &mut conn.as_handle(),
         account,
@@ -113,7 +120,8 @@ pub async fn import_provided(
         return Ok(0);
     }
     let start = window_start(&mut *conn, account.id, today, initial_history_days).await?;
-    let mut to_insert = select_new(&mut *conn, account, start, fetched).await?;
+    let mut to_insert =
+        select_new(&mut *conn, account, start, fetched, CurrencyScope::Account).await?;
     save_all(
         &mut conn.as_handle(),
         account,
@@ -158,6 +166,26 @@ async fn save_all(
     Ok(rows.len())
 }
 
+/// Who names the currency of the rows of a source, which says whether it can tell two rows apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurrencyScope {
+    /// The bank names one for each row (Enable Banking): two currencies are two operations.
+    Row,
+    /// The account has one, stamped on all its rows (SimpleFIN). The bridge can correct it between
+    /// two syncs: the rows already stored are then the same operations, not new ones.
+    Account,
+}
+
+impl CurrencyScope {
+    /// The part of a row's identity its currency makes.
+    fn identity(self, currency: &str) -> String {
+        match self {
+            Self::Row => normalized_currency(currency),
+            Self::Account => String::new(),
+        }
+    }
+}
+
 type StableDateAmountKey = (String, NaiveDate, String, String);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -169,16 +197,17 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content (date, amount, description
-/// and effective currency) matches one stored row one-for-one; then the same stable id, date,
-/// amount and currency when one description extends the other (see [`re_describes`]); the rest
-/// overlaps by content only with rows that carry no stable id (legacy and sidecar rows, and
-/// positional references, see [`is_positional_reference`]), each stored row consuming at most one
-/// incoming row.
+/// and currency) matches one stored row one-for-one; then the same stable id, date, amount and
+/// currency when one description extends the other (see [`re_describes`]); the rest overlaps by
+/// content only with rows that carry no stable id (legacy and sidecar rows, and positional
+/// references, see [`is_positional_reference`]), each stored row consuming at most one incoming
+/// row. The currency counts only where [`CurrencyScope`] says it tells two rows apart.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
     window_start: NaiveDate,
     fetched: &[TransactionData],
+    scope: CurrencyScope,
 ) -> sqlx::Result<Vec<NewTransaction>> {
     if fetched.is_empty() {
         return Ok(Vec::new());
@@ -190,13 +219,14 @@ async fn select_new<'e>(
         .filter(|oldest| *oldest < window_start)
         .unwrap_or(window_start);
     let existing = transactions::synced_for_import(db, account.id, Some(comparison_from)).await?;
-    Ok(select_against(account, &existing, fetched))
+    Ok(select_against(account, &existing, fetched, scope))
 }
 
 fn select_against(
     account: &Account,
     existing: &[transactions::StoredMovement],
     fetched: &[TransactionData],
+    scope: CurrencyScope,
 ) -> Vec<NewTransaction> {
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
@@ -222,7 +252,7 @@ fn select_against(
             stored.date,
             stored.amount,
             Some(&stored.description),
-            &normalized_currency(&stored.native_currency),
+            &scope.identity(&stored.native_currency),
         );
         for id in &stable_ids {
             by_stable
@@ -258,7 +288,7 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let currency = normalized_currency(currency_of(data, account));
+        let currency = scope.identity(currency_of(data, account));
         let key = (
             bounded_external_transaction_id(external_id),
             content_fingerprint(date, amount, data.description.as_deref(), &currency),
@@ -279,7 +309,7 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let currency = normalized_currency(currency_of(data, account));
+        let currency = scope.identity(currency_of(data, account));
         let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         let incoming = fingerprint.description;
         let key = (
@@ -306,7 +336,7 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let currency = normalized_currency(currency_of(data, account));
+        let currency = scope.identity(currency_of(data, account));
         let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         // A positional reference identifies nothing: such a row overlaps like one without an id.
         let candidates =
