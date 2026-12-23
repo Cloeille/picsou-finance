@@ -1,6 +1,8 @@
 //! The ingestion, deduplication and valuation subset of TransactionRepository. Budget and
 //! cashflow aggregates belong to track T3.
 
+use std::collections::{HashMap, VecDeque};
+
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
@@ -416,6 +418,42 @@ pub async fn insert<'e>(
         .fetch_one(db)
         .await?;
     Transaction::from_row(&row)
+}
+
+/// The recurring series of rows an import deletes and inserts again, by date, amount and description.
+/// Each link is restored once.
+pub struct SeriesLinks(HashMap<(NaiveDate, Decimal, String), VecDeque<i64>>);
+
+impl SeriesLinks {
+    pub fn of(deleted: &[Transaction]) -> Self {
+        let mut links: HashMap<_, VecDeque<i64>> = HashMap::new();
+        for row in deleted {
+            if let Some(series) = row.recurring_series_id {
+                links.entry(Self::key(row)).or_default().push_back(series);
+            }
+        }
+        Self(links)
+    }
+
+    pub async fn restore<'e>(
+        &mut self,
+        db: impl DbExec<'e>,
+        mut inserted: Transaction,
+    ) -> sqlx::Result<()> {
+        let series = self
+            .0
+            .get_mut(&Self::key(&inserted))
+            .and_then(VecDeque::pop_front);
+        if series.is_some() {
+            inserted.recurring_series_id = series;
+            update(db, &inserted).await?;
+        }
+        Ok(())
+    }
+
+    fn key(row: &Transaction) -> (NaiveDate, Decimal, String) {
+        (row.date, row.amount.normalize(), row.description.clone())
+    }
 }
 
 pub(crate) const INSERT_BATCH_SIZE: usize = 32;

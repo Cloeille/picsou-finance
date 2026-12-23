@@ -947,7 +947,8 @@ async fn replace_recent_transactions(
         row.budget_neutral = writer::is_internal(account.account_type, &row);
         to_insert.push(row);
     }
-    writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;
+    writer::replace_recent_transactions(conn, account.id, cutoff, &replaced, &to_insert, now)
+        .await?;
     Ok(())
 }
 

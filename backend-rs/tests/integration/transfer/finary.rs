@@ -443,6 +443,19 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
     .execute(&app.state.db)
     .await
     .unwrap();
+    picsou::db::query(
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Dividende', 59.50, 'MONTHLY')",
+    )
+    .bind(member)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET recurring_series_id = (SELECT id FROM recurring_series) WHERE description = 'DIVIDENDE'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
 
     let bytes = xlsx(&[
         (
@@ -498,6 +511,13 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         ]
     );
     assert_eq!(rows[1].3.as_deref(), Some("TTE.PA"));
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 1);
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ use crate::ledger::model::{NewTransaction, SnapshotSource, Transaction, Transact
 use crate::ledger::prices::PriceRead;
 use crate::ledger::snapshots::{self, NewSnapshot};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::transactions;
+use crate::ledger::transactions::{self, SeriesLinks};
 
 fn of_account<'a>(
     account: &'a ParsedAccount,
@@ -132,6 +132,7 @@ pub async fn import_transactions(
 ) -> AppResult<usize> {
     let deleted = transactions::find_synced_by_account(&mut *conn, account_id, None).await?;
     let mut recognised = recognitions(&deleted);
+    let mut links = SeriesLinks::of(&deleted);
     transactions::delete_synced_by_account(&mut *conn, account_id, None).await?;
     let mut count = 0;
     for tx in of_account(finary, all) {
@@ -149,7 +150,8 @@ pub async fn import_transactions(
             row.category_id = previous.category_id;
             row.category_manual = previous.category_manual;
         }
-        transactions::insert(&mut *conn, &row, now).await?;
+        let inserted = transactions::insert(&mut *conn, &row, now).await?;
+        links.restore(&mut *conn, inserted).await?;
         count += 1;
     }
     Ok(count)

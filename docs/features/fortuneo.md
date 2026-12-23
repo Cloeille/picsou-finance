@@ -222,7 +222,8 @@ stable ids; no migration is needed. That correction never takes a row filed by h
 budget and never clears a flag the rule itself did not set; filing an operation already left out does not
 bring it back. Manual rows are never read. A row
 imported again (the id-less 90-day fallback, or a new provider id) is a new row: it gets the rule
-afresh and, as before, keeps only a dividend's category.
+afresh and keeps only its recurring series (`transactions::SeriesLinks`) and, for a dividend, its
+category.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain

@@ -10,7 +10,7 @@ use rust_decimal::Decimal;
 
 use crate::ledger::model::{AccountType, NewTransaction, Transaction, TransactionType};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::transactions;
+use crate::ledger::transactions::{self, SeriesLinks};
 
 /// DividendReceiptService.CATEGORY_SLUG: the automatic category of a recognised dividend.
 const DIVIDEND_CATEGORY_SLUG: &str = "revenus-capital";
@@ -233,18 +233,21 @@ pub enum Upsert {
     Insert(Box<NewTransaction>),
 }
 
-/// replaceRecentTransactions: deletes the synced rows from `cutoff` on, then inserts their
-/// replacements, inside the caller's transaction.
+/// replaceRecentTransactions: deletes the synced rows from `cutoff` on (`replaced`), then inserts
+/// their replacements, inside the caller's transaction.
 pub async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     cutoff: NaiveDate,
+    replaced: &[Transaction],
     replacements: &[NewTransaction],
     now: chrono::DateTime<chrono::Utc>,
 ) -> sqlx::Result<()> {
     transactions::delete_synced_by_account(&mut *conn, account_id, Some(cutoff)).await?;
+    let mut links = SeriesLinks::of(replaced);
     for row in replacements {
-        transactions::insert(&mut *conn, row, now).await?;
+        let inserted = transactions::insert(&mut *conn, row, now).await?;
+        links.restore(&mut *conn, inserted).await?;
     }
     Ok(())
 }
@@ -261,13 +264,15 @@ pub async fn reconcile_history(
     for row in obsolete {
         transactions::delete(&mut *conn, row.id).await?;
     }
+    let mut links = SeriesLinks::of(obsolete);
     for upsert in upserts {
         match upsert {
             Upsert::Update(row) => {
                 transactions::update(&mut *conn, row).await?;
             }
             Upsert::Insert(row) => {
-                transactions::insert(&mut *conn, row, now).await?;
+                let inserted = transactions::insert(&mut *conn, row, now).await?;
+                links.restore(&mut *conn, inserted).await?;
             }
         }
     }
