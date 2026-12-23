@@ -1,5 +1,5 @@
-//! ConnectionLocks: the member lock an account deletion takes before writing, in the order the
-//! CORUM and Louve syncs take it, so a deletion and a running sync cannot deadlock.
+//! ConnectionLocks: the member lock an account deletion takes before writing, for the syncs that
+//! take it before anything else, so a deletion and a running sync cannot deadlock.
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
@@ -11,7 +11,10 @@ use crate::error::AppResult;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockedConnection {
     Corum,
+    Fortuneo,
+    Ibkr,
     Louve,
+    PremiereBrique,
     Yomoni,
 }
 

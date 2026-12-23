@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+import harvest
 import main
 
 
@@ -77,10 +78,11 @@ class ProfileRefreshTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(main, "_open_camoufox", return_value=browser), \
                 patch.object(main, "_settle", AsyncMock()), \
                 patch.object(main, "_device_id", AsyncMock(return_value="device")), \
-                patch.object(main, "harvest_accounts", AsyncMock()) as harvest:
+                patch.object(main, "harvest_accounts", AsyncMock()) as harvest_accounts:
             for statuses in ((0,), (429,), (503,), (204, 503), (200, 0), (200, 401), (401,)):
                 calls = AsyncMock(side_effect=[{"status": s} for s in statuses])
-                with self.subTest(statuses=statuses), patch.object(main, "api_call", calls):
+                with self.subTest(statuses=statuses), patch.object(main, "api_call", calls), \
+                        patch.object(harvest, "api_call", calls):
                     if statuses[-1] == 401:
                         self.assertIsNone(await main._harvest_from_profile("synthetic"))
                     else:
@@ -88,12 +90,12 @@ class ProfileRefreshTest(unittest.IsolatedAsyncioTestCase):
                             await main._harvest_from_profile("synthetic")
                         self.assertEqual(error.exception.detail, "UPSTREAM_UNAVAILABLE")
                     self.assertEqual(calls.await_count, len(statuses))
-                    harvest.assert_not_awaited()
+                    harvest_accounts.assert_not_awaited()
 
     async def test_an_uncertain_refresh_is_never_replayed(self):
         page = AsyncMock()
         page.evaluate.side_effect = RuntimeError("execution context was destroyed")
-        self.assertEqual(await main.refresh_access_token(page, "device"), 0)
+        self.assertEqual(await harvest.refresh_access_token(page, "device"), 0)
         self.assertEqual(page.evaluate.await_count, 1)
 
 

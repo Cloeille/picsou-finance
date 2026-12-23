@@ -213,7 +213,7 @@ impl FinaryClient {
         totp: Option<&str>,
     ) -> Result<String, Failure> {
         const PREFIX: &str = "Clerk authentication failed: ";
-        let (sign_in_id, status, created_session_id) = self
+        let (sign_in_id, mut status, created_session_id) = self
             .sign_in_status(email, password)
             .await
             .map_err(|s| s.into_failure(PREFIX))?;
@@ -231,6 +231,11 @@ impl FinaryClient {
                 .clerk_post(&path, format!("strategy=totp&code={}", form(code)))
                 .await
                 .map_err(|s| s.into_failure(PREFIX))?;
+            // Only for the log below, so nothing fails on it.
+            status = serde_json::from_str::<ClerkSignInApiResponse>(&body)
+                .ok()
+                .and_then(|answer| answer.response?.status)
+                .unwrap_or_default();
             parse::<ClerkSessionApiResponse>(&body)
                 .map_err(|s| s.into_failure(PREFIX))?
                 .first_session_id()
@@ -238,6 +243,13 @@ impl FinaryClient {
             created_session_id
         };
         let Some(session_id) = session_id else {
+            // A status this flow does not know, such as a check only a browser can pass.
+            let status = if is_code(&status) {
+                &status
+            } else {
+                "unreadable"
+            };
+            tracing::warn!("The Finary sign-in ended without a session (status: {status})");
             return Err(Failure::Sync(
                 "Could not obtain Clerk session ID".to_owned(),
             ));
@@ -399,6 +411,7 @@ impl FinaryClient {
 /// are read.
 fn sign_in_outcome((status, body): (u16, String)) -> Result<String, Step> {
     if status == 401 || (status == 422 && names_rejected_credentials(&body)) {
+        log_refusal(status, &body);
         return Err(Step::Rejected);
     }
     clerk_outcome((status, body))
@@ -407,6 +420,9 @@ fn sign_in_outcome((status, body): (u16, String)) -> Result<String, Step> {
 /// Clerk's answer to any other step: 401 is a credentials failure reported as such, any other
 /// error status an IOException. The body is not carried into the message.
 fn clerk_outcome((status, body): (u16, String)) -> Result<String, Step> {
+    if status >= 400 {
+        log_refusal(status, &body);
+    }
     if status == 401 {
         return Err(Step::Sync(INVALID_CREDENTIALS.to_owned()));
     }
@@ -416,17 +432,37 @@ fn clerk_outcome((status, body): (u16, String)) -> Result<String, Step> {
     Ok(body)
 }
 
-/// Whether a Clerk error body (`{"errors": [{"code": ...}]}`) names a wrong email or password.
+/// Logs the error codes of a refused step and nothing else of its body: they tell a wrong password
+/// or code from a check that Finary asks of a browser (#899).
+fn log_refusal(status: u16, body: &str) {
+    tracing::warn!(
+        "Clerk refused a step of the Finary sign-in (HTTP {status}; codes: {})",
+        error_codes(body).join(", ")
+    );
+}
+
+/// Whether a Clerk error body names a wrong email or password.
 fn names_rejected_credentials(body: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return false;
-    };
-    value["errors"].as_array().is_some_and(|errors| {
-        errors
-            .iter()
-            .filter_map(|e| e["code"].as_str())
-            .any(|code| REJECTED_CODES.contains(&code))
-    })
+    error_codes(body)
+        .iter()
+        .any(|code| REJECTED_CODES.contains(&code.as_str()))
+}
+
+/// Whether `text` can only be one of Clerk's codes, so that no other text reaches the log.
+fn is_code(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b == b'_' || b.is_ascii_lowercase())
+}
+
+/// The codes of a Clerk error body (`{"errors": [{"code": ...}]}`).
+fn error_codes(body: &str) -> Vec<String> {
+    let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let errors = value["errors"].as_array().map_or(&[][..], Vec::as_slice);
+    errors
+        .iter()
+        .filter_map(|error| error["code"].as_str())
+        .filter(|code| is_code(code))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// URLEncoder.encode(value, UTF_8): form encoding, space as '+'.

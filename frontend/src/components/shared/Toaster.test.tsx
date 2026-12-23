@@ -92,6 +92,13 @@ describe('Toaster placement', () => {
     expect(css).toMatch(/@media \(width < 64rem\) \{ :root \{ --picsou-toast-bottom: calc\(3\.5rem \+ 1px \+ 1rem \+ env\(safe-area-inset-bottom\)\);/)
     expect(css).toContain('--picsou-toast-bottom-phone: var(--picsou-toast-bottom);')
   })
+
+  it('keeps notices clear of the camera cutout of a phone held sideways', async () => {
+    const style = (await renderToaster())?.getAttribute('style') ?? ''
+    expect(style).toContain('--offset-right: calc(24px + env(safe-area-inset-right))')
+    expect(style).toContain('--mobile-offset-left: calc(16px + env(safe-area-inset-left))')
+    expect(style).toContain('--mobile-offset-right: calc(16px + env(safe-area-inset-right))')
+  })
 })
 
 describe('Toaster over dialogs', () => {

@@ -193,8 +193,8 @@ title as a length, form ids and field names and types, a few element ids. Names 
 - On a complete snapshot, an imported account (`bnp_` external id, same bank: BNP Paribas and Hello
   bank! never close each other's) that the bank no longer lists is closed at zero: balance and cash set to
   0, holdings deleted, a zero balance snapshot written. It is not soft-deleted, which would read as removed
-  by the member and block an account that reopens. A manual account (only while the bank no longer lists
-  it: a listed one is synced again and stops being manual), an Enable Banking link without the
+  by the member and block an account that reopens. A manual account (one converted to an SCPI or a peer
+  loan is left alone while the bank still lists it too), an Enable Banking link without the
   `bnp_` id, an account already at zero, and a product listed as unsupported (still held, only not read)
   are left as they were; so is everything when the unsupported list hit its 100-entry cap, as it may then
   hide a product. A closed loan is dropped by the sidecar (the bank sends only nulls), so it is closed at

@@ -280,6 +280,7 @@ sidecarDefaults:
       cpu: 20m
       memory: 128Mi
     limits:
+      # The sidecars that run Camoufox set their own below, which wins over this one.
       memory: 1Gi
   readinessProbe:
     httpGet:
@@ -297,10 +298,10 @@ sidecarDefaults:
   tolerations: []
   affinity: {}
 
-# Run the 6 pure-HTTP bank connectors (bourso-auth, cic-auth, cmes-auth,
-# degiro-auth, natixis-auth, sofidy-auth) natively in-process in the app
-# container (sets APP_NATIVE_SIDECARS="true" and skips deploying those 6
-# deprecated Python sidecar pods). Stays false by default until the next
+# Run the 5 pure-HTTP bank connectors (bourso-auth, cic-auth, cmes-auth,
+# degiro-auth, natixis-auth) natively in-process in the app container (sets
+# APP_NATIVE_SIDECARS="true" and skips deploying those 5 deprecated Python
+# sidecar pods). Sofidy runs in-process by default. Stays false by default until the next
 # release; explicit app.env.<BANK>_AUTH_URL overrides still take precedence.
 nativeSidecars: false
 
@@ -317,6 +318,10 @@ sidecars:
     # namespace makes the pause container PID 1 so orphaned browser processes
     # are reaped (matching amex-auth and bnp-auth).
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
     podSecurityContext:
       # The PVC hides the image's chown; Kubernetes grants this supplemental group write access.
       fsGroup: 1000
@@ -355,6 +360,10 @@ sidecars:
     # reaped. Sharing the process namespace makes the pause container PID 1,
     # which does the same.
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   lbp-auth:
     enabled: true
     urlEnv: LBP_AUTH_URL
@@ -386,16 +395,20 @@ sidecars:
     port: 8001
     # Camoufox, like amex-auth: the pause container as PID 1 reaps orphaned browser processes.
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   premiere-brique-auth:
     enabled: true
     urlEnv: PREMIERE_BRIQUE_AUTH_URL
     port: 8001
     # Camoufox, like amex-auth: the pause container as PID 1 reaps orphaned browser processes.
     shareProcessNamespace: true
-  sofidy-auth:
-    enabled: true
-    urlEnv: SOFIDY_AUTH_URL
-    port: 8001
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   amex-auth:
     enabled: true
     urlEnv: AMEX_AUTH_URL

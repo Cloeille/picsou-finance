@@ -1,0 +1,1 @@
+- **An empty account with an authorised overdraft no longer shows the overdraft as money (#1443).** When a bank connected through Enable Banking sends a closing balance of zero, Picsou no longer takes for the balance an available amount that is exactly the overdraft the bank declares, nor the credit left on a card.

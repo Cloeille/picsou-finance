@@ -1201,6 +1201,18 @@ pub fn parse_trading_summary(
             format!("Trading positions do not reconcile with the valuation ({shape})"),
         ));
     }
+    // The backend makes this check again and refuses every account when it fails. The two above can
+    // pass and this one not: their tolerance follows the total, this one's what the positions are
+    // worth.
+    if !total
+        .checked_sub(cash)
+        .is_some_and(|invested| money_close(lines_total, invested))
+    {
+        return Err(AccountsFormatError::new(
+            INCOMPLETE,
+            format!("Trading positions do not reconcile with the total less cash ({shape})"),
+        ));
+    }
 
     Ok(TradingSummary {
         cash_eur: cash,

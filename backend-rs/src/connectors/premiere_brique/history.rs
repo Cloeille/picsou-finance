@@ -14,9 +14,7 @@
 //! value at the end of that day, the amount invested equal to it, as the import writes it. A point
 //! already stored that does not fit is replaced, unless it was read live (see `misfits`); a loss
 //! LPB states later is dated on the loan's last payment, so the days after it are rewritten lower,
-//! the points a sync read live there included (never one typed by hand). The net-worth history
-//! reads an account only from its first point inside the window it shows (#1300): a point every
-//! day keeps a window that starts between two movements from counting the account as nothing.
+//! the points a sync read live there included (never one typed by hand).
 //!
 //! Nothing is written, and a warning says why, when a loan's paid instalments do not add up to
 //! the capital LPB says it returned (capital returned outside the schedule), when the loans' curve

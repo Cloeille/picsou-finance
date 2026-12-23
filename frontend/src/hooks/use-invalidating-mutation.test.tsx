@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '@/stores/auth-store'
+import { useProfileStore } from '@/stores/profile-store'
 import { useInvalidatingMutation } from './use-invalidating-mutation'
 
 function setup() {
@@ -294,5 +296,28 @@ describe('useInvalidatingMutation', () => {
       await call
     })
     expect(done).toBe(true)
+  })
+
+  it("does not seed the cache with the answer to a save sent for the profile shown before", async () => {
+    const { client, wrapper } = setup()
+    useAuthStore.getState().login({ username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' })
+    const { promise, resolve } = deferred()
+    const send = vi.fn(() => promise.then(() => 'status of A'))
+    const { result } = renderHook(
+      () => useInvalidatingMutation({ mutationFn: send, writesTo: ['sync', 'x'] }),
+      { wrapper },
+    )
+    try {
+      useProfileStore.getState().setActiveMember(2)
+      const saving = result.current.mutateAsync()
+      await waitFor(() => expect(send).toHaveBeenCalled())
+      useProfileStore.getState().setActiveMember(3)
+      resolve()
+      await act(() => saving)
+      expect(client.getQueryData(['sync', 'x'])).toBeUndefined()
+    } finally {
+      useProfileStore.getState().reset()
+      useAuthStore.getState().logout()
+    }
   })
 })

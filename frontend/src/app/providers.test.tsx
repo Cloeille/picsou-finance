@@ -49,3 +49,28 @@ describe('Providers: Astryx root', () => {
     expect(screen.getByTestId('astryx-locale')).toHaveTextContent('de-DE')
   })
 })
+
+describe('Providers: a managed profile that can no longer be shown', () => {
+  it("drops its figures when a refused request gives the admin their own profile back", async () => {
+    const { api } = await import('@/lib/api-client')
+    const { createQueryClient } = await import('@/lib/query-client')
+    const { useAuthStore } = await import('@/stores/auth-store')
+    const { useProfileStore } = await import('@/stores/profile-store')
+    const queryClient = createQueryClient()
+    const adapter = api.defaults.adapter
+    try {
+      useAuthStore.getState().login({ username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' })
+      useProfileStore.getState().setActiveMember(5)
+      queryClient.setQueryData(['accounts'], [{ name: 'Account of member 5' }])
+      render(<Providers queryClient={queryClient}>{null}</Providers>)
+      api.defaults.adapter = async (config) => Promise.reject({ config, response: { status: 403, data: {} } })
+      await expect(api.post('/accounts', {})).rejects.toMatchObject({ response: { status: 403 } })
+      expect(useProfileStore.getState().activeMemberId).toBeNull()
+      expect(queryClient.getQueryData(['accounts'])).toBeUndefined()
+    } finally {
+      api.defaults.adapter = adapter
+      useAuthStore.getState().logout()
+      useProfileStore.getState().reset()
+    }
+  })
+})

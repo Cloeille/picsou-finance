@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
         > /etc/apt/sources.list.d/mozilla.list \
     && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
     && apt-get update && apt-get install -y --no-install-recommends \
-        firefox tigervnc-standalone-server fonts-dejavu fonts-liberation \
+        firefox tigervnc-standalone-server matchbox-window-manager fonts-dejavu fonts-liberation \
         dbus at-spi2-core python3-gi gir1.2-atspi-2.0 \
     && apt-get purge -y gnupg wget && apt-get autoremove -y \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -42,7 +42,7 @@ RUN groupadd -r amex && useradd -r -g amex -m -d /home/amex amex \
     && chown -R amex:amex /app /data /home/amex
 USER amex
 
-COPY --chown=amex:amex main.py hardening.py remote.py relogin.py rfb.py a11y.py a11y_scan.py display.py firefox_profile.py session.py ./
+COPY --chown=amex:amex main.py remote.py relogin.py rfb.py a11y.py a11y_scan.py session.py ./
 
 ENV AMEX_PROFILES_DIR=/data/profiles
 VOLUME /data

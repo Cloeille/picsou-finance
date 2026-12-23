@@ -585,6 +585,7 @@
       "tier": "Vermögensstufe",
       "inherit": "Picsou entscheiden lassen",
       "inferred": "Automatisch erkannt: {{value}}",
+      "inferredFrom": "Automatisch erkannt über {{source}}: {{value}}",
       "tierHint": "Nur setzen, wenn das Wertpapier nicht zur Stufe seines Kontos gehört — etwa ein Gold-ETC oder ein Bitcoin-ETP im Wertpapierdepot.",
       "listTitle": "Einzuordnende Positionen",
       "missing": "Fehlt: {{fields}}",
@@ -1090,6 +1091,7 @@
     "assetPrice": "Kurs",
     "myPosition": "Meine Position",
     "followedPrice": "Kurs von {{target}}",
+    "kindFollowed": "{{kind}} (über {{target}})",
     "evolution": "Entwicklung",
     "capitalInvested": "Investiertes Kapital",
     "avgBuyIn": "Ø Kaufkurs",
@@ -1101,6 +1103,7 @@
     "editTitle": "{{ticker}} bearbeiten",
     "perShare": "/ Anteil",
     "insight": {
+      "followed": "Zusammensetzung von {{target}}",
       "title": "Zusammensetzung",
       "companies": "Unternehmen",
       "countries": "Länder",
@@ -1464,6 +1467,7 @@
       "wiseJarsFailed": "Die letzte Synchronisierung Ihrer Wise Jars ist fehlgeschlagen.",
       "wiseJarsOpen": "Wise Jars öffnen",
       "proDescription": "Geschäftskonten",
+      "n26SpacesDescription": "Nur das Hauptkonto. Für Ihre Spaces wählen Sie das Land {{country}}.",
       "add": "Bank hinzufügen",
       "noAccountsShort": "Die Bank hat kein Konto mit Picsou geteilt. Verbinden Sie sich erneut und wählen Sie auf der Seite Ihrer Bank die Konten aus, die geteilt werden sollen."
     },
@@ -1913,8 +1917,9 @@
         "count_one": "{{count}} Konto übersprungen, Details unten.",
         "count_other": "{{count}} Konten übersprungen, Details unten.",
         "title": "Bei der letzten Synchronisierung übersprungen",
-        "per": "{{name}} konnte bei der letzten Synchronisierung nicht gelesen werden; angezeigt werden die Werte vom {{date}}.",
+        "account": "{{name}} konnte bei der letzten Synchronisierung nicht gelesen werden; angezeigt werden die Werte vom {{date}}.",
         "perNew": "Ein PER konnte nicht gelesen werden; er ist noch nicht in Picsou.",
+        "accountNew": "Ein Anlagekonto konnte nicht gelesen werden; es ist noch nicht in Picsou.",
         "thirdParty_one": "{{count}} Konto einer anderen Bank, das BoursoBank aggregiert, wird nicht importiert; verbinden Sie diese Bank direkt.",
         "thirdParty_other": "{{count}} Konten anderer Banken, die BoursoBank aggregiert, werden nicht importiert; verbinden Sie diese Banken direkt."
       },
@@ -2307,11 +2312,12 @@
       "screen": "Remote-Browser",
       "input": "Tastatureingabe",
       "placeholder": "Hier tippen",
-      "scrollUp": "Nach oben scrollen",
-      "scrollDown": "Nach unten scrollen",
       "backspace": "Rücktaste",
       "tab": "Tabulator",
       "enter": "Eingabe",
+      "keyboardOpen": "Tastatur anzeigen",
+      "keyboardClose": "Tastatur ausblenden",
+      "hintDismiss": "Hinweis schließen",
       "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
       "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
       "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
@@ -3361,6 +3367,7 @@
     "serverError": "Auf dem Server ist ein Fehler aufgetreten. Versuche es gleich noch einmal.",
     "crashTitle": "Etwas ist schiefgelaufen",
     "crashDesc": "Picsou ist auf einen unerwarteten Fehler gestoßen. Lade die Seite neu, um weiterzumachen.",
+    "chunkDesc": "Ein Teil von Picsou konnte nicht geladen werden. Lade die Seite neu. Erscheint diese Meldung wieder, leere den Cache der Website in deinem Browser oder deaktiviere seine Erweiterungen.",
     "reload": "Seite neu laden",
     "degradedModeHint": "Die angezeigten Zahlen sind womöglich nicht aktuell, und manche Aktionen schlagen fehl, bis die Verbindung wiederhergestellt ist.",
     "notFoundTitle": "Seite nicht gefunden",
@@ -3369,6 +3376,7 @@
     "serverErrorCode": "Fehlercode: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Eine vor dem Profilwechsel gestartete Aktion ist fehlgeschlagen.",
     "dashboard": {
       "title": "Familie",
       "sharedNetWorth": "Geteiltes Vermögen",

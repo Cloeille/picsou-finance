@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::auth::Auth;
-use crate::db::{self, DbExec};
+use crate::db::{self, DbExec, DbHandle};
 use crate::error::AppResult;
 use crate::http::json::Path;
 use crate::ledger::sync_values::java_is_blank;
@@ -53,7 +53,7 @@ pub struct LogoUrls {
 }
 
 /// storedUrls: the versioned URL of every stored mark among the upper-cased tickers.
-pub async fn stored_urls<'e>(
+async fn stored_urls<'e>(
     db: impl DbExec<'e>,
     tickers: &BTreeSet<String>,
 ) -> sqlx::Result<HashMap<String, LogoUrls>> {
@@ -84,6 +84,27 @@ pub async fn stored_urls<'e>(
                     dark,
                 },
             )
+        })
+        .collect())
+}
+
+/// stored_urls, where a line without a mark of its own shows the mark of the instrument whose
+/// price it follows (price aliases, #1034). One hop, as for prices.
+pub async fn stored_urls_following(
+    conn: &mut DbHandle<'_>,
+    tickers: &BTreeSet<String>,
+    followed: &HashMap<String, String>,
+) -> sqlx::Result<HashMap<String, LogoUrls>> {
+    let mut keys = tickers.clone();
+    keys.extend(tickers.iter().filter_map(|t| followed.get(t)).cloned());
+    let stored = stored_urls(&mut *conn, &keys).await?;
+    Ok(tickers
+        .iter()
+        .filter_map(|t| {
+            stored
+                .get(t)
+                .or_else(|| followed.get(t).and_then(|target| stored.get(target)))
+                .map(|urls| (t.clone(), urls.clone()))
         })
         .collect())
 }

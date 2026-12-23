@@ -5,6 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text'
 import PartitionBar, { PartitionBarSegment } from '@/components/ui/partition-bar'
 import { useSecurityInsight } from '@/features/accounts/hooks'
+import type { PriceLine } from '@/features/accounts/api'
 import type { WeightedSlice } from '@/types/api'
 import { formatDate, formatPercent, translateInsightLabel } from '@/lib/utils'
 import { OTHERS_SLICE_COLOR, sliceColor } from '@/lib/chart-palette'
@@ -21,16 +22,18 @@ interface HoldingInsightSectionProps {
   ticker: string | null
   name: string | null
   open: boolean
+  /** The line shown: the instrument its price follows stands in when its own insight is empty. */
+  line?: PriceLine | null
 }
 
 /**
  * What a fund holds: its companies, countries and sectors, as bars. Shown for a fund only; a
  * share's kind ("Stock", "ETF") is one of the position's facts, read from the same query.
  */
-export function HoldingInsightSection({ ticker, name, open }: HoldingInsightSectionProps) {
+export function HoldingInsightSection({ ticker, name, open, line = null }: HoldingInsightSectionProps) {
   const { t, i18n } = useTranslation()
   const [view, setView] = useState<CompositionView>('line')
-  const { data, isLoading } = useSecurityInsight(ticker, name, open)
+  const { data, isLoading } = useSecurityInsight(ticker, name, open, line)
   const language = i18n?.resolvedLanguage ?? i18n?.language
 
   // Nothing while it loads: most lines are shares, which have no composition, and a placeholder
@@ -56,6 +59,10 @@ export function HoldingInsightSection({ ticker, name, open }: HoldingInsightSect
           </SegmentedControl>
         )}
       </div>
+      {/* Borrowed from the instrument whose price the line follows: said before anything of it. */}
+      {data.followed && (
+        <Text type="supporting" color="secondary">{t('holdings.insight.followed', { target: data.followed })}</Text>
+      )}
       {composition ? (
         <div className="flex flex-col gap-4">
           <CompositionBar view={view} title={t('holdings.insight.companies')} slices={composition.companies} t={t} language={language} />

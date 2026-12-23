@@ -127,7 +127,7 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
 `AccountType.isLedger()`, excluding `LOAN`) turns it into a manual ledger:
 
 - Eligibility is computed on the backend (`Account::can_be_taken_over`) and exposed on
-  `AccountResponse.canTakeOver`. Other connectors do not skip `is_manual` accounts on re-sync, so
+  `AccountResponse.canTakeOver`. Only Enable Banking lists accounts it does not refresh, so
   the edit form hides the **Manual** checkbox and hint on non-Enable-Banking and non-ledger synced
   accounts. Sending `isManual: true` on any other synced account returns HTTP `400`
   (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` or `REAL_ESTATE` account ignores
@@ -147,6 +147,15 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
+
+Every other connector but Finary, which writes only where the member maps each import, leaves alone an
+account it imported that the member converted to an SCPI or a peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
+holding, transaction or snapshot on it. The type decides, not `is_manual` alone, which accounts
+synced since an old version can still carry. Such an account does not stand for another one that
+shares its IBAN: it is matched last, and a sidecar connector that finds no other by IBAN gives the bank's
+account its own. Enable Banking still skips it then, as any manual account: the uid changes with the
+consent, so that IBAN is all that says the account is the converted one. The pockets of a converted
+Revolut wallet leave it and count on their own, since it no longer carries their sum.
 
 Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
 through it never takes a synced account over. Unticking **Manual** later does not give the account back to

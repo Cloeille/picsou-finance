@@ -91,9 +91,10 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   stays at its last balance until the member removes it. A family is incomplete when it could not be read (for
   `PLACEMENTS`, any status but 200, a transport error, a time-out or another shape, none of which fails the
   call), when one of its mapped products was listed unsupported, or when one of its items has an unreadable
-  product code. `listingComplete` is true when all three are complete. `CREDITS` and `ASSURANCES` are read only
-  to list their products: an unreadable answer there is logged and changes neither the balances nor
-  completeness.
+  product code. `listingComplete` is true when all three are complete. A caller closes accounts per family, from
+  `completeFamilies`, never from `listingComplete`: a member without placements never has a complete listing.
+  `CREDITS` and `ASSURANCES` are read only to list their products: an unreadable answer there is logged and
+  changes neither the balances nor completeness.
 - `accounts[].transactions` (current accounts only): the booked operations, read through the detail-dav journey as
   the site opens it (single sign-on, then the journey's own silent login), one hop per account: `{externalId,
   date (YYYY-MM-DD from the French date in words), description, amount (signed decimal string), kind}`,
@@ -105,8 +106,8 @@ dropped. Nothing runs unless the backend calls it: no keep-alive, no unattended 
   `transactions` key (not fetched, unlike `[]`).
 - `accounts[].transactionWarning` (current accounts only, codes as the BoursoBank sidecar's):
   `TRANSACTIONS_UNAVAILABLE` when they were not read; `TRANSACTIONS_INCOMPLETE`, with the list kept, when it is
-  known to be partial (more pages past the bound, the cap, a skipped item, the bank's `hasError`, fewer
-  operations read than announced); `null` when the list is whole. `description` is `libelleEnrichi` or
+  known to be partial (more pages past the bound, a later page that could not be read, the cap, a skipped
+  item, the bank's `hasError`, fewer operations read than announced); `null` when the list is whole. `description` is `libelleEnrichi` or
   `libelleOperation`, then ` – libelleComplementaire` when new. A cookie the hop sets that cannot be sent back
   is dropped at once; if the hop still leaves a session that cannot be returned, the one before it is.
 - `actionRequired`: `FIRST_VISIT_PENDING` or `ACTION_REQUIRED` when a post-login interstitial is pending, `null`

@@ -161,7 +161,7 @@ sync, and sold lines stay visible.
   (those leave 1 to 2% unexplained a year on a real account). A summary covering several days
   (the section without "Breakout by Day") gives one figure for the whole range and is left out,
   with a warning: the history then values the securities only. Days drawn before their cash was
-  stored (a history imported before V175, or one whose query gained "Breakout by Day" later,
+  stored (a history imported before the day-by-day cash was stored, or one whose query gained "Breakout by Day" later,
   reconnected or not) get it once days of cash are stored, the last one later than the last fetch
   from the opening (`ibkr_trade_history.cash_asked_through`), the proof the query breaks it out by
   day now (one day is no proof: without the option, a one-day window still gives one summary row).

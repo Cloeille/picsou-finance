@@ -952,6 +952,7 @@ async fn upsert_account(
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
     let saved = match existing {
+        Some(account) if accounts::kept_by_hand(&account, provider) => return Ok(()),
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;

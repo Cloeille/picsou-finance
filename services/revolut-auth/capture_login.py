@@ -68,7 +68,8 @@ async def main() -> int:
     # with the host; humanize adds human-like cursor motion. Camoufox manages
     # UA / navigator / canvas / WebGL itself, so we set no user_agent and inject no
     # webdriver patch.
-    async with AsyncCamoufox(headless=False, humanize=True, os="linux",
+    # A float, not True: see CURSOR_MAX_SECONDS in services/base/picsou_sidecar/browser.py.
+    async with AsyncCamoufox(headless=False, humanize=1.5, os="linux",
                              locale="fr-FR", timezone_id="Europe/Paris",
                              persistent_context=True, user_data_dir=PROFILE_DIR) as ctx:
         page = await ctx.new_page()

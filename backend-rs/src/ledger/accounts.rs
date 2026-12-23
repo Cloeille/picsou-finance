@@ -108,6 +108,20 @@ pub async fn find_by_external_id_and_member<'e>(
         .await
 }
 
+/// Whether a sync must write nothing on the account it found: see [`Account::is_kept_by_hand`].
+/// Said in the log, since the bank still lists it and its balance there no longer shows here.
+pub fn kept_by_hand(account: &Account, provider: &str) -> bool {
+    let kept = account.is_kept_by_hand();
+    if kept {
+        tracing::info!(
+            "{provider} left an account alone: the member keeps it by hand (member={}; account={})",
+            account.member_id,
+            account.id
+        );
+    }
+    kept
+}
+
 pub async fn find_all_by_member_and_provider<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
@@ -195,6 +209,12 @@ pub async fn find_by_iban_and_member<'e>(
     .await
 }
 
+/// Accounts the member keeps by hand ([`Account::is_kept_by_hand`]) come last: a conversion keeps the
+/// IBAN, which must not hide the account that still stands for the bank's.
+const KEPT_BY_HAND_LAST: &str =
+    "ORDER BY (CASE WHEN a.is_manual AND a.type IN ('SCPI', 'PEER_LOAN') THEN 1 ELSE 0 END), a.id";
+
+/// The account with that IBAN and currency, one kept by hand only when there is no other.
 pub async fn find_by_iban_currency_and_member<'e>(
     db: impl DbExec<'e>,
     iban: &str,
@@ -202,7 +222,7 @@ pub async fn find_by_iban_currency_and_member<'e>(
     member_id: i64,
 ) -> sqlx::Result<Option<Account>> {
     crate::db::query_as(&format!(
-        "{} ORDER BY a.id",
+        "{} {KEPT_BY_HAND_LAST} LIMIT 1",
         select("a.iban = $1 AND a.currency = $2 AND a.member_id = $3")
     ))
     .bind(iban)
@@ -231,6 +251,8 @@ pub async fn exists_by_iban_currency_and_member_other_than<'e>(
     .await
 }
 
+/// The first account with that IBAN at one of `providers`, one kept by hand only when there is no
+/// other.
 pub async fn find_first_by_iban_member_and_providers<'e>(
     db: impl DbExec<'e>,
     iban: &str,
@@ -238,7 +260,7 @@ pub async fn find_first_by_iban_member_and_providers<'e>(
     providers: &[&str],
 ) -> sqlx::Result<Option<Account>> {
     crate::db::query_as(&format!(
-        "{} ORDER BY a.id LIMIT 1",
+        "{} {KEPT_BY_HAND_LAST} LIMIT 1",
         select("a.iban = $1 AND a.member_id = $2 AND a.provider = ANY($3)")
     ))
     .bind(iban)

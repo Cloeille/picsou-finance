@@ -1,7 +1,7 @@
 # ADR: Sofidy Espace Associé fills existing SCPI accounts through a browserless sidecar
 
 > Date: 2026-09-27
-> Status: ✅ Active — point 5 superseded by [SCPI syncs create and link their accounts](2026-10-16-scpi-sync-creates-accounts.md)
+> Status: ✅ Active — point 5 superseded by [SCPI syncs create and link their accounts](2026-10-16-scpi-sync-creates-accounts.md); point 1's Python container replaced by the in-process Rust port (#1334)
 > Depends on: [#159 — the CORUM SCPI sidecar](2026-09-26-corum-scpi-sidecar.md)
 
 ## Context
@@ -200,3 +200,13 @@ a refused sync costs a retry.
 - `SidecarSessionPanel` gains the four error codes only Sofidy can return
   (`MFA_INVALID`, `FIRST_VISIT_PENDING`, `EMAIL_UNREACHABLE`, `ACCOUNT_INACTIVE`)
   and the `RATE_LIMITED` mapping, so the panel can show what happened.
+
+## Update (#1334): the sidecar runs in-process only
+
+The Rust port (`backend-rs/src/native_sidecars/sofidy.rs`) keeps point 1's contract
+(routes, two-step login, error codes, parser checks) inside the app. After a real-account
+run on a fresh Docker install, which imported the same account, fund code, share count,
+withdrawal price and balance as the Python sidecar and kept a session the Python sidecar
+had opened (all the same day: reuse of a session stored the day before depends on how long
+Sofidy keeps it open, and was not measured), `SOFIDY_AUTH_URL` defaults to
+`native://sofidy-auth` and `services/sofidy-auth` is deleted. The decisions above stand; only where the code runs changed.
