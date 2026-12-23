@@ -408,6 +408,7 @@ pub async fn delete_account_with_impact(
     if let Some(run) = after_commit {
         run();
     }
+    crate::budget::detection::refresh(state, member_id).await;
     Ok(impact)
 }
 

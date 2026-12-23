@@ -1464,6 +1464,93 @@ async fn a_series_seen_only_in_an_uncounted_copy_leaves_the_recurring_totals() {
     );
 }
 
+impl Ctx {
+    async fn detect(&self) -> Value {
+        let r = self.client.post("/api/recurring/detect").send().await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.json()
+    }
+
+    async fn assert_recurring(&self, expected: &[&str]) {
+        for path in ["/api/recurring", "/api/recurring/calendar?horizonDays=30"] {
+            let list = self.get(path).await;
+            let mut labels: Vec<&str> = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["label"].as_str().unwrap())
+                .collect();
+            labels.sort_unstable();
+            assert_eq!(labels, expected, "{path}");
+        }
+    }
+
+    async fn hide(&self, account: &Account) {
+        let path = format!("/api/accounts/{}/visibility", account.id);
+        let r = self.client.put(&path).json(&json!({"hidden": true}));
+        assert_eq!(r.send().await.status, 200);
+    }
+
+    /// Two connections import the same payments under the same labels; returns the older copy.
+    async fn same_label_copies(&self) -> Account {
+        let dates = ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"];
+        let old = self.account("Old link", AccountType::Checking).await;
+        let new = self.account("New link", AccountType::Checking).await;
+        for copy in [&old, &new] {
+            for date in dates {
+                self.tx(copy, date, "3000", "ACME", None).await;
+                self.tx(copy, date, "-30", "GYM", None).await;
+            }
+            if copy.id == old.id {
+                assert_eq!(self.detect().await, json!({"detected": 2}));
+            }
+        }
+        old
+    }
+}
+
+#[tokio::test]
+async fn hiding_or_deleting_the_older_copy_keeps_what_the_visible_copy_still_pays() {
+    for detected_since in [true, false] {
+        for deleted in [true, false] {
+            let c = ctx().await;
+            let old = c.same_label_copies().await;
+            if detected_since {
+                assert_eq!(c.detect().await, json!({"detected": 0}));
+            }
+            if deleted {
+                let r = c.client.delete(&format!("/api/accounts/{}", old.id));
+                assert_eq!(r.send().await.status, 204);
+            } else {
+                c.hide(&old).await;
+            }
+            c.assert_recurring(&["ACME", "GYM"]).await;
+        }
+    }
+}
+
+/// The newer copy holds too few payments to form the series again on its own.
+#[tokio::test]
+async fn a_quarterly_payment_survives_hiding_the_older_copy() {
+    let c = ctx().await;
+    let old = c.account("Old link", AccountType::Checking).await;
+    for date in ["2025-04-20", "2025-07-20", "2025-10-20"] {
+        c.tx(&old, date, "-90", "WATER", None).await;
+    }
+    assert_eq!(c.detect().await, json!({"detected": 1}));
+    let new = c.account("New link", AccountType::Checking).await;
+    c.tx(&new, "2025-10-22", "-90", "WATER", None).await;
+    // Other payments under that name are no copies: another amount, another day.
+    let other = c.account("Other", AccountType::Checking).await;
+    c.tx(&other, "2025-10-20", "-15", "WATER", None).await;
+    c.tx(&other, "2025-11-20", "-90", "WATER", None).await;
+    assert_eq!(c.detect().await, json!({"detected": 0}));
+    c.hide(&old).await;
+    c.assert_recurring(&["WATER"]).await;
+    c.hide(&new).await;
+    c.assert_recurring(&[]).await;
+}
+
 #[tokio::test]
 async fn recurring_label_matching_is_unicode_case_insensitive() {
     let c = ctx().await;

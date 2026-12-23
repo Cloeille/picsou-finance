@@ -23,6 +23,8 @@ use crate::ledger::sync_values::{java_is_blank, java_trim};
 const MIN_OCCURRENCES: usize = 3;
 const LOOKBACK_DAYS: u64 = 400;
 const RECENT_WINDOW: usize = 4;
+/// How far apart two connections may date the same payment.
+const COPY_DAYS: i64 = 3;
 const AUTO_CONFIRM_MIN_OCCURRENCES: usize = 3;
 
 fn dec(text: &str) -> Decimal {
@@ -326,12 +328,17 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
-    let candidates: Vec<(Candidate, Vec<Transaction>)> = group_by_identity(transactions)
-        .into_iter()
-        .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
-        .filter(|(candidate, _)| !java_is_blank(&candidate.label))
-        .collect();
-    if candidates.is_empty() {
+    let mut candidates: Vec<(Candidate, Vec<Transaction>)> = Vec::new();
+    let mut copies: Vec<(i64, Vec<i64>)> = Vec::new();
+    for group in group_by_identity(transactions) {
+        match analyse(&group) {
+            Some(candidate) if !java_is_blank(&candidate.label) => {
+                candidates.push((candidate, group));
+            }
+            _ => copies.extend(unlinked_copies(&group)),
+        }
+    }
+    if candidates.is_empty() && copies.is_empty() {
         return Ok(0);
     }
     let mut upserted = 0;
@@ -353,8 +360,53 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
             upserted += 1;
         }
     }
+    for (series, rows) in copies {
+        link(&mut conn.as_handle(), series, &rows).await?;
+    }
     conn.commit().await?;
     Ok(upserted)
+}
+
+/// Detects again after an account left the budget: what it leaves may be regular on its own now. A
+/// failure is logged, since the account is already hidden or deleted.
+pub async fn refresh(state: &AppState, member_id: i64) {
+    if let Err(e) = detect(state, member_id, state.clock.today()).await {
+        tracing::warn!("Recurring detection skipped for member {member_id}: {e}");
+    }
+}
+
+/// A second connection doubles each payment, so the group is no longer regular. The copies of the
+/// payments of its one series belong to it too, and keep it when the first account is hidden. A
+/// copy is in another account, with the same amount within [`COPY_DAYS`]: other purchases can bear
+/// the same name.
+fn unlinked_copies(group: &[Transaction]) -> Option<(i64, Vec<i64>)> {
+    let (linked, unlinked): (Vec<_>, Vec<_>) =
+        group.iter().partition(|t| t.recurring_series_id.is_some());
+    let series = linked.first()?.recurring_series_id?;
+    let copies: Vec<i64> = unlinked
+        .into_iter()
+        .filter(|t| {
+            linked.iter().any(|l| {
+                l.account_id != t.account_id
+                    && l.amount == t.amount
+                    && (l.date - t.date).num_days().abs() <= COPY_DAYS
+            })
+        })
+        .map(|t| t.id)
+        .collect();
+    let one_series = linked.iter().all(|t| t.recurring_series_id == Some(series));
+    (one_series && !copies.is_empty()).then_some((series, copies))
+}
+
+async fn link(conn: &mut DbHandle<'_>, series: i64, rows: &[i64]) -> AppResult<()> {
+    if !rows.is_empty() {
+        crate::db::query("UPDATE \"transaction\" SET recurring_series_id = $1 WHERE id = ANY($2)")
+            .bind(series)
+            .bind(rows)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn upsert(
@@ -425,13 +477,7 @@ async fn upsert(
         .filter(|t| t.recurring_series_id != Some(id))
         .map(|t| t.id)
         .collect();
-    if !to_link.is_empty() {
-        crate::db::query("UPDATE \"transaction\" SET recurring_series_id = $1 WHERE id = ANY($2)")
-            .bind(id)
-            .bind(&to_link)
-            .execute(&mut *conn)
-            .await?;
-    }
+    link(conn, id, &to_link).await?;
     Ok(true)
 }
 

@@ -821,6 +821,9 @@ pub async fn set_hidden(
     let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
     account.updated_at = saved.updated_at;
     tx.commit().await?;
+    if req.hidden {
+        crate::budget::detection::refresh(&state, auth.member_id).await;
+    }
     let response = to_response(
         &mut state.db.pool_handle(),
         &*state.ledger.prices,

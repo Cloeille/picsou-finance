@@ -775,7 +775,10 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   activity feed leave out a series whose every linked transaction is budget-neutral or in a hidden
   or deleted account (`recurring::COUNTED`): a second connection's copy would otherwise count the
   same salary twice. Computed on read, so showing the account again brings the series back. A series
-  no transaction is linked to counts. MCP `get_recurring_series` still finds a series left out by its
+  no transaction is linked to counts. While both copies are visible each payment is there twice, so
+  the group is not regular; detection then only links the copies (another account, same amount,
+  within 3 days) to the series of the first ones (`unlinked_copies`). It also runs again once an
+  account is hidden or deleted. MCP `get_recurring_series` still finds a series left out by its
   id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
   that payment again, which overrides the rejection.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
