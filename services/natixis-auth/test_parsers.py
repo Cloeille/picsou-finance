@@ -83,6 +83,42 @@ class ParsePlansTest(unittest.TestCase):
             plans(savings)
         self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
 
+    def test_a_plan_at_zero_can_be_missing_from_savings(self):
+        savings = copy.deepcopy(SAVINGS)
+        empty = savings["items"].pop(1)
+        self.assertEqual(empty["amount"]["value"], 0.0)
+        self.assertEqual([p["externalId"] for p in plans(savings)], [plans()[0]["externalId"]])
+
+        # One plan at 0 explains one missing plan, not two, and a total nobody can read explains none.
+        two_missing = copy.deepcopy(PRODUCTS)
+        two_missing["items"].append({**two_missing["items"][0], "id": "extra"})
+        no_total = copy.deepcopy(PRODUCTS)
+        no_total["items"][1]["amounts"] = {}
+        for products in (two_missing, no_total):
+            with self.assertRaises(SavingsFormatError) as caught:
+                plans(savings, products)
+            self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+
+    def test_a_listed_plan_at_zero_does_not_excuse_a_small_missing_one(self):
+        # 0.50 is inside the tolerance on the total: only the count can tell it is missing.
+        products = copy.deepcopy(PRODUCTS)
+        small = copy.deepcopy(products["items"][0])
+        small["id"] = "small"
+        small["amounts"]["total"]["value"] = 0.5
+        products["items"].append(small)
+        products["additionalInformation"]["internalAmounts"]["total"]["value"] += 0.5
+        with self.assertRaises(SavingsFormatError) as caught:
+            plans(products=products)
+        self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+        self.assertIn("(2 and 3)", str(caught.exception))
+
+    def test_a_missing_plan_at_zero_does_not_hide_an_extra_one(self):
+        savings = copy.deepcopy(SAVINGS)
+        savings["items"].append({**copy.deepcopy(savings["items"][1]), "id": "extra"})
+        with self.assertRaises(SavingsFormatError) as caught:
+            plans(savings)
+        self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+
     def test_drift_within_tolerance_is_accepted(self):
         savings = copy.deepcopy(SAVINGS)
         savings["items"][0]["compartments"][0]["investmentOptions"][0]["amount"]["value"] += 0.04

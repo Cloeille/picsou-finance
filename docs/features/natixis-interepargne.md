@@ -173,11 +173,13 @@ spending. The rows stay visible on the account page and in exports.
   10 s budget. Any failure there (an error, a timeout, a 401) only leaves the
   `NIE-` id and never fails the sync.
 - **Plans are counted as well as summed.** `savings` must list as many plans as
-  `products` lists internal products (`internalAccount: true`). Within the 0.1 % tolerance, a small plan could
+  `products` lists internal products (`internalAccount: true`), except those `products` totals
+  at 0. A saver whose `products` lists an empty PERCO got a different count (#1541): that
+  `savings` leaves it out is deduced, nobody read that answer. A refusal logs both counts. Within the 0.1 % tolerance, a small plan could
   otherwise go missing, and the backend would close it at zero. A saver with no plan
   left (an empty list, and a products total of 0) is a valid portfolio, and their
   old accounts close.
-- **A plan at 0 €** (an empty PERCO) is still listed and gets an account at 0. A
+- **A plan at 0 €** (an empty PERCO) gets an account at 0 when `savings` lists it. A
   plan Natixis stops listing is closed at zero, as with CMES, whatever provider label
   the member gave it. An account the member converted to an SCPI or a peer loan is left
   alone, listed or not: its balance, funds and operations stay as they set them. A manual one of

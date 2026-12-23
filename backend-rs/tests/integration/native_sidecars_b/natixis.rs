@@ -2784,6 +2784,61 @@ async fn login_step_rejections_log_sanitized_error_codes() {
     assert!(logged.contains("profile check answered 403 codes=[WEBAUTHN_REGISTRATION_REQUIRED]"));
 }
 
+/// #1541: `products` lists an empty PERCO, `savings` does not.
+#[test]
+fn a_plan_at_zero_can_be_missing_from_savings() {
+    let parse = |savings: &Value, products: &Value| {
+        parse_plans(savings, products, EMPLOYEE_ID, &HashMap::new())
+    };
+    let all = parse(&fixture_savings(), &fixture_products()).unwrap();
+    let mut savings = fixture_savings();
+    let empty = savings["items"].as_array_mut().unwrap().remove(1);
+    assert_eq!(empty["amount"]["value"], json!(0.0));
+    let kept = parse(&savings, &fixture_products()).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].external_id, all[0].external_id);
+
+    // One plan at 0 explains one missing plan, not two, and a total nobody can read explains none.
+    let mut two_missing = fixture_products();
+    let mut extra = two_missing["items"][0].clone();
+    extra["id"] = json!("extra");
+    two_missing["items"].as_array_mut().unwrap().push(extra);
+    let mut no_total = fixture_products();
+    no_total["items"][1]["amounts"] = json!({});
+    for products in [two_missing, no_total] {
+        assert_eq!(
+            parse(&savings, &products).unwrap_err().code,
+            PORTFOLIO_INCOMPLETE
+        );
+    }
+
+    // A small plan is missing while the one at 0 is listed. 0.50 is inside the tolerance on the
+    // total: only the count can tell.
+    let mut small_missing = fixture_products();
+    let mut small = small_missing["items"][0].clone();
+    small["id"] = json!("small");
+    small["amounts"]["total"]["value"] = json!(0.5);
+    small_missing["items"].as_array_mut().unwrap().push(small);
+    small_missing["additionalInformation"]["internalAmounts"]["total"]["value"] = json!(3626.3);
+    let refused = parse(&fixture_savings(), &small_missing).unwrap_err();
+    assert_eq!(refused.code, PORTFOLIO_INCOMPLETE);
+    assert!(refused.message.contains("(2 and 3)"), "{}", refused.message);
+
+    // The plan with money is the one missing, and one plan too many.
+    let mut without_money = fixture_savings();
+    without_money["items"].as_array_mut().unwrap().remove(0);
+    let mut one_more = fixture_savings();
+    let mut extra = one_more["items"][1].clone();
+    extra["id"] = json!("extra");
+    one_more["items"].as_array_mut().unwrap().push(extra);
+    for savings in [without_money, one_more] {
+        assert_eq!(
+            parse(&savings, &fixture_products()).unwrap_err().code,
+            PORTFOLIO_INCOMPLETE
+        );
+    }
+}
+
 #[test]
 fn natixis_savings_parser_reports_format_changed_instead_of_panicking_on_decimal_overflow() {
     let huge = "50000000000000000000000000000";
