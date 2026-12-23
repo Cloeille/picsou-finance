@@ -1,1 +1,0 @@
-- **A sync started by an AI assistant now reaches every bank (#975).** With several banks, the MCP call timed out before the last one. The sync now finishes on the server, and the assistant is told to check the status instead of starting over.

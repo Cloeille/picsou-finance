@@ -1,1 +1,0 @@
-- **Switching profile** starts the page over. It no longer shows the previous member's figures, or a form they filled, under the next member's name while figures load, when loading fails, or when a late answer arrives.

@@ -1,1 +1,0 @@
-- **The log now says why the SSO provider cannot be reached (#1256).** It names the cause, such as a refused connection, a TLS failure or an unknown certificate issuer, instead of only saying that the request failed.
