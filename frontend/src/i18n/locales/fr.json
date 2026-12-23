@@ -1899,7 +1899,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "unavailable": "La connexion à Revolut n'est pas disponible sur cette installation. Sous Docker, activez le profil Compose « revolut » (le service revolut-auth), puis redémarrez.",
+      "unavailable": "La connexion à Revolut n'est pas disponible sur cette installation. Sous Docker, activez le profil Compose « revolut » (le service revolut-auth), puis redémarrez.",
       "sync": "Synchroniser Revolut",
       "syncing": "Synchronisation en cours…",
       "connected": "Connecté",
@@ -2319,7 +2319,7 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "La connexion à Revolut n'est pas disponible sur cette installation : « Se connecter » ouvre la page qui explique comment l'activer.",
+      "revolutManualInfo": "La connexion à Revolut n'est pas disponible sur cette installation : « Se connecter » ouvre la page qui explique comment l'activer.",
       "syncOne": "Synchroniser {{name}}",
       "actions": {
         "sync": "Synchroniser",
@@ -4076,7 +4076,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Vous connecterez Revolut après l'installation depuis vos comptes : vous vous identifiez vous-même dans une fenêtre de navigateur, puis validez dans votre application mobile.",
+      "body": "Vous connecterez Revolut après l'installation depuis vos comptes : vous vous identifiez vous-même dans une fenêtre de navigateur, puis validez dans votre application mobile.",
       "tip": "Une fois l'installation terminée, rendez-vous dans Comptes, cliquez sur Ajouter un compte, puis choisissez Revolut.",
       "cta": "Activer Revolut",
       "skip": "Ne pas activer Revolut"
