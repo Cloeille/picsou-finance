@@ -243,7 +243,19 @@ class DockerfileHealthcheckTest(unittest.TestCase):
         self.assertIn("SIDECAR_PORT", body)
         self.assertIn("8001", body)
         self.assertIn("/health", body)
-        self.assertIn("ProxyHandler({})", body)
+        # A direct connection to the loopback, which no HTTP_PROXY can capture.
+        self.assertIn("socket.create_connection(('127.0.0.1'", body)
+
+    def test_every_sidecar_is_probed_on_the_port_it_listens_on(self):
+        dockerfiles = [p for p in SIDECAR_BASE_DOCKERFILE.parents[1].glob("*/Dockerfile") if p != SIDECAR_BASE_DOCKERFILE]
+        self.assertGreater(len(dockerfiles), 10)
+        for path in dockerfiles:
+            with self.subTest(sidecar=path.parent.name):
+                text = path.read_text(encoding="utf-8")
+                probed = re.search(r"\bSIDECAR_PORT=(\d+)", text)
+                # Without `--port`, the sidecar starts through entrypoint.sh, which reads SIDECAR_PORT.
+                listened = re.search(r'"--port", "(\d+)"', text) or probed
+                self.assertEqual(probed.group(1) if probed else "8001", listened.group(1) if listened else None)
 
     def test_demo_dockerfile_defines_healthcheck_for_port_8080(self):
         dockerfile = DEMO_DOCKERFILE.read_text(encoding="utf-8")
