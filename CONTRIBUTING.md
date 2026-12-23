@@ -107,8 +107,8 @@ Documentation lives in `docs/` and is written in **English**:
   2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)
      (or `make prepare-release` locally; the version defaults to the next patch). It moves the
      `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, refreshes
-     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its summary links the next two
-     actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
+     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its
+     summary links the next two actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
      `frontend/src/lib/whats-new-latest.ts`), then open the pull request. Merge it.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
