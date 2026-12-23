@@ -160,7 +160,10 @@ value, or is left unpriced (#706), never the ticker price.
   market is a property of the instrument, not a guess about which line Yahoo carries.
 - **Cache.** 15 min for a quote, 5 min for a miss, so an unlisted fund is not asked on every render.
   A miss met while a source was paused is no verdict: it expires when that pause ends, if sooner (10 s at least).
-  A Yahoo 429 does not make the source forget the listing it had found for the ISIN.
+  The Yahoo source keeps the listing it had found for an ISIN when Yahoo does not answer (a 429, a
+  timeout), and forgets it, pause or not, when Yahoo answers without a price in the reference
+  currency. The daily closes are stored for the ISIN, so their own answer must be in that currency
+  too; otherwise they are refused, and the listing is searched again.
 - **429.** justETF pauses itself for 5 minutes. Yahoo arms the existing `YahooCooldown`.
   Boursorama pauses itself for 5 minutes on a 429 or a 403.
 - **Boursorama windows.** `GetTicksEOD` answers `[]` for any `length` outside

@@ -1035,3 +1035,130 @@ async fn a_pause_armed_elsewhere_does_not_stop_at_a_listing_in_another_currency(
 
     assert_eq!(quote.expect("the euro listing").price_eur, dec("4.41"));
 }
+
+/// A Yahoo source that has found BNKE.PA for `LU`, and whose next answers for it are `then`.
+async fn source_that_knows_bnke(
+    server: &MockServer,
+    then: &[ResponseTemplate],
+) -> (Arc<YahooCooldown>, YahooIsinPriceSource) {
+    mount_search(server, &["BNKE.PA"]).await;
+    mount_chart(server, "USDEUR=X", 0.9, "EUR").await;
+    let found = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.41, "EUR"));
+    for answer in std::iter::once(&found).chain(then) {
+        Mock::given(method("GET"))
+            .and(path("/v8/finance/chart/BNKE.PA"))
+            .respond_with(answer.clone())
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+    let app_clock = clock().1;
+    let cooldown = Arc::new(YahooCooldown::new(app_clock.clone()));
+    let yahoo = YahooFinance::new(
+        reqwest::Client::new(),
+        &server.uri(),
+        cooldown.clone(),
+        app_clock,
+    );
+    let source = YahooIsinPriceSource::new(Arc::new(yahoo));
+    assert!(source.quote(LU).await.is_some());
+    (cooldown, source)
+}
+
+/// The same symbol, now quoted in dollars.
+fn moved_to_dollars() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+        "meta": {"regularMarketPrice": 437.0, "currency": "USD"},
+        "timestamp": [1_795_132_800_i64, 1_795_219_200_i64],
+        "indicators": {"quote": [{"close": [436.0, 437.0]}]}
+    }]}}))
+}
+
+/// The closes of a remembered listing are stored for the ISIN, for every member: none may come
+/// from a listing Yahoo now quotes in another currency, even if a pause blocks the search.
+#[tokio::test]
+async fn a_known_listing_that_changed_currency_gives_no_history_during_a_pause() {
+    let server = MockServer::start().await;
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[moved_to_dollars(), moved_to_dollars()]).await;
+
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+    assert_eq!(history, BTreeMap::new());
+}
+
+#[tokio::test]
+async fn a_history_in_another_currency_is_refused_when_no_quote_saw_the_change() {
+    let server = MockServer::start().await;
+    let limited = ResponseTemplate::new(429).insert_header("Retry-After", "60");
+    let (_, source) = source_that_knows_bnke(&server, &[limited, moved_to_dollars()]).await;
+    assert!(source.quote(LU).await.is_none());
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+
+    assert_eq!(history, BTreeMap::new());
+}
+
+#[tokio::test]
+async fn a_known_listing_yahoo_fails_to_answer_for_is_kept() {
+    let server = MockServer::start().await;
+    let again = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.5, "EUR"));
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[ResponseTemplate::new(500), again]).await;
+
+    // The pause blocks the search: only the remembered listing can answer.
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+    let quote = source.quote(LU).await.expect("the known listing");
+    assert_eq!(quote.price_eur, dec("4.5"));
+}
+
+#[tokio::test]
+async fn a_known_listing_yahoo_no_longer_knows_is_forgotten() {
+    let server = MockServer::start().await;
+    let again = ResponseTemplate::new(200).set_body_json(yahoo_chart(4.5, "EUR"));
+    let (cooldown, source) =
+        source_that_knows_bnke(&server, &[ResponseTemplate::new(404), again]).await;
+
+    cooldown.arm(Some("60"));
+    assert!(source.quote(LU).await.is_none());
+    assert!(source.quote(LU).await.is_none());
+}
+
+#[tokio::test]
+async fn a_history_in_another_currency_is_read_from_the_listing_that_replaced_it() {
+    let server = MockServer::start().await;
+    for symbols in [&["BNKE.PA"][..], &["BNKE.PA", "NEW.PA"][..]] {
+        Mock::given(method("GET"))
+            .and(path("/v1/finance/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(yahoo_search(symbols)))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/NEW.PA"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"regularMarketPrice": 4.41, "currency": "EUR"},
+                "timestamp": [1_795_132_800_i64],
+                "indicators": {"quote": [{"close": [4.4]}]}
+            }]}})),
+        )
+        .mount(&server)
+        .await;
+    let (_, source) =
+        source_that_knows_bnke(&server, &[moved_to_dollars(), moved_to_dollars()]).await;
+
+    let history = source
+        .daily_history(LU, day(2026, 11, 20), day(2026, 11, 21))
+        .await;
+
+    assert_eq!(history, BTreeMap::from([(day(2026, 11, 20), dec("4.4"))]));
+}
