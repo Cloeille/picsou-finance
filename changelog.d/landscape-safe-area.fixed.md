@@ -1,0 +1,1 @@
+- **Pages stay clear of the notch on an iPhone held sideways (#1444).** Their sides now keep the same distance as the logo and the privacy button above them, instead of running under the camera cutout.

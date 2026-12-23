@@ -27,6 +27,19 @@ describe('chunk-reload', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves the failure to the crash screen when nothing can remember the reload', () => {
+    const reload = vi.fn()
+    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError')
+    })
+    try {
+      expect(reloadOnceOnChunkError(reload)).toBe(false)
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      storage.mockRestore()
+    }
+  })
+
   it('does not reload on vite:preloadError while a speculative prefetch is in flight, and reloads otherwise', async () => {
     const reload = vi.fn()
     const cleanup = installChunkReloadListener(reload)

@@ -109,9 +109,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
-      // Above the tab bar of phones and tablets: see --picsou-toast-bottom in index.css.
-      offset={{ bottom: 'var(--picsou-toast-bottom)' }}
-      mobileOffset={{ bottom: 'var(--picsou-toast-bottom-phone)' }}
+      // Above the tab bar of phones and tablets: see --picsou-toast-bottom in index.css. The sides are
+      // Sonner's own gutters, plus the camera cutout of a phone held sideways.
+      offset={{ bottom: 'var(--picsou-toast-bottom)', right: 'calc(24px + env(safe-area-inset-right))' }}
+      mobileOffset={{
+        bottom: 'var(--picsou-toast-bottom-phone)',
+        left: 'calc(16px + env(safe-area-inset-left))',
+        right: 'calc(16px + env(safe-area-inset-right))',
+      }}
       toastOptions={{
         classNames: {
           toast: "cn-toast",

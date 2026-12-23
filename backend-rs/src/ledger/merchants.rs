@@ -36,15 +36,17 @@ static CARD_REF: LazyLock<Regex> = LazyLock::new(|| {
 /// Masked card numbers: digits followed by two or more `*` (`123456******7`, `1234********5678`,
 /// `456******9`, `56** ****`, `1234 **** **** 5678`) or digits followed by `x`/`X` masking
 /// (`1234xxxxxxxx5678`, `1234xxxx`, `1234 xxxx xxxx 5678`, `1234 56xx xxxx 7890`), optionally
-/// preceded by a card marker (`carte`, `cb`, `card`). Spaced mask forms require 4+ leading digits
+/// preceded by a card marker (`carte`, `cb`, `card`), or the last digits alone behind that marker
+/// (`CB*1234`). Spaced mask forms require 4+ leading digits
 /// at a whitespace/start/opening-bracket boundary so date years or 2-digit tokens
 /// (`31/05/2026 xxxx1234`, `31/05/26 xxxx1234`, `PARIS 12`) are never swallowed.
-/// Stripped before `strip_processor_prefix` so a masked card number's last `*` is never mistaken
+/// Stripped before `merchant_around_star` so a masked card number's last `*` is never mistaken
 /// for a payment-processor separator (`SUMUP *MERCHANT`).
 static MASKED_CARD: LazyLock<Regex> = LazyLock::new(|| {
     ascii_regex(concat!(
         r"(?i-u)(?:",
         r"\b(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{2,}(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|(?:x{4,}(?:[ \t]+x{2,})*|x{2,}[ \t]+x{2,}(?:[ \t]+x{2,})*)(?:[0-9]+)?\b)",
+        r"|\b(?:carte|cb|card)\*[0-9]{2,}\b",
         r"|(?:^|[ \t\n\x0B\f\r(\[{])(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{4,}[ \t]+(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|x{4,}(?:[ \t]+x{2,})*(?:[0-9]+)?\b)",
         r")",
     ))
@@ -53,6 +55,19 @@ static MASKED_CARD: LazyLock<Regex> = LazyLock::new(|| {
 /// Date fragments: 01/02, 01.02.23, 2023-01-02, 12-04.
 static DATE_FRAGMENT: LazyLock<Regex> =
     LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{1,4}[./-][0-9]{1,2}(?:[./-][0-9]{1,4})?\b"));
+
+/// The card and the day of a purchase: "CB", "CARTE X1234 12/10", "CARTE DU 010126", "PSC 0911" (a
+/// contactless payment).
+static CARD_OR_DAY: LazyLock<Regex> = LazyLock::new(|| {
+    ascii_regex(concat!(
+        r"(?i-u)\b(?:(?:carte|cb|psc)(?:[ \t]+(?:bancaire|[0-9]{4}))?|x[0-9]{4}|",
+        r"[0-9]{1,4}[./-][0-9]{1,2}(?:[./-][0-9]{1,4})?|[0-9]{6}|[0-9]{8})\b",
+    ))
+});
+
+/// Dates and references at the end of a text.
+static TRAILING_DIGITS: LazyLock<Regex> =
+    LazyLock::new(|| ascii_regex(r"(?:(?:^|[ \t]+)[0-9][0-9./-]{3,})+[ \t]*$"));
 
 /// Runs of 3+ digits (card suffixes, store ids, reference numbers).
 static LONG_DIGITS: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{3,}\b"));
@@ -74,6 +89,66 @@ static MULTISPACE: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[ \t\n\x0B\f
 /// The knowledge-base token separator: Java's "[\\s.]+".
 static TOKEN_SEPARATOR: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[ \t\n\x0B\f\r.]+"));
 
+/// Codes in front of a `*` that stand between the cardholder and the shop: payment processors,
+/// resellers, acquirers and a shop's holding group. The shop follows the `*`. Any other name there is
+/// the one the cardholder knows, and what follows is a reference or a cut-off name
+/// (`AIRBNB * ABCDEF`, `ANTHROPIC* CLAU`): both have the same shape, so only a list tells them apart.
+/// A head that is one word of at most [`CODE_MAX_LETTERS`] letters is taken for a code without being
+/// listed (`PSP *STEAM PURCHASE`).
+const PROCESSOR_CODES: &[&str] = &[
+    "2CO",
+    "ADEO",
+    "ADYEN",
+    "ALMA",
+    "BKG",
+    "CB1",
+    "FS",
+    "GOOGLE",
+    "HIPAY",
+    "IZ",
+    "IZETTLE",
+    "KLARNA",
+    "LEMONWAY",
+    "LYDIA",
+    "LYF",
+    "MANGOPAY",
+    "MGP",
+    "MOLLIE",
+    "MYPOS",
+    "ONEY",
+    "PADDLE",
+    "PADDLE.NET",
+    "PAYPAL",
+    "PAYPLUG",
+    "PAYZEN",
+    "PP",
+    "PPG",
+    "SCALAPAY",
+    "SP",
+    "SQ",
+    "SQUARE",
+    "STANCER",
+    "STRIPE",
+    "SUMUP",
+    "VIVA",
+    "VIVAWALLET",
+    "WL",
+    "WORLDLINE",
+    "YAVIN",
+    "ZETTLE",
+];
+
+const CODE_MAX_LETTERS: usize = 3;
+
+/// Services a brand names after its own `*`, with the name to give them: another merchant than the
+/// brand alone.
+const BRAND_SERVICES: &[(&str, &str, &str)] = &[
+    ("AMAZON", "PRIME", "AMAZON PRIME"),
+    ("AMZN", "PRIME", "AMAZON PRIME"),
+    ("UBER", "EATS", "UBER EATS"),
+    ("UBER", "ONE", "UBER ONE"),
+];
+
 /// Known payment-processor codes that card statements glue directly onto the merchant name
 /// without a separator (e.g. Lemonway's `LMW` in `LMWSNCF CONNECT`).
 const GLUED_PROCESSOR_PREFIXES: &[&str] = &["LMW"];
@@ -92,7 +167,7 @@ pub fn normalize(counterparty: Option<&str>, description: Option<&str>) -> Strin
         None => return String::new(),
     };
     let without_card = MASKED_CARD.replace_all(java_trim(base), " ");
-    let s = strip_processor_prefix(java_trim(&without_card));
+    let s = merchant_around_star(java_trim(&without_card));
     let s = APOSTROPHE.replace_all(s, "");
     let s = LEADING_NOISE.replace_all(&s, "");
     let s = CARD_REF.replace_all(&s, " ");
@@ -152,13 +227,55 @@ fn strip_accent(c: char) -> char {
     }
 }
 
-/// Payment processors wrap the merchant as "<PROCESSOR> *<MERCHANT>": keep what follows the
-/// last '*' when something does.
-fn strip_processor_prefix(s: &str) -> &str {
-    match s.rfind('*') {
-        Some(star) if star < s.len() - 1 => java_trim(&s[star + 1..]),
-        _ => s,
+/// The merchant of a `<NAME> *<NAME>` description: what follows the last `*` behind a processor
+/// ([`PROCESSOR_CODES`]), what precedes the first one behind any other name.
+fn merchant_around_star(s: &str) -> &str {
+    let Some((head, _)) = s.split_once('*') else {
+        return s;
+    };
+    let after = java_trim(s.rsplit('*').next().unwrap_or(""));
+    if after.is_empty() {
+        return s;
     }
+    let name = name_before_star(head);
+    let has_letter = |text: &str| text.chars().any(char::is_alphabetic);
+    // "Zettle_*SHOP" is Zettle too.
+    let words: Vec<&str> = name
+        .split_ascii_whitespace()
+        .filter(|word| has_letter(word))
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    let last_word = words.last().copied().unwrap_or("");
+    let is_short = |word: &str| word.chars().count() <= CODE_MAX_LETTERS;
+    let is_code = words.len() <= 1 && is_short(last_word);
+    // "PAYPAL EUROPE *SHOP" is PayPal; a short code only counts right before the star.
+    let is_processor = words.iter().enumerate().any(|(at, word)| {
+        (at + 1 == words.len() || !is_short(word))
+            && PROCESSOR_CODES
+                .iter()
+                .any(|code| word.eq_ignore_ascii_case(code))
+    });
+    if is_code || is_processor || !has_letter(after) {
+        return after;
+    }
+    let first_word = after.split_ascii_whitespace().next().unwrap_or("");
+    let own_service = BRAND_SERVICES.iter().find(|(brand, service, _)| {
+        words.iter().any(|word| word.eq_ignore_ascii_case(brand))
+            && first_word.eq_ignore_ascii_case(service)
+    });
+    own_service.map_or(name, |(_, _, label)| label)
+}
+
+/// The name in `head`, what a description holds before its star. It starts after the card and the day,
+/// whatever kind of operation they follow: "REMBOURSEMENT CB 01/01 AIRBNB".
+fn name_before_star(head: &str) -> &str {
+    let head = TRAILING_DIGITS
+        .find(head)
+        .map_or(head, |digits| &head[..digits.start()]);
+    let start = CARD_OR_DAY.find_iter(head).last().map_or(0, |m| m.end());
+    let name = java_trim(&head[start..]);
+    let noise = LEADING_NOISE.find(name).map_or(0, |m| m.end());
+    java_trim(&name[noise..])
 }
 
 /// Drops a known glued processor prefix from the start of the first word when it is immediately

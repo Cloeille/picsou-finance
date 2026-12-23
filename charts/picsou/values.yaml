@@ -280,6 +280,7 @@ sidecarDefaults:
       cpu: 20m
       memory: 128Mi
     limits:
+      # The sidecars that run Camoufox set their own below, which wins over this one.
       memory: 1Gi
   readinessProbe:
     httpGet:
@@ -360,6 +361,10 @@ sidecars:
     # reaped. Sharing the process namespace makes the pause container PID 1,
     # which does the same.
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   lbp-auth:
     enabled: true
     urlEnv: LBP_AUTH_URL
@@ -391,12 +396,20 @@ sidecars:
     port: 8001
     # Camoufox, like amex-auth: the pause container as PID 1 reaps orphaned browser processes.
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   premiere-brique-auth:
     enabled: true
     urlEnv: PREMIERE_BRIQUE_AUTH_URL
     port: 8001
     # Camoufox, like amex-auth: the pause container as PID 1 reaps orphaned browser processes.
     shareProcessNamespace: true
+    # Camoufox was measured above the 1Gi default (#1254).
+    resources:
+      limits:
+        memory: 2Gi
   amex-auth:
     enabled: true
     urlEnv: AMEX_AUTH_URL

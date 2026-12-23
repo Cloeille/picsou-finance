@@ -4,6 +4,7 @@ import unittest
 from decimal import Decimal
 
 import httpx
+from fastapi import HTTPException
 
 from accounts_parser import (
     FORMAT_CHANGED,
@@ -21,7 +22,7 @@ from fixtures import (
     life_insurance_page,
     life_insurance_row,
 )
-from main import _collect_accounts
+from main import SkippedAccount, _collect_accounts
 from test_main import TODAY, build_client, default_handler
 
 
@@ -317,6 +318,46 @@ class LifeInsuranceSyncTest(unittest.IsolatedAsyncioTestCase):
         # Two supports and the euro fund: the backend grants its allowance on all three.
         self.assertEqual(contract.valuationLineCount, 3)
         self.assertTrue(contract.snapshotComplete)
+
+    async def test_an_unreadable_contract_is_skipped_and_the_other_accounts_still_sync(self):
+        base = default_handler(dashboard=dashboard_with_life_insurance())
+        pages = (
+            ("UPSTREAM_FORMAT_CHANGED", httpx.Response(200, text="<html><body>Bienvenue</body></html>")),
+            ("UPSTREAM_FORMAT_CHANGED", httpx.Response(404, text="gone")),
+            ("PORTFOLIO_INCOMPLETE", httpx.Response(200, text=LIFE_INSURANCE_HTML.replace("3 300,00", "9 300,00"))),
+        )
+        for reason, page in pages:
+            with self.subTest(reason=reason, status=page.status_code):
+                def handler(request: httpx.Request) -> httpx.Response:
+                    if request.url.path.endswith("/positions"):
+                        return page
+                    return base(request)
+
+                skipped = []
+                async with build_client(handler) as client:
+                    accounts = await _collect_accounts(client, today=TODAY, skipped=skipped)
+
+                self.assertEqual({"CHECKING", "LDDS", "PEA"}, {account.type for account in accounts})
+                self.assertIn(
+                    SkippedAccount(
+                        kind="ACCOUNT_UNREADABLE", reason=reason, externalId=f"bourso_{LIFE_INSURANCE_ID}"
+                    ),
+                    skipped,
+                )
+
+    async def test_an_outage_of_the_contract_page_fails_the_whole_sync(self):
+        base = default_handler(dashboard=dashboard_with_life_insurance())
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/positions"):
+                return httpx.Response(503)
+            return base(request)
+
+        async with build_client(handler) as client:
+            with self.assertRaises(HTTPException) as raised:
+                await _collect_accounts(client, today=TODAY)
+
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
 
     async def test_an_expired_session_on_the_contract_page_reads_as_such(self):
         base = default_handler(dashboard=dashboard_with_life_insurance())

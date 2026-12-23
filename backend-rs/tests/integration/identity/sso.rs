@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use picsou::testing::{Client, Response, TestApp};
+use picsou::testing::{Client, Response, TestApp, UNREACHABLE};
 use reqwest::StatusCode;
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::fake_idp::{FakeIdp, Fault, claims, s256};
+use crate::connectors::amex_remote::capture_logs;
 
 const START: &str = "/oauth2/sso/authorization/oidc";
 const CALLBACK: &str = "/oauth2/sso/code/oidc";
@@ -947,6 +949,59 @@ async fn an_id_token_from_another_issuer_is_rejected() {
 #[tokio::test]
 async fn an_expired_id_token_is_rejected() {
     assert_id_token_rejected(Fault::Expired).await;
+}
+
+/// What the server logs when a sign-in needs the IdP at `issuer`.
+async fn sign_in_log(issuer: String) -> String {
+    let app = TestApp::builder()
+        .env("SSO_ISSUER_URI", issuer)
+        .env("SSO_CLIENT_ID", "picsou-test")
+        .spawn()
+        .await;
+    let (logs, _capture) = capture_logs().await;
+    app.client()
+        .post(START)
+        .body("application/x-www-form-urlencoded", "intent=login")
+        .send()
+        .await;
+    logs.text()
+}
+
+#[tokio::test]
+async fn the_log_says_why_the_idp_cannot_be_reached() {
+    let log = sign_in_log(UNREACHABLE.to_owned()).await;
+    assert!(log.contains("error sending request"), "{log}");
+    assert!(log.contains("refused"), "{log}");
+}
+
+#[tokio::test]
+async fn the_log_says_that_an_answer_of_the_idp_was_cut() {
+    let idp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", idp.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = idp.accept().await {
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"a\"")
+                .await;
+        }
+    });
+    let log = sign_in_log(issuer).await;
+    assert!(log.contains("error decoding response body"), "{log}");
+    assert!(log.contains("end of file before message length"), "{log}");
+}
+
+#[tokio::test]
+async fn the_log_does_not_quote_an_answer_of_the_idp_it_cannot_read() {
+    let idp = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json("jane@example.com"))
+        .mount(&idp)
+        .await;
+    let log = sign_in_log(idp.uri()).await;
+    assert!(log.contains("error decoding response body"), "{log}");
+    assert!(!log.contains("jane@example.com"), "{log}");
 }
 
 #[tokio::test]

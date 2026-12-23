@@ -176,7 +176,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -301,7 +301,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -319,7 +319,7 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
-    mem_limit: 1g
+    mem_limit: 2g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:

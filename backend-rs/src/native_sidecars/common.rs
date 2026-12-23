@@ -34,7 +34,19 @@ pub struct PendingLease<T> {
 
 struct PendingMap<T> {
     entries: HashMap<String, PendingEntry<T>>,
+    /// The attempts out on a lease, with their creation times. A lease missing here was cancelled
+    /// while its code was being checked, so it is not parked again.
+    leased: HashMap<String, DateTime<Utc>>,
     sweeper_active: bool,
+}
+
+impl<T> PendingMap<T> {
+    fn sweep(&mut self, now: DateTime<Utc>, ttl: Duration) {
+        self.entries
+            .retain(|_, entry| is_live(now, entry.created_at, ttl));
+        self.leased
+            .retain(|_, created_at| is_live(now, *created_at, ttl));
+    }
 }
 
 /// Thread-safe in-memory store for pending authentication attempts between `/initiate` and `/complete`.
@@ -69,6 +81,7 @@ impl<T: Send + 'static> PendingStore<T> {
             clock,
             state: Arc::new(Mutex::new(PendingMap {
                 entries: HashMap::new(),
+                leased: HashMap::new(),
                 sweeper_active: false,
             })),
             wake: Arc::new(Notify::new()),
@@ -96,9 +109,7 @@ impl<T: Send + 'static> PendingStore<T> {
                     };
                     let mut guard = state.lock().await;
                     let now = clock.now();
-                    guard
-                        .entries
-                        .retain(|_, entry| is_live(now, entry.created_at, ttl));
+                    guard.sweep(now, ttl);
                     let earliest = guard
                         .entries
                         .values()
@@ -126,17 +137,13 @@ impl<T: Send + 'static> PendingStore<T> {
     pub async fn expire(&self) {
         let now = self.clock.now();
         let mut guard = self.state.lock().await;
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.sweep(now, self.ttl);
     }
 
     pub async fn put(&self, process_id: String, value: T) -> bool {
         let now = self.clock.now();
         let mut guard = self.state.lock().await;
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.sweep(now, self.ttl);
         if let Some(max) = self.max_size
             && guard.entries.len() >= max
             && !guard.entries.contains_key(&process_id)
@@ -171,25 +178,32 @@ impl<T: Send + 'static> PendingStore<T> {
     }
 
     pub async fn take_lease(&self, process_id: &str) -> Option<PendingLease<T>> {
-        let entry = {
-            let mut guard = self.state.lock().await;
-            guard.entries.remove(process_id)?
-        };
+        let mut guard = self.state.lock().await;
+        let entry = guard.entries.remove(process_id)?;
         if !is_live(self.clock.now(), entry.created_at, self.ttl) {
-            None
-        } else {
-            Some(PendingLease {
-                value: entry.value,
-                created_at: entry.created_at,
-            })
+            return None;
         }
+        guard.leased.insert(process_id.to_owned(), entry.created_at);
+        Some(PendingLease {
+            value: entry.value,
+            created_at: entry.created_at,
+        })
     }
 
     pub async fn take(&self, process_id: &str) -> Option<T> {
         self.take_lease(process_id).await.map(|lease| lease.value)
     }
 
-    /// Only a live lease can be retried. Time spent verifying a code, including waiting for
+    /// Ends an attempt, parked or out on a lease: a lease cancelled here is not parked again.
+    pub async fn cancel(&self, process_id: &str) {
+        let mut guard = self.state.lock().await;
+        guard.leased.remove(process_id);
+        let entry = guard.entries.remove(process_id);
+        drop(guard);
+        drop(entry);
+    }
+
+    /// Only a live lease nobody cancelled can be retried. Time spent verifying a code, including waiting for
     /// the store lock, counts against the original deadline.
     pub async fn repark_or_err(
         &self,
@@ -199,15 +213,14 @@ impl<T: Send + 'static> PendingStore<T> {
     ) -> Result<(), NativeSidecarError> {
         let mut guard = self.state.lock().await;
         let now = self.clock.now();
-        if !is_live(now, lease.created_at, self.ttl) {
+        let cancelled = guard.leased.remove(&process_id).is_none();
+        if cancelled || !is_live(now, lease.created_at, self.ttl) {
             return Err(NativeSidecarError::new(
                 StatusCode::GONE,
                 "AUTH_ATTEMPT_EXPIRED",
             ));
         }
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.sweep(now, self.ttl);
         if let Some(max) = self.max_size
             && guard.entries.len() >= max
             && !guard.entries.contains_key(&process_id)
@@ -813,6 +826,31 @@ mod tests {
             .unwrap_err();
         assert_eq!(full.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(full.detail, "FULL");
+    }
+
+    #[tokio::test]
+    async fn an_attempt_cancelled_while_its_code_is_checked_is_not_parked_again() {
+        let store = PendingStore::new(Duration::from_secs(300), None);
+        for process_id in ["cancelled", "kept"] {
+            assert!(store.put(process_id.to_owned(), "secret").await);
+        }
+        let cancelled = store.take_lease("cancelled").await.unwrap();
+        let kept = store.take_lease("kept").await.unwrap();
+
+        store.cancel("cancelled").await;
+
+        let refused = store
+            .repark_or_err("cancelled".to_owned(), cancelled, "FULL")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::GONE);
+        assert_eq!(refused.detail, "AUTH_ATTEMPT_EXPIRED");
+        assert!(store.take("cancelled").await.is_none());
+        store
+            .repark_or_err("kept".to_owned(), kept, "FULL")
+            .await
+            .unwrap();
+        assert!(store.take("kept").await.is_some());
     }
 
     #[tokio::test]

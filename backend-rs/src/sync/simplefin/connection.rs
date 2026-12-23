@@ -48,6 +48,16 @@ pub async fn save_access<'e>(
     Ok(())
 }
 
+/// Locks the connection a sync writes for; false when it was removed meanwhile.
+pub async fn lock<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<bool> {
+    let locked: Option<i64> =
+        db::query_scalar("SELECT id FROM simplefin_connection WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    Ok(locked.is_some())
+}
+
 pub async fn mark_synced<'e>(db: impl DbExec<'e>, id: i64, now: DateTime<Utc>) -> sqlx::Result<()> {
     db::query(
         "UPDATE simplefin_connection SET status = 'CONNECTED', last_synced_at = $2, updated_at = $2 \

@@ -1,0 +1,1 @@
+- **One unreadable BoursoBank account no longer blocks the others (#1174).** When the page of a PEA, a securities account or an assurance vie cannot be read, the other accounts still sync, that account keeps its last values, and the Sync tab names it.

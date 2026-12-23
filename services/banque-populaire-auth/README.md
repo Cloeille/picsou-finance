@@ -35,6 +35,9 @@ the wrong type answers `400 {"detail": "INVALID_REQUEST"}` without echoing it.
 | `SUD` | `SUD` |
 | `VAL_DE_FRANCE` | `VAL DE FRANCE` |
 
+`BRED` cannot sign in: the bank's page sends it to `www.bred.fr`, which the allow-list
+refuses (checked 2026-12-22), so the UI does not offer it.
+
 `POST /keypad`, `POST /complete`, `POST /token-check` and `POST /accounts` are
 unchanged. The container listens on port 8001.
 

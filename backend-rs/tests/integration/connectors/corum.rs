@@ -10,7 +10,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "CORUM_AUTH_URL";
@@ -1050,4 +1051,11 @@ async fn scheduled_read_does_not_repeat_a_failed_credential_renewal() {
         status(&client).await["lastSyncError"],
         "UPSTREAM_UNAVAILABLE"
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/portfolio", life_portfolio(life_operations())).await;
+    check_kept_by_hand(BANK, URL, "/api/corum", &sidecar, "corum_life_AV-1").await;
 }

@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, member, n, settle};
+use super::support::{
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, keep_by_hand, member,
+    n, settle,
+};
 
 const URL: &str = "REVOLUT_AUTH_URL";
 const IBAN: &str = "FR7630006000011234567890189";
@@ -1208,4 +1211,134 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
             "webviewLoginSupported": true
         })
     );
+}
+
+/// Totals leave a pocket out because its wallet carries the sum, which a converted wallet does not.
+#[tokio::test]
+async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let import = async |pockets: &[&str], with_wallet: bool| {
+        let mut answer = vec![json!({
+            "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
+            "balance": n("100.00"), "currency": "EUR", "transactions": []
+        })];
+        answer.extend(pockets.iter().map(|id| {
+            json!({
+                "externalId": id, "name": id, "type": "CHECKING", "balance": n("50.00"),
+                "currency": "EUR", "parentExternalId": "wallet-1", "transactions": []
+            })
+        }));
+        // The wallet comes first.
+        let ids: Vec<_> = answer
+            .iter()
+            .skip(usize::from(!with_wallet))
+            .map(|a| a["externalId"].clone())
+            .collect();
+        mount_sync(&sidecar, Value::Array(answer)).await;
+        discover(
+            &app,
+            &client,
+            json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+        )
+        .await;
+        let confirmed = client
+            .post("/api/revolut/sync/confirm")
+            .json(&json!({ "selectedExternalIds": ids, "remember": false, "voluntary": false }))
+            .send()
+            .await;
+        assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+    };
+    let nested = async || {
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE parent_account_id IS NOT NULL",
+        )
+        .await
+    };
+    import(&["pocket-1"], true).await;
+    assert_eq!(nested().await, 1);
+    keep_by_hand(&app, &client, "wallet-1").await;
+
+    // Left unticked, as an account now kept by hand may be.
+    import(&["pocket-1"], false).await;
+    assert_eq!(nested().await, 0);
+    import(&["pocket-1", "pocket-2"], true).await;
+
+    assert_eq!(nested().await, 0);
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("pocket-1".into(), d("50")),
+            ("pocket-2".into(), d("50")),
+            ("wallet-1".into(), d("7")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of_the_same_iban() {
+    let wallet = |id: &str, currency: &str, balance: &str| {
+        json!({
+            "externalId": id, "name": format!("Revolut {currency}"), "type": "CHECKING", "iban": IBAN,
+            "balance": n(balance), "currency": currency,
+            "transactions": [
+                { "externalId": format!("tx-{id}"), "date": "2026-09-20", "description": "Coffee",
+                  "amount": n("-3.50"), "currency": currency }
+            ]
+        })
+    };
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let import = async |eur: &str| {
+        mount_sync(
+            &sidecar,
+            json!([
+                wallet("rev-usd", "USD", "40.00"),
+                wallet("rev-eur", "EUR", eur)
+            ]),
+        )
+        .await;
+        discover(
+            &app,
+            &client,
+            json!({ "phoneNumber": PHONE, "passcode": PASSCODE }),
+        )
+        .await;
+        let confirmed = client
+            .post("/api/revolut/sync/confirm")
+            .json(&json!({
+                "selectedExternalIds": ["rev-usd", "rev-eur"], "remember": false, "voluntary": false
+            }))
+            .send()
+            .await;
+        assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+    };
+    import("1500.00").await;
+    // A peer loan is in EUR and keeps the IBAN its wallet shares with the EUR one.
+    keep_by_hand(&app, &client, "rev-usd").await;
+
+    import("1600.00").await;
+
+    assert_left_alone(&app, "rev-usd").await;
+    assert_eq!(
+        balances(&app).await,
+        vec![("rev-eur".into(), d("1600")), ("rev-usd".into(), d("7")),]
+    );
+
+    // The EUR wallet as Enable Banking brought it, under an id of its own: still found behind the
+    // older account kept by hand that shares its IBAN, not duplicated.
+    picsou::db::query(
+        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'rev-eur'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    import("1700.00").await;
+    assert_left_alone(&app, "rev-usd").await;
+    let mut amounts: Vec<Decimal> = balances(&app).await.into_iter().map(|b| b.1).collect();
+    amounts.sort();
+    assert_eq!(amounts, vec![d("7"), d("1700")]);
 }

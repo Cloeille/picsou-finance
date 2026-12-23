@@ -11,7 +11,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 use picsou::testing::{Client, TestApp};
 
@@ -1486,4 +1487,11 @@ async fn a_sync_draws_no_past_for_a_loan_whose_property_has_no_purchase_date() {
         .unwrap();
     sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
     assert_eq!(count(&app, carried).await, 4);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/accounts", json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "1250.50", json!({ "transactions": [tx("t1", "2026-01-10", "-42.10", "CB SUPERMARCHE", json!({}))] }))], "unsupported": [] })).await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "ce_1").await;
 }
