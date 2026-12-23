@@ -916,6 +916,16 @@ class CiJobSelectionTest(unittest.TestCase):
                 expected_if = f"github.ref_type != 'tag' && ({selected})" if name in DESKTOP_JOBS else selected
                 self.assertEqual(jobs[name]["if"], expected_if)
 
+    def test_only_a_full_run_reports_the_required_check(self):
+        name = _load(CI_WORKFLOW)["jobs"][GATE]["name"]
+        pull = {"event_name": "pull_request", "event": {"pull_request": {"draft": False}}}
+        draft = {"event_name": "pull_request", "event": {"pull_request": {"draft": True}}}
+        push = {"event_name": "push", "event": {}}
+        self.assertEqual(
+            [_eval_gha_lines(name, {"github": github}) for github in (pull, push, draft)],
+            [["ci-ok"], ["ci-ok"], ["ci-ok-draft"]],
+        )
+
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
         self.assertEqual(json.loads(everything["matrix"]), _batches())

@@ -671,7 +671,8 @@ Docker publication runs up to 12 image builds at once. These limits apply per ru
 Other workflows and simultaneous PRs still compete for the same account capacity.
 
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
-so it is the one check branch protection needs.
+so it is the one CI check branch protection needs. A draft reports it as `ci-ok-draft`: only a full
+run can satisfy the required `ci-ok`.
 
 To deploy from the registry instead of building or loading a tar.gz:
 
