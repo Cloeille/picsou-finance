@@ -715,6 +715,37 @@ async fn daily_snapshots_skips_unpriced_holdings_and_refreshes_synced_insurer_co
     assert_eq!(av_manual_bal, d("700"));
 }
 
+/// No provider answers in this test, so the zloty has no rate: 5,000 PLN must not be recorded as
+/// 5,000 EUR. The day stays without a point, as for holdings no provider prices.
+#[tokio::test]
+async fn daily_snapshots_skip_a_foreign_account_without_an_exchange_rate() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member_id(&app).await;
+    for (kind, currency) in [
+        (AccountType::Checking, "EUR"),
+        (AccountType::Checking, "PLN"),
+        (AccountType::Loan, "PLN"),
+    ] {
+        let mut new = NewAccount::new(member, currency, kind);
+        new.currency = currency.to_owned();
+        new.current_balance = d("5000");
+        accounts::insert(&app.state.db, &new, app.state.clock.now())
+            .await
+            .unwrap();
+    }
+
+    let written = scheduler::daily_snapshots(&app.state).await.unwrap();
+
+    assert_eq!(written, 1);
+    let recorded: Vec<String> = picsou::db::query_scalar(
+        "SELECT a.name FROM balance_snapshot s JOIN account a ON a.id = s.account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(recorded, ["EUR"]);
+}
+
 #[tokio::test]
 async fn refresh_prices_separates_crypto_from_equities_and_records_snapshots() {
     let yahoo = MockServer::start().await;
