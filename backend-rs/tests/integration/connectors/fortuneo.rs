@@ -2157,3 +2157,61 @@ async fn a_pairing_run_during_a_sync_does_not_deadlock_with_it() {
     assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
     assert_eq!(pairing.unwrap(), 0);
 }
+
+/// Files the only stored row by hand, and answers the category chosen.
+async fn file_by_hand(s: &Synced) -> i64 {
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM \"transaction\"")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    let categories = s.client.get("/api/categories").send().await.json();
+    let chosen = categories[3]["id"].as_i64().unwrap();
+    let r = s
+        .client
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": chosen}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    chosen
+}
+
+async fn filed(s: &Synced) -> Vec<(Option<i64>, bool)> {
+    picsou::db::query_as("SELECT category_id, category_manual FROM \"transaction\"")
+        .fetch_all(&s.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_window_import_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let rows = vec![tx(None, &day(today, 3), "BAKERY", "-12.30")];
+    s.sync(json!([checking("100", rows.clone())])).await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking("100", rows)])).await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
+}
+
+#[tokio::test]
+async fn an_operation_sent_again_with_an_id_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    s.sync(json!([checking(
+        "100",
+        vec![tx(None, &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking(
+        "100",
+        vec![tx(Some("op-1"), &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
+}
