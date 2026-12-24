@@ -218,7 +218,14 @@ pub async fn projection(
         .await?
         .ok_or_else(|| AppError::NotFound("No savings config for this account".into()))?;
     Ok(axum::Json(
-        interest::compute_projection(&mut conn, &account, &config, state.clock.today()).await?,
+        interest::compute_projection(
+            &mut conn,
+            &account,
+            &config,
+            &*state.ledger.prices,
+            state.clock.today(),
+        )
+        .await?,
     ))
 }
 

@@ -521,6 +521,68 @@ async fn a_foreign_card_switched_before_the_daily_job_keeps_its_payments() {
     assert_eq!(balance(&admin, id).await, d("-250"));
 }
 
+/// The balance of a zloty card, at `stored` with these points, taken over after the sync of 15
+/// January brought `row` and left no point.
+async fn card_taken_over(points: &[(&str, &str)], stored: i64, row: i64) -> rust_decimal::Decimal {
+    let (app, _yahoo) = zloty_app().await;
+    let admin = app.login_admin().await;
+    let id = synced_checking(&app, "uid-card-served", "PLN", 0, points).await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET type = 'CREDIT_CARD', current_balance = {stored} WHERE id = {id}"
+        ),
+    )
+    .await;
+    // Bound, as the app stores it: SQLite compares instants as text.
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) \
+         VALUES ($1, '2026-01-15', 'Achat', $2, 'PLN', false, $3)",
+    )
+    .bind(id)
+    .bind(rust_decimal::Decimal::from(row))
+    .bind(
+        "2026-01-15T09:30:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap(),
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // The form shows a card's debt without its sign.
+    let switched = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(
+            &json!({"name": "Carte", "type": "CREDIT_CARD", "currency": "PLN",
+                      "isManual": true, "currentBalance": -stored}),
+        )
+        .send()
+        .await;
+    assert_eq!(switched.status, StatusCode::OK, "{}", switched.text());
+    balance(&admin, id).await
+}
+
+/// The bank served -100, with its point of 14 January, then a balance no provider gave a rate for.
+#[tokio::test]
+async fn a_foreign_card_synced_without_a_rate_counts_its_last_row_once() {
+    let point = [("2026-01-14", "-25")];
+    assert_eq!(card_taken_over(&point, -150, -50).await, d("-150"));
+    assert_eq!(card_taken_over(&point, 0, 100).await, d("0"));
+}
+
+/// The bank served this card once, at -100, and lists it without a balance since: the daily job
+/// repeats that figure, which leaves the purchase of the 15th out.
+#[tokio::test]
+async fn a_foreign_card_no_longer_served_adds_its_last_row() {
+    let points = [
+        ("2026-01-12", "-25"),
+        ("2026-01-13", "-25"),
+        ("2026-01-14", "-25"),
+    ];
+    assert_eq!(card_taken_over(&points, -100, -50).await, d("-150"));
+}
+
 #[tokio::test]
 async fn take_over_without_snapshots_and_zero_balance_counts_prior_deposits() {
     let app = TestApp::with_admin().await;
@@ -906,4 +968,13 @@ async fn editing_a_synced_real_estate_account_or_reclassifying_to_real_estate_ke
                 .unwrap();
         assert_eq!(sources, ["DERIVED"]);
     }
+}
+
+/// The bank served 5,000 owed once, and lists the card without a balance since. The zloty was worth
+/// 0.2488 on the 14th, and 0.25 today: that point reads 4,976. The 30 bought on the 15th is in
+/// neither figure.
+#[tokio::test]
+async fn a_small_purchase_is_not_lost_when_the_rate_moved_since_the_last_point() {
+    let point = [("2026-01-14", "-1244")];
+    assert_eq!(card_taken_over(&point, -5000, -30).await, d("-5030"));
 }
