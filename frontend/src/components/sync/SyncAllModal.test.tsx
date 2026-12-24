@@ -1076,6 +1076,23 @@ describe('SyncAllModal session providers', () => {
     expect(apiPost).not.toHaveBeenCalledWith('/cmes/sync')
   })
 
+  it('does not ask to reconnect a manually created Groupama portfolio', async () => {
+    accountsFixture = [TR_ACCOUNT, { ...AMUNDI_ACCOUNT, provider: 'Groupama Épargne Salariale', isManual: true }]
+    renderModal()
+
+    await screen.findByText('Trade Republic')
+    expect(screen.queryByText('Groupama Épargne Salariale')).not.toBeInTheDocument()
+  })
+
+  it('keeps the reconnect action for an imported Groupama plan after disconnect', async () => {
+    accountsFixture = [TR_ACCOUNT, { ...AMUNDI_ACCOUNT, provider: 'Groupama Épargne Salariale' }]
+    renderModal()
+
+    const row = (await screen.findByText('Groupama Épargne Salariale')).closest('li') as HTMLElement
+    expect(within(row).getByText('sync.all.sessionExpired')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'sync.all.reconnect' })).toBeEnabled()
+  })
+
   it('reopens the Groupama tab when a saved PEE session expires', async () => {
     mockStatusEndpoints([], new Map([['/groupama-es/status', {
       ...AMUNDI_INACTIVE, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED',
