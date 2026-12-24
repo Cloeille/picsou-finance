@@ -153,6 +153,10 @@ async fn initiate(
     consume(&state, &policies::GROUPAMA_ES_AUTH, &ip, AUTH_LIMIT)?;
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
+    // The account lookup can wait behind a write. A disconnect during that read must
+    // invalidate this request before it opens a browser or replaces a newer challenge.
+    let started = attempts.generation(member_id);
+    let sign_in = template().sign_in(&state, member_id);
     login.login = login.login.map(|raw| raw.trim().to_owned());
     let binding = Binding::for_login(
         &state,
@@ -162,16 +166,18 @@ async fn initiate(
     )
     .await?;
     // Free this member's slot first. Another member may be using the second one.
-    let (generation, sign_in, replaced) = {
+    let (generation, replaced) = {
         let _write = attempts.write_lock().await;
+        if attempts.generation(member_id) != started {
+            return Err(expired().into());
+        }
         let replaced = forget_attempts(&state, member_id);
-        (
-            attempts.generation(member_id),
-            template().sign_in(&state, member_id),
-            replaced,
-        )
+        (attempts.generation(member_id), replaced)
     };
     cancel_attempts(&state, replaced).await;
+    if attempts.generation(member_id) != generation {
+        return Err(expired().into());
+    }
     let response: SidecarInitiate =
         SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
             .post(

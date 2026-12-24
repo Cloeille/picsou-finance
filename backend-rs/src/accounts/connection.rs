@@ -370,6 +370,17 @@ pub async fn delete_account_with_impact(
             .lock_connection(&mut tx.as_handle(), connection, member_id)
             .await?;
     }
+    // The first import can have linked this account while we waited for the session
+    // row. Use the committed owner for both the sibling count and the removal decision.
+    let connection = if connection
+        .as_ref()
+        .is_some_and(|c| c.kind == ConnectionKind::GroupamaEs && c.discriminator.is_empty())
+    {
+        let linked = find_owned(&mut tx.as_handle(), id, member_id).await?;
+        resolve(&linked, &links).filter(|c| c.kind == ConnectionKind::GroupamaEs)
+    } else {
+        connection
+    };
     soft_delete(
         &mut tx.as_handle(),
         &account,

@@ -785,3 +785,93 @@ async fn an_invalid_code_returning_after_disconnect_cannot_park_the_browser_agai
         "AUTH_ATTEMPT_EXPIRED"
     );
 }
+
+/// PostgreSQL can hold up the initial account read while a disconnect completes.
+/// SQLite serializes the writer and has no exclusive table lock with this behaviour.
+#[tokio::test]
+async fn disconnect_during_the_legacy_lookup_stops_the_login_before_the_browser() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    if app.state.db.is_sqlite() {
+        return;
+    }
+    let (client, _) = admin(&app).await;
+    challenge(&server, "late").await;
+    let mut lookup = app.state.db.begin().await.unwrap();
+    picsou::db::query("LOCK TABLE account IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut lookup)
+        .await
+        .unwrap();
+    let disconnect = async {
+        app.wait_for_blocked(1).await;
+        assert_eq!(
+            client
+                .delete("/api/groupama-es/session")
+                .send()
+                .await
+                .status,
+            204
+        );
+        lookup.commit().await.unwrap();
+    };
+    let (response, ()) = tokio::join!(initiate(&client), disconnect);
+    assert_eq!(response["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn deletion_waiting_on_the_first_import_rechecks_the_plan_owner() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    answer(&server, "/positions", portfolio()).await;
+    sync_stored(&app, &client, BANK, owner, BASE).await;
+    let id = account_rows(&app).await[0].0;
+    answer(
+        &server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"browser"}),
+    )
+    .await;
+    // The import holds the session lock, then waits for our account row. Deletion sees the
+    // old id and queues behind the import. SQLite already serializes both writers.
+    let blocker = if app.state.db.is_sqlite() {
+        None
+    } else {
+        let mut tx = app.state.db.begin().await.unwrap();
+        picsou::db::query("SELECT id FROM account WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut tx)
+            .await
+            .unwrap();
+        Some(tx)
+    };
+    let request =
+        json!({"login":"saver","password":"example","legacyAccounts":[{"id":id,"sameLogin":true}]});
+    assert_eq!(client.post(INIT).json(&request).send().await.status, 200);
+    if blocker.is_some() {
+        app.wait_for_blocked(1).await;
+    } else {
+        settle(&app).await;
+    }
+    let release = async {
+        if let Some(tx) = blocker {
+            app.wait_for_blocked(2).await;
+            tx.commit().await.unwrap();
+        }
+    };
+    let path = format!("/api/accounts/{id}");
+    let (removed, ()) = tokio::join!(client.delete(&path).send(), release);
+    assert_eq!(removed.status, 204);
+    settle(&app).await;
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE external_account_id = 'groupama_es_p1'"
+        )
+        .await,
+        0
+    );
+    assert!(session_of(&app, BANK, owner).await.is_none());
+    assert_eq!(history(&app, id).await, [d("30")]);
+}
