@@ -81,6 +81,9 @@ export function startBootPrefetch(
     })
 
   if (!useAuthStore.getState().isAuthenticated && shouldPrefetchSession(location)) {
+    // A refused session sends the visitor from any protected page to the sign-in form: its code
+    // must not wait for that answer.
+    prefetchRoutePath('/login')
     void queryClient
       .prefetchQuery({
         queryKey: authKeys.sessionProbe,

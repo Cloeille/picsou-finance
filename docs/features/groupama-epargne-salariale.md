@@ -72,15 +72,16 @@ Enable the `groupama-es` Compose profile with the shared `APP_SIDECAR_API_KEY`.
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8021`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
-Migrations V179 (PostgreSQL) and V26 (SQLite) allow Groupama sessions and
+Migrations V180 (PostgreSQL) and V27 (SQLite) allow Groupama sessions and
 their error codes while disallowing stored credentials. In Helm the browser
 service is optional. Set `sidecars.groupama-es-auth.enabled=true` to enable it.
 
-An early development build used PostgreSQL V172 or SQLite V19 for Groupama.
-Those versions now belong to BRICKS. If you ran that build, keep the original
-database and its encryption key. Reconcile the migration conflict on a restored
-copy before upgrading. The normal migration checks reject a conflicting
-history. Never reset a database holding real accounts to resolve the conflict.
+Earlier development builds used V172/V19 or V179/V26 for Groupama. The
+main branch now uses those versions for BRICKS and recurring series edits.
+If you applied either draft pair, keep the original database and its encryption
+key. Reconcile the migration conflict on a restored copy before upgrading.
+The normal migration checks reject a conflicting history. Never reset a
+database holding real accounts to resolve the conflict.
 
 Run `make test-sidecar SIDECAR=groupama-es-auth` for synthetic browser tests
 and `make integration-backend TEST=connectors::groupama_es` with each of

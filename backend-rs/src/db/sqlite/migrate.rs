@@ -62,8 +62,11 @@ const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
 const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
     include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
 
-const V26_GROUPAMA_ES_SIDECAR_SESSION: &str =
-    include_str!("migrations/V26__groupama_es_sidecar_session.sql");
+const V26_RECURRING_SERIES_EDITED: &str =
+    include_str!("migrations/V26__recurring_series_edited.sql");
+
+const V27_GROUPAMA_ES_SIDECAR_SESSION: &str =
+    include_str!("migrations/V27__groupama_es_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -307,9 +310,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "26",
+            description: "recurring series edited",
+            sql: V26_RECURRING_SERIES_EDITED,
+            checksum: sha256_checksum(V26_RECURRING_SERIES_EDITED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "27",
             description: "groupama es sidecar session",
-            sql: V26_GROUPAMA_ES_SIDECAR_SESSION,
-            checksum: sha256_checksum(V26_GROUPAMA_ES_SIDECAR_SESSION),
+            sql: V27_GROUPAMA_ES_SIDECAR_SESSION,
+            checksum: sha256_checksum(V27_GROUPAMA_ES_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1520,11 +1530,11 @@ mod tests {
     }
 
     #[test]
-    fn v26_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
+    fn v27_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..25])?, 25);
+            assert_eq!(migrate_with(conn, &all[..26])?, 26);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Test', 0);
                  INSERT INTO sidecar_session (id, bank, member_id, session_state, encrypted_credentials)
@@ -1539,7 +1549,7 @@ mod tests {
             let groupama = "INSERT INTO sidecar_session (bank, member_id, session_state)
                             VALUES ('GROUPAMA_ES', 1, 'test')";
             assert!(conn.execute(groupama, []).is_err());
-            assert_eq!(migrate_with(conn, &all[..26])?, 1);
+            assert_eq!(migrate_with(conn, &all[..27])?, 1);
             let unchanged: i64 = conn.query_row(
                 "SELECT count(*) FROM (SELECT * FROM saved INTERSECT SELECT * FROM sidecar_session)",
                 [], |row| row.get(0),
@@ -1553,7 +1563,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v26");
-        db.verify_schema().expect("schema parity after V26");
+        .expect("v27");
+        db.verify_schema().expect("schema parity after V27");
     }
 }
