@@ -733,8 +733,8 @@ async fn execute_in(
                 &mut *conn,
                 &account,
                 &*state.ledger.prices,
-                today,
                 now,
+                state.clock.zone(),
             )
             .await?;
         } else {

@@ -837,8 +837,8 @@ async fn whatever_writes_an_accounts_days_locks_it_first() {
             &mut tx.as_handle(),
             &account,
             &*state.ledger.prices,
-            state.clock.today(),
             state.clock.now(),
+            state.clock.zone(),
         )
         .await
         .unwrap();

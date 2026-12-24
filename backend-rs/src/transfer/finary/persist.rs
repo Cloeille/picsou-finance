@@ -2,7 +2,7 @@
 //! transactions, and the account's synced transactions replaced by the file's.
 
 use crate::db::DbHandle;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
@@ -10,12 +10,12 @@ use super::java_equals_ignore_case;
 use super::parse::{ParsedAccount, ParsedTransaction};
 use crate::error::AppResult;
 use crate::ledger::manual_ledger::{
-    counted_days, kept_points, plan_reconstruction, to_eur_or_fail,
+    counted_days, held_before, kept_points, plan_reconstruction, record_today, to_eur_or_fail,
 };
-use crate::ledger::model::{Account, NewTransaction, SnapshotSource};
+use crate::ledger::model::{Account, NewTransaction};
 use crate::ledger::prices::PriceRead;
 use crate::ledger::snapshots::{self, NewSnapshot};
-use crate::ledger::transactions;
+use crate::ledger::transactions::{self, StoredByContent};
 
 fn of_account<'a>(
     account: &'a ParsedAccount,
@@ -34,9 +34,10 @@ pub async fn reconstruct_snapshots(
     account: &Account,
     finary: &ParsedAccount,
     all: &[ParsedTransaction],
-    today: NaiveDate,
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> AppResult<usize> {
+    let today = now.with_timezone(&zone).date_naive();
     let mut account_tx: Vec<&ParsedTransaction> = of_account(finary, all).collect();
     account_tx.sort_by_key(|tx| std::cmp::Reverse(tx.date));
     let anchor = to_eur_or_fail(prices, finary.balance.value, &finary.currency).await?;
@@ -45,37 +46,22 @@ pub async fn reconstruct_snapshots(
     let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
 
     if account_tx.is_empty() {
-        if stored
-            .iter()
-            .any(|s| s.source == SnapshotSource::Manual && s.date == today)
-        {
-            return Ok(0);
-        }
-        if let Some(existing) =
-            snapshots::find_by_account_and_date(&mut *conn, account.id, today).await?
-        {
-            snapshots::delete(&mut *conn, existing.id).await?;
-        }
-        snapshots::insert(
-            &mut *conn,
-            &NewSnapshot::derived(account.id, today, anchor, anchor),
-            now,
-        )
-        .await?;
-        return Ok(1);
+        return Ok(record_today(&mut *conn, account.id, &stored, anchor, today, now).await?);
     }
 
+    // The rows of the last file are still stored, with the instant each came.
+    let last_file = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    let mut last_file = StoredByContent::of(last_file);
     let mut ledger_eur = Vec::with_capacity(account_tx.len());
+    let mut reported = Vec::with_capacity(account_tx.len());
     for tx in account_tx {
-        ledger_eur.push((
-            tx.date,
-            to_eur_or_fail(prices, tx.amount, &tx.currency).await?,
-        ));
+        let eur = to_eur_or_fail(prices, tx.amount, &tx.currency).await?;
+        let known = last_file.take(tx.date, tx.amount, &tx.description);
+        ledger_eur.push((tx.date, eur));
+        reported.push((tx.date, eur, known.map_or(now, |row| row.created_at)));
     }
-    let oldest = ledger_eur.last().map_or(today, |(date, _)| *date);
-    // Each is older than the first row of the file.
-    let kept = kept_points(account.account_type, &stored, oldest.min(today));
-    let mut known: Vec<(NaiveDate, Decimal)> = kept.iter().map(|s| (s.date, s.balance)).collect();
+    let kept = kept_points(account.account_type, &stored, &reported, today, zone);
+    let mut known = held_before(account.account_type, &kept, &reported, &reported);
     if let Some(typed) = stored.iter().find(|s| s.opening.is_some()) {
         // Typed over the balance of a file, it counts the rows of its day.
         let native = typed.native_balance.unwrap_or(finary.balance.value);
@@ -95,6 +81,9 @@ pub async fn reconstruct_snapshots(
             now,
         )
         .await?;
+    }
+    if !account.account_type.is_ledger() {
+        record_today(&mut *conn, account.id, &stored, anchor, today, now).await?;
     }
     Ok(plan.inserts.len())
 }

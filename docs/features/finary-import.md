@@ -40,6 +40,8 @@ Finary rarely has the whole ledger, so the balance it gives a manual cash accoun
 
 The balance a sync or an import gave a cash account stays when the history is rebuilt, up to the oldest transaction Finary gave: it is what Finary said that day, and a transaction the member adds does not say otherwise. The days before it that have a transaction lead up to it, less the transactions of its day already stored when Finary gave it. From that oldest transaction on, Finary's transactions draw the days. Such a point is DERIVED with a `statement_entered_at`, the instant of the sync (`BalanceSnapshot::is_given`); the ones the daily job writes come from the account's own balance, so they have none and are drawn again. V181 marks the points recorded before that, except on an account with a transaction entered by hand. A property and a loan are drawn from their own terms.
 
+What another account is worth (securities, crypto, employee savings) does not follow from its transactions, so the value recorded on a day stays (`manual_ledger::kept_points`), unless it repeats the one before or misses a transaction of that day or earlier that Finary only gave later. The other days with a transaction lead up to the next value kept, or to today's balance after the last. A value written before Finary gave any transaction is passed over: the movements that come after it lead up to the next value kept.
+
 Type suggestions are auto-computed from the Finary category via `FinaryPersistenceHelper.suggestTypeFromDisplayCategory()` or `suggestTypeFromApiCategory()`.
 
 ### Holdings (API sync only)
