@@ -296,6 +296,40 @@ async fn a_leg_a_sync_rewrites_while_the_pairing_runs_keeps_what_the_sync_wrote(
     }
 }
 
+/// Another bank's import locks the member and stores a second credit that fits the debit, on an
+/// account it creates, not committed yet when the pass starts.
+#[tokio::test]
+async fn a_rival_an_import_stores_while_the_pairing_waits_makes_its_group_ambiguous() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let out = f.tx(checking, "2026-11-02", "-500").await;
+    f.tx(livret, "2026-11-02", "500").await;
+
+    let mut import = f.db().begin().await.unwrap();
+    picsou::db::query("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
+        .bind(f.member)
+        .execute(&mut import)
+        .await
+        .unwrap();
+    let account = accounts::NewAccount::new(f.member, "New", AccountType::Checking);
+    let account = accounts::insert(&mut import, &account, epoch())
+        .await
+        .unwrap()
+        .id;
+    let rival = Fixture::row(account, "2026-11-03", "500");
+    transactions::insert(&mut import, &rival, epoch())
+        .await
+        .unwrap();
+    let (paired, ()) = tokio::join!(f.pair(), async {
+        f.app.wait_for_blocked(1).await;
+        import.commit().await.unwrap();
+    });
+
+    assert_eq!(paired, 0);
+    assert_eq!(f.category_of(out).await, None);
+}
+
 #[tokio::test]
 async fn legs_outside_the_window_only_make_a_group_ambiguous() {
     let f = Fixture::new().await;

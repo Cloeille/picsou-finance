@@ -271,8 +271,6 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
             "Internal transfer pairing failed during recategorize for member {member_id}: {e}"
         ),
     }
-    // As after a sync: no copy is paired, and a purchase pairing took gives its copy back.
-    leave_paypal_copies_out(state, member_id).await;
     Ok(assigned)
 }
 

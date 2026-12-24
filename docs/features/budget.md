@@ -70,7 +70,7 @@ a row an earlier sync left out stays out, unless pairing just took its PayPal ro
 A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
 first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
 The pass runs again after transfer pairing, in `after_import` and in recategorize, so such a purchase's bank debit
-counts from that same run. Enable Banking's PayPal feed holds no row for the bank funding of a
+counts from that same run. The two are saved together: if one fails, neither is kept. Enable Banking's PayPal feed holds no row for the bank funding of a
 purchase, only the purchase and its refund. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
 synced `CHECKING` rows.
 
@@ -343,7 +343,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `transfers::pair_between` pairs the legs it can prove
+    `TRANSFER`. After each sync, `transfers::after_import` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -404,7 +404,7 @@ left untouched.
 
 ### Internal transfer pairing
 
-`transfers::pair_between` finds the two legs of a transfer between two of a member's own accounts and
+The pairing pass in `ledger/transfers.rs` finds the two legs of a transfer between two of a member's own accounts and
 categorises both `virement-interne` (#450). `transfers::after_import` runs it once an import has
 committed, right after dividend classification: after every member sync (`member_sync`), at the end of
 each bank sidecar job and after a Revolut import.

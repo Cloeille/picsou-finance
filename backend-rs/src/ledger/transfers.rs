@@ -15,7 +15,7 @@ use super::accounts;
 use super::categorize::{self, TRANSFER_SLUG};
 use super::model::{AccountType, CategoryKind, Transaction, TransactionType};
 use super::transactions;
-use crate::db::{AsDbHandle, Db, DbExec};
+use crate::db::{AsDbHandle, Db, DbExec, DbTx};
 use crate::error::AppResult;
 
 /// The least a sync looks back; it goes further when it imported older rows.
@@ -27,7 +27,7 @@ const TRADING: &str = "TRADING";
 
 /// Pairs transfer legs across the member's full history up to `today`.
 /// Used by manual recategorization so historical cross-bank transfers older than
-/// [LOOKBACK_DAYS] are also matched.
+/// [LOOKBACK_DAYS] are also matched. The PayPal pass follows, as after an import.
 pub async fn pair_all(
     db: &Db,
     member_id: i64,
@@ -35,7 +35,32 @@ pub async fn pair_all(
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
-    pair_between(db, member_id, from, today, |_, _| true, now).await
+    pair_then_give_back(db, member_id, from, today, |_, _| true, |_| true, now).await
+}
+
+/// [`pair_between`], then the PayPal pass, for the copies of the PayPal rows pairing took. In one
+/// transaction: a purchase taken as a transfer while its copy stays out would count nowhere.
+async fn pair_then_give_back(
+    db: &Db,
+    member_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+    may_pair: impl Fn(&Transaction, &Transaction) -> bool,
+    may_give_back: impl Fn(&Transaction) -> bool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    let mut tx = db.begin().await?;
+    let changed = pair_on(&mut tx, member_id, from, to, may_pair, now).await?;
+    super::paypal::leave_paypal_copies_out_of_budget(
+        &mut tx.as_handle(),
+        member_id,
+        from,
+        to,
+        may_give_back,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(changed)
 }
 
 /// Pairs the transfer legs of the member's visible accounts booked from `from` to `to`, categorises
@@ -53,8 +78,31 @@ pub async fn pair_between(
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     let mut tx = db.begin().await?;
+    let changed = pair_on(&mut tx, member_id, from, to, may_pair, now).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// [`pair_between`] in the caller's transaction.
+async fn pair_on(
+    tx: &mut DbTx<'_>,
+    member_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+    may_pair: impl Fn(&Transaction, &Transaction) -> bool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    // Locks the member, which an import does before it writes rows. The accounts and the legs are
+    // read after it: they include every rival such an import stored.
+    let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
+        .await?
+        .remove(TRANSFER_SLUG)
+        .filter(|c| c.kind == CategoryKind::Transfer)
+    else {
+        return Ok(0);
+    };
     // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
-    let account_ids: Vec<i64> = accounts::find_visible_by_member(&mut tx, member_id)
+    let account_ids: Vec<i64> = accounts::find_visible_by_member(&mut *tx, member_id)
         .await?
         .into_iter()
         .filter(|a| !matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan))
@@ -65,7 +113,7 @@ pub async fn pair_between(
     }
     let gap = Days::new(MAX_DAY_GAP);
     let legs: Vec<Transaction> =
-        transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
+        transactions::find_by_accounts_between(&mut *tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
             .filter(is_candidate)
@@ -79,20 +127,12 @@ pub async fn pair_between(
     if pairs.is_empty() {
         return Ok(0);
     }
-    // Locks the member, which an import does before it writes rows: the legs come after.
-    let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
-        .await?
-        .remove(TRANSFER_SLUG)
-        .filter(|c| c.kind == CategoryKind::Transfer)
-    else {
-        return Ok(0);
-    };
     let current: Vec<i64> = pairs
         .iter()
         .flat_map(|&(debit, credit)| [legs[debit].category_id, legs[credit].category_id])
         .flatten()
         .collect();
-    let already_transfer = transfer_category_ids(&mut tx, &current).await?;
+    let already_transfer = transfer_category_ids(&mut *tx, &current).await?;
     let is_filed = |i: usize| {
         legs[i]
             .category_id
@@ -108,7 +148,7 @@ pub async fn pair_between(
         .iter()
         .flat_map(|&(debit, credit)| [legs[debit].id, legs[credit].id])
         .collect();
-    let mut automatic = transactions::lock_not_filed_by_hand(&mut tx, &ids).await?;
+    let mut automatic = transactions::lock_not_filed_by_hand(&mut *tx, &ids).await?;
     let as_read = |i: usize| {
         automatic
             .get(&legs[i].id)
@@ -128,10 +168,9 @@ pub async fn pair_between(
         leg.category_id = Some(target.id);
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
-        transactions::update(&mut tx, &leg).await?;
+        transactions::update(&mut *tx, &leg).await?;
         changed += 1;
     }
-    tx.commit().await?;
     Ok(changed)
 }
 
@@ -283,8 +322,8 @@ impl DividendClassifier for NoDividendClassifier {
 /// Past LOOKBACK_DAYS, a pair needs a leg this import stored, and a bank row an earlier sync left out
 /// of the budget stays out unless pairing takes its PayPal row. That takes the copies the first PayPal
 /// pass found: when it fails, only recent legs are paired, and older ones wait for a recategorization.
-/// Best effort: each pass is isolated, and a failure, its commit included, is logged and never
-/// reaches the caller.
+/// They wait as well when the second one fails, which undoes the pairing.
+/// Best effort: a failure, a commit's included, is logged and never reaches the caller.
 pub async fn after_import(
     db: &Db,
     classifier: &dyn DividendClassifier,
@@ -307,28 +346,29 @@ pub async fn after_import(
         tracing::error!("Dividend classification failed for member {member_id}: {e}");
     }
     let may_give_back = |t: &Transaction| is_recent(t) || is_new(t);
-    let before =
-        super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today, may_give_back)
-            .await
-            .inspect_err(|e| {
-                tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
-            })
-            .ok()
-            .map(|pass| pass.copies);
+    let before = super::paypal::leave_paypal_copies_out_of_budget(
+        &mut db.pool_handle(),
+        member_id,
+        from,
+        today,
+        may_give_back,
+    )
+    .await
+    .inspect_err(|e| {
+        tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
+    })
+    .ok()
+    .map(|pass| pass.copies);
     let may_pair = |debit: &Transaction, credit: &Transaction| {
         (is_recent(debit) && is_recent(credit))
             || (before.is_some() && (is_new(debit) || is_new(credit)))
     };
-    if let Err(e) = pair_between(db, member_id, from, today, may_pair, now).await {
-        tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
-    }
     // A copy that is one no more lost its PayPal row to pairing.
     let was_copy = |t: &Transaction| before.as_ref().is_some_and(|ids| ids.contains(&t.id));
     let may_give_back = |t: &Transaction| may_give_back(t) || was_copy(t);
     if let Err(e) =
-        super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today, may_give_back)
-            .await
+        pair_then_give_back(db, member_id, from, today, may_pair, may_give_back, now).await
     {
-        tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
+        tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
     }
 }
