@@ -692,18 +692,21 @@ impl StoredByContent {
 }
 
 /// Makes the account's synced rows those a source without ids reports, all of them: see
-/// [`StoredByContent`]. Manual rows stay.
+/// [`StoredByContent`]. Manual rows stay. A new row is stored at `now`, or on a day of `counted` at
+/// the instant it gives ([`super::manual_ledger::counted_days`]).
 pub async fn replace_synced(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     reported: &[NewTransaction],
+    counted: &HashMap<NaiveDate, DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     let mut stored =
         StoredByContent::of(find_synced_by_account(&mut *conn, account_id, None).await?);
     for row in reported {
         let Some(mut kept) = stored.take(row.date, row.amount, &row.description) else {
-            insert(&mut *conn, row, now).await?;
+            let at = counted.get(&row.date).copied().unwrap_or(now);
+            insert(&mut *conn, row, at).await?;
             continue;
         };
         if kept.kind != row.kind

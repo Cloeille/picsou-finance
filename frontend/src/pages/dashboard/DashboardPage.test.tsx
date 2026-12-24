@@ -498,7 +498,7 @@ describe('DashboardPage Christmas mode', () => {
     useAppStore.setState({ christmasMode: useAppStore.getInitialState().christmasMode })
   })
 
-  it('snows by default in season, over the settled snow and the presents', () => {
+  it('snows by default, over the settled snow and the presents', () => {
     renderDashboard()
     expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
     // In the page's root, the snow would take its `space-y` margin and stop short of the window.
@@ -533,11 +533,11 @@ describe('DashboardPage Christmas mode', () => {
     expect(flake()).not.toBeInTheDocument()
   })
 
-  it('takes everything down out of season', () => {
+  it('keeps everything up after the holidays: a release takes the mode down, not the date', () => {
     vi.setSystemTime(new Date(2027, 1, 10, 10))
     renderDashboard()
-    expect(decor()).toEqual([])
-    expect(flake()).not.toBeInTheDocument()
+    expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
+    expect(flake()).toBeInTheDocument()
   })
 
   it('drops nothing for a member who asked the system for less motion', () => {

@@ -19,9 +19,9 @@ Repo-specific gotchas for future syncs. Field-level config lives in `config.json
 ## Styling (Tailwind v4)
 - Components are styled entirely by Tailwind utility classes; `src/index.css` is only
   `@import "tailwindcss"` + `@theme` + tokens, so the raw file is NOT a usable stylesheet.
-  `cfg.cssEntry` points at the **compiled** app CSS `dist/assets/index-<hash>.css`.
+  `cfg.cssEntry` points at the **compiled** app CSS `dist/assets/initial-<hash>.css`.
 - **Re-sync risk: the CSS filename hash changes on every `bun run build`.** Update
-  `cfg.cssEntry` to the new hash after rebuilding the app (`ls frontend/dist/assets/index-*.css`),
+  `cfg.cssEntry` to the new hash after rebuilding the app (`ls frontend/dist/assets/initial-*.css`),
   or the converter fails a `[CSS_*]` tag.
 
 ## Fonts
@@ -72,8 +72,8 @@ Repo-specific gotchas for future syncs. Field-level config lives in `config.json
   are accepted (onboarding-only cursive, out of scope — see Fonts above).
 
 ## Re-sync risks
-- **CSS hash instability** — `cfg.cssEntry` points at `dist/assets/index-<hash>.css`; the hash
-  changes on every `bun run build`. Update it (`ls frontend/dist/assets/index-*.css`) or the
+- **CSS hash instability** — `cfg.cssEntry` points at `dist/assets/initial-<hash>.css`; the hash
+  changes on every `bun run build`. Update it (`ls frontend/dist/assets/initial-*.css`) or the
   converter fails a `[CSS_*]` tag. #1 thing to fix on a rebuild.
 - `cfg.cssEntry` depends on `dist/` existing — run `bun run build` in `frontend/` first.
 - The barrel `frontend/.ds-entry.tsx` and `cfg.componentSrcMap` must stay in step; a component

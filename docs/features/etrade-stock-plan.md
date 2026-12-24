@@ -128,8 +128,8 @@ Member -> remote logs in at us.etrade.com in a plain Firefox (VNC)
 - `backend-rs/src/connectors/etrade/` — routes, remote-login bookkeeping, sync strategy and
   EUR valuation
 - `backend-rs/src/connectors/sidecar/remote_view.rs` — shared VNC WebSocket relay
-- `backend-rs/migrations/V179__etrade_sidecar_session.sql` and
-  `backend-rs/src/db/sqlite/migrations/V26__etrade_sidecar_session.sql` — ETRADE bank/error
+- `backend-rs/migrations/V182__etrade_sidecar_session.sql` and
+  `backend-rs/src/db/sqlite/migrations/V29__etrade_sidecar_session.sql` — ETRADE bank/error
   codes in `sidecar_session`
 - `frontend/src/components/sync/EtradePanel.tsx` — remote login + sync panel
 - `frontend/src/components/sync/SidecarSessionPanel.tsx` — shared session UI

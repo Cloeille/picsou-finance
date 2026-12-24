@@ -84,7 +84,7 @@ manual login when the session expires and a possible MFA prompt on every reconne
 
 - New `services/etrade-auth` on the shared python base + Firefox/VNC, with its own Firefox
   allow-list and single-cookie filter.
-- New `Etrade` `SidecarBank` variant, `etrade_` account prefix, migrations V179 / SQLite V26,
+- New `Etrade` `SidecarBank` variant, `etrade_` account prefix, migrations V182 / SQLite V29,
   connector module, remote-login routes under `/api/etrade/webview/*`, sync/status/clear
   endpoints and `EtradePanel` in the connector catalog.
 - Added Compose services (own internal API network and egress network), a Helm sidecar entry

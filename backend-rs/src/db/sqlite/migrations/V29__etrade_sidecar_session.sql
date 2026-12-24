@@ -1,4 +1,4 @@
--- E*TRADE stock-plan sessions in sidecar_session (PostgreSQL V179__etrade_sidecar_session). SQLite
+-- E*TRADE stock-plan sessions in sidecar_session (PostgreSQL V182__etrade_sidecar_session). SQLite
 -- cannot alter a CHECK constraint in place, so the table is rebuilt as V23 left it, with ETRADE
 -- added to the bank and error-code checks only. No credentials check changes.
 CREATE TABLE sidecar_session_new (

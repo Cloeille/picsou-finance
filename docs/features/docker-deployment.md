@@ -112,18 +112,26 @@ There is no supervisor: Docker (`restart: unless-stopped`) and Kubernetes restar
 Every sidecar builds `FROM` one of three shared bases, built from one common pin
 set (`services/base/requirements.txt`, `services/base/requirements-chromium.txt`, and
 `services/base/targets/camoufox/requirements.txt`): `python` (Python 3.12 slim bookworm,
-fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and
-Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
+fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and the
+headless build of Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
 BNP Paribas uses `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
+Camoufox ships the fonts of Linux, macOS and Windows. The build keeps the Linux ones only,
+since every sidecar launches with `os="linux"`; `.github/tests/test_sidecar_workflows.py` checks each launch.
+A page still finds the same font families. At a normal weight they measure the same; five of them
+(Armenian, Kannada, Myanmar twice, Oriya) differ in light and bold weights, which used to come from the
+macOS file of the same name. A sidecar that must imitate another system needs that system's fonts back in the base.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
 The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
 running its Node downloader under QEMU when building ARM64 images on AMD64.
 `services/base/chromium_target.py` selects the browser for the target CPU and
-checks the ELF headers of Chromium, its headless shell and FFmpeg. Only the
+checks the ELF headers of the headless shell and FFmpeg. The full Chromium is not
+installed, and the check refuses it: `launch(headless=True)`, the only launch the Chromium
+sidecars make, runs the headless shell. A sidecar that ever needs a window, or
+`channel="chromium"`, needs the full browser back in this stage. Only the
 browser directory crosses stages. The runtime installs its own Playwright wheel
 from the same pin. Keep the platform names in sync with the pinned Debian release.
 
@@ -327,7 +335,7 @@ cannot read the app's `/data/.secrets/` volume.
 ### Database isolation, health checks and container hardening
 
 - **Internal database network (`db-net`).** In `docker/docker-compose.yml`, `db` attaches only to the internal `db-net` bridge network, shared exclusively with `app`. Connector sidecars, `proxy`, and `ollama` cannot reach `db:5432` over the `default` network. Existing deployments upgraded with `docker/deploy.sh` keep working without recreating `db` immediately because `app` remains attached to `default` as well; run `docker compose -f docker/docker-compose.yml up -d db` once to move an existing `db` container onto `db-net`.
-- **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` with proxies bypassed. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
+- **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` over a plain socket, which no proxy setting reaches. It runs every 30 s in each sidecar, so it starts Python without site-packages (`-I -S`) and imports no HTTP client. A sidecar that listens on another port sets `SIDECAR_PORT` in its Dockerfile, as Revolut does (8002); `.github/tests/test_sidecar_workflows.py` checks it for all of them. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
 - **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), Camoufox sidecars (`2g`: `bnp-auth`, `bricks-auth`, `premiere-brique-auth` and `revolut-auth`, whose browser was measured between 1.2 and 1.8 GiB, #1254), the other browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
 
 ### Secrets and the trusted proxy

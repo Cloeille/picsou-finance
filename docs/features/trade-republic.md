@@ -1,6 +1,6 @@
 # Feature: Trade Republic Sync
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -243,15 +243,15 @@ MemberSyncService (daily) --> TRSyncService.resyncReporting() --> same job when 
 
 ## Docker / deployment
 
-The `tr-auth` sidecar builds on the shared `chromium` base (`services/base`, see [ADR 2026-10-21](../decisions/2026-10-21-shared-sidecar-base-image.md)): Python 3.12 slim bookworm, Playwright 1.64.1 and Chromium only, shared with the other browser sidecars. Its own Dockerfile adds only the `trauth` user and `main.py`. The two rules below now live in `services/base/Dockerfile` (Chromium in `/opt/playwright-browsers`, world-readable). The original size rationale is in [ADR 2026-04-25](../decisions/2026-04-25-tr-auth-sidecar-slim-image.md). Two ordering rules matter:
+The `tr-auth` sidecar builds on the shared `chromium` base (`services/base`, see [ADR 2026-10-21](../decisions/2026-10-21-shared-sidecar-base-image.md)): Python 3.12 slim bookworm, Playwright and the headless build of Chromium only, shared with the other browser sidecars. Its own Dockerfile adds only the `trauth` user and `main.py`. The two rules below now live in `services/base/Dockerfile` (Chromium in `/opt/playwright-browsers`, world-readable). The original size rationale is in [ADR 2026-04-25](../decisions/2026-04-25-tr-auth-sidecar-slim-image.md). Two ordering rules matter:
 
 1. **Chromium system deps must be `apt-get install`-ed manually.** `playwright install --with-deps` would be simpler but fails on Debian bookworm because it tries to install Ubuntu-only font packages (`ttf-unifont`, `ttf-ubuntu-font-family`). The Dockerfile lists the working subset explicitly.
-2. **`PLAYWRIGHT_BROWSERS_PATH` must be set BEFORE `playwright install chromium` runs**, so the browser lands in `/opt/playwright-browsers`, made world-readable for every sidecar user. Never `chown` it from a sidecar Dockerfile: that copies Chromium into a new layer per sidecar.
+2. **`PLAYWRIGHT_BROWSERS_PATH` must be set BEFORE `playwright install chromium-headless-shell` runs**, so the browser lands in `/opt/playwright-browsers`, made world-readable for every sidecar user. Never `chown` it from a sidecar Dockerfile: that copies Chromium into a new layer per sidecar.
 
 ```dockerfile
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt \
-    && playwright install chromium \
+    && playwright install chromium-headless-shell \
     && chmod -R a+rX /opt/playwright-browsers
 ```
 

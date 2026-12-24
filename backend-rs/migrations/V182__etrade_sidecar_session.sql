@@ -2,7 +2,7 @@
 -- the encrypted SMSESSION cookie in session_state. No credentials are ever stored. The bank and
 -- error-code CHECKs are rebuilt from their latest definitions (V176) with ETRADE added; the
 -- sidecar codes test keeps them equal to SidecarBank.
--- SQLite counterpart: backend-rs/src/db/sqlite/migrations/V26__etrade_sidecar_session.sql.
+-- SQLite counterpart: backend-rs/src/db/sqlite/migrations/V29__etrade_sidecar_session.sql.
 
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_bank;
 ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_bank

@@ -62,8 +62,9 @@ describe('AppearanceSection', () => {
   })
 
   it('removes the Christmas mode and brings it back, snow included', () => {
+    // Well after the holidays: the switch stays as long as the mode does.
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2026, 11, 16, 10))
+    vi.setSystemTime(new Date(2027, 1, 10, 10))
     render(<AppearanceSection />)
     const christmas = screen.getByRole('switch', { name: 'christmas.mode' })
     expect(christmas).toBeChecked()
@@ -74,12 +75,5 @@ describe('AppearanceSection', () => {
 
     fireEvent.click(christmas)
     expect(useAppStore.getState().christmasMode).toBe('snowing')
-  })
-
-  it('leaves the Christmas switch out of season', () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2027, 1, 10, 10))
-    render(<AppearanceSection />)
-    expect(screen.queryByRole('switch', { name: 'christmas.mode' })).not.toBeInTheDocument()
   })
 })
