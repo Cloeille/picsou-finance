@@ -1909,10 +1909,127 @@ async fn series_typed_by_hand_keep_their_amounts_and_hold_back_one_payment_each(
     assert_eq!(c.dues().await, typed);
 }
 
-/// The form opens on "expense": the same name and amount say it is a salary, another amount does not.
+/// A salary paid a few days early before a holiday is still the one the member typed, whether they
+/// typed its usual day before or the last one after.
 #[tokio::test]
-async fn a_typed_sign_is_put_right_only_by_payments_of_the_same_amount() {
-    for (received, expected) in [("2000", "2000.00"), ("500", "-2000.00")] {
+async fn one_early_payment_does_not_count_a_typed_salary_twice() {
+    let usual = ["2025-09-27", "2025-10-27", "2025-11-27"];
+    for typed_first in [true, false] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        if typed_first {
+            c.typed("Salaire", None, 2000, "2026-01-27").await;
+        }
+        c.changing(&checking, "2000", "ACME PAYROLL", &usual).await;
+        if typed_first {
+            c.detected().await;
+        }
+        c.described(
+            &checking,
+            "2000",
+            &[("2025-12-23", "VIR SEPA ACME PAYROLL Réf CD004")],
+        )
+        .await;
+        if !typed_first {
+            c.typed("Salaire", None, 2000, "2026-01-23").await;
+        }
+        c.detected().await;
+        assert_eq!(c.dues().await, [due("Salaire", "2000.00")], "{typed_first}");
+    }
+}
+
+/// "Internet" is the fibre, typed because its reference changes: it was never detected. The member may
+/// have ignored the suggestion for that reason. The gym is another bill, even closer in price.
+#[tokio::test]
+async fn a_typed_series_holds_back_the_payment_it_was_typed_for() {
+    let dates = ["2025-11-05", "2025-12-05", "2026-01-05"];
+    for (fibre, detected_first, ignored) in [
+        ("-30", false, false),
+        ("-29.99", true, false),
+        ("-29.99", true, true),
+    ] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        c.typed("Internet", None, -30, "2026-02-05").await;
+        c.changing(&checking, fibre, "EXAMPLE FIBRE", &dates).await;
+        if detected_first {
+            let (id, label, status) = c.detected().await.pop().unwrap();
+            assert_eq!((&*label, &*status), ("Example Fibre", "SUGGESTED"));
+            if ignored {
+                let r = c.client.post(&format!("/api/recurring/{id}/ignore"));
+                assert_eq!(r.send().await.status, 200);
+            }
+        }
+        for date in dates {
+            c.tx(&checking, date, "-30", "EXAMPLE GYM", None).await;
+        }
+        c.detected().await;
+        let both = [due("EXAMPLE GYM", "-30.00"), due("Internet", "-30.00")];
+        assert_eq!(c.dues().await, both, "{fibre} {detected_first} {ignored}");
+    }
+}
+
+/// The video was ignored before "Music" was typed, so "Music" was never about it.
+#[tokio::test]
+async fn a_payment_ignored_before_a_series_was_typed_does_not_take_it() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let dates = ["2025-11-05", "2025-12-05", "2026-01-05"];
+    for date in dates {
+        c.tx(&checking, date, "-10", "EXAMPLE VIDEO", None).await;
+    }
+    let (id, ..) = c.detected().await.pop().unwrap();
+    let r = c.client.post(&format!("/api/recurring/{id}/ignore"));
+    assert_eq!(r.send().await.status, 200);
+
+    c.typed("Music", None, -10, "2026-02-05").await;
+    c.changing(&checking, "-10", "EXAMPLE TUNES", &dates).await;
+    c.detected().await;
+    assert_eq!(c.dues().await, [due("Music", "-10.00")]);
+}
+
+/// Paid to someone until 2024, received from them since.
+#[tokio::test]
+async fn a_series_that_ended_leaves_its_label_to_the_other_direction() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    for date in ["2024-08-15", "2024-09-15", "2024-10-15"] {
+        c.tx(&checking, date, "-50", "JANE EXAMPLE", None).await;
+    }
+    let found = picsou::budget::detection::detect(&c.app.state, c.member, day("2024-11-01")).await;
+    assert_eq!(found.unwrap(), 1);
+    for date in ["2025-11-10", "2025-12-10", "2026-01-10"] {
+        c.tx(&checking, date, "50", "JANE EXAMPLE", None).await;
+    }
+    c.detected().await;
+    assert_eq!(c.dues().await, [due("JANE EXAMPLE", "50.00")]);
+}
+
+/// Three equal payments confirm themselves, whatever the first one was under an older reference.
+#[tokio::test]
+async fn a_smaller_first_payment_does_not_delay_a_fixed_contract() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let first = "PRLV SEPA EXAMPLE POWER RUM A100";
+    c.described(&checking, "-24", &[("2025-10-05", first)])
+        .await;
+    let text = "PRLV SEPA EXAMPLE POWER RUM B200";
+    let rows = ["2025-11-05", "2025-12-05", "2026-01-05"].map(|date| (date, text));
+    c.described(&checking, "-30", &rows).await;
+    c.detected().await;
+    let expected = [due("Example Power Rum B200", "-30.00")];
+    assert_eq!(c.dues().await, expected);
+}
+
+/// The form opens on "expense": the same name and a near amount say it is a salary, another amount
+/// does not.
+#[tokio::test]
+async fn a_typed_sign_is_put_right_only_by_payments_of_a_near_amount() {
+    for (received, expected) in [
+        ("2000", "2000.00"),
+        ("2150", "2150.00"),
+        ("500", "-2000.00"),
+    ] {
         let c = ctx().await;
         let checking = c.account("Checking", AccountType::Checking).await;
         c.typed("Acme Payroll", None, -2000, "2026-01-27").await;
@@ -1922,6 +2039,16 @@ async fn a_typed_sign_is_put_right_only_by_payments_of_the_same_amount() {
         c.detected().await;
         assert_eq!(c.dues().await, [due("Acme Payroll", expected)]);
     }
+
+    // The due date of a typed series never moves, so an old one has not ended for all that.
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    c.typed("Jane Example", None, -200, "2025-10-05").await;
+    let dates = ["2025-11-05", "2025-12-05", "2026-01-05"];
+    c.changing(&checking, "500", "JANE EXAMPLE", &dates).await;
+    c.detected().await;
+    let series = c.get("/api/recurring").await;
+    assert_eq!(num(&series[0]["expectedAmount"]), "-200.00", "{series}");
 }
 
 #[tokio::test]

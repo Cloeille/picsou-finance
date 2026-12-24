@@ -542,12 +542,13 @@ silently**, with a safety net so silent ≠ unexplained.
   them are regular alone, or one at another cadence, or they already belong to two series, they are
   contracts with one payee, and each identity stands for itself. A series that joins an identity
   regular alone keeps the label of that one, so that it stays the same series when the contracts
-  later separate. A contract that takes over from another with the same payee, amount and rhythm looks
-  like a changed reference: it takes the earlier one's series, with the name the member gave it, and
-  can stay ignored when that one was. Internal transfers are left out of this second look
-  (`internal_transfers`: a transfer category, or none yet and the other leg in another account that
-  is no loan, within `MAX_DAY_GAP` days), and nothing is joined when the payee's latest payment is
-  one: both legs bear the member's name, and the incoming one would be an income.
+  later separate, and confirms itself when that one would. A contract that takes over from another
+  with the same payee, amount and rhythm looks like a changed reference: it takes the earlier one's
+  series, with the name the member gave it, and can stay ignored when that one was. Internal
+  transfers are left out of this second look (`internal_transfers`: a transfer category, or none yet
+  and the other leg in another account that is no loan, within `MAX_DAY_GAP` days), and nothing is
+  joined when the payee's latest payment is one: both legs bear the member's name, and the incoming
+  one would be an income.
   When both directions are regular under one name, only one is listed: the one that already has a
   series, else an identity regular alone, else the income.
   The stored `merchant_label`, the rules and the brands do not change.
@@ -555,18 +556,22 @@ silently**, with a safety net so silent ≠ unexplained.
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `assign`
-  gives each group its existing series: the one its payments are already linked to, else the one with
-  its label and direction, case-insensitively (`recurring::by_label` / `(member_id, lower(label))`),
-  or typed by hand with that label and amount and the wrong sign. A series that was renamed, or whose
-  references start to change, so keeps its id, label and status. While its payments go on, another
-  payee that happens to bear its name neither takes it over nor is listed; once they are `STALE` or no
-  longer regular, that payee gets it. One series goes to one group at most.
+  gives each group its existing series: the one its payments are already linked to, else the one
+  with its label and direction, case-insensitively (`recurring::by_label` /
+  `(member_id, lower(label))`), or the one with its label in the other direction, when it was typed
+  by hand with the wrong sign and an amount within 40%, or was detected, is `STALE` and no longer
+  has regular payments in the last 400 days. A series that was renamed, or whose references start to
+  change, so keeps its id, label and status. While its payments go on, another payee that happens to
+  bear its name neither takes it over nor is listed; once they are `STALE` or no longer regular,
+  that payee gets it. One series goes to one group at most.
   A series typed by hand under another name is left alone. When a detected one looks like it
-  (`typed_alike`: same direction, cadence and amount, no due day typed or the same give or take 3, no other
-  counterparty typed), the detected one stays `SUGGESTED`, so a salary typed because it was never
-  detected does not count twice. The member confirms it and deletes the typed one, whose due date does
-  not advance; once the typed one is `STALE`, the detected one confirms itself. Each typed series
-  holds back one at most.
+  (`typed_alike`: same direction, cadence and amount, no due day typed or one of the last four
+  payments due that day give or take 3, no other counterparty typed), the detected one stays
+  `SUGGESTED`, so a salary typed because it was never detected does not count twice. The member
+  confirms it and deletes the typed one, whose due date does not advance; once the typed one is
+  `STALE`, the detected one confirms itself. Each typed series holds back one at most (`held_back`):
+  the one it already does first, even if the member then ignored it, else the closest amount, else
+  the last one, as those whose references change, which had to be typed, come last.
   `upsert` **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`,
   and on a price step stamps `previous_amount` + `price_changed_at`, while linking every grouped row
   via `transaction.recurring_series_id`.

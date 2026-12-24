@@ -6,6 +6,7 @@
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
@@ -145,6 +146,9 @@ pub struct Candidate {
     pub next_due: NaiveDate,
     pub label: String,
 }
+
+/// A regular series with its payments, oldest first.
+type Detected = (Candidate, Vec<Transaction>);
 
 fn clamp01(v: Decimal) -> Decimal {
     v.clamp(Decimal::ZERO, Decimal::ONE)
@@ -414,6 +418,8 @@ fn candidates(
         };
         let together = merged.filter(one_contract).and_then(|all| {
             let mut candidate = analyse(&all)?;
+            // An odd payment under an older reference does not take back what this one had earned.
+            candidate.auto_confirm |= alone.first().is_some_and(|(c, _)| c.auto_confirm);
             candidate.label = match alone.first() {
                 Some((c, _)) => c.label.clone(),
                 None => all.last().and_then(payee_label)?,
@@ -461,17 +467,21 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
     let mut labels: HashSet<String> = series.keys().cloned().collect();
     let existing = assign(&mut series, &candidates, today);
-    for ((candidate, group), existing) in candidates.iter().zip(existing) {
-        // One label is one series: a second candidate cannot start another under the same name.
-        if existing.is_none() && !labels.insert(recurring::label_key(&candidate.label)) {
-            continue;
-        }
+    // One label is one series: a second candidate cannot start another under the same name.
+    let detected: Vec<_> = candidates
+        .iter()
+        .zip(existing)
+        .filter(|((c, _), existing)| {
+            existing.is_some() || labels.insert(recurring::label_key(&c.label))
+        })
+        .collect();
+    let held = held_back(&series, &detected, today);
+    for (i, ((candidate, group), existing)) in detected.into_iter().enumerate() {
         // What the member typed already counts this payment: they decide which one to keep.
         let suggested = existing
             .as_ref()
             .is_none_or(|s| s.status == RecurringStatus::Suggested);
-        let auto_confirm =
-            suggested && candidate.auto_confirm && !take_typed(&mut series, candidate, today);
+        let auto_confirm = suggested && candidate.auto_confirm && !held.contains(&i);
         if upsert(
             state,
             &mut conn.as_handle(),
@@ -492,10 +502,10 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 
 /// The series each candidate continues; one series goes to one candidate at most. In order: the one
 /// with its label its payments are linked to, the one they are linked to, the one with its label and
-/// direction, and the one with its label typed by hand with the wrong sign. The links come before the
-/// label because the label may be another payee's: the member can rename a series, and both directions
-/// of one payee share a name. Payments that ended still give way to a payee with that label, which
-/// could not be listed otherwise.
+/// direction, and the one with its label in the other direction, when it was typed by hand with the
+/// wrong sign or has ended. The links come before the label because the label may be another payee's:
+/// the member can rename a series, and both directions of one payee share a name. Payments that ended
+/// still give way to a payee with that label, which could not be listed otherwise.
 fn assign(
     series: &mut HashMap<String, Series>,
     candidates: &[(Candidate, Vec<Transaction>)],
@@ -518,8 +528,17 @@ fn assign(
         &|series, c, _| labelled(series, c, |s| same_direction(s, c)),
         &|series, c, _| {
             labelled(series, c, |s| {
-                let typed = Some(s.expected_amount.abs());
-                s.confidence.is_none() && !is_price_change(typed, c.expected_amount.abs())
+                // An amount typed from memory is near, not exact.
+                let gap = (s.expected_amount.abs() - c.expected_amount.abs()).abs();
+                let wrong_sign = gap <= s.expected_amount.abs() * variable_tolerance();
+                // Only a detected series ends: the due date of a typed one never moves.
+                let ended = s.status != RecurringStatus::Ignored
+                    && recurring::is_stale(s.next_due_date, Some(today), s.cadence);
+                if s.confidence.is_none() {
+                    wrong_sign
+                } else {
+                    ended
+                }
             })
         },
     ];
@@ -552,30 +571,59 @@ fn same_direction(s: &Series, c: &Candidate) -> bool {
     s.expected_amount.is_sign_negative() == c.expected_amount.is_sign_negative()
 }
 
-/// Takes a series the member typed by hand that looks like this payment under another name, so that
-/// each holds back one payment at most: the one typed for this payee first, then the closest amount.
-fn take_typed(series: &mut HashMap<String, Series>, c: &Candidate, today: NaiveDate) -> bool {
-    let label = series
-        .iter()
-        .filter(|(_, s)| typed_alike(s, c, today))
-        .min_by_key(|(_, s)| {
+/// The detected payments that a series typed by hand under another name already counts, by index.
+/// Each typed series holds back one: the payment it already does, else the one of the payee it was
+/// typed for, else the closest amount. On a tie, the last one: the payments whose references change
+/// come after the others, and those are the ones the member had to type. A payment ignored after the
+/// series was typed still counts as held back, since the member kept the typed one instead. One
+/// ignored before says nothing about it.
+fn held_back(
+    series: &HashMap<String, Series>,
+    detected: &[(&Detected, Option<Series>)],
+    today: NaiveDate,
+) -> HashSet<usize> {
+    let mut claims = Vec::new();
+    for (i, ((c, group), existing)) in detected.iter().enumerate() {
+        if !c.auto_confirm {
+            continue;
+        }
+        for s in series.values().filter(|s| typed_alike(s, c, group, today)) {
+            let already = match existing {
+                None => false,
+                Some(e) if e.status == RecurringStatus::Suggested => true,
+                Some(e) if e.status == RecurringStatus::Ignored && e.id > s.id => true,
+                Some(_) => continue,
+            };
             let gap = (s.expected_amount - c.expected_amount).abs();
-            (s.counterparty.is_none(), gap, s.id)
-        })
-        .map(|(label, _)| label.clone());
-    label.is_some_and(|label| series.remove(&label).is_some())
+            claims.push((!already, s.counterparty.is_none(), gap, s.id, Reverse(i)));
+        }
+    }
+    claims.sort_unstable();
+    let mut taken = HashSet::new();
+    let mut held = HashSet::new();
+    for (.., typed, Reverse(i)) in claims {
+        if !held.contains(&i) && taken.insert(typed) {
+            held.insert(i);
+        }
+    }
+    held
 }
 
 /// Never detected, not for another counterparty, same direction, cadence and amount, due the same
-/// day give or take [`TYPED_DUE_DAYS`] when the member typed one, and both still going on.
-fn typed_alike(s: &Series, c: &Candidate, today: NaiveDate) -> bool {
+/// day give or take [`TYPED_DUE_DAYS`] when the member typed one, and both still going on. One recent
+/// payment on that day is enough: a salary comes early before a holiday, and the member may type the
+/// usual day as well as the last one. Another bill paid once near that day waits a little longer.
+fn typed_alike(s: &Series, c: &Candidate, group: &[Transaction], today: NaiveDate) -> bool {
     let stale = |due: NaiveDate| recurring::is_stale(Some(due), Some(today), c.cadence);
     let same_day = |typed: NaiveDate| {
-        let (mut early, late) = (typed.min(c.next_due), typed.max(c.next_due));
-        while (late - early).num_days() > TYPED_DUE_DAYS {
-            early = recurring::next(c.cadence, early);
-        }
-        (early - late).num_days() <= TYPED_DUE_DAYS
+        group.iter().rev().take(RECENT_WINDOW).any(|t| {
+            let due = recurring::next(c.cadence, t.date);
+            let (mut early, late) = (typed.min(due), typed.max(due));
+            while (late - early).num_days() > TYPED_DUE_DAYS {
+                early = recurring::next(c.cadence, early);
+            }
+            (early - late).num_days() <= TYPED_DUE_DAYS
+        })
     };
     let same_payee = |typed: &String| {
         let key = |name: &str| merchants::match_key(&merchants::normalize(Some(name), None));
