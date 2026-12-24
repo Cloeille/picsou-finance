@@ -93,9 +93,12 @@ impl Fixture {
     }
 
     async fn run(&self) -> usize {
-        leave_paypal_copies_out_of_budget(self.db(), self.member, recent(today()), today())
-            .await
-            .unwrap()
+        leave_paypal_copies_out_of_budget(self.db(), self.member, recent(today()), today(), |_| {
+            true
+        })
+        .await
+        .unwrap()
+        .changed
     }
 }
 
@@ -319,6 +322,62 @@ async fn after_import_reaches_the_copies_of_a_longer_import() {
     assert!(f.neutral(debit).await);
 }
 
+/// Pairing takes an old purchase with a credit, when an import brings one of the two: the bank debit
+/// of that purchase counts again, whether an earlier sync or this import left it out.
+#[tokio::test]
+async fn a_long_import_gives_back_the_old_debit_of_a_purchase_pairing_took() {
+    for left_out_before in [true, false] {
+        let f = Fixture::new().await;
+        let started = epoch() + Days::new(1);
+        let (purchase_stored, credit_stored) = if left_out_before {
+            (epoch(), started)
+        } else {
+            (started, epoch())
+        };
+        let debit = f.tx(f.bank, "2026-03-03", DEBIT, "-50").await;
+        let mut ids = Vec::new();
+        for (account, date, label, amount, stored) in [
+            (
+                f.paypal,
+                "2026-03-02",
+                "Example Merchant Ltd",
+                -50,
+                purchase_stored,
+            ),
+            (f.bank, "2026-03-04", "Example Transfer", 50, credit_stored),
+        ] {
+            let date = NaiveDate::from_str(date).unwrap();
+            let row = NewTransaction::new(account, date, label, Decimal::from(amount));
+            let row = transactions::insert(f.db(), &row, stored).await.unwrap();
+            ids.push(row.id);
+        }
+        if left_out_before {
+            picsou::db::query("UPDATE \"transaction\" SET budget_neutral = true WHERE id = $1")
+                .bind(debit)
+                .execute(f.db())
+                .await
+                .unwrap();
+        }
+
+        after_import(
+            f.db(),
+            &NoDividendClassifier,
+            f.member,
+            started,
+            today(),
+            started,
+        )
+        .await;
+
+        let purchase = transactions::find_by_id_and_member(f.db(), ids[0], f.member)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(purchase.category_id.is_some(), "taken as a transfer leg");
+        assert!(!f.neutral(debit).await, "{left_out_before}");
+    }
+}
+
 #[tokio::test]
 async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget() {
     let f = Fixture::new().await;
@@ -329,7 +388,7 @@ async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget
     let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
 
     assert_eq!(f.run().await, 0);
-    leave_paypal_copies_out_of_budget(f.db(), other, recent(today()), today())
+    leave_paypal_copies_out_of_budget(f.db(), other, recent(today()), today(), |_| true)
         .await
         .unwrap();
     assert!(!f.neutral(debit).await);
@@ -450,9 +509,10 @@ async fn recategorizing_gives_back_the_bank_debit_of_a_purchase_pairing_took() {
     let debit = f.tx(f.bank, "2026-06-03", DEBIT, "-40").await;
     let june = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
     assert_eq!(
-        leave_paypal_copies_out_of_budget(f.db(), f.member, recent(june), june)
+        leave_paypal_copies_out_of_budget(f.db(), f.member, recent(june), june, |_| true)
             .await
-            .unwrap(),
+            .unwrap()
+            .changed,
         1
     );
     // In November, a credit that pairing over the whole history takes with the purchase.

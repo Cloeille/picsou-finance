@@ -53,10 +53,11 @@ after transfer pairing), a synced row of a visible `CHECKING` account whose labe
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
 signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
-those bank rows and recomputes it both ways over the last 90 days (further when the import brought
-older rows, as for transfer pairing), or the whole history before the
+those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
-is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
+is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
+older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
+a row an earlier sync left out stays out, unless pairing just took its PayPal row. Never left out:
 - a bank PayPal debit with no PayPal row (a PayPal account not linked here);
 - the bank credit for money received on PayPal and withdrawn: a PayPal credit followed within 3
   days by another debit of the same amount on its account is no refund (a debit the same day is
@@ -342,7 +343,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `InternalTransferPairingService` pairs the legs it can prove
+    `TRANSFER`. After each sync, `transfers::pair_between` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -410,8 +411,9 @@ each bank sidecar job and after a Revolut import.
 
 - **Window**: the last 90 days of the member's owned, visible accounts, or from 3 days before the
   oldest row stored since the import began when that is earlier: Caisse d'Epargne and BNP read a
-  year at once. Finary stores its rows again at every sync, so with it the window is the whole
-  history each time. It is loaded 3 days wider on both sides: a row outside the window is never
+  year at once. Past the 90 days, a pair needs a leg this import stored: two older rows are never
+  paired, but one can be when its other leg arrives. Finary stores its rows again at every sync, so with it the window is
+  the whole history each time. It is loaded 3 days wider on both sides: a row outside the window is never
   paired, but it still makes its group ambiguous, so a leg at the edge is not taken for unique
   because its rival was not read. Hidden accounts (often a second connector's copy) and loan and
   peer-loan accounts are left out: a repayment stays a `credit` expense.
@@ -430,7 +432,11 @@ each bank sidecar job and after a Revolut import.
 - **Known limits**: it pairs within one member's owned accounts only, never across family members
   or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
   Budget) and the first import of an Enable Banking connection are paired by the next sync, over
-  its own window: older rows wait for a recategorize. A transfer whose legs differ (fees,
+  its own window: older rows wait for a recategorize. A Finary import run from the Sync page
+  (`/api/finary/api-sync/execute` and `/auto`) waits for the next successful Finary sync, which an
+  account with a second factor never has: there too, older rows wait for a recategorize.
+  Finary also stores its rows again without their category, one chosen by hand included, so such a
+  row can become a transfer at the next sync. A transfer whose legs differ (fees,
   currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
 ### Period navigation

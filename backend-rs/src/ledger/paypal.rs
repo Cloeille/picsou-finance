@@ -42,16 +42,26 @@ const PAYPAL_PROVIDER: &str = "PayPal";
 /// only: banks write `PayPal Europe` or `PAYPAL (EUROPE)`.
 const BANK_LABEL: &str = "PAYPALEUROPE";
 
+/// What a run of the PayPal pass found.
+#[derive(Debug, Default)]
+pub struct Pass {
+    /// The bank rows that are copies of a PayPal row, already out of the budget or not.
+    pub copies: HashSet<i64>,
+    /// How many rows it wrote.
+    pub changed: usize,
+}
+
 /// Recomputes, both ways, which of the member's bank rows booked from `from` on are copies of a
-/// PayPal row, and returns how many rows changed. Only synced rows of visible current accounts
-/// labelled PayPal Europe are touched: a row whose PayPal row is gone, or whose PayPal account is
-/// hidden, counts again. Older rows keep their flag.
+/// PayPal row. Only synced rows of visible current accounts labelled PayPal Europe are touched: a row
+/// whose PayPal row is gone, or whose PayPal account is hidden, counts again when `may_give_back`
+/// accepts it. Older rows keep their flag.
 pub async fn leave_paypal_copies_out_of_budget(
     db: &Db,
     member_id: i64,
     from: NaiveDate,
     today: NaiveDate,
-) -> sqlx::Result<usize> {
+    may_give_back: impl Fn(&Transaction) -> bool,
+) -> sqlx::Result<Pass> {
     let (paypal, others): (Vec<_>, Vec<_>) = accounts::find_visible_by_member(db, member_id)
         .await?
         .into_iter()
@@ -65,7 +75,7 @@ pub async fn leave_paypal_copies_out_of_budget(
         .filter(|a| a.account_type == AccountType::Checking)
         .collect();
     if banks.is_empty() {
-        return Ok(0);
+        return Ok(Pass::default());
     }
     // Rows up to MAX_DAY_GAP days before the window are loaded only as rivals, and PayPal rows
     // REFUND_DAYS further back only as the purchases a refund in the window may follow.
@@ -103,10 +113,11 @@ pub async fn leave_paypal_copies_out_of_budget(
     let (out, back): (Vec<i64>, Vec<i64>) = bank_rows
         .iter()
         .filter(|t| !t.is_manual && t.date >= from && t.budget_neutral != copies.contains(&t.id))
+        .filter(|t| copies.contains(&t.id) || may_give_back(t))
         .map(|t| t.id)
         .partition(|id| copies.contains(id));
     if out.is_empty() && back.is_empty() {
-        return Ok(0);
+        return Ok(Pass { copies, changed: 0 });
     }
     // Opened only to write: on SQLite a transaction holds the one writer.
     let mut tx = db.begin().await?;
@@ -133,7 +144,10 @@ pub async fn leave_paypal_copies_out_of_budget(
         }
     }
     tx.commit().await?;
-    Ok(usize::try_from(changed).unwrap_or(usize::MAX))
+    Ok(Pass {
+        copies,
+        changed: usize::try_from(changed).unwrap_or(usize::MAX),
+    })
 }
 
 /// The same over the member's whole history, after `transfers::pair_all`, which may take a PayPal
@@ -142,9 +156,9 @@ pub async fn leave_all_paypal_copies_out_of_budget(
     db: &Db,
     member_id: i64,
     today: NaiveDate,
-) -> sqlx::Result<usize> {
+) -> sqlx::Result<Pass> {
     let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
-    leave_paypal_copies_out_of_budget(db, member_id, from, today).await
+    leave_paypal_copies_out_of_budget(db, member_id, from, today, |_| true).await
 }
 
 fn is_paypal_label(description: &str) -> bool {

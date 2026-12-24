@@ -89,9 +89,16 @@ impl Fixture {
 
     async fn pair(&self) -> usize {
         let recent = today() - Days::new(LOOKBACK_DAYS);
-        pair_between(self.db(), self.member, recent, today(), epoch())
-            .await
-            .unwrap()
+        pair_between(
+            self.db(),
+            self.member,
+            recent,
+            today(),
+            |_, _| true,
+            epoch(),
+        )
+        .await
+        .unwrap()
     }
 }
 
