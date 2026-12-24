@@ -72,6 +72,14 @@ static TRAILING_DIGITS: LazyLock<Regex> =
 /// Runs of 3+ digits (card suffixes, store ids, reference numbers).
 static LONG_DIGITS: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{3,}\b"));
 
+/// A SEPA transfer or direct debit.
+static BANK_ORDER: LazyLock<Regex> =
+    LazyLock::new(|| ascii_regex(r"(?i-u)^(?:vir|virement|prlv|prelevement)\b"));
+
+/// A word that starts the references of a bank order: "Réf", "RUM", or one with three digits or more.
+static REFERENCE: LazyLock<Regex> =
+    LazyLock::new(|| ascii_regex(r"(?i)^(?:r[eé]f|rum)\b|[0-9](?:[^0-9]*[0-9]){2}"));
+
 static PUNCT: LazyLock<Regex> = LazyLock::new(|| ascii_regex(r"[*#/\\|()\[\]{}]+"));
 
 /// Brackets and parentheses removed as word separators in `match_key` so labels like
@@ -180,6 +188,26 @@ pub fn normalize(counterparty: Option<&str>, description: Option<&str>) -> Strin
         s = MULTISPACE.replace_all(java_trim(base), " ").into_owned();
     }
     title_case(&s)
+}
+
+/// The label of a SEPA transfer or direct debit without its references, which some banks change at
+/// every payment: the words before the first one, or before the payee's name comes again. None for
+/// any other description, and when no word is left.
+pub fn order_payee(description: &str) -> Option<String> {
+    let description = java_trim(description);
+    if !BANK_ORDER.is_match(description) {
+        return None;
+    }
+    let start = LEADING_NOISE.find(description).map_or(0, |m| m.end());
+    let mut words = description[start..].split_ascii_whitespace();
+    let first = words.next().filter(|word| !REFERENCE.is_match(word))?;
+    let mut payee = first.to_owned();
+    for word in words.take_while(|w| !REFERENCE.is_match(w) && !w.eq_ignore_ascii_case(first)) {
+        payee.push(' ');
+        payee.push_str(word);
+    }
+    let label = normalize(None, Some(payee.trim_end_matches([' ', ':'])));
+    (!label.is_empty()).then_some(label)
 }
 
 /// Lower-cased, accent-stripped, apostrophe- and bracket-free, whitespace-collapsed key for lookups.

@@ -83,8 +83,15 @@ account's does, so a purchase older than the window still counts in it.
   above, so a foreign currency's past is not converted again every day.
 - **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V177/V24);
   only marked DERIVED rows are ever deleted. A day a sync writes in place (`snapshots::upsert`)
-  loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The account
-  row is locked while the points are redrawn, so two saves at once cannot both keep theirs.
+  loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The forms
+  of the account, the loan and the property, a typed statement and a manual transaction lock the
+  account and read it under that lock (`accounts::lock_or_throw`), then write its days, debt or
+  property: of two at once on one account, the second waits for the first, sees its figures, and
+  neither blocks the other for good. The first save of a loan or a property and
+  an estimate first take the member's row (`members::lock_shared`), as the row they insert does. An
+  estimate and a ledger rebuild take the lock before they write (`accounts::lock`); a rebuild keeps
+  the balance its caller computed, so a caller that has not locked the account can pass a stale one,
+  as the CSV, HomeBank and Actual imports still can.
 - **Account changes.** Changing the account's type or currency deletes its carried-back points
   (before a take-over could turn them into statements), then redraws them for what the account is
   now: none for another type, none until the next redraw if the new currency has no rate yet. When a

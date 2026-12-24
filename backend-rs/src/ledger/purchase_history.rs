@@ -16,14 +16,12 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::accounts;
+use super::bank_import::fits_ledger_amount;
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, AccountType, Debt, SnapshotSource};
 use super::prices::{PriceNeeds, PriceRead};
 use super::{liabilities, loans, manual_ledger};
 use crate::db::{AsDbHandle, Db, DbExec, DbHandle};
-
-/// `balance_snapshot.balance` is a NUMERIC(20, 8).
-const BALANCE_LIMIT: Decimal = Decimal::from_parts(0xD4A5_1000, 0xE8, 0, false, 0);
 
 /// The native amounts to carry back for a property: its purchase price on its purchase date.
 pub fn property_points(
@@ -76,7 +74,7 @@ pub async fn refresh(
         return Ok(0);
     }
     // Locked before anything is read: a save waiting on another redraws from what that one stored.
-    let Some((account_type, currency)) = lock(conn, account.id).await? else {
+    let Some((account_type, currency)) = accounts::lock(&mut *conn, account.id).await? else {
         return Ok(0);
     };
     let points = match account_type {
@@ -266,30 +264,15 @@ async fn rewrite(
 fn stored_balance(amount: Decimal, rate: Decimal) -> Option<Decimal> {
     let eur = amount
         .checked_mul(rate)
-        .filter(|eur| eur.abs() < BALANCE_LIMIT)?;
+        .filter(|eur| fits_ledger_amount(*eur))?;
     // Rounding can reach the limit too.
-    Some(set_scale(eur, 8, HALF_UP)).filter(|eur| eur.abs() < BALANCE_LIMIT)
-}
-
-/// The account's type and currency, its row locked until the transaction ends; None once it is
-/// gone. The caller may have read the account a while ago. Not FOR UPDATE: two requests that each
-/// inserted a row of the account hold its key share, and would wait for each other.
-async fn lock(
-    conn: &mut DbHandle<'_>,
-    account_id: i64,
-) -> sqlx::Result<Option<(AccountType, String)>> {
-    crate::db::query_as(
-        "SELECT type::text AS type, currency FROM account WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(account_id)
-    .fetch_optional(&mut *conn)
-    .await
+    Some(set_scale(eur, 8, HALF_UP)).filter(|eur| fits_ledger_amount(*eur))
 }
 
 /// Deletes the account's carried-back points; a carried-back day the member has typed a statement
 /// over since is theirs, and kept.
 pub async fn forget(conn: &mut DbHandle<'_>, account_id: i64) -> sqlx::Result<u64> {
-    lock(conn, account_id).await?;
+    accounts::lock(&mut *conn, account_id).await?;
     Ok(crate::db::query(
         "DELETE FROM balance_snapshot WHERE account_id = $1 AND carried_back = $2 \
          AND source = 'DERIVED'",
@@ -359,11 +342,11 @@ mod tests {
     fn a_property_carries_its_price_from_its_purchase_date_only_when_both_are_known() {
         let price = Decimal::from(240_000);
         assert_eq!(
-            property_points(Some(d("2017-09-18")), price),
-            BTreeMap::from([(d("2017-09-18"), price)])
+            property_points(Some(d("2018-01-01")), price),
+            BTreeMap::from([(d("2018-01-01"), price)])
         );
         assert!(property_points(None, price).is_empty());
-        assert!(property_points(Some(d("2017-09-18")), Decimal::ZERO).is_empty());
+        assert!(property_points(Some(d("2018-01-01")), Decimal::ZERO).is_empty());
     }
 
     #[test]

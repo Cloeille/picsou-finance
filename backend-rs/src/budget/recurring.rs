@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::categories::require;
 use super::params::Params;
-use super::repo::column_scale;
+use super::repo::{amount_in_eur, column_scale};
 use super::{detection, jdec};
 use crate::AppState;
 use crate::auth::Auth;
@@ -541,6 +541,9 @@ pub async fn upcoming(
             && due <= end
             && amount > Decimal::ZERO
         {
+            // The calendar is totalled in euros, and the due is in the card's currency.
+            let amount =
+                amount_in_eur(&*state.ledger.prices, today, amount, &account.currency).await;
             occurrences.push(RecurringOccurrenceResponse {
                 series_id: -account.id,
                 label: account.name.clone(),

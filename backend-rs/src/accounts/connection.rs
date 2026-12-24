@@ -297,6 +297,7 @@ pub async fn delete_account_with_impact(
     member_id: i64,
     id: i64,
 ) -> AppResult<DeletionImpact> {
+    crate::budget::detection::refresh(state, member_id).await;
     // Inspect the account's connection kind BEFORE opening a DB write transaction so any
     // in-process connector write lock is acquired before SQLite's `writer_gate`, matching the
     // lock order of connector login/disconnect handlers (connector write lock -> DB transaction).

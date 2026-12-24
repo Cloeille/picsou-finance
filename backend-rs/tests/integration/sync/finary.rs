@@ -1435,9 +1435,9 @@ async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_
         .db
         .execute_batch(&format!(
             "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
-             VALUES ({flat}, {member}, 240000, '2017-09-18'); \
+             VALUES ({flat}, {member}, 240000, '2018-01-01'); \
              INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, carried_back) \
-             VALUES ({flat}, '2017-09-18', 252000, 252000, now(), 'DERIVED', TRUE)",
+             VALUES ({flat}, '2018-01-01', 252000, 252000, now(), 'DERIVED', TRUE)",
             member = f.member_id,
         ))
         .await
@@ -1453,7 +1453,7 @@ async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_
     assert_eq!(status, 200, "{body}");
     assert_eq!(f.reload(flat).await.currency, "EUR");
     let carried: rust_decimal::Decimal = picsou::db::query_scalar(
-        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2017-09-18'",
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2018-01-01'",
     )
     .bind(flat)
     .fetch_one(&f.app.state.db)
