@@ -90,11 +90,10 @@ function jsxClassNames(source: string, tags: readonly string[]): Array<{ index: 
 
 /**
  * Blocking UI & copy guardrails enforced in CI (`make test-frontend`).
- * Every rule below mirrors CONTRIBUTING.md ("UI, Design & Copy Standards") and DESIGN.md
- * so pull requests cannot silently regress typography, native OS widgets, modal layouts,
- * z-index stacking, color restraint, or French copy standards.
+ * Every rule below mirrors DESIGN.md, so pull requests cannot silently regress typography, native
+ * OS widgets, modal layouts, z-index stacking, color restraint, or French copy standards.
  */
-describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
+describe('UI & design system guardrails (see DESIGN.md)', () => {
   it('bundles exactly Libre Franklin for headings and figures and Hubot Sans for text with no remote fonts', () => {
     const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
       .map((m) => m[1])
@@ -218,7 +217,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Raw <select> renders OS-native popups. Use @/components/ui/select or @/components/shared/NativeSelect instead (see CONTRIBUTING.md).',
+      'Raw <select> renders OS-native popups. Use @/components/ui/select or @/components/shared/NativeSelect instead (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -234,13 +233,12 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not use native <details>/<summary> or raw Unicode triangles. Build collapsible sections with a button and Phosphor CaretDown (see CONTRIBUTING.md).',
+      'Do not use native <details>/<summary> or raw Unicode triangles. Build collapsible sections with a button and Phosphor CaretDown (see DESIGN.md).',
     ).toEqual([])
   })
 
   it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
-      'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
@@ -252,7 +250,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -366,7 +364,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md).',
     ).toEqual([])
 
     const nonSliceCss = indexCss
@@ -422,7 +420,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not use bare variant="link" buttons. Use variant="outline" or variant="ghost" buttons instead (see CONTRIBUTING.md).',
+      'Do not use bare variant="link" buttons. Use variant="outline" or variant="ghost" buttons instead (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -458,7 +456,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Do not render floating min-h-[calc(100vh-14rem)] empty states. Wrap EmptyState in <Card><CardContent><EmptyState className="py-8" ... /></CardContent></Card> (see CONTRIBUTING.md).',
+      'Do not render floating min-h-[calc(100vh-14rem)] empty states. Wrap EmptyState in <Card><CardContent><EmptyState className="py-8" ... /></CardContent></Card> (see DESIGN.md).',
     ).toEqual([])
   })
 
@@ -714,6 +712,26 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
     ).toEqual([])
+  })
+
+  it('leaves the focus of an Astryx text field to the field itself', () => {
+    // The halo of the global :focus-visible rule outlives Astryx's own `outline: none` and draws a
+    // second box inside every Astryx TextInput and Selector search row.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on text fields inside Astryx components',
+    ).toMatch(
+      /:where\(\[class\*="astryx-"\]\) :where\(input:not\(\[type="checkbox"\], \[type="radio"\]\), textarea\):focus-visible \{ box-shadow: none; \}/,
+    )
+  })
+
+  it('leaves the focus of an Astryx focus owner to the wrapper that rings it', () => {
+    // A Selector's button, a ListItem's invisible button and a clickable card carry the attribute;
+    // the global halo drew a second box inside the ring Astryx already draws around them.
+    expect(
+      indexCss.replace(/\s+/g, ' '),
+      'index.css must drop the global focus halo on the controls Astryx wrappers ring',
+    ).toMatch(/\[data-astryx-focus-owner=""\]:focus-visible \{ box-shadow: none; \}/)
   })
 
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {

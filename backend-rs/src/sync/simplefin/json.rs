@@ -63,6 +63,7 @@ pub struct SimplefinTransaction {
     pub date: NaiveDate,
     pub amount: Decimal,
     pub description: String,
+    pub payee: Option<String>,
 }
 
 pub fn parse(json: &str) -> Result<AccountSet, SyncError> {
@@ -254,6 +255,7 @@ fn parse_transaction(node: &Value) -> Option<SimplefinTransaction> {
         return None;
     }
     Some(SimplefinTransaction {
+        payee: text(node, "payee"),
         external_id: fit(text(node, "id")),
         date,
         amount,

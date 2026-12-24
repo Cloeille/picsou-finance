@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { CircleNotch } from '@phosphor-icons/react'
-import { Badge } from '@/components/ui/badge'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Text } from '@astryxdesign/core/Text'
 import PartitionBar, { PartitionBarSegment } from '@/components/ui/partition-bar'
 import { useSecurityInsight } from '@/features/accounts/hooks'
+import type { PriceLine } from '@/features/accounts/api'
 import type { WeightedSlice } from '@/types/api'
-import { cn, formatDate, formatPercent, translateInsightLabel } from '@/lib/utils'
-import { OTHERS_SLICE_COLOR, SLICE_PALETTE } from '@/lib/chart-palette'
+import { formatDate, formatPercent, translateInsightLabel } from '@/lib/utils'
+import { OTHERS_SLICE_COLOR, sliceColor } from '@/lib/chart-palette'
 
 // Two ways to render a composition, switchable via the view toggle:
 //  - "block": a wrapping grid of cards, one per slice, each with its own proportional bar.
@@ -15,101 +16,75 @@ import { OTHERS_SLICE_COLOR, SLICE_PALETTE } from '@/lib/chart-palette'
 type CompositionView = 'block' | 'line'
 
 // Shared palette with the portfolio breakdown so the same data reads the same way.
-const PALETTE = SLICE_PALETTE
 const OTHERS_COLOR = OTHERS_SLICE_COLOR
 
 interface HoldingInsightSectionProps {
   ticker: string | null
   name: string | null
   open: boolean
+  /** The line shown: the instrument its price follows stands in when its own insight is empty. */
+  line?: PriceLine | null
 }
 
-export function HoldingInsightSection({ ticker, name, open }: HoldingInsightSectionProps) {
+/**
+ * What a fund holds: its companies, countries and sectors, as bars. Shown for a fund only; a
+ * share's kind ("Stock", "ETF") is one of the position's facts, read from the same query.
+ */
+export function HoldingInsightSection({ ticker, name, open, line = null }: HoldingInsightSectionProps) {
   const { t, i18n } = useTranslation()
   const [view, setView] = useState<CompositionView>('line')
-  const { data, isLoading } = useSecurityInsight(ticker, name, open)
+  const { data, isLoading } = useSecurityInsight(ticker, name, open, line)
   const language = i18n?.resolvedLanguage ?? i18n?.language
 
-  if (!ticker) return null
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-6 border-t">
-        <CircleNotch className="size-4 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  // Demo mode / unknown tickers return an empty object → nothing to show.
-  if (!data || !data.assetType) return null
-
+  // Nothing while it loads: most lines are shares, which have no composition, and a placeholder
+  // would only make the panel jump when it goes away. Demo mode and unknown tickers return an
+  // empty object, which shows nothing either.
+  if (!ticker || isLoading || !data || !data.assetType) return null
   const composition = data.composition
+  if (!composition && data.assetType !== 'ETF') return null
 
   return (
-    <div className="space-y-4 pt-4 border-t">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">{t('holdings.insight.title')}</h3>
-        <Badge variant="outline">{t(`holdings.insight.assetTypes.${data.assetType}`)}</Badge>
+    <section className="flex flex-col gap-4 border-t border-border pt-5" aria-labelledby={`insight-${ticker}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Text id={`insight-${ticker}`} weight="semibold">{t('holdings.insight.title')}</Text>
+        {composition && (
+          <SegmentedControl
+            label={t('holdings.insight.view')}
+            value={view}
+            onChange={(v) => setView(v as CompositionView)}
+            size="sm"
+          >
+            <SegmentedControlItem value="line" label={t('holdings.insight.viewLine')} />
+            <SegmentedControlItem value="block" label={t('holdings.insight.viewBlock')} />
+          </SegmentedControl>
+        )}
       </div>
-
+      {/* Borrowed from the instrument whose price the line follows: said before anything of it. */}
+      {data.followed && (
+        <Text type="supporting" color="secondary">{t('holdings.insight.followed', { target: data.followed })}</Text>
+      )}
       {composition ? (
-        <div className="space-y-4">
-          <div className="flex justify-end">
-            <CompositionViewToggle view={view} onChange={setView} t={t} />
-          </div>
+        <div className="flex flex-col gap-4">
           <CompositionBar view={view} title={t('holdings.insight.companies')} slices={composition.companies} t={t} language={language} />
           <CompositionBar view={view} title={t('holdings.insight.countries')} slices={composition.countries} t={t} labelNs="holdings.insight.countryNames" language={language} />
           <CompositionBar view={view} title={t('holdings.insight.sectors')} slices={composition.sectors} t={t} labelNs="holdings.insight.sectorNames" language={language} />
+          {/* Where the breakdown comes from and how old it is, one a line: joined by « · », the
+              two read as one run. */}
           {(composition.source || composition.asOf) && (
-            <p className="text-xs text-muted-foreground">
-              {composition.source && t('holdings.insight.source', { source: composition.source })}
-              {composition.source && composition.asOf && ' · '}
-              {composition.asOf && t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}
-            </p>
+            <div className="flex flex-col">
+              {composition.source && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.source', { source: composition.source })}</Text>
+              )}
+              {composition.asOf && (
+                <Text type="supporting" color="secondary">{t('holdings.insight.asOf', { date: formatDate(composition.asOf) })}</Text>
+              )}
+            </div>
           )}
         </div>
-      ) : data.assetType === 'ETF' ? (
-        <p className="text-xs text-muted-foreground">{t('holdings.insight.unavailable')}</p>
-      ) : null}
-    </div>
-  )
-}
-
-interface CompositionViewToggleProps {
-  view: CompositionView
-  onChange: (view: CompositionView) => void
-  t: TFunction
-}
-
-// Segmented control aligned with DESIGN.md §5 (bordered bar + Emerald active pill, text-only).
-function CompositionViewToggle({ view, onChange, t }: CompositionViewToggleProps) {
-  const options = [
-    { value: 'block' as const, label: t('holdings.insight.viewBlock') },
-    { value: 'line' as const, label: t('holdings.insight.viewLine') },
-  ]
-  return (
-    <div
-      role="group"
-      aria-label={t('holdings.insight.title')}
-      className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
-    >
-      {options.map(({ value, label }) => (
-        <button
-          key={value}
-          type="button"
-          onClick={() => onChange(value)}
-          aria-pressed={view === value}
-          className={cn(
-            'inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[background-color,color]',
-            view === value
-              ? 'bg-primary text-primary-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <span>{label}</span>
-        </button>
-      ))}
-    </div>
+      ) : (
+        <Text type="supporting" color="secondary">{t('holdings.insight.unavailable')}</Text>
+      )}
+    </section>
   )
 }
 
@@ -134,15 +109,15 @@ function CompositionBar({ view, title, slices, t, labelNs, language }: Compositi
   const items: CompositionItem[] = namedSlices.map((slice, i) => ({
     label: labelOf(slice.label),
     percent: slice.percent,
-    color: PALETTE[i % PALETTE.length],
+    color: sliceColor(i),
   }))
   if (others > 0.5) {
     items.push({ label: t('holdings.insight.others'), percent: others, color: OTHERS_COLOR })
   }
 
   return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">{title}</p>
+    <div className="flex flex-col gap-2">
+      <Text type="supporting" color="secondary">{title}</Text>
       {view === 'block' ? <BlockView items={items} /> : <LineView items={items} />}
     </div>
   )

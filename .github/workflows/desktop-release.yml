@@ -12,6 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       tag: {description: 'Release tag', required: true, type: string}
+  # Publish nightly (nightly.yml): a commit of main without a release tag, attached to `nightly`.
+  workflow_call:
+    inputs:
+      tag: {description: 'Release that receives the installers', required: true, type: string}
+      ref: {description: 'Commit to build', required: true, type: string}
+      version: {description: 'Version to stamp', required: true, type: string}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: {required: true}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: {required: true}
 
 permissions: {contents: read}
 
@@ -35,11 +44,13 @@ jobs:
     timeout-minutes: 40
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      SOURCE_VERSION: ${{ inputs.version || github.event.release.tag_name || inputs.tag }}
+      REF: ${{ inputs.ref || format('refs/tags/{0}', github.event.release.tag_name || inputs.tag) }}
     defaults:
       run: {shell: bash}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, ref: "refs/tags/${{ env.TAG }}"}
+        with: {persist-credentials: false, ref: "${{ env.REF }}"}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: '3.12'}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -68,7 +79,7 @@ jobs:
       - name: Stamp the release version
         run: |
           # Assigned first: inside echo, a failed stamp would leave VERSION empty and the step green.
-          VERSION=$(python .github/scripts/desktop_release.py stamp "$TAG")
+          VERSION=$(python .github/scripts/desktop_release.py stamp "$SOURCE_VERSION")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Refresh the contributors snapshot
         env: {GH_TOKEN: "${{ github.token }}"}
@@ -117,16 +128,36 @@ jobs:
     permissions: {contents: write}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      NIGHTLY_VERSION: ${{ inputs.version }}
+      REF: ${{ inputs.ref || format('refs/tags/{0}', github.event.release.tag_name || inputs.tag) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, ref: "refs/tags/${{ env.TAG }}"}
+        with: {persist-credentials: false, ref: "${{ env.REF }}"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {pattern: "release-*", path: dist, merge-multiple: true}
+      # One prerelease, reused: a page per nightly would bury the releases. Never `latest`, which every
+      # stable install reads.
+      - name: Point the nightly prerelease at this commit
+        if: inputs.ref
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          if gh api "$repo/git/ref/tags/$TAG" --silent 2> /dev/null; then
+            gh api -X PATCH "$repo/git/refs/tags/$TAG" -f sha="$REF" -F force=true --silent
+          else
+            gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$REF" --silent
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --prerelease --latest=false --notes '' -R "$GITHUB_REPOSITORY"
       - name: Write latest.json and attach everything to the release
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           cd dist
-          mapfile -t pairs < <(cat platform* 2>/dev/null || true)
+          pairs=()
+          while read -r pair; do pairs+=("$pair"); done < <(cat platform* 2>/dev/null || true)
+          # For a nightly only: a release rebuilt by hand runs the script of its own tag, which may
+          # not know this argument.
+          if [ -n "$NIGHTLY_VERSION" ]; then pairs+=("version=$NIGHTLY_VERSION"); fi
           ls
           python3 ../.github/scripts/desktop_release.py manifest "$TAG" "$GITHUB_REPOSITORY" "${pairs[@]}" > latest.json
           cat latest.json
@@ -144,4 +175,20 @@ jobs:
           copy_stable 'Picsou-Windows-x64.exe' 'Picsou_*_x64-setup.exe' Picsou_*_x64-setup.exe
           copy_stable 'Picsou-Linux-x64.AppImage' 'Picsou_*_amd64.AppImage' Picsou_*_amd64.AppImage
           shopt -u nullglob
-          gh release upload "$TAG" *.exe *.AppImage *.app.tar.gz *.dmg *.sig latest.json --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" *.exe *.AppImage *.app.tar.gz *.dmg *.sig --clobber -R "$GITHUB_REPOSITORY"
+          # Last: an app that reads it finds every installer it names.
+          gh release upload "$TAG" latest.json --clobber -R "$GITHUB_REPOSITORY"
+      # After the new latest.json, which no longer names them.
+      - name: Describe the nightly and drop the previous installers
+        if: inputs.ref
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd dist
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --prerelease --title "Nightly $NIGHTLY_VERSION" -R "$GITHUB_REPOSITORY" --notes "Built from \`main\` before the next release, for testing. It can migrate your data, and an older version cannot open it afterwards.
+
+          [What it adds to $release]($url/compare/$release...$REF). The stable version is [$release]($url/releases/latest)."
+          gh release view "$TAG" --json assets --jq '.assets[].name' -R "$GITHUB_REPOSITORY" | while read -r asset; do
+            [ -e "$asset" ] || gh release delete-asset "$TAG" "$asset" --yes -R "$GITHUB_REPOSITORY"
+          done

@@ -119,6 +119,7 @@ async fn initiate(
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
     let generation = attempts.generation(member_id);
+    let sign_in = template().sign_in(&state, member_id);
     let response: SidecarInitiate =
         SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
             .post(
@@ -160,11 +161,12 @@ async fn initiate(
                 generation: attempts.generation(member_id),
             },
         );
+        template().wait_for_code(&state, member_id, Some(&id), sign_in);
         Some(id)
     } else {
         let session = non_blank(response.session_state, NO_SESSION)?;
         template()
-            .replace_and_queue(&state, member_id, session, false, |_| Ok(()))
+            .replace_and_queue(&state, member_id, sign_in, session, false, |_| Ok(()))
             .await?;
         attempts.forget_member(member_id);
         None
@@ -195,6 +197,7 @@ async fn complete(
         attempts.remove(id);
         pending
     };
+    let sign_in = template().resume_sign_in(&state, member_id, id);
     let result: Result<SidecarSessionState, _> =
         SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
             .post(
@@ -218,7 +221,7 @@ async fn complete(
     })?;
     let session = non_blank(response.session_state, NO_SESSION)?;
     let stored = template()
-        .replace_and_queue(&state, member_id, session, false, |_| Ok(()))
+        .replace_and_queue(&state, member_id, sign_in, session, false, |_| Ok(()))
         .await?;
     attempts.forget_member(member_id);
     Ok(AxumJson(SessionStatusResponse::of(&stored)))

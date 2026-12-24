@@ -6,7 +6,7 @@ SIDECARS := $(patsubst services/%/Dockerfile,%,$(wildcard services/*-auth/Docker
 REMOTE   ?= origin
 PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
-.PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
+.PHONY: help docs-index changelog prepare-release dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
         test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
         new-migration new-connector
 
@@ -28,8 +28,10 @@ help:
 	@echo "make test-sidecar SIDECAR=x    one sidecar image and its tests (x: $(firstword $(SIDECARS)), ...)"
 	@echo "make test-sidecars             the shared base, then every sidecar"
 	@echo "make test-repo [TEST=pattern]  the repository checks in .github/tests (docs, workflows, conventions; needs PyYAML)"
+	@echo "make docs-index                rewrite the tables of docs/INDEX.md from the notes (each release does it)"
 	@echo "make build [SERVICES=...]      the app and sidecar images, through Compose"
 	@echo "make changelog VERSION=x.y.z   move changelog.d/ and [Unreleased] into a [x.y.z] section"
+	@echo "make prepare-release [VERSION=x.y.z]  the release commit: changelog, versions, What's New to fill in"
 	@echo "make release VERSION=x.y.z     check CHANGELOG.md, tag, push the tag (CI publishes)"
 
 # --- dev ---------------------------------------------------------------------
@@ -127,8 +129,9 @@ integration-backend:
 
 test-frontend: lint-frontend unit-frontend
 
+# theme:check fails when the compiled Astryx theme (src/astryx/picsou.*) is older than its source.
 lint-frontend: | frontend/node_modules
-	cd frontend && bun run lint --max-warnings=0 && bun run typecheck
+	cd frontend && bun run lint --max-warnings=0 && bun run typecheck && bun run theme:check
 
 # CI runs one shard per job and checks the JSON reports together cover every test file.
 unit-frontend: | frontend/node_modules
@@ -198,9 +201,15 @@ build:
 # Same rule as the chart step in docker.yml: no leading zero in a numeric identifier.
 SEMVER_N := (0|[1-9][0-9]*)
 SEMVER_PRE := ($(SEMVER_N)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)
+docs-index:
+	$(PYTHON) .github/scripts/docs_index.py
+
 changelog:
 	@test -n "$(VERSION)" || { echo "usage: make changelog VERSION=x.y.z"; exit 1; }
 	python3 .github/scripts/changelog.py release $(VERSION) $$(date +%F)
+
+prepare-release:
+	$(PYTHON) .github/scripts/prepare_release.py $(VERSION)
 
 release:
 	@echo "$(VERSION)" | grep -Eq "^$(SEMVER_N)\.$(SEMVER_N)\.$(SEMVER_N)(-$(SEMVER_PRE)(\.$(SEMVER_PRE))*)?$$" \

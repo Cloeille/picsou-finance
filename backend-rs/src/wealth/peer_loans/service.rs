@@ -20,7 +20,7 @@ use crate::ledger::manual_transactions::{
 };
 use crate::ledger::model::{
     Account, AccountType, PeerLoanRatePeriod, PeerLoanRepayment, PeerLoanRepaymentKind,
-    PeerLoanTerms, TransactionType,
+    PeerLoanTerms, Transaction, TransactionType,
 };
 use crate::ledger::peer_loans::{self, PeerLoanError};
 use crate::ledger::snapshots;
@@ -306,6 +306,7 @@ pub async fn create_from_transaction(
         return Err(bad("Only a cash movement can fund a peer loan"));
     }
     require_eur(&source, "fund a peer loan")?;
+    require_eur_row(&transaction, "fund a peer loan")?;
     if repo::lending_transaction_linked(&mut tx, transaction.id).await? {
         return Err(bad("This transaction is already linked to a peer loan"));
     }
@@ -588,6 +589,7 @@ pub async fn add_repayment_from_transaction(
         return Err(bad("Only a cash movement can repay a peer loan"));
     }
     require_eur(&source, "repay a peer loan")?;
+    require_eur_row(&transaction, "repay a peer loan")?;
     if repo::cash_transaction_linked(&mut tx, transaction.id).await? {
         return Err(bad("This transaction is already linked to a repayment"));
     }
@@ -871,7 +873,8 @@ async fn sync_lending_leg(
 }
 
 /// Mirrors one repayment on the manual cash account: capital is a transfer, interest is real
-/// income left uncategorised so the cashflow counts it by sign; a write-off moves no cash.
+/// income, typed `INTEREST` so transfer pairing leaves it alone and left uncategorised so the
+/// cashflow counts it by sign; a write-off moves no cash.
 async fn sync_repayment_leg(
     conn: &mut DbHandle<'_>,
     ctx: &mut WriteContext<'_>,
@@ -899,7 +902,11 @@ async fn sync_repayment_leg(
             format!("Remboursement — {}", account.name)
         }),
         amount: Some(repayment.amount),
-        tx_type: Some(TransactionType::Deposit),
+        tx_type: Some(if interest {
+            TransactionType::Interest
+        } else {
+            TransactionType::Deposit
+        }),
         currency: Some("EUR".to_owned()),
         category_id: if interest {
             None
@@ -927,8 +934,8 @@ async fn sync_repayment_leg(
             update_transaction(
                 conn,
                 ctx.entry(),
-                linked.id,
-                cash_id,
+                &ctx.categorization.knowledge_base,
+                (linked.id, cash_id),
                 ctx.member_id,
                 &leg,
                 no_instrument,
@@ -1085,6 +1092,17 @@ fn require_eur(account: &Account, action: &str) -> AppResult<()> {
         return Err(bad(format!(
             "Only a EUR cash account can {action} (this one is in {})",
             account.currency
+        )));
+    }
+    Ok(())
+}
+
+/// A euro account can hold a row in another currency, and the loan would take its amount for euros.
+fn require_eur_row(transaction: &Transaction, action: &str) -> AppResult<()> {
+    let currency = transaction.native_currency.trim();
+    if !currency.is_empty() && !currency.eq_ignore_ascii_case("EUR") {
+        return Err(bad(format!(
+            "Only a EUR transaction can {action} (this one is in {currency})"
         )));
     }
     Ok(())

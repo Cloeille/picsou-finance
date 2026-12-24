@@ -2,8 +2,10 @@
 
     stamp TAG                                 sets the desktop and backend crate versions to the tag's, prints it
     check-versions [EXPECTED]                 verifies frontend/package.json and Rust manifests/lockfiles match
+    nightly-version DATE                      the version of a nightly of the commit made at that date
     config PUBKEY REPO                        the `tauri build --config` overlay of a release build
-    manifest TAG REPO PLATFORM=INSTALLER...   latest.json (each INSTALLER.sig beside it)
+    manifest TAG REPO [version=VERSION] PLATFORM=INSTALLER...
+                                              latest.json (each INSTALLER.sig beside it)
 """
 
 from datetime import datetime, timezone
@@ -133,8 +135,26 @@ def check_versions(expected=None, root=ROOT):
     return target
 
 
+def nightly_version(date, root=ROOT):
+    """`1.3.16` and `2026-12-23T10:16:28Z` -> `1.3.17-nightly.202612231016`.
+
+    A prerelease of the next patch: above the release it follows, below the one it announces, so an
+    app on a nightly is offered that release. The commit's date makes a later nightly newer, and
+    the same commit published twice the same version.
+    """
+    released = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))["version"]
+    major, minor, patch = version(released).split("-")[0].split(".")
+    stamp = datetime.fromisoformat(date).astimezone(timezone.utc).strftime("%Y%m%d%H%M")
+    return f"{major}.{minor}.{int(patch) + 1}-nightly.{stamp}"
+
+
 def endpoint(repo):
     return f"https://github.com/{repo}/releases/latest/download/latest.json"
+
+
+def nightly_endpoint(repo):
+    """The `nightly` prerelease. `releases/latest` never lands on a prerelease."""
+    return f"https://github.com/{repo}/releases/download/nightly/latest.json"
 
 
 def config(pubkey, repo):
@@ -148,13 +168,17 @@ def config(pubkey, repo):
                 "endpoints": [endpoint(repo)],
                 # A progress window, no question: the user already chose Install in the tray.
                 "windows": {"installMode": "passive"},
-            }
+            },
+            # Not among `endpoints`: the plugin falls back from one to the next, so a failed check
+            # of the releases would offer a nightly to everyone. `update.rs` reads it.
+            "picsou": {"nightlyEndpoint": nightly_endpoint(repo)},
         },
     }
 
 
-def manifest(tag, repo, installers, now=None):
-    """installers: {updater platform: installer path}, each with its `.sig` beside it."""
+def manifest(tag, repo, installers, now=None, value=None):
+    """installers: {updater platform: installer path}, each with its `.sig` beside it.
+    value: the version when the tag does not name it, which is a nightly."""
     platforms = {}
     for platform, installer in sorted(installers.items()):
         installer = Path(installer)
@@ -169,7 +193,7 @@ def manifest(tag, repo, installers, now=None):
         raise SystemExit(f"latest.json needs {sorted(PLATFORMS)}, got {sorted(platforms)}")
     date = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
-        "version": version(tag),
+        "version": version(value or tag),
         "notes": f"https://github.com/{repo}/releases/tag/{quote(tag)}",
         "pub_date": date,
         "platforms": platforms,
@@ -184,11 +208,14 @@ def main(argv):
             print(check_versions())
         case ["check-versions", expected]:
             print(check_versions(expected))
+        case ["nightly-version", date]:
+            print(nightly_version(date))
         case ["config", pubkey, repo]:
             print(json.dumps(config(pubkey, repo)))
         case ["manifest", tag, repo, *installers]:
             pairs = dict(item.split("=", 1) for item in installers if "=" in item)
-            print(json.dumps(manifest(tag, repo, pairs), indent=2))
+            value = pairs.pop("version", None)
+            print(json.dumps(manifest(tag, repo, pairs, value=value), indent=2))
         case _:
             raise SystemExit(__doc__)
 

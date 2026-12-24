@@ -7,6 +7,102 @@ import type { WhatsNewRelease } from './whats-new-latest'
  */
 export const WHATS_NEW_ARCHIVE: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.15',
+    date: '2026-12-20',
+    summary: {
+      fr: 'Le compte La Première Brique liste vos prêts, leurs échéances et ce qu’ils vous remboursent chaque mois. Le thème sombre passe au gris, et les pages donnent un chiffre par ligne.',
+      en: 'Your La Première Brique account lists your loans, their instalments and what they pay you back each month. The dark theme turns grey, and pages show one figure a line.',
+      de: 'Dein La-Première-Brique-Konto listet deine Darlehen, ihre Raten und was sie dir jeden Monat zurückzahlen. Das dunkle Design wird grau, und die Seiten zeigen eine Zahl pro Zeile.',
+      es: 'Tu cuenta de La Première Brique muestra tus préstamos, sus cuotas y lo que te devuelven cada mes. El tema oscuro pasa a gris y las páginas muestran una cifra por línea.',
+    },
+    highlights: {
+      fr: [
+        'Chaque prêt s’ouvre sur sa fiche : ses conditions, le capital restant dû au fil du temps et tout son échéancier. Les prêts remboursés passent dans « Prêts terminés » avec ce qu’ils vous ont rapporté.',
+        'La liste des comptes indique de nouveau quand chaque compte connecté s’est synchronisé, et le signale en avertissement après deux jours sans synchronisation.',
+        'Quand « Masquer les montants » est actif, les formulaires de modification masquent aussi les montants enregistrés, jusqu’à ce que l’œil à côté du champ les affiche.',
+        'Un mot de passe Finary refusé ne bloque plus l’onglet Finary : Picsou le vérifie auprès de Finary avant de l’enregistrer.',
+      ],
+      en: [
+        'Each loan opens on its own sheet: its terms, the capital still owed over time and its whole schedule. Repaid loans move to “Finished loans” with what they made you.',
+        'The accounts list says again when each connected account last synced, and turns it into a warning after two days without a sync.',
+        'With “Hide amounts” on, edit forms hide the stored amounts too, until the eye beside the field shows them.',
+        'A Finary password Finary refuses no longer locks the Finary tab: Picsou checks it with Finary before saving it.',
+      ],
+      de: [
+        'Jedes Darlehen öffnet sich mit eigenem Blatt: seine Bedingungen, das noch geschuldete Kapital im Zeitverlauf und sein ganzer Tilgungsplan. Zurückgezahlte Darlehen wandern zu „Beendete Darlehen“, mit dem, was sie dir eingebracht haben.',
+        'Die Kontenliste zeigt wieder, wann jedes verbundene Konto zuletzt synchronisiert wurde, und warnt nach zwei Tagen ohne Synchronisierung.',
+        'Ist „Beträge ausblenden“ aktiv, verbergen auch die Bearbeitungsformulare die gespeicherten Beträge, bis das Auge neben dem Feld sie anzeigt.',
+        'Ein von Finary abgelehntes Passwort sperrt den Finary-Tab nicht mehr: Picsou prüft es bei Finary, bevor es gespeichert wird.',
+      ],
+      es: [
+        'Cada préstamo se abre en su propia ficha: sus condiciones, el capital pendiente a lo largo del tiempo y todo su calendario. Los préstamos devueltos pasan a «Préstamos terminados» con lo que te han rendido.',
+        'La lista de cuentas vuelve a indicar cuándo se sincronizó por última vez cada cuenta conectada, y lo marca como aviso tras dos días sin sincronizar.',
+        'Con «Ocultar importes» activado, los formularios de edición también ocultan los importes guardados, hasta que el ojo junto al campo los muestra.',
+        'Una contraseña de Finary rechazada ya no bloquea la pestaña de Finary: Picsou la comprueba con Finary antes de guardarla.',
+      ],
+    },
+  },
+  {
+    version: '1.3.14',
+    date: '2026-12-17',
+    summary: {
+      fr: 'Toutes les pages et les fenêtres de Picsou ont été redessinées. Chaque bouton dit ce qu’il fait, et sur téléphone vous passez d’une page à l’autre par des onglets nommés en bas de l’écran.',
+      en: 'Every page and window of Picsou has been redrawn. Each button says what it does, and on a phone you move between pages with named tabs at the bottom of the screen.',
+      de: 'Alle Seiten und Fenster von Picsou wurden neu gestaltet. Jede Schaltfläche sagt, was sie tut, und auf dem Handy wechselst du die Seiten über benannte Tabs am unteren Bildschirmrand.',
+      es: 'Todas las páginas y ventanas de Picsou se han rediseñado. Cada botón dice lo que hace y, en el móvil, cambias de página con pestañas con nombre en la parte inferior de la pantalla.',
+    },
+    highlights: {
+      fr: [
+        'L’accueil réunit votre patrimoine, son évolution sur la période choisie et sa courbe dans une seule carte. À côté, « À traiter » liste ce qui attend une décision : une banque à reconnecter, des opérations à classer, un paiement récurrent à confirmer.',
+        'Dans Budget, une opération se classe en un geste, et un classement peut être annulé.',
+        'Les opérations de votre portefeuille La Première Brique sont importées comme des transactions.',
+      ],
+      en: [
+        'The home page puts your net worth, its change over the chosen period and its curve in one card. Beside it, “To do” lists what awaits a decision: a bank to reconnect, operations to categorize, a recurring payment to confirm.',
+        'In Budget, an operation is categorized in one gesture, and a categorization can be undone.',
+        'The operations of your La Première Brique wallet are imported as transactions.',
+      ],
+      de: [
+        'Die Startseite zeigt dein Vermögen, seine Entwicklung im gewählten Zeitraum und seinen Verlauf in einer Karte. Daneben listet „Zu erledigen“ auf, was auf eine Entscheidung wartet: eine Bank, die neu verbunden werden muss, Umsätze zum Kategorisieren, eine wiederkehrende Zahlung zum Bestätigen.',
+        'Im Budget kategorisierst du einen Umsatz mit einem Handgriff, und eine Kategorisierung lässt sich rückgängig machen.',
+        'Die Umsätze deiner La-Première-Brique-Geldbörse werden als Transaktionen importiert.',
+      ],
+      es: [
+        'El inicio reúne tu patrimonio, su evolución en el periodo elegido y su curva en una sola tarjeta. Al lado, «Pendiente» muestra lo que espera una decisión: un banco que reconectar, movimientos que clasificar, un pago recurrente que confirmar.',
+        'En Presupuesto, un movimiento se clasifica con un solo gesto y una clasificación se puede deshacer.',
+        'Los movimientos de tu monedero de La Première Brique se importan como transacciones.',
+      ],
+    },
+  },
+  {
+    version: '1.3.13',
+    date: '2026-12-15',
+    summary: {
+      fr: 'Dans les paramètres de la version web, choisissez « Installer Picsou » pour ouvrir Picsou depuis votre écran d’accueil ou le menu Démarrer.',
+      en: 'Choose “Install Picsou” in the web app’s settings to launch Picsou from your home screen or Start menu.',
+      de: 'Wähle in den Einstellungen der Web-App „Picsou installieren“, um Picsou vom Home-Bildschirm oder über das Startmenü zu öffnen.',
+      es: 'Elige «Instalar Picsou» en los ajustes de la versión web para abrir Picsou desde la pantalla de inicio o el menú Inicio.',
+    },
+    highlights: {
+      fr: [
+        'Sur iPhone ou iPad, le guide vous montre comment ajouter Picsou à l’écran d’accueil depuis le menu Partager de Safari.',
+        'Sous Windows, confirmez l’installation dans Edge ou Chrome. Si le navigateur ne propose pas l’installation directement, Picsou vous indique où la trouver.',
+      ],
+      en: [
+        'On iPhone or iPad, the guide shows you how to add Picsou to your home screen from Safari’s Share menu.',
+        'On Windows, confirm the installation in Edge or Chrome. If the browser doesn’t show a prompt, Picsou shows you where to find the install option.',
+      ],
+      de: [
+        'Auf dem iPhone oder iPad zeigt dir die Anleitung, wie du Picsou über das Teilen-Menü in Safari zum Home-Bildschirm hinzufügst.',
+        'Unter Windows bestätigst du die Installation in Edge oder Chrome. Falls der Browser keinen Dialog öffnet, zeigt dir Picsou, wo du die Installationsoption findest.',
+      ],
+      es: [
+        'En el iPhone o el iPad, la guía te explica cómo añadir Picsou a la pantalla de inicio desde el menú Compartir de Safari.',
+        'En Windows, confirma la instalación en Edge o Chrome. Si el navegador no muestra el aviso, Picsou te indica dónde encontrar la opción de instalación.',
+      ],
+    },
+  },
+  {
     version: '1.3.12',
     date: '2026-12-14',
     summary: {

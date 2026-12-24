@@ -9,11 +9,12 @@ import { useConnectorError } from './use-connector-error'
 /**
  * The completion request got no answer from the backend: iOS drops it while
  * Safari sits in the background, which is exactly when the user is approving
- * the push in the bank's app. The backend carries on regardless.
+ * the push in the bank's app. The backend carries on regardless. A proxy that gives up first
+ * answers 502 or 504, or 524 for Cloudflare.
  */
 export function isLostRequest(value: unknown) {
   const httpStatus = getErrorStatus(value)
-  return httpStatus === undefined || httpStatus === 502 || httpStatus === 504
+  return httpStatus === undefined || [502, 504, 524].includes(httpStatus)
 }
 
 /** Whole seconds of a `Retry-After` header, from a plain object or AxiosHeaders. */

@@ -7,7 +7,7 @@
 //! - Reparking on wrong OTP up to `MAX_CODE_ATTEMPTS`
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -21,6 +21,7 @@ use crate::native_sidecars::NativeError;
 pub(crate) struct LoginState {
     pub verifier: String,
     pub oauth_state: String,
+    pub redirect_uri: String,
     pub csrf: String,
     pub device_id: String,
     pub verification_url: String,
@@ -55,12 +56,24 @@ impl PendingEntry {
     }
 }
 
+#[derive(Debug, Default)]
+struct Attempts {
+    parked: HashMap<String, PendingEntry>,
+    /// The attempts [`PendingStore::take`] handed out, with their creation times: one missing here
+    /// was cancelled while its code was being checked, so it is not parked again.
+    taken: HashMap<String, DateTime<Utc>>,
+}
+
 #[derive(Debug)]
 pub(crate) struct PendingStore {
     ttl: Duration,
     max_size: usize,
     clock: Arc<dyn Clock>,
-    entries: Mutex<HashMap<String, PendingEntry>>,
+    attempts: Mutex<Attempts>,
+}
+
+fn full() -> NativeError {
+    NativeError::new(StatusCode::SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE")
 }
 
 impl PendingStore {
@@ -69,8 +82,12 @@ impl PendingStore {
             ttl,
             max_size,
             clock,
-            entries: Mutex::new(HashMap::new()),
+            attempts: Mutex::new(Attempts::default()),
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Attempts> {
+        self.attempts.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn cutoff(&self) -> DateTime<Utc> {
@@ -78,23 +95,26 @@ impl PendingStore {
         self.clock.now() - ttl
     }
 
-    fn sweep_locked(entries: &mut HashMap<String, PendingEntry>, cutoff: DateTime<Utc>) {
-        entries.retain(|_, entry| entry.created_at >= cutoff);
+    fn sweep_locked(attempts: &mut Attempts, cutoff: DateTime<Utc>) {
+        attempts
+            .parked
+            .retain(|_, entry| entry.created_at >= cutoff);
+        attempts.taken.retain(|_, created_at| *created_at >= cutoff);
     }
 
     /// Park immediately if there is room, reclaiming expired entries only when full.
     pub fn put(&self, process_id: String, entry: PendingEntry) -> bool {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if entries.len() < self.max_size {
-            entries.insert(process_id, entry);
-            return true;
+        self.park(&mut self.lock(), process_id, entry)
+    }
+
+    fn park(&self, attempts: &mut Attempts, process_id: String, entry: PendingEntry) -> bool {
+        if attempts.parked.len() >= self.max_size {
+            Self::sweep_locked(attempts, self.cutoff());
+            if attempts.parked.len() >= self.max_size {
+                return false;
+            }
         }
-        let cutoff = self.cutoff();
-        Self::sweep_locked(&mut entries, cutoff);
-        if entries.len() >= self.max_size {
-            return false;
-        }
-        entries.insert(process_id, entry);
+        attempts.parked.insert(process_id, entry);
         true
     }
 
@@ -103,22 +123,32 @@ impl PendingStore {
         if self.put(process_id, entry) {
             Ok(())
         } else {
-            Err(NativeError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "UPSTREAM_UNAVAILABLE",
-            ))
+            Err(full())
         }
     }
 
-    /// Re-park a retry; if parking fails, the entry is dropped immediately.
+    /// Re-park a retry; if parking fails, or the attempt was cancelled since it was taken, the
+    /// entry is dropped immediately.
     pub fn repark(&self, process_id: String, entry: PendingEntry) -> Result<(), NativeError> {
-        self.put_or_raise(process_id, entry)
+        // One lock for both: a cancel in between would find the attempt neither taken nor parked.
+        let mut attempts = self.lock();
+        if attempts.taken.remove(&process_id).is_none() {
+            return Err(NativeError::new(StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED"));
+        }
+        if self.park(&mut attempts, process_id, entry) {
+            Ok(())
+        } else {
+            Err(full())
+        }
     }
 
     /// Mark an initiating slot as ready once `/initiate` finishes sending the code.
-    pub fn mark_ready(&self, process_id: &str, state: LoginState) -> bool {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = entries.get_mut(process_id) {
+    pub fn mark_ready(&self, process_id: &str, client: reqwest::Client, state: LoginState) -> bool {
+        let cutoff = self.cutoff();
+        if let Some(entry) = self.lock().parked.get_mut(process_id)
+            && entry.created_at >= cutoff
+        {
+            entry.client = client;
             entry.state = Some(state);
             entry.ready = true;
             true
@@ -129,32 +159,33 @@ impl PendingStore {
 
     /// Transfer a live entry to its caller, dropping an expired one instead of returning it.
     pub fn take(&self, process_id: &str) -> Option<PendingEntry> {
-        let entry = {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            entries.remove(process_id)
-        };
-        let entry = entry?;
+        let mut attempts = self.lock();
+        let entry = attempts.parked.remove(process_id)?;
         if entry.created_at < self.cutoff() {
             return None;
         }
+        attempts
+            .taken
+            .insert(process_id.to_owned(), entry.created_at);
         Some(entry)
     }
 
-    /// Drop a pending entry, freeing its slot at once. Idempotent.
+    /// End an attempt, freeing its slot at once: one [`Self::take`] handed out is not parked
+    /// again. Idempotent.
     pub fn close(&self, process_id: &str) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.remove(process_id);
+        let mut attempts = self.lock();
+        attempts.parked.remove(process_id);
+        attempts.taken.remove(process_id);
     }
 
     /// Reclaim all expired entries.
     pub fn expire(&self) {
         let cutoff = self.cutoff();
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        Self::sweep_locked(&mut entries, cutoff);
+        Self::sweep_locked(&mut self.lock(), cutoff);
     }
 
     #[cfg(test)]
     pub fn len(&self) -> usize {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.lock().parked.len()
     }
 }

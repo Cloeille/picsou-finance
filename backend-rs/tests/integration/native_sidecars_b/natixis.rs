@@ -26,6 +26,7 @@ use picsou::native_sidecars::natixis::{
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
 use tracing_subscriber::fmt::MakeWriter;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -35,6 +36,8 @@ const EMAIL: &str = "saver@example.org";
 const PASSWORD: &str = "pw-12345678";
 const CODE: &str = "424242";
 const CSRF: &str = "csrf-value-0123456789";
+const CAISSE_EPARGNE_REDIRECT_URI: &str =
+    "https://epargnants.caisse-epargne.interepargne.natixis.fr/";
 const SAML_VALUE: &str = "saml-response-value";
 const AUTH_CODE: &str = "authorization-code-value";
 const ACCESS_TOKEN: &str = "access-token-value";
@@ -1235,10 +1238,17 @@ struct FakeState {
     investment_demand: Value,
     returned_refresh_token: String,
     oauth_state: Option<String>,
+    redirect_uris: Vec<String>,
+    partner_redirect: Option<&'static str>,
+    repeat_partner_redirect: bool,
     requests: Vec<(String, String)>,
     require_sso_cookie: bool,
     cookie_counter: usize,
     seen_complete_cookies: Vec<String>,
+    /// Told that the code check started; its answer then takes a moment.
+    verification_started: Option<Arc<Notify>>,
+    /// Passes the attempt's lifetime while the code is sent.
+    expire_while_sending: Option<Arc<FixedClock>>,
     idp_override: Option<IdpOverride>,
     expected_company_number: Option<u64>,
     recorded_mode_searches: Vec<Value>,
@@ -1276,10 +1286,15 @@ impl FakeState {
             investment_demand: fixture_investment_demand(),
             returned_refresh_token: REFRESH_TOKEN.to_owned(),
             oauth_state: None,
+            redirect_uris: Vec::new(),
+            partner_redirect: None,
+            repeat_partner_redirect: false,
             requests: Vec::new(),
             require_sso_cookie: false,
             cookie_counter: 0,
             seen_complete_cookies: Vec::new(),
+            verification_started: None,
+            expire_while_sending: None,
             idp_override: None,
             expected_company_number: None,
             recorded_mode_searches: Vec::new(),
@@ -1310,7 +1325,12 @@ impl Respond for FakeResponder {
                     st.oauth_state = Some(v.into_owned());
                 } else if k == "code_challenge" {
                     st.code_challenge = Some(v.into_owned());
+                } else if k == "redirect_uri" {
+                    st.redirect_uris.push(v.into_owned());
                 }
+            }
+            if st.partner_redirect.is_some() && request.headers.contains_key("cookie") {
+                return ResponseTemplate::new(400);
             }
             let html = st.authorize_html.clone().unwrap_or_else(|| {
                 format!(
@@ -1364,6 +1384,18 @@ impl Respond for FakeResponder {
                 return ResponseTemplate::new(ov.status).set_body_json(ov.body.clone());
             }
             if path == "/auth/v1/authenticationModes/search" {
+                if let Some(target) = st.partner_redirect
+                    && (st.repeat_partner_redirect
+                        || st.redirect_uris.last().map(String::as_str)
+                            != Some(CAISSE_EPARGNE_REDIRECT_URI))
+                {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "errors": [{
+                            "code": "REDIRECT",
+                            "additionalInformation": { "redirectUri": target },
+                        }],
+                    }));
+                }
                 let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
                 st.recorded_mode_searches.push(body.clone());
                 if let Some(expected) = st.expected_company_number {
@@ -1401,6 +1433,9 @@ impl Respond for FakeResponder {
                 return ResponseTemplate::new(200).set_body_json(st.strong_modes.clone());
             }
             if path == "/auth/v1/strongAuthentications" {
+                if let Some(clock) = st.expire_while_sending.take() {
+                    clock.advance(Duration::from_secs(3600));
+                }
                 return ResponseTemplate::new(201).set_body_json(json!({
                     "id": "attempt-1",
                     "mode": "SMS",
@@ -1414,8 +1449,15 @@ impl Respond for FakeResponder {
                     st.seen_complete_cookies.push(cookie.to_owned());
                 }
                 if st.code_status != 201 {
-                    return ResponseTemplate::new(st.code_status)
+                    let refused = ResponseTemplate::new(st.code_status)
                         .set_body_json(json!({ "errors": [{ "code": "invalid_code" }] }));
+                    return match st.verification_started.take() {
+                        Some(started) => {
+                            started.notify_one();
+                            refused.set_delay(Duration::from_millis(300))
+                        }
+                        None => refused,
+                    };
                 }
                 return ResponseTemplate::new(201).set_body_json(json!({ "id": VERIFICATION_ID }));
             }
@@ -1454,7 +1496,11 @@ impl Respond for FakeResponder {
 
         if method == "POST" && path == "/api/oauth/authorize" {
             let state_val = st.oauth_state.clone().unwrap_or_default();
-            let location = format!("{DEFAULT_REDIRECT_URI}?code={AUTH_CODE}&state={state_val}");
+            let redirect_uri = st
+                .redirect_uris
+                .last()
+                .map_or(DEFAULT_REDIRECT_URI, String::as_str);
+            let location = format!("{redirect_uri}?code={AUTH_CODE}&state={state_val}");
             return ResponseTemplate::new(302).insert_header("location", location);
         }
 
@@ -1463,7 +1509,9 @@ impl Respond for FakeResponder {
             if form.get("grant_type").map(String::as_str) == Some("authorization_code") {
                 let verifier = form.get("code_verifier").cloned().unwrap_or_default();
                 let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-                if st.code_challenge.as_deref() != Some(digest.as_str()) {
+                if st.code_challenge.as_deref() != Some(digest.as_str())
+                    || form.get("redirect_uri") != st.redirect_uris.last()
+                {
                     return ResponseTemplate::new(400)
                         .set_body_json(json!({ "error": "invalid_grant" }));
                 }
@@ -1599,6 +1647,68 @@ impl Harness {
                 Some(json!({ "sessionState": session })),
             )
             .await
+    }
+}
+
+#[tokio::test]
+async fn partner_redirect_restarts_login_and_completes_sms() {
+    let h = Harness::start().await;
+    {
+        let mut st = h.state.lock().unwrap();
+        st.partner_redirect = Some(CAISSE_EPARGNE_REDIRECT_URI);
+        st.require_sso_cookie = true;
+    }
+
+    let response = h.login().await.unwrap();
+    let session = parse_session(response["sessionState"].as_str().unwrap()).unwrap();
+    assert_eq!(session.refresh_token, REFRESH_TOKEN);
+
+    let st = h.state.lock().unwrap();
+    assert_eq!(
+        st.redirect_uris,
+        [DEFAULT_REDIRECT_URI, CAISSE_EPARGNE_REDIRECT_URI]
+    );
+    assert_eq!(
+        st.requests
+            .iter()
+            .filter(|(_, path)| path == "/auth/v1/authenticate")
+            .count(),
+        1,
+    );
+    assert_eq!(st.seen_complete_cookies, ["SSO_SESSION=sess-2"]);
+}
+
+#[tokio::test]
+async fn partner_redirect_is_limited_to_one_retry_on_the_known_portal() {
+    for (target, expected_attempts) in [
+        (CAISSE_EPARGNE_REDIRECT_URI, 2),
+        (
+            "https://epargnants.caisse-epargne.interepargne.natixis.fr.example.org/",
+            1,
+        ),
+    ] {
+        let h = Harness::start().await;
+        {
+            let mut st = h.state.lock().unwrap();
+            st.partner_redirect = Some(target);
+            st.repeat_partner_redirect = true;
+        }
+
+        let error = h.initiate().await.unwrap_err();
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                "UPSTREAM_FORMAT_CHANGED".to_owned()
+            )
+        );
+        let st = h.state.lock().unwrap();
+        assert_eq!(st.redirect_uris.len(), expected_attempts);
+        assert!(
+            st.requests
+                .iter()
+                .all(|(_, path)| path != "/auth/v1/authenticate")
+        );
     }
 }
 
@@ -1995,6 +2105,49 @@ async fn refresh_token_rotation_voice_fallback_cancel_and_capacity_limit() {
             .requests
             .iter()
             .any(|(_, p)| p == "/auth/v1/strongAuthentications")
+    );
+}
+
+#[tokio::test]
+async fn a_login_cancelled_while_a_wrong_code_is_checked_accepts_no_other_code() {
+    let h = Harness::start().await;
+    let login = h.initiate().await.unwrap();
+    let started = Arc::new(Notify::new());
+    {
+        let mut st = h.state.lock().unwrap();
+        st.code_status = 400;
+        st.verification_started = Some(started.clone());
+    }
+    let complete = |code: &'static str| {
+        let body = json!({ "processId": login["processId"], "code": code });
+        h.sidecar.call(Method::POST, "/complete", Some(body))
+    };
+    let cancel = async {
+        started.notified().await;
+        let body = json!({ "processId": login["processId"] });
+        h.sidecar
+            .call_raw(Method::POST, "/cancel", Some(body))
+            .await
+            .unwrap()
+    };
+    let (wrong, cancelled) = tokio::join!(complete("111111"), cancel);
+    assert_eq!(cancelled.status, StatusCode::NO_CONTENT);
+    h.state.lock().unwrap().code_status = 201;
+    for response in [wrong, complete(CODE).await] {
+        assert_eq!(
+            response.unwrap_err(),
+            (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED".to_owned())
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_expired_while_its_code_was_sent_asks_for_no_code() {
+    let h = Harness::start().await;
+    h.state.lock().unwrap().expire_while_sending = Some(h.clock.clone());
+    assert_eq!(
+        h.initiate().await.unwrap_err(),
+        (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED".to_owned())
     );
 }
 
@@ -2455,11 +2608,14 @@ impl<'a> MakeWriter<'a> for CaptureWriter {
 #[tokio::test]
 async fn log_hygiene_never_logs_sensitive_values() {
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2514,10 +2670,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
         REFRESH_TOKEN,
         VERIFICATION_ID,
     ] {
-        assert!(
-            !logged.contains(secret),
-            "sensitive value leaked into logs: {secret}"
-        );
+        super::assert_log_excludes(&logged, secret);
     }
 }
 
@@ -2537,11 +2690,14 @@ async fn login_step_rejections_log_sanitized_error_codes() {
     let secret_msg = "upstream-message-must-not-be-logged";
 
     let writer = CaptureWriter::default();
+    // Timestamp digits can match the synthetic values checked below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2608,10 +2764,10 @@ async fn login_step_rejections_log_sanitized_error_codes() {
         let logged = String::from_utf8(writer.buf.lock().unwrap().clone()).unwrap();
         assert!(
             logged.contains(&format!("{step} answered {up_status} codes=[{up_code}]")),
-            "{logged}"
+            "expected the sanitized rejection for step {step}"
         );
         for forbidden in [secret_msg, "bad-code", EMAIL, PASSWORD, CODE, CSRF] {
-            assert!(!logged.contains(forbidden), "leaked {forbidden:?}");
+            super::assert_log_excludes(&logged, forbidden);
         }
     }
 

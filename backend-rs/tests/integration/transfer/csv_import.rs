@@ -301,6 +301,41 @@ async fn balance(app: &TestApp, account_id: i64) -> Decimal {
 }
 
 #[tokio::test]
+async fn editing_an_imported_description_refreshes_the_list_label_and_brand_only() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    let content = "Date;Libellé;Débit;Crédit\n02/11/2024;CB CARREFOUR MARCH�;45,30;\n";
+    let import = statement_import(&client, checking.id, content, false).await;
+    assert_eq!(import.status, 201, "{}", import.text());
+    let path = format!("/api/accounts/{}/transactions", checking.id);
+    let list = client.get(&path).send().await.json();
+    let original = &list[0];
+    assert!(original["merchantBrandId"].is_number());
+    assert!(original["categoryId"].is_number());
+    let id = original["id"].as_i64().unwrap();
+    // Renaming to a local shop must also clear the old logo. A later rename may match again.
+    for (description, label, branded) in [
+        ("CB MARCHÉ BLEU", "Marché Bleu", false),
+        ("CB CARREFOUR MARCHÉ", "Carrefour Marché", true),
+    ] {
+        let response = client
+            .put(&format!("{path}/{id}"))
+            .json(&json!({"description":description, "date":"2024-11-02", "amount":-45.30}))
+            .send()
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        let refreshed = client.get(&path).send().await.json();
+        for row in [&response.json(), &refreshed[0]] {
+            assert_eq!(row["description"], description);
+            assert_eq!(row["merchantLabel"], label);
+            assert_eq!(row["merchantBrandId"].is_number(), branded);
+            assert_eq!(row["categoryId"], original["categoryId"]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_statement_preview_on_a_checking_account_guesses_label_debit_and_credit() {
     let app = TestApp::with_admin().await;
     let client = app.login_admin().await;

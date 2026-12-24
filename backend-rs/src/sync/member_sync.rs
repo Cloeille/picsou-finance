@@ -6,10 +6,12 @@ use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use futures::FutureExt;
 
 use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
 use crate::AppState;
+use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
 
@@ -38,10 +40,12 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::Cic.source(),
     SidecarBank::Corum.source(),
     SidecarBank::Natixis.source(),
+    SidecarBank::Linxea.source(),
     SidecarBank::CaisseEpargne.source(),
     SidecarBank::BanquePopulaire.source(),
     SidecarBank::Lbp.source(),
     SidecarBank::Bnp.source(),
+    SidecarBank::Bricks.source(),
     SidecarBank::PremiereBrique.source(),
     SidecarBank::Sofidy.source(),
     "louve",
@@ -84,25 +88,41 @@ pub async fn resync_for_user(
     member_id: i64,
     sources: Option<&HashSet<String>>,
 ) -> Vec<SourceSyncResult> {
+    let started = state.clock.now();
     let mut results = Vec::new();
     for &source in CANONICAL_ORDER {
         if sources.is_none_or(|s| s.contains(source)) {
             results.push(execute_source(state, source, member_id).await);
         }
     }
-    after_import(state, member_id).await;
+    after_import(state, member_id, started, &results).await;
     results
 }
 
-async fn after_import(state: &AppState, member_id: i64) {
+async fn after_import(
+    state: &AppState,
+    member_id: i64,
+    started: DateTime<Utc>,
+    results: &[SourceSyncResult],
+) {
     transfers::after_import(
         &state.db,
         &*state.ledger.dividends,
         member_id,
+        started,
         state.clock.today(),
         state.clock.now(),
     )
     .await;
+    // Back-propagate the ledger into the balance curves of the member's non-sidecar accounts
+    // once per cycle, and only when a source actually imported something (sidecar banks are
+    // swept by their own queued job): a failure is logged and never fails the sync.
+    if !results.iter().any(|r| r.status == SyncStatus::Synced) {
+        return;
+    }
+    if let Err(e) = reconstruct::reconstruct_member_accounts(state, member_id).await {
+        tracing::warn!("History reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn execute_source(

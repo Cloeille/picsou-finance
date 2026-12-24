@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { remoteViewport } from '@/components/sync/remote-browser-viewport'
 import { revolutApi } from '@/features/sync/api'
 import { useStartRevolutSync, useSyncProgress } from '@/features/sync/hooks'
 import { syncKeys } from '@/features/sync/keys'
@@ -53,13 +54,13 @@ export function useRevolutDiscovery({ onStart, onFinished }: RevolutDiscoveryOpt
     }
     // progress.data/onFinished/t are read through the running dep on purpose
     // (see CategorizeTab) — callers hand in a fresh closure every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [progress.data?.running, isSyncing])
 
-  function startDiscovery(body: { phoneNumber?: string; passcode?: string }) {
+  function startDiscovery() {
     setErrorMsg(null)
     onStart()
-    startSync.mutate(body, {
+    startSync.mutate(undefined, {
       onSuccess: () => setIsSyncing(true),
       onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
     })
@@ -129,6 +130,8 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
   const queryClient = useQueryClient()
   const [webviewState, setWebviewState] = useState<RevolutWebviewState>('IDLE')
   const [processId, setProcessId] = useState<string | null>(null)
+  // True when the login runs in the sidecar's browser, which the tab shows over a WebSocket.
+  const [remoteView, setRemoteView] = useState(false)
   const startingRef = useRef(false)
 
   useEffect(() => {
@@ -185,8 +188,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
       cancelled = true
       clearInterval(timer)
     }
-    // onSyncing / onError are caller closures invoked once on terminal transition.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onSyncing / onError are caller closures invoked once on terminal transition
   }, [processId, webviewState, queryClient, t])
 
   async function startWebview() {
@@ -195,7 +197,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
     onStart?.()
     setWebviewState('STARTING')
     try {
-      const result = await revolutApi.startWebview()
+      const result = await revolutApi.startWebview(remoteViewport())
       if (!result.processId) {
         setWebviewState('IDLE')
         void queryClient.invalidateQueries({ queryKey: syncKeys.revolut() })
@@ -203,6 +205,7 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
         return
       }
       setProcessId(result.processId)
+      setRemoteView(result.remoteView === true)
       setWebviewState('WAITING')
     } catch (err) {
       setWebviewState('IDLE')
@@ -228,6 +231,8 @@ export function useRevolutWebview({ onStart, onSyncing, onError }: RevolutWebvie
     webviewState,
     webviewInProgress: webviewState === 'WAITING' || webviewState === 'FETCHING',
     webviewStarting: webviewState === 'STARTING',
+    webviewProcessId: processId,
+    webviewRemoteView: remoteView,
     startWebview,
     cancelWebview,
   }

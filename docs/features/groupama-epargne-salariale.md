@@ -57,9 +57,9 @@ out of market price and security lookup requests.
 
 Enable the `groupama-es` Compose profile with the shared `APP_SIDECAR_API_KEY`.
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
-to the sidecar's loopback address (the dev default is `http://127.0.0.1:8020`).
+to the sidecar's loopback address (the dev default is `http://127.0.0.1:8021`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
-Migrations V172 (PostgreSQL) and V19 (SQLite) allow Groupama sessions and
+Migrations V179 (PostgreSQL) and V26 (SQLite) allow Groupama sessions and
 their error codes while disallowing stored credentials.
 
 Run `make test-sidecar SIDECAR=groupama-es-auth` for synthetic browser tests

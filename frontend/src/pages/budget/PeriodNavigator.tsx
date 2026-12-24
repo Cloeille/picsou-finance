@@ -1,16 +1,12 @@
-import { CaretLeft, CaretRight, CaretDown } from '@phosphor-icons/react'
+import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from '@/components/ui/dropdown-menu'
+import { Button } from '@astryxdesign/core/Button'
+import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { capitalizeFirst, getLocale } from '@/lib/utils'
+import { getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
-import { pad2, addDays, yearOf, yearAnchor, cycleAnchor } from './period-navigator-helpers'
+import { pad2, addDays, yearOf, yearAnchor, cycleAnchor, monthLabel } from './period-navigator-helpers'
 
 /** Today as YYYY-MM-DD in local time. */
 function getTodayIso(): string {
@@ -42,17 +38,7 @@ export function PeriodNavigator({
 
   // ─── Label ─────────────────────────────────────────────────────────────────
   const label: string = (() => {
-    if (period === 'CYCLE') {
-      const [ey, em, ed] = effective.split('-').map(Number)
-      return capitalizeFirst(
-        new Intl.DateTimeFormat(locale, {
-          month: 'long',
-          year: 'numeric',
-          timeZone: 'UTC',
-        }).format(new Date(Date.UTC(ey, em - 1, ed))),
-        locale,
-      )
-    }
+    if (period === 'CYCLE') return monthLabel(effective, locale)
     return effective.slice(0, 4)
   })()
 
@@ -87,15 +73,7 @@ export function PeriodNavigator({
           const totalMonths = todayYear * 12 + (todayMonth - 1) - i
           const y = Math.floor(totalMonths / 12)
           const m = (totalMonths % 12) + 1
-          const itemLabel = capitalizeFirst(
-            new Intl.DateTimeFormat(locale, {
-              month: 'long',
-              year: 'numeric',
-              timeZone: 'UTC',
-            }).format(new Date(Date.UTC(y, m - 1, 1))),
-            locale,
-          )
-          return { key: `${y}-${pad2(m)}`, label: itemLabel, anchor: cycleAnchor(y, m, cycleStartDay) }
+          return { key: `${y}-${pad2(m)}`, label: monthLabel(`${y}-${pad2(m)}-01`, locale), anchor: cycleAnchor(y, m, cycleStartDay) }
         })
         .filter(({ anchor }) => anchor <= todayIso)
       : Array.from({ length: 6 }, (_, i) => {
@@ -103,45 +81,49 @@ export function PeriodNavigator({
           return { key: String(y), label: String(y), anchor: yearAnchor(y, currentYear, todayIso) }
         })
 
+  // The period on screen, as the menu keys it, so the menu shows which one it is.
+  const currentKey = period === 'CYCLE' ? effective.slice(0, 7) : effective.slice(0, 4)
+
   return (
     <div className="flex items-center gap-1">
-      {/* Prev */}
       <Button
+        label={t('budget.period.prev')}
+        icon={<Icon icon={CaretLeft} />}
         variant="ghost"
-        size="icon-lg"
-        aria-label={t('budget.period.prev')}
+        isIconOnly
         onClick={handlePrev}
-      >
-        <CaretLeft />
-      </Button>
+      />
 
-      {/* Jump dropdown — the label doubles as the trigger */}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="h-8 gap-1 px-2 text-sm font-medium">
-            {label}
-            <CaretDown className="size-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44 max-h-72 overflow-y-auto">
+      {/* The label doubles as the menu that jumps to another period. */}
+      <DropdownMenu
+        button={{ label, variant: 'ghost' }}
+        hasChevron
+        alignment="end"
+        menuWidth={176}
+        menuMaxHeight={288}
+      >
+        <DropdownMenuRadioGroup
+          label={t('budget.period.label')}
+          value={currentKey}
+          onChange={(key) => {
+            const item = jumpItems.find((candidate) => candidate.key === key)
+            if (item) onAnchorChange(item.anchor)
+          }}
+        >
           {jumpItems.map((item) => (
-            <DropdownMenuItem key={item.key} onSelect={() => onAnchorChange(item.anchor)}>
-              {item.label}
-            </DropdownMenuItem>
+            <DropdownMenuRadioItem key={item.key} value={item.key} label={item.label} />
           ))}
-        </DropdownMenuContent>
+        </DropdownMenuRadioGroup>
       </DropdownMenu>
 
-      {/* Next */}
       <Button
+        label={t('budget.period.next')}
+        icon={<Icon icon={CaretRight} />}
         variant="ghost"
-        size="icon-lg"
-        aria-label={t('budget.period.next')}
+        isIconOnly
         onClick={handleNext}
-        disabled={nextDisabled}
-      >
-        <CaretRight />
-      </Button>
+        isDisabled={nextDisabled}
+      />
     </div>
   )
 }

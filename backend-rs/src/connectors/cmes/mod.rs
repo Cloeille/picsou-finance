@@ -476,8 +476,12 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?;
+        let imported = accounts::find_all_by_member_and_external_id_prefix(
+            &mut *conn,
+            job.member_id,
+            EXTERNAL_ID_PREFIX,
+        )
+        .await?;
         let mut inherited = inherited_accounts(prepared, &imported)?;
         let deleted =
             accounts::soft_deleted_external_ids(&mut *conn, job.member_id, EXTERNAL_ID_PREFIX)
@@ -552,7 +556,8 @@ impl SyncStrategy for Strategy {
 }
 
 /// Accounts a plan inherits from an earlier identifier: its own id with the saver number,
-/// or one of its legacy ids matched by label too.
+/// or one of its legacy ids matched by label too. One the member keeps by hand is theirs, whatever
+/// id the plan has now: the plan gets an account of its own.
 fn inherited_accounts(
     prepared: &[PreparedPlan],
     imported: &[Account],
@@ -563,7 +568,7 @@ fn inherited_accounts(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if current.contains(external_id) {
+        if account.is_kept_by_hand() || current.contains(external_id) {
             continue;
         }
         let Ok(found) = claimant(prepared, external_id, &account.name) else {
@@ -718,6 +723,12 @@ async fn upsert(
         tracing::info!("CMES skipped a soft-deleted account (member={member_id})");
         return Ok(false);
     }
+    if existing
+        .as_ref()
+        .is_some_and(|account| accounts::kept_by_hand(account, PROVIDER))
+    {
+        return Ok(false);
+    }
     let used_inherited = existing.is_none() && inherited.is_some();
     let saved = match existing.or(inherited) {
         Some(account) => portfolio::refresh(state, conn, account, &data, synced_at).await?,
@@ -750,7 +761,7 @@ async fn close_unlisted_plans(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX)
+        if account.is_manual
             || listed.contains(external_id)
             || moved.contains(&account.id)
             || account.current_balance.is_zero()

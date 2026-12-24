@@ -134,15 +134,6 @@ function formatCurrencyIntl(
 }
 
 /**
- * The raw formatter, ignoring privacy mode.
- *
- * Reserved for a figure the member is typing in front of them, where masking protects nothing —
- * both operands are on screen — and would only make the form unreadable. Every other caller must
- * go through `useMoney()`; `money-leak.guard.test.ts` enforces the allowlist.
- */
-export const formatCurrencyUnmasked = formatCurrencyIntl
-
-/**
  * Replaces the digits of a formatted amount, keeping everything the locale put around them.
  *
  * The symbol and its position survive (`***** €` in French, `€*****` in English) so a masked

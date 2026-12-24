@@ -480,3 +480,89 @@ async fn goal_amounts_exceeding_upper_bound_are_rejected_with_422() {
         .await;
     assert_eq!(bad_target.status, 422, "{}", bad_target.text());
 }
+
+#[tokio::test]
+async fn a_property_carried_back_to_its_purchase_is_no_months_saving() {
+    let f = Fixture::new().await;
+    let created = f
+        .admin
+        .post("/api/accounts")
+        .json(&json!({"name": "Chalet", "type": "REAL_ESTATE", "currency": "EUR", "isManual": true, "currentBalance": 275000}))
+        .send()
+        .await;
+    let home = created.json()["id"].as_i64().unwrap();
+    let saved = f
+        .admin
+        .put(&format!("/api/accounts/{home}/real-estate"))
+        .json(&json!({"purchasePrice": 240000, "purchaseDate": "2018-01-01"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let id = f.goal(target(&[home], 900000, "2027-01-31")).await.json()["id"]
+        .as_i64()
+        .unwrap();
+    let months = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
+    let january = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["yearMonth"] == "2026-01")
+        .unwrap();
+    assert_eq!(january["actual"], Value::Null, "{january}");
+}
+
+#[tokio::test]
+async fn a_loans_carried_back_instalments_are_no_contribution_in_any_goal_view() {
+    let f = Fixture::new().await;
+    let created = f
+        .admin
+        .post("/api/accounts")
+        .json(&json!({"name": "Prêt", "type": "LOAN", "currency": "EUR", "isManual": true, "currentBalance": 6000}))
+        .send()
+        .await;
+    let loan = created.json()["id"].as_i64().unwrap();
+    let saved = f
+        .admin
+        .put(&format!("/api/accounts/{loan}/debt"))
+        .json(&json!({"borrowedAmount": 12000, "interestRate": 0, "startDate": "2025-07-15", "endDate": "2026-07-15"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let carried: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM balance_snapshot WHERE carried_back = TRUE AND date >= '2025-10-01'",
+    )
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, 3, "instalments within the last three months");
+    let id = f.goal(target(&[loan], 20000, "2027-01-31")).await.json()["id"]
+        .as_i64()
+        .unwrap();
+
+    // The list reads three months of points, then the whole history once the goal starts earlier.
+    for view in ["recent", "whole history"] {
+        let list = f.admin.get("/api/goals").send().await.json();
+        assert!(
+            list[0]
+                .get("avgMonthlyContribution")
+                .is_none_or(Value::is_null),
+            "{view}: {list}"
+        );
+        let one = f.admin.get(&format!("/api/goals/{id}")).send().await.json();
+        assert!(
+            one.get("avgMonthlyContribution").is_none_or(Value::is_null),
+            "{view}: {one}"
+        );
+        f.app
+            .state
+            .db
+            .execute_batch("UPDATE goal SET created_at = '2025-09-01T08:00:00Z'")
+            .await
+            .unwrap();
+    }
+}

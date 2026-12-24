@@ -1291,11 +1291,12 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
                 "date": "2026-01-12",
                 "description": "Salary Bonus",
                 "amount": 3200,
-                "txType": "DEPOSIT"
+                "txType": "INTEREST"
             }),
         )
         .await;
     assert_eq!(tx_upd["description"], "Salary Bonus");
+    assert_eq!(tx_upd["txType"], "INTEREST");
     let del_tx = mcp
         .call_tool_ok(
             11,
@@ -1979,7 +1980,11 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
             "{tool} unexpected cooldown: {out}"
         );
     }
-    app.clock.advance(Duration::from_secs(15 * 60));
+    // A minute after the fourth, the wait is the day's, not the rest of the 15 minutes.
+    app.clock.advance(Duration::from_secs(60));
+    let fifth = mcp.call_tool_ok(8, "trigger_full_sync", json!({})).await;
+    assert!(fifth.contains("Try again in 1394 min."), "{fifth}");
+    app.clock.advance(Duration::from_secs(14 * 60));
     let fifth = mcp.call_tool_ok(8, "trigger_full_sync", json!({})).await;
     assert!(
         fifth.contains("MCP sync cooldown is shared"),
@@ -2270,6 +2275,27 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
             .await["id"],
         rec_id
     );
+    // Seen only in the hidden account, the series leaves the list but is still found by its id.
+    let link = async |series: Option<i64>| {
+        picsou::db::query("UPDATE transaction SET recurring_series_id = $1 WHERE account_id = $2")
+            .bind(series)
+            .bind(copy_id)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    };
+    link(Some(rec_id)).await;
+    assert_eq!(
+        mcp.call_tool_json(230, "list_recurring_series", json!({}))
+            .await,
+        json!([])
+    );
+    assert_eq!(
+        mcp.call_tool_json(231, "get_recurring_series", json!({ "seriesId": rec_id }))
+            .await["id"],
+        rec_id
+    );
+    link(None).await;
     let cal_no_card = mcp
         .call_tool_json(24, "get_recurring_calendar", json!({ "horizonDays": 30 }))
         .await;
@@ -2837,6 +2863,113 @@ async fn tools_call_enforces_timeout() {
     );
 }
 
+#[tokio::test]
+async fn a_bank_sync_longer_than_the_tool_call_finishes_on_the_server() {
+    let bridge = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_string("https://user:pass@beta-bridge.simplefin.org/simplefin"),
+        )
+        .mount(&bridge)
+        .await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(1_500))
+                .set_body_json(json!({
+                    "errors": [],
+                    "connections": [{ "conn_id": "C1", "name": "Bank", "org_name": "Bank" }],
+                    "accounts": [{
+                        "id": "A1", "conn_id": "C1", "name": "Checking",
+                        "currency": "USD", "balance": "100.00", "transactions": [],
+                    }],
+                })),
+        )
+        .mount(&bridge)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    app.state.sync.simplefin.route_bridge_to(&bridge.uri());
+    let claim = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        "https://beta-bridge.simplefin.org/simplefin/claim/abc",
+    );
+    let connected = app
+        .login_admin()
+        .await
+        .post("/api/simplefin/connect")
+        .json(&json!({ "token": claim }))
+        .send()
+        .await;
+    assert_eq!(connected.status, StatusCode::NO_CONTENT);
+
+    let (uid, _) = admin_ids(&app).await;
+    let key = app
+        .create_access_key(uid, &["sync:trigger", "sync:read"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    // It may start a sync, not read the status.
+    let trigger_jwt = mint_mcp_jwt(&app, uid, "admin", 0, &["sync:trigger"]).await;
+    let (trigger_only, _) = StreamableClient::connect(&app, &trigger_jwt, "2025-11-25").await;
+
+    app.state
+        .mcp
+        .set_tool_call_timeout(Duration::from_millis(500));
+    let answer = trigger_only
+        .call_tool_ok(1, "trigger_bank_sync", json!({}))
+        .await;
+    assert!(answer.contains("still running"), "{answer}");
+    assert!(!answer.contains("get_sync_status"), "{answer}");
+
+    // The bank answers after the call: its account is imported all the same.
+    timeout(Duration::from_secs(20), async {
+        let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+        assert!(status.ends_with("still running."), "{status}");
+        loop {
+            let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+            if !status.ends_with("still running.") {
+                assert!(status.contains("simplefin: SYNCED"), "{status}");
+                break;
+            }
+            // Few calls: the MCP endpoint limits them.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .expect("the sync went on after the tool call answered");
+    let accounts: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(accounts, 1);
+
+    // Asking again within the cooldown starts nothing and gives the same result.
+    let answer = trigger_only
+        .call_tool_ok(2, "trigger_bank_sync", json!({}))
+        .await;
+    assert!(answer.contains("cooldown"), "{answer}");
+    assert!(answer.contains("simplefin: SYNCED"), "{answer}");
+
+    // One that fits in the call still answers with each source's result.
+    app.state.mcp.set_tool_call_timeout(Duration::from_secs(30));
+    app.clock.advance(Duration::from_secs(15 * 60));
+    let answer = mcp.call_tool_ok(3, "trigger_bank_sync", json!({})).await;
+    assert!(answer.contains("simplefin: SYNCED"), "{answer}");
+
+    // The cooldown runs from the last sync, not from a period of the limiter that ends soon after it.
+    app.clock.advance(Duration::from_secs(29 * 60));
+    let answer = mcp.call_tool_ok(4, "trigger_bank_sync", json!({})).await;
+    assert!(!answer.contains("cooldown"), "{answer}");
+    app.clock.advance(Duration::from_secs(60));
+    let answer = mcp.call_tool_ok(5, "trigger_bank_sync", json!({})).await;
+    assert!(answer.contains("Try again in 14 min."), "{answer}");
+}
+
 // ─── 6. Transaction hook (POST /mcp/hooks/transactions, #721) ───────────────
 
 mod hook {
@@ -3209,5 +3342,77 @@ mod hook {
         let body: Value = r.json().await.unwrap();
         assert_eq!(body["transaction"]["nativeCurrency"], "AED");
         assert_eq!(rows(&app, account.id).await, 1);
+    }
+}
+
+#[tokio::test]
+async fn broker_sync_reports_an_unreadable_bricks_session_as_needing_reauth() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("bricks-bob", "pass12345678").await;
+    // What a sync leaves when the sidecar answers INVALID_SESSION_STATE: the row deactivated.
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, last_sync_error) \
+         VALUES ('BRICKS', $1, 'unreadable', now(), false, 'FAILED', 'INVALID_SESSION_STATE')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app
+        .create_access_key(uid, &["sync:read", "sync:trigger"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+
+    let triggered = mcp.call_tool_ok(2, "trigger_broker_sync", json!({})).await;
+    assert!(
+        triggered
+            .lines()
+            .any(|line| line.starts_with("bricks: NEEDS_REAUTH")),
+        "{triggered}"
+    );
+    let status = mcp.call_tool_ok(3, "get_sync_status", json!({})).await;
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("bricks:"))
+        .unwrap_or_else(|| panic!("missing bricks line in:\n{status}"));
+    assert!(line.contains("NEEDS_REAUTH"), "{line}");
+}
+
+#[tokio::test]
+async fn sync_status_asks_a_connected_revolut_member_to_sign_in_again() {
+    for desktop in ["false", "true"] {
+        let app = TestApp::builder()
+            .with_admin()
+            .env("MCP_PROTOCOL", "STREAMABLE")
+            .env("REVOLUT_AUTH_URL", "http://127.0.0.1:9")
+            .env("PICSOU_DESKTOP", desktop)
+            .spawn()
+            .await;
+        let (uid, mid) = app.create_member("revolut-rita", "pass12345678").await;
+        picsou::db::query(
+            "INSERT INTO revolut_session (member_id, created_at, updated_at) \
+             VALUES ($1, now(), now())",
+        )
+        .bind(mid)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+        let key = app.create_access_key(uid, &["sync:read"]).await;
+        let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+
+        let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+        let line = status
+            .lines()
+            .find(|line| line.starts_with("revolut:"))
+            .unwrap_or_else(|| panic!("missing revolut line in:\n{status}"));
+        assert!(line.contains("CONNECTED"), "desktop={desktop}: {line}");
+        assert!(
+            line.contains("sign in from the Sync page to refresh"),
+            "desktop={desktop}: {line}"
+        );
     }
 }

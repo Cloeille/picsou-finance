@@ -165,7 +165,8 @@ async fn linked_positions(
     let column = code_column(provider);
     let positions: Vec<Position> = db::query_as(&format!(
         "SELECT {POSITION_COLUMNS} FROM scpi_position p JOIN account a ON a.id = p.account_id \
-         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND p.{column} IS NOT NULL ORDER BY p.id"
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.type = 'SCPI' \
+         AND p.{column} IS NOT NULL ORDER BY p.id"
     ))
     .bind(member_id)
     .fetch_all(&mut *conn)
@@ -397,6 +398,9 @@ async fn apply_fund(
     if let Some(mut linked) =
         position_by_code(&mut *conn, member_id, provider, &fund.fund_code).await?
     {
+        if account_of(&mut *conn, &linked).await?.account_type != AccountType::Scpi {
+            return Ok(ScpiFundOutcome::Ignored);
+        }
         apply(conn, &mut linked, fund, now).await?;
         claimed.insert(linked.account_id);
         return Ok(if linked.valuation_status == PRICE_INCOMPLETE {

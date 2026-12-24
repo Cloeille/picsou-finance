@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore } from '@/stores/app-store'
 import type { Account } from '@/types/api'
 
@@ -28,6 +28,17 @@ function digitsOf(container: HTMLElement): string {
 describe('FavouriteAccounts privacy mode', () => {
   beforeEach(() => {
     useAppStore.getState().setHideAmounts(false)
+    // Astryx reads the reduced-motion and pointer queries, which jsdom does not implement.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('masks both balance and PnL amounts when hideAmounts toggles on, keeping percentages legible', () => {
@@ -67,7 +78,7 @@ describe('FavouriteAccounts privacy mode', () => {
 
     const { container } = render(
       <MemoryRouter>
-        <FavouriteAccounts holdingAccountIds={new Set([3])} pnlFromDate="2026-01-01" />
+        <FavouriteAccounts holdingAccountIds={new Set([3])} pnlFromDate="2026-01-01" range="1Y" />
       </MemoryRouter>,
     )
 

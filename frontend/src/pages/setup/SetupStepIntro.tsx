@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { Button } from '@/components/ui/button'
+import { Button } from '@astryxdesign/core/Button'
 import { HelloGreeting } from './HelloGreeting'
 import { DesktopWelcomeStep } from './DesktopWelcomeStep'
 import { ImportArchiveEntry } from './components/ImportArchiveEntry'
@@ -32,37 +32,27 @@ export function SetupStepIntro() {
         <>
           <HelloGreeting onFinish={() => setPhase('content')} />
           <div className="mt-2 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setPhase('content')}
-              aria-label={t('setup.intro.skipAria')}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            >
-              {t('setup.intro.skip')}
-            </button>
+            <Button label={t('setup.intro.skip')} variant="ghost" size="sm" onClick={() => setPhase('content')} />
           </div>
         </>
       ) : (
-        <div className="text-center space-y-6 animate-hello-in">
-          <div className="space-y-3">
-            <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight leading-[1.08]">
+        <div className="flex animate-hello-in flex-col items-center gap-8 text-center">
+          <div className="flex flex-col gap-3">
+            <h1 className="text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-5xl">
               {t('setup.intro.title')}
             </h1>
-            <p className="mx-auto max-w-lg text-base sm:text-lg leading-relaxed text-muted-foreground">
+            <p className="mx-auto max-w-lg text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
               {t('setup.intro.subtitle')}
             </p>
           </div>
-          <div className="flex flex-col items-center gap-3 pt-2">
+          <div className="flex flex-col items-center gap-3">
             <Button
-              onClick={() =>
-                navigate(
-                  setupStatus?.state === 'IN_PROGRESS' ? '/setup/security' : '/setup/admin'
-                )
-              }
-              className="h-10 min-w-44 rounded-lg px-6 text-sm font-medium"
-            >
-              {t('setup.intro.cta')}
-            </Button>
+              label={t('setup.intro.cta')}
+              variant="primary"
+              size="lg"
+              className="min-w-44"
+              onClick={() => navigate(setupStatus?.state === 'IN_PROGRESS' ? '/setup/security' : '/setup/admin')}
+            />
             <ImportArchiveEntry />
           </div>
         </div>

@@ -35,6 +35,9 @@ the wrong type answers `400 {"detail": "INVALID_REQUEST"}` without echoing it.
 | `SUD` | `SUD` |
 | `VAL_DE_FRANCE` | `VAL DE FRANCE` |
 
+`BRED` cannot sign in: the bank's page sends it to `www.bred.fr`, which the allow-list
+refuses (checked 2026-12-22), so the UI does not offer it.
+
 `POST /keypad`, `POST /complete`, `POST /token-check` and `POST /accounts` are
 unchanged. The container listens on port 8001.
 
@@ -71,6 +74,11 @@ unchanged. The container listens on port 8001.
 4. The authorize query is captured from the first authorize request made from the
    client space. The login pages' own authorize (another client, implicit flow, made
    from icgauth) is ignored.
+5. Any 5xx login failure (`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`,
+   `INTERNAL_ERROR`) emits one anonymized `login failed: <code> stage=<stage> cause=<cause> host=<...> path=<...> blocked=<n>`
+   line under `bpce.login` (including the establishment-picker stages `region_picker`,
+   `cookie_banner`, `region_open`, `region_option`, `region_select`, `region_confirm`),
+   with no URL, region label, identifier, or cookie. See `../caisse-epargne-auth/README.md`.
 
 ## Accounts
 

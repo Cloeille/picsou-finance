@@ -39,6 +39,8 @@ export interface AccountImpact {
 export interface GoalImpact {
   goalId: number
   name: string
+  /** Already at its target today: `beforeMonth` is then this month, not a date the goal is due. */
+  reached: boolean
   /** `yyyy-MM`, or null when the goal cannot be reached at its current pace. */
   beforeMonth: string | null
   afterMonth: string | null
@@ -105,6 +107,16 @@ export function classOfAccountType(type: AccountType): ShockClass | null {
       return null
   }
 }
+
+/**
+ * How the scenario list groups the presets. Every preset must sit in one group, or it would vanish
+ * from the list: a test checks it, so a preset added to `PRESETS` cannot be forgotten here.
+ */
+export const PRESET_GROUPS: readonly { id: 'markets' | 'pastCrises' | 'economy'; presets: readonly string[] }[] = [
+  { id: 'markets', presets: ['equity20', 'equity35', 'equity50', 'cryptoCrash'] },
+  { id: 'pastCrises', presets: ['like2008', 'like2020'] },
+  { id: 'economy', presets: ['risingRates', 'inflation', 'incomeLoss'] },
+]
 
 export const MAX_INCOME_LOSS_MONTHS = 120
 
@@ -227,12 +239,14 @@ export function simulate(
     const f = factor(scenario, tier.tier)
     let gross = 0
     for (const line of tier.accounts) {
-      gross += line.valueEur
+      // Older responses already carry gross account values. New ones also expose equity.
+      const exposure = line.grossValueEur ?? line.valueEur
+      gross += exposure
       const row = accounts.get(line.accountId) ?? {
         kind: 'account', accountId: line.accountId, name: line.name, beforeEur: 0, afterEur: 0,
       }
-      row.beforeEur += line.valueEur
-      row.afterEur += line.valueEur * f
+      row.beforeEur += exposure
+      row.afterEur += exposure * f
       accounts.set(line.accountId, row)
     }
     // The tier is net of the mortgage; the debt does not fall with the property.
@@ -302,6 +316,7 @@ function goalImpacts(
     out.push({
       goalId: goal.id,
       name: goal.name,
+      reached: before === 0,
       beforeMonth: before == null ? null : addMonths(today, before),
       afterMonth: after == null ? null : addMonths(today, after),
       slipMonths: before == null || after == null ? null : after - before,

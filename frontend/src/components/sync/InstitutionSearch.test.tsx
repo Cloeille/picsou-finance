@@ -62,7 +62,7 @@ describe('InstitutionSearch', () => {
     expect(screen.queryByText('sync.banks.countriesLoadError')).not.toBeInTheDocument()
     expect(screen.queryByText('sync.banks.restrictedModeNote')).not.toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'sync.banks.configureEnableBanking' })
-    expect(link).toHaveAttribute('href', '/admin?tab=integrations')
+    expect(link).toHaveAttribute('href', '/settings?tab=integrations')
 
     // Typing a query should not stack a duplicate raw-English backend error banner.
     fireEvent.change(screen.getByPlaceholderText('sync.banks.searchPlaceholder'), {
@@ -127,6 +127,7 @@ describe('InstitutionSearch', () => {
   })
 
   it('renders no countries error when the country list loads normally', () => {
+    useAuthStore.getState().login({ username: 'admin', role: 'ADMIN', memberId: 1, displayName: 'Admin' })
     mockedUseBankCountries.mockReturnValue({
       data: ['FR', 'DE'],
       isError: false,
@@ -140,5 +141,59 @@ describe('InstitutionSearch', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('sync.banks.countriesLoadError')).not.toBeInTheDocument()
     expect(screen.getByText('sync.banks.restrictedModeNote')).toBeInTheDocument()
+  })
+
+  it('keeps the restricted-mode note, written for the administrator, from a member', () => {
+    useAuthStore.getState().login({ username: 'member', role: 'MEMBER', memberId: 2, displayName: 'Member' })
+    mockedUseBankCountries.mockReturnValue({
+      data: ['FR'],
+      isError: false,
+      isSuccess: true,
+      error: null,
+    } as unknown as ReturnType<typeof useBankCountries>)
+    mockedUseSearchInstitutions.mockReturnValue(defaultSearchResult())
+
+    render(<InstitutionSearch layout="modal" onConnect={vi.fn()} connecting={false} />)
+
+    expect(screen.queryByText('sync.banks.restrictedModeNote')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['N26::FR::personal', ['FR', 'DE'], true],
+    // Germany's entry brings the Spaces; without Germany, there is nothing to pick instead.
+    ['N26::DE::personal', ['FR', 'DE'], false],
+    ['N26::FR::personal', ['FR'], false],
+    ['BNP Paribas::FR::personal', ['FR', 'DE'], false],
+  ])('says which country brings the N26 Spaces: %s among %j', (id, countries, said) => {
+    mockedUseBankCountries.mockReturnValue({
+      data: countries,
+      isError: false,
+      isSuccess: true,
+      error: null,
+    } as unknown as ReturnType<typeof useBankCountries>)
+    const [name, country, psuType] = id.split('::')
+    mockedUseSearchInstitutions.mockReturnValue({
+      ...defaultSearchResult(),
+      data: [{ id, name, country, psuType, bic: null, logoUrl: null }],
+    } as unknown as ReturnType<typeof useSearchInstitutions>)
+
+    render(<InstitutionSearch layout="page" initialQuery="bank" onConnect={vi.fn()} connecting={false} />)
+
+    expect(screen.getByText(name)).toBeInTheDocument()
+    expect(screen.queryByText('sync.banks.n26SpacesDescription') !== null).toBe(said)
+  })
+
+  it('says so when no bank of that name serves the country', () => {
+    mockedUseBankCountries.mockReturnValue({
+      data: ['FR'],
+      isError: false,
+      isSuccess: true,
+      error: null,
+    } as unknown as ReturnType<typeof useBankCountries>)
+    mockedUseSearchInstitutions.mockReturnValue({ ...defaultSearchResult(), data: [] } as unknown as ReturnType<typeof useSearchInstitutions>)
+
+    render(<InstitutionSearch layout="modal" initialQuery="zzz" onConnect={vi.fn()} connecting={false} />)
+
+    expect(screen.getByText('sync.banks.noResults')).toBeInTheDocument()
   })
 })

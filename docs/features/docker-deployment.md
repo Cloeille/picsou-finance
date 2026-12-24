@@ -1,10 +1,10 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-24
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default with `APP_NATIVE_SIDECARS=true`, plus opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 20 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 15 opt-in connector services). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -15,18 +15,20 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`banque-populaire-auth`** — Banque Populaire sidecar on the same shared BPCE code (region + keypad + Sécur'Pass login, session-replay reads), published to GHCR as `ghcr.io/cloeille/picsou-finance/banque-populaire-auth`.
 - **`lbp-auth`** — La Banque Postale browser-login sidecar (current account and livrets, on demand), published to GHCR as `ghcr.io/cloeille/picsou-finance/lbp-auth`.
 - **`bnp-auth`** — BNP Paribas / Hello bank! login (customer number, keypad clicked in the member's browser, app approval or SMS code) and account sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bnp-auth`. Opt-in through the Compose profile `bnp` (or `all-connectors`); the backend reaches it at `BNP_AUTH_URL` (`sidecars.tsv` defaults to `http://bnp-auth:8001`); see [`bnp-paribas.md`](bnp-paribas.md).
-- **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`bricks.md`](bricks.md).
+- **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is where the backend connector (`/api/bricks`) reaches it; see [`bricks.md`](bricks.md).
 - **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is where the backend connector (`/api/premiere-brique`) reaches it; see [`la-premiere-brique.md`](la-premiere-brique.md).
 - **`fortuneo-auth`** — Fortuneo login/2FA, positions and transaction-history sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/fortuneo-auth`.
-- **`revolut-auth`**, **`corum-auth`**, **`sofidy-auth`** — provider sidecars published under the same GHCR repository prefix.
+- **`revolut-auth`**, **`corum-auth`** — provider sidecars published under the same GHCR repository prefix.
+- **Sofidy** has no sidecar: the app serves it in-process (`SOFIDY_AUTH_URL` defaults to `native://sofidy-auth` in `sidecars.tsv`). The `sofidy-auth` image is no longer published. An explicit `SOFIDY_AUTH_URL=http://…` still routes to a container you run yourself, from an image you keep yourself.
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
 - **`natixis-auth`** — browserless Natixis Interépargne login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/natixis-auth`. The backend reaches it at `NATIXIS_AUTH_URL` (`sidecars.tsv` defaults to `http://natixis-auth:8001`); see [`natixis-interepargne.md`](natixis-interepargne.md).
 - **`cic-auth`** — browserless CIC online-banking login/2FA and account sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cic-auth`. The backend reaches it at `CIC_AUTH_URL` (`sidecars.tsv` defaults to `http://cic-auth:8001`); see [`cic-banking.md`](cic-banking.md).
+- **`credit-agricole-auth`** — browserless Crédit Agricole login (regional bank, keypad, SécuriPass or SMS) and balances sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/credit-agricole-auth`. Opt-in through the Compose profile `credit-agricole` (or `all-connectors`); `sidecars.tsv` reserves `CREDIT_AGRICOLE_AUTH_URL` (`http://credit-agricole-auth:8001`) for the backend connector that comes next. Off in the Helm chart until then; see [`credit-agricole.md`](credit-agricole.md).
 - **`amex-auth`** — American Express login and account sidecar, on the shared `sidecar-python` base plus Mozilla's `firefox` release and `tigervnc-standalone-server`, published as `ghcr.io/cloeille/picsou-finance/amex-auth`. The card member logs in in a Firefox shown through VNC; the `amex-profiles` volume mounted on `/data` keeps the Firefox profiles; see [`amex-sidecar.md`](amex-sidecar.md).
 - **`degiro-auth`** — browserless DEGIRO authentication and portfolio sidecar, published as `ghcr.io/cloeille/picsou-finance/degiro-auth`.
 
 All sidecars use the Docker workflow's shared `linux/amd64,linux/arm64` platforms
-and tag strategy. The shared BNP/Revolut base pins Camoufox `152.0.4-beta.30`
+and tag strategy. The shared Camoufox base pins Camoufox `152.0.4-beta.30`
 and selects the Linux archive matching the container architecture (`x86_64` or
 `arm64`). Its `services/base/pin_camoufox.py` pins every downloaded artifact to
 an immutable URL and verifies its SHA-256 digest before extracting or moving it
@@ -34,7 +36,7 @@ into place: both `x86_64` and `arm64` Camoufox archives and each default addon
 XPI at a fixed AMO version. Download or digest verification failures fail the
 build; no token is baked into the image and no IP-geolocation database is
 installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly).
-A version tag `1.1.0` publishes `:1.1.0`; `:latest` moves only to the highest
+A version tag `1.1.0` publishes `:1.1.0`; `:latest` and `:stable` move only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
 For a pinned release deployment, override their image values with
@@ -113,7 +115,7 @@ set (`services/base/requirements.txt`, `services/base/requirements-chromium.txt`
 fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and
 Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
-BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm64 browser.
+BNP Paribas uses `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
@@ -128,8 +130,8 @@ from the same pin. Keep the platform names in sync with the pinned Debian releas
 Camoufox protocol compatibility depends on the Firefox release pinned in
 `services/base/pin_camoufox.py`, not just the Camoufox Python package version.
 Keep browser-specific requirements separate even when their Playwright pins match.
-For browser updates, run `services/base/smoke_camoufox.py` in both BNP and Revolut
-images, in headless and headful modes on AMD64 and native ARM64, and run the
+For browser updates, run `services/base/smoke_camoufox.py` in the BNP
+image, in headless and headful modes on AMD64 and native ARM64, and run the
 Chromium navigation tests in `services/fortuneo-auth/test_navigation.py` and
 `services/bourse-direct-auth/test_navigation.py`. These offline checks cover
 browser launch and page operations, not provider login compatibility.
@@ -157,6 +159,10 @@ and `euro_information/testing.py`). CI mounts the helpers read-only for image te
 they are absent from published images. The shared packages (`picsou_sidecar`,
 `euro_information`) live in the `python` base, so `chromium`, `camoufox` and every
 sidecar built on them get them.
+`picsou_sidecar.remote_browser` is the Firefox-over-VNC login shared by the sidecars whose
+login refuses an automated browser (Xvnc and Firefox processes, profile readers, attempts and
+the `/remote/*` router; each service supplies a `Bank` and its own Firefox policy file). It needs
+Firefox and Xvnc in the sidecar's own image, not in the base: see [AMEX](amex-sidecar.md).
 
 The publish workflow pushes `sidecar-python`, `sidecar-chromium` and
 `sidecar-camoufox` first, then passes their immutable digests to the sidecar
@@ -175,12 +181,13 @@ AMEX no longer uses that entrypoint. Its image starts uvicorn on port 8001 direc
 and each login starts its own Xvnc display (numbers 20 to 199, a socket in a private
 directory, no TCP listener) and its own Firefox, stopped when the login ends.
 
-The Camoufox entrypoint preserves BNP's port 8001/display :98/screen 1366x768x24
-and Revolut's port 8002/display :99/screen 1280x1024x24, with a 65-second keep-alive.
+The Camoufox entrypoint preserves BNP's port 8001/display :98/screen 1366x768x24,
+with a 65-second keep-alive. Revolut no longer uses it: it runs on the `python` base
+with Xvnc and Firefox like AMEX (port 8002, uvicorn started directly).
 It clears stale display locks on restart and fails explicitly if Xvfb exits before
 its display is ready or has not become ready within five seconds. Xvfb is not
 supervised after that: if it exits later, the API keeps running and the next
-headful login (BNP or Revolut) fails until the container restarts. Revolut profiles still persist on the
+headful login (BNP) fails until the container restarts. Revolut profiles still persist on the
 `revolut_profiles` volume. Its `revoauth` user stays at UID 999 so upgrades retain
 read/write access to existing volumes and their mode-700 member directories.
 The group is automatically allocated, and a test run inside the built Revolut image
@@ -215,14 +222,15 @@ remote sidecar URLs must use HTTPS; HTTP is accepted only for a single-label
 Compose service name or loopback development, the rule every sidecar adapter
 applies through `SidecarBaseUrl`.
 
-### AMEX sidecar networks
+### AMEX and Revolut sidecar networks
 
-`amex-auth` runs a Firefox a card member drives, so it is isolated like Fortuneo: its API is on
-`amex-auth-net`, an internal network shared only with the application, and `amex-egress` gives it
-outbound access to AMEX. No other container joins either network. Both Compose files declare them.
-The Helm chart cannot split networks; its `picsou-amex-auth` NetworkPolicy has an Egress rule
-instead (DNS, then TCP 443 to the public internet, with private, link-local, CGNAT and loopback
-ranges excluded).
+`amex-auth` and `revolut-auth` run a Firefox a member drives, so each is isolated like Fortuneo: its
+API is on its own internal network (`amex-auth-net`, `revolut-auth-net`), shared only with the
+application, and an egress network (`amex-egress`, `revolut-egress`) gives it outbound access to
+AMEX or Revolut. No other container joins these networks, and the two sidecars do not share one.
+Both Compose files declare them. The Helm chart cannot split networks; its `picsou-amex-auth` and
+`picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
+internet, with private, link-local, CGNAT and loopback ranges excluded).
 
 ### Opt-in connectors — Compose profiles
 
@@ -234,6 +242,10 @@ every command, so `pull`, `up` and `down` all address the same connectors. Add `
 list when you use the bundled proxy. Do not pass `--profile` on these commands. Any command-line
 profile selection replaces `COMPOSE_PROFILES`, even when that environment variable lists every
 connector.
+
+`bourso`, `cic`, `cmes`, `degiro` and `natixis` run inside the app on every stack
+([ADR](../decisions/2026-12-23-native-banks-by-default.md)), like Sofidy. Their services and profiles stay for one
+release and serve only with `APP_NATIVE_SIDECARS=false`.
 
 - A disabled connector's service is still resolved by Compose: its variables are
   interpolated, so no sidecar uses `${VAR:?}`. A required variable there would make
@@ -262,19 +274,18 @@ connector.
 
 #### SQLite Compose stack (`docker/compose.sqlite.yml`)
 
-`docker/compose.sqlite.yml` defaults `APP_NATIVE_SIDECARS=true`, so the 6 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`, `sofidy`) run natively in-process inside `app` with no extra containers and no profile required.
-
-`APP_NATIVE_SIDECARS=true` does **not** cover browser-based connectors — including Trade Republic (`tr-auth`, Chromium). To sync any browser-based connector on SQLite, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
+`docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
 - **Chromium profiles (9):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `groupama-es`, `lbp`, `tr` (Trade Republic)
-- **Camoufox profiles (3):** `amex`, `bnp`, `revolut`
+- **Remote Firefox profiles (2):** `amex`, `revolut`
+- **Camoufox profile (1):** `bnp`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default` and `amex-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` is the exception (its own `amex-auth-net` / `amex-egress` pair), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` and `amex-auth-net` in the override (`networks: [default, amex-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on three.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default`, `amex-auth-net` and `revolut-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` and `revolut-auth` are the exceptions (each has its own `*-auth-net` / `*-egress` pair: `amex-auth-net` / `amex-egress`, `revolut-auth-net` / `revolut-egress`), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default`, `amex-auth-net` and `revolut-auth-net` in the override (`networks: [default, amex-auth-net, revolut-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on four.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
 The backend and every `*-auth` sidecar (Trade Republic, Revolut, BoursoBank, Caisse d'Epargne, Banque Populaire,
-Bourse Direct, Amundi, Groupama Épargne Salariale, Fortuneo, DEGIRO, AMEX, CORUM, Sofidy, Crédit Mutuel / CIC
+Bourse Direct, Amundi, Groupama Épargne Salariale, Fortuneo, DEGIRO, AMEX, CORUM, Crédit Mutuel / CIC
 Épargne Salariale, CIC online banking) share one secret.
 Generate it with `openssl rand -base64 32`. `docker/docker-compose.yml` and `docker/compose.sqlite.yml` forward it
 explicitly to the app and to every sidecar service. It is required only when a
@@ -287,9 +298,11 @@ browser children during repeated logins. The app does not generate the
 shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.
 
-- The backend sends it as `X-Picsou-Sidecar-Key` on every sidecar call, through
-  `SidecarWebClientFactory`. With a blank key it starts and sends no header; any
-  running sidecar then answers 401, which surfaces as `SIDECAR_UNAUTHORIZED`.
+- The backend sends it as `X-Picsou-Sidecar-Key` on HTTP calls through `SidecarHttp`.
+  Configure the final sidecar URL directly. The backend treats redirects as transport
+  errors, even on the same origin. It ignores any login or session error in a redirect
+  body. A blank key allows the backend to start without sending
+  the header. A running sidecar then answers 401, which surfaces as `SIDECAR_UNAUTHORIZED`.
 - Each sidecar refuses to start when it is missing or whitespace-only. Every
   route except the exact `/health` path, including `/docs` and
   `/openapi.json`, requires the header. A constant-time comparison
@@ -314,7 +327,7 @@ cannot read the app's `/data/.secrets/` volume.
 
 - **Internal database network (`db-net`).** In `docker/docker-compose.yml`, `db` attaches only to the internal `db-net` bridge network, shared exclusively with `app`. Connector sidecars, `proxy`, and `ollama` cannot reach `db:5432` over the `default` network. Existing deployments upgraded with `docker/deploy.sh` keep working without recreating `db` immediately because `app` remains attached to `default` as well; run `docker compose -f docker/docker-compose.yml up -d db` once to move an existing `db` container onto `db-net`.
 - **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` with proxies bypassed. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
-- **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
+- **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), Camoufox sidecars (`2g`: `bnp-auth`, `bricks-auth`, `premiere-brique-auth` and `revolut-auth`, whose browser was measured between 1.2 and 1.8 GiB, #1254), the other browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
 
 ### Secrets and the trusted proxy
 
@@ -446,6 +459,11 @@ applies `X-Forwarded-Proto` and `X-Forwarded-Host` from any peer and takes the p
 forwarded host (bracketed IPv6 included), else a numeric `X-Forwarded-Port`, else the scheme
 default, as nginx did. A proxy left out of `PICSOU_PROXY_IP` therefore keeps HTTPS logins
 working; only the client address (rate limits, audit) shows the proxy instead of the browser.
+`X-Forwarded-Proto: wss` counts as `https` and `ws` as `http`: Traefik sends `wss` on a WebSocket
+upgrade, where nginx and Caddy send `https`. Without this, the AMEX remote browser behind Traefik
+stays on "Connection lost. Retrying soon…" and its WebSocket answers `403 Cross-origin request`;
+on a release older than this fix, force `X-Forwarded-Proto: "https"` with a Traefik `headers`
+middleware (`customRequestHeaders`) on the Picsou router, confirmed in #1400.
 
 Defaults in `docker/docker-compose.yml` are `PICSOU_PROXY_SUBNET=172.30.253.0/29`,
 `PICSOU_PROXY_IP=172.30.253.2` for Caddy, and `PICSOU_PROXY_IP_RANGE=172.30.253.4/30`
@@ -517,7 +535,7 @@ and HTTPS API response through the deployment script.
 
 - `docker/Dockerfile` — main image, 3-stage build
 - `docker/docker-compose.yml` — orchestration (app + proxy + opt-in connector sidecars + PostgreSQL + volumes)
-- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app with `APP_NATIVE_SIDECARS=true` + opt-in browser connector sidecars + volumes)
+- `docker/compose.sqlite.yml` — embedded SQLite orchestration (app + opt-in browser connector sidecars + volumes)
 - `docker/Caddyfile` — optional TLS terminator (profile `tls`)
 - `services/tr-auth/Dockerfile` — tr-auth sidecar image
 - `services/bourse-direct-auth/Dockerfile` — Bourse Direct sidecar image
@@ -543,7 +561,6 @@ docker compose -f docker/docker-compose.yml up        # COMPOSE_PROFILES selects
   → bnp-auth (uvicorn:8001, internal only)
   → fortuneo-auth (uvicorn:8001, internal only)
   → corum-auth (uvicorn:8001, internal only)
-  → sofidy-auth (uvicorn:8001, internal only)
   → cmes-auth (uvicorn:8001, internal only)
   → natixis-auth (uvicorn:8001, internal only)
   → cic-auth (uvicorn:8001, internal only)
@@ -616,7 +633,6 @@ docker save ghcr.io/cloeille/picsou-finance:latest \
   ghcr.io/cloeille/picsou-finance/bnp-auth:latest \
   ghcr.io/cloeille/picsou-finance/fortuneo-auth:latest \
   ghcr.io/cloeille/picsou-finance/corum-auth:latest \
-  ghcr.io/cloeille/picsou-finance/sofidy-auth:latest \
   ghcr.io/cloeille/picsou-finance/cmes-auth:latest \
   ghcr.io/cloeille/picsou-finance/cic-auth:latest \
   ghcr.io/cloeille/picsou-finance/natixis-auth:latest \
@@ -627,6 +643,27 @@ docker save ghcr.io/cloeille/picsou-finance:latest \
 docker load < picsou-release.tar.gz
 ```
 
+### Release channels
+
+| Channel | Tag | What it is | When it moves |
+|---|---|---|---|
+| Stable | `stable`, also named `latest` | the newest release | at each release, about every week or two |
+| Nightly | `nightly` | a commit of `main` whose CI run is green | when a maintainer runs **Publish nightly** |
+| One version | `1.3.0`, `1.3`, `1`, `sha-<short>` | that release, line or commit | see the tags in `docker.yml` |
+
+`PICSOU_TAG` in `docker/.env` picks the tag of the app and of every connector in both Compose files. The
+default is `latest`. The app and its connectors must run the same version, so set the variable
+rather than the tag of one image.
+
+A nightly may carry migrations that no release has yet. Back up first, and expect to stay on `nightly`
+until the next release: an older image [refuses to start](#starting-an-older-image-on-a-newer-database) on
+a database that a newer one migrated.
+
+To publish a nightly, run Actions > **Publish nightly** > **Run workflow**. The run takes the newest green commit
+of `main`, and its summary links what that commit adds to the last release. The app shows
+`nightly-<short sha>` as its version ([why it works this way](../decisions/2026-12-23-stable-and-nightly-channels.md)).
+The same run then builds the [desktop nightly](desktop-app.md#nightly-channel) from that commit.
+
 ### Pulling from GHCR
 
 The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
@@ -635,8 +672,11 @@ The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
 from `services/*-auth` by `.github/scripts/sidecars.py`) **only after CI is green**: backend tests, frontend
 lint/typecheck/unit, Playwright e2e, every sidecar's image tests, the Compose sidecar build
 and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow on a successful `push` to `main` or a
-version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
+version tag — not on pull requests, so a failing test never produces `sha-<short>` / `latest` / `stable` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
+
+Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
+keeps its place, so a commit merged in a burst may have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
 
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
@@ -662,12 +702,13 @@ Docker publication runs up to 12 image builds at once. These limits apply per ru
 Other workflows and simultaneous PRs still compete for the same account capacity.
 
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
-so it is the one check branch protection needs.
+so it is the one CI check branch protection needs. A draft reports it as `ci-ok-draft`: only a full
+run can satisfy the required `ci-ok`.
 
 To deploy from the registry instead of building or loading a tar.gz:
 
 ```bash
-# Replace 1.1.0 with the desired tag (nightly, latest, or semver).
+# Replace 1.1.0 with the desired tag (nightly, stable, latest, or semver).
 docker pull ghcr.io/cloeille/picsou-finance:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/tr-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/revolut-auth:1.1.0
@@ -678,7 +719,6 @@ docker pull ghcr.io/cloeille/picsou-finance/caisse-epargne-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/banque-populaire-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/fortuneo-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/corum-auth:1.1.0
-docker pull ghcr.io/cloeille/picsou-finance/sofidy-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/cmes-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/cic-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/natixis-auth:1.1.0
@@ -687,11 +727,11 @@ docker pull ghcr.io/cloeille/picsou-finance/degiro-auth:1.1.0
 ```
 
 Tag scheme:
-- `main` push (CI green) → `nightly` + `sha-<short>`
+- `main` push (CI green) → `sha-<short>`; [Publish nightly](#release-channels) then names one of them `nightly`
 - version tag (`1.0.0` or `v1.0.0`, CI green) → semver (`1.0.0`, `1.0`), plus `1` when it is
-  the highest release of its major and `latest` when it is the highest stable tag. A patch of an
+  the highest release of its major, and `latest` and `stable` when it is the highest stable tag. A patch of an
   older line (`1.0.19` after `1.1.0`) or a prerelease (`1.2.0-rc.1`) leaves both where they are.
-- `latest` never follows `main`: a revert on `main` would hand installs that auto-update
+- `latest` and `stable` never follow `main`: a revert on `main` would hand installs that auto-update
   `:latest` an image with fewer migrations than their database already ran (#553).
 - feature-branch pushes no longer publish an image (open a PR to run CI; build
   locally if you need a one-off image)

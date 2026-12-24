@@ -1,11 +1,14 @@
-//! Native in-process Rust implementations of Picsou's 6 pure-HTTP bank sidecars
-//! (DEGIRO, CMES, Sofidy, CIC, Natixis Interépargne, and BoursoBank).
+//! Native in-process Rust implementations of Picsou's 5 pure-HTTP bank sidecars
+//! (DEGIRO, CMES, CIC, Natixis Interépargne, and BoursoBank).
 //!
 //! Each sidecar implements [`NativeSidecar`], matching the exact HTTP routes, JSON payloads,
 //! status codes, and `{"detail": "..."}` error contract of its Python FastAPI counterpart.
 //! When `<BANK>_AUTH_URL` is configured as `"native"` or `"native://<service>"`,
 //! [`crate::connectors::sidecar::SidecarHttp`] dispatches directly in-process with zero
 //! network hop.
+//!
+//! Sofidy (`sofidy-auth`) and Linxea (`linxea-auth`) are native only: they have no Python
+//! counterpart and are always registered.
 
 pub mod bourso;
 pub mod cic;
@@ -150,6 +153,19 @@ impl NativeSidecar for natixis::NativeNatixis {
 }
 
 #[async_trait]
+impl NativeSidecar for linxea::NativeLinxea {
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, NativeSidecarError> {
+        let opt = if body.is_null() { None } else { Some(body) };
+        self.call_raw(method, path, opt).await.map(|r| r.body)
+    }
+}
+
+#[async_trait]
 impl NativeSidecar for bourso::NativeBourso {
     async fn call(
         &self,
@@ -197,6 +213,8 @@ impl NativeSidecars {
             )),
         );
         registry.register("natixis-auth", Arc::new(natixis::NativeNatixis::new()));
+        // Linxea has no Python sidecar: it is always served in-process.
+        registry.register("linxea-auth", Arc::new(linxea::NativeLinxea::default()));
         registry.register(
             "bourso-auth",
             Arc::new(bourso::NativeBourso::with_config(bourso::BoursoConfig {
@@ -254,6 +272,7 @@ fn canonical_service_name(name: &str) -> &str {
         "cic" | "cic-auth" => "cic-auth",
         "natixis" | "natixis-auth" => "natixis-auth",
         "bourso" | "bourso-auth" => "bourso-auth",
+        "linxea" | "linxea-auth" => "linxea-auth",
         other => other,
     }
 }

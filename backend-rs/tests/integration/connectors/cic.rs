@@ -8,7 +8,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, edit_account, fail,
+    keep_by_hand, member, n, seed_account, session_of, settle,
 };
 
 const URL: &str = "CIC_AUTH_URL";
@@ -69,15 +70,6 @@ async fn insert_account(app: &TestApp, member_id: i64, id: &str, kind: &str, bal
     .execute(&app.state.db)
     .await
     .unwrap();
-}
-
-async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
-    picsou::db::query_as(
-        "SELECT external_account_id, current_balance FROM account ORDER BY external_account_id",
-    )
-    .fetch_all(&app.state.db)
-    .await
-    .unwrap()
 }
 
 /// Stores a session with stored credentials, as a completed login leaves it.
@@ -543,6 +535,23 @@ async fn a_rejected_stored_password_is_forgotten_so_it_is_not_replayed_daily() {
 }
 
 #[tokio::test]
+async fn a_reconnection_refused_for_an_unknown_reason_leaves_the_session_as_it_was() {
+    let sidecar = MockServer::start().await;
+    let refused = json!({ "detail": "ACTION_REQUIRED" });
+    fail(&sidecar, "/initiate", 401, refused).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_with_credentials(&app, member_id, "state-1").await;
+
+    let response = client.post("/api/cic/auth/reconnect").send().await;
+
+    assert_eq!(response.json()["code"], "ACTION_REQUIRED");
+    let current = status(&client).await;
+    assert_eq!(current["isActive"], true);
+    assert_eq!(current["canReconnect"], true);
+}
+
+#[tokio::test]
 async fn a_first_login_sends_no_previous_session_and_a_later_one_replays_it() {
     let sidecar = MockServer::start().await;
     answer(
@@ -697,7 +706,7 @@ async fn a_password_rejected_during_a_reconnection_requires_new_credentials() {
         assert_eq!(rejected.json()["code"], "INVALID_CREDENTIALS");
         assert_eq!(
             rejected.json()["detail"],
-            "CIC rejected the customer number or password"
+            "CIC rejected the customer number or password, or locked the access"
         );
         let current = status(&client).await;
         assert_eq!(current["isActive"], false);
@@ -1327,4 +1336,91 @@ async fn a_credit_mutuel_sync_leaves_the_accounts_imported_from_cic_alone() {
         balances(&app).await,
         vec![("cic_1".into(), d("50")), ("cic_2".into(), d("10"))]
     );
+}
+
+#[tokio::test]
+async fn editing_the_provider_does_not_hide_an_account_from_its_sites_sync() {
+    let sidecar = MockServer::start().await;
+    let both = &["CHECKING", "SAVINGS"];
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![
+                account("1", "CHECKING", "10"),
+                account("gone", "LIVRET_A", "80"),
+            ],
+            both,
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    seed_account(
+        &app,
+        member_id,
+        "cic_kept_by_hand",
+        "Livret",
+        "SAVINGS",
+        "CIC",
+        true,
+    )
+    .await;
+    login(&sidecar, &app, &client).await;
+    let provider = edit_account(&app, &client, "cic_gone", "LIVRET_A", Some("My label")).await;
+    assert_eq!(provider, "CIC");
+
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(vec![account("1", "CHECKING", "10")], both),
+    )
+    .await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("cic_1".into(), d("10")),
+            ("cic_gone".into(), d("0")),
+            ("cic_kept_by_hand".into(), d("50")),
+        ]
+    );
+
+    // Converted to a type kept by hand, the account leaves its sync and takes any provider.
+    let lender = edit_account(&app, &client, "cic_gone", "PEER_LOAN", Some("Paul")).await;
+    assert_eq!(lender, "Paul");
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![account("1", "CHECKING", "10")],
+            &["CHECKING", "SAVINGS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    login(&sidecar, &app, &client).await;
+    keep_by_hand(&app, &client, "cic_1").await;
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_left_alone(&app, "cic_1").await;
+
+    // Turned back to a type the bank feeds, it is synced again.
+    edit_account(&app, &client, "cic_1", "CHECKING", None).await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(balances(&app).await, vec![("cic_1".into(), d("10"))]);
 }

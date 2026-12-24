@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 
 ## Sign convention
 
@@ -48,6 +48,60 @@ The daily snapshot job (`SchedulerService.dailySnapshots`) calls
 remaining capital from the formula. As a result, the historical balance chart shows the natural
 "décote" — the balance steps down each month as installments are paid.
 
+The loan form creates the account with the typed balance, then saves the schedule: `PUT /debt` on a
+manual loan brings the day's DERIVED point to the remaining capital
+(`valuation::refresh_today_point`), in the same transaction. A synced loan keeps the bank's figure,
+and terms that never repay, whose capital outgrows a stored balance, leave the point as it was.
+
+**The days before the loan was added (#1490).** The daily job only writes from the day the account
+exists. A scheduled loan is also carried back to its start date (`ledger/purchase_history.rs`):
+one DERIVED point at `start_date` with `borrowedAmount`, then one per instalment date with the
+schedule's remaining capital. History is read by changes, so a point per instalment is enough: a
+property's or a loan's last point before the displayed window seeds it (`history_changes`), as any
+account's does, so a purchase older than the window still counts in it.
+
+- **Only before the account's own history.** The points stop before its first other point (a typed
+  statement, the creation-day or daily snapshot, a synced day, a history rebuilt from transactions
+  or imported: Finary and HomeBank write days before the account's creation) and before today: after
+  a typed statement the curve holds its figure until the next point, not the schedule. A
+  rebuild that leaves a manual loan no earlier point gets the schedule up to today.
+- **Never without its property.** A loan linked (`linked_account_id`) to a property that has no
+  purchase date or price is not carried back, however it is redrawn: alone, the debt would weigh on
+  days the property is missing from. Saving the property redraws its loans, so filling the date in
+  draws them and clearing it removes their points. So does turning the financed account into a
+  property, or back. A loan with no linked property is not concerned.
+- **Not a saving.** Savings goals skip the carried-back points (`wealth/goals/progress.rs`): the
+  step from the purchase price to the first real value is no month's contribution.
+- **Redrawn wherever they could change.** `purchase_history::refresh` reloads the terms and redraws
+  the points after saving the loan form (`PUT /debt`), after a BPCE sync writes the terms, after a
+  manual loan's rebuild from transactions (`manual_ledger::reconstruct_snapshots_from_db`, which
+  replaces every DERIVED row) and after a Finary import rebuilds a mapped loan. The result does not
+  depend on whether the terms or the transactions came first, and a deleted transaction gives its
+  days back to the schedule.
+- **Accounts saved before this existed.** The daily job carries back each property and loan that has
+  no carried-back point (`purchase_history::fill_missing`), and leaves the others to the redraws
+  above, so a foreign currency's past is not converted again every day.
+- **Never anyone else's row.** The points are marked `balance_snapshot.carried_back` (V177/V24);
+  only marked DERIVED rows are ever deleted. A day a sync writes in place (`snapshots::upsert`)
+  loses the mark and is kept; a statement typed over a carried-back day stays MANUAL. The forms
+  of the account, the loan and the property, a typed statement and a manual transaction lock the
+  account and read it under that lock (`accounts::lock_or_throw`), then write its days, debt or
+  property: of two at once on one account, the second waits for the first, sees its figures, and
+  neither blocks the other for good. The first save of a loan or a property and
+  an estimate first take the member's row (`members::lock_shared`), as the row they insert does. An
+  estimate and a ledger rebuild take the lock before they write (`accounts::lock`); a rebuild keeps
+  the balance its caller computed, so a caller that has not locked the account can pass a stale one,
+  as the CSV, HomeBank and Actual imports still can.
+- **Account changes.** Changing the account's type or currency deletes its carried-back points
+  (before a take-over could turn them into statements), then redraws them for what the account is
+  now: none for another type, none until the next redraw if the new currency has no rate yet. When a
+  sync sets another type back, the daily job deletes them.
+- The points are converted at today's rate of the account's currency, as a rebuild converts, to 8
+  decimals. When a point is due and no rate is known, a redraw only deletes the old ones, which may
+  come from another date, schedule or currency; so does a schedule that grows past what a balance
+  can hold. A loan without a schedule carries nothing back.
+  Ownership shares apply when the history is read.
+
 ### Key files
 
 - `backend-rs/src/ledger/loans.rs` — entity (now includes `insuranceMonthly`, `fileFees`)
@@ -59,11 +113,17 @@ remaining capital from the formula. As a result, the historical balance chart sh
   - `getLoanSummary(id, memberId)` — loads the Debt, validates type, delegates to amortization service
 - `backend-rs/src/accounts/service.rs` — `GET /accounts/{id}/loan-summary`
 - `backend-rs/migrations/V27__loan_extra_fields.sql` — adds `insurance_monthly`, `file_fees`
-- `frontend/src/components/loan/LoanDetailSection.tsx` — orchestrator
-  (monthly breakdown, progress, cost summary, amortization chart). Its grids read the section's
-  width through container queries, not the screen's: the monthly and progress cards sit side by
-  side from 48rem, the progress figures go three a row from 22rem of card, and the summary takes
-  three columns from 52rem, the room a six-figure total needs beside its label
+- `frontend/src/pages/accounts/account-facts.ts` (`loanFacts`) — the loan page's summary: what is
+  still owed, in plain ink, then the monthly payment and the interest in it, the end date and the
+  payments left, the cost still to pay (interest and insurance not yet paid) and the capital
+  repaid. From the schedule's summary, so a co-owned loan reads the member's share and says so
+- `frontend/src/components/loan/LoanDetailSection.tsx` — under the summary, the schedule (the
+  capital left from the first installment to the last, `ValueChart` with a "Today" marker whose
+  label stays inside the card) and "The loan": amount borrowed, rate as the bank writes it, start,
+  term in years and months, interest, insurance and fees when there are any, their sum only when
+  it adds two, what has been paid, and the account the loan is tied to, named "Property financed"
+  or "Paid from" by its type. The old page showed the remaining capital twice, once large and
+  red, and nested three cards in a fourth
 - `frontend/src/components/shared/AccountForm.tsx` — extended form for LOAN
 - `frontend/src/pages/accounts/AccountDetailPage.tsx` — replaces holdings/transactions with the loan section
 
@@ -82,10 +142,10 @@ useLoanSummary(id)  ─▶  GET /api/accounts/{id}/loan-summary
                   LoanAmortizationService.compute(debt, today)
                               │
                               ▼
-              { summary, schedule[]: 60 monthly entries }
+              { summary, schedule[]: every installment }
                               │
                               ▼
-   LoanDetailSection ─▶ MonthlyBreakdown · Progress · Summary · AmortizationChart
+   AccountsSummaryCard (loanFacts) ─▶ LoanDetailSection ─▶ schedule curve · terms
 
 
 Daily 08:05 cron
@@ -173,3 +233,9 @@ BalanceSnapshot persisted  →  historical balance chart steps down monthly
   (100% identity, 50%, fractional HALF_UP rounding, 0%)
 - `backend-rs/tests/integration/accounts/reads.rs` — `GET /api/accounts/{id}/loan-summary` error cases
   and ownership-share weighting (50/50 owner & co-owner reads, stranger 404, 100% restored, 0%-share owner)
+- `frontend/src/components/loan/LoanDetailSection.test.tsx` — the curve's points on their calendar
+  days west of Greenwich, today marked only inside the schedule, the terms without the summary's
+  figures, a rate to two decimals, a term in years and months, no cost in all for interest alone,
+  the linked account named by its type and left out once unlisted, nothing while loading or failing
+- `frontend/src/pages/accounts/account-facts.test.ts` (`loanFacts`) — the four facts uncoloured, the
+  insurance named in the payment, none for an interest-free loan, a co-owned loan's footnote

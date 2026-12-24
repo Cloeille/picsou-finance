@@ -715,6 +715,37 @@ async fn daily_snapshots_skips_unpriced_holdings_and_refreshes_synced_insurer_co
     assert_eq!(av_manual_bal, d("700"));
 }
 
+/// No provider answers in this test, so the zloty has no rate: 5,000 PLN must not be recorded as
+/// 5,000 EUR. The day stays without a point, as for holdings no provider prices.
+#[tokio::test]
+async fn daily_snapshots_skip_a_foreign_account_without_an_exchange_rate() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member_id(&app).await;
+    for (kind, currency) in [
+        (AccountType::Checking, "EUR"),
+        (AccountType::Checking, "PLN"),
+        (AccountType::Loan, "PLN"),
+    ] {
+        let mut new = NewAccount::new(member, currency, kind);
+        new.currency = currency.to_owned();
+        new.current_balance = d("5000");
+        accounts::insert(&app.state.db, &new, app.state.clock.now())
+            .await
+            .unwrap();
+    }
+
+    let written = scheduler::daily_snapshots(&app.state).await.unwrap();
+
+    assert_eq!(written, 1);
+    let recorded: Vec<String> = picsou::db::query_scalar(
+        "SELECT a.name FROM balance_snapshot s JOIN account a ON a.id = s.account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(recorded, ["EUR"]);
+}
+
 #[tokio::test]
 async fn refresh_prices_separates_crypto_from_equities_and_records_snapshots() {
     let yahoo = MockServer::start().await;
@@ -1300,4 +1331,91 @@ async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently()
         untouched_ticker, "MWRD.PA",
         "untouched ISIN row must still be repaired"
     );
+}
+
+/// A line just added has no recorded price to fall back on. Left unpriced after a Yahoo pause, it
+/// would be missing from the day's snapshot, which the job never rewrites.
+#[tokio::test]
+async fn daily_snapshots_count_a_new_isin_line_as_soon_as_a_yahoo_pause_ends() {
+    let yahoo = MockServer::start().await;
+    for (symbol, price) in [("QUOTED.PA", 100.0), ("NEW.PA", 50.0)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v8/finance/chart/{symbol}")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                    "meta": {"currency": "EUR", "regularMarketPrice": price}
+                }]}})),
+            )
+            .mount(&yahoo)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .and(query_param("q", "FR0000120271"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"quotes": [
+            {"symbol": "NEW.PA", "longname": "New line", "isYahooFinance": true}
+        ]})))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("JUSTETF_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let member = admin_member_id(&app).await;
+    let now = app.state.clock.now();
+    let today = app.state.clock.today();
+    let account = accounts::insert(
+        &app.state.db,
+        &NewAccount::new(member, "Brokerage", AccountType::CompteTitres),
+        now,
+    )
+    .await
+    .unwrap()
+    .id;
+    for (ticker, isin) in [("QUOTED.PA", None), ("NEW.PA", Some("FR0000120271"))] {
+        picsou::db::query(
+            "INSERT INTO account_holding (account_id, ticker, isin, name, quantity, created_at, updated_at) \
+             VALUES ($1, $2, $3, $2, 1, $4, $4)",
+        )
+        .bind(account)
+        .bind(ticker)
+        .bind(isin)
+        .bind(now)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    let admin = app.login_admin().await;
+
+    // The page is opened while Yahoo is paused: the new line has no price, and the miss is kept.
+    app.state.market.cooldown().arm(Some("60"));
+    let page = admin
+        .get(&format!("/api/accounts/{account}/holdings"))
+        .send()
+        .await;
+    assert_eq!(page.status, 200, "{}", page.text());
+    let lines = page.json();
+    let new_line = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["ticker"] == "NEW.PA")
+        .unwrap();
+    assert!(new_line["currentValueEur"].is_null(), "{new_line}");
+
+    // The job runs just after the pause, well within what a real miss is kept for.
+    app.clock.advance(Duration::from_secs(61));
+    scheduler::daily_snapshots(&app.state).await.unwrap();
+
+    let balance: Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(account)
+    .bind(today)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(balance, d("150"));
 }

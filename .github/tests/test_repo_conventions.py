@@ -5,9 +5,13 @@ import ast
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".github/scripts"))
+import docs_index  # noqa: E402
 
 
 def tracked(*patterns):
@@ -106,10 +110,33 @@ class DocsTest(unittest.TestCase):
                     broken.append(f"{name} -> {target}")
         self.assertEqual(broken, [])
 
-    def test_the_index_lists_every_note_decision_convention_and_lesson(self):
+    def test_every_note_has_the_header_that_the_index_reads(self):
+        # docs/INDEX.md itself may miss a note merged since the last release: no pull request edits it.
+        for folder in ("features", "decisions", "conventions", "lessons"):
+            for name, title, fields in docs_index.notes(ROOT / "docs", folder):
+                with self.subTest(note=f"docs/{folder}/{name}"):
+                    self.assertTrue(title, "start the note with a `# ` title")
+                    if folder == "decisions":
+                        self.assertTrue(docs_index.status(fields.get("Status", "")), "give the decision a `> Status:` line")
+                        self.assertIn(name[:10], fields.get("Date", ""), "the file name and the `> Date:` line differ")
+
+    def test_the_index_is_written_from_the_notes(self):
         index = (ROOT / "docs/INDEX.md").read_text(encoding="utf-8")
+        fresh = docs_index.render(index, ROOT / "docs")
         notes = tracked("docs/features/*.md", "docs/decisions/*.md", "docs/conventions/*.md", "docs/lessons/*.md")
-        self.assertEqual([n for n in notes if n.removeprefix("docs/") not in index], [])
+        self.assertEqual([n for n in notes if f"](./{n.removeprefix('docs/')})" not in fresh], [])
+        self.assertEqual(docs_index.render(fresh, ROOT / "docs"), fresh)
+        prose = [[line for line in text.splitlines() if not line.startswith("|")] for text in (index, fresh)]
+        self.assertEqual(*prose)
+
+    def test_the_index_reads_a_wrapped_status_without_its_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder, "note.md")
+            note.write_text("# ADR: a | b\n\n> Date: 2026-01-02\n> Status: Active, amended by [another\n"
+                            "> decision](./x.md). More.\n\n## Context\n\nStatus: no\n", encoding="utf-8")
+            title, fields = docs_index.header(note)
+        self.assertEqual((title, fields["Date"], docs_index.status(fields["Status"])),
+                         ("A | b", "2026-01-02", "Active, amended by another decision"))
 
     def test_docs_are_written_in_english(self):
         # French UI strings may be quoted; a page written in French has ~20 % of these words.

@@ -50,15 +50,44 @@ function pyramid(overrides: Partial<WealthPyramid> = {}): WealthPyramid {
 }
 
 describe('PyramidSection', () => {
-  it('renders the global score and one row per investment tier', () => {
+  it('opens on one sentence, then one row per investment tier', () => {
     render(<PyramidSection pyramid={pyramid()} />)
 
-    expect(screen.getByText('100')).toBeInTheDocument()
+    expect(screen.getByText('analysis.balance.conclusion.onTarget')).toBeInTheDocument()
+    // The note and its parts, one a line.
+    expect(document.querySelector('[data-fact="score"] dd')).toHaveTextContent('analysis.balance.outOf100:100')
     for (const tier of ['REAL_ESTATE', 'EQUITY', 'CRYPTO', 'ALTERNATIVE']) {
       expect(screen.getByText(`analysis.tiers.${tier}`)).toBeInTheDocument()
     }
     // The cushion is measured in euros against an absolute target, not as a share of anything.
     expect(screen.queryByText('analysis.tiers.SAFETY_NET')).not.toBeInTheDocument()
+  })
+
+  it('leads with the cushion when it falls short, before money to move', () => {
+    render(
+      <PyramidSection
+        pyramid={pyramid({
+          safetyNet: { valueEur: 3000, dailyCashEur: 0, targetEur: 6000, coverage: 0.5, excessEur: 0, known: true, score: 50 },
+          score: { global: 60, allocation: 80, misplacedPercent: 20, cryptoPenalty: 0, leverageBonus: 0, cryptoTopTenShare: null, loanToValue: null },
+        })}
+      />,
+    )
+
+    expect(screen.getByText(/^analysis\.balance\.conclusion\.cushionShort:50/)).toBeInTheDocument()
+    expect(screen.queryByText(/analysis\.balance\.conclusion\.misplaced/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.safetyNet\.short:50/)).toBeInTheDocument()
+  })
+
+  it('says how much is to move once the gap is worth acting on', () => {
+    render(
+      <PyramidSection
+        pyramid={pyramid({
+          score: { global: 80, allocation: 80, misplacedPercent: 20, cryptoPenalty: 0, leverageBonus: 0, cryptoTopTenShare: null, loanToValue: null },
+        })}
+      />,
+    )
+
+    expect(screen.getByText(/^analysis\.balance\.conclusion\.misplaced:20/)).toBeInTheDocument()
   })
 
   it('shows the safety net as unrated rather than zero when expenses are unknown', () => {
@@ -72,12 +101,13 @@ describe('PyramidSection', () => {
       />,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.balance.howTitle' }))
     expect(screen.getByText('analysis.score.notRated')).toBeInTheDocument()
     expect(screen.getByText('analysis.safetyNet.unknown')).toBeInTheDocument()
     // The prompt and CTA to fill in the figure sit once in the safety net card and open the targets modal, never Settings.
     expect(screen.queryByRole('link', { name: /analysis\.safetyNet\.configureCta/ })).not.toBeInTheDocument()
-    const cta = screen.getByRole('button', { name: /analysis\.safetyNet\.configureCta/ })
-    expect(cta).toBeEnabled()
+    const cta = screen.getByRole('button', { name: 'analysis.safetyNet.configureCta' })
+    expect(cta).not.toHaveAttribute('aria-disabled')
     fireEvent.click(cta)
     expect(onConfigureExpenses).toHaveBeenCalledTimes(1)
   })
@@ -97,12 +127,13 @@ describe('PyramidSection', () => {
       />,
     )
 
-    expect(screen.getByText('analysis.score.notRatedYet')).toBeInTheDocument()
+    expect(screen.getByText('analysis.balance.conclusion.notRated')).toBeInTheDocument()
+    // Both parts of the note say so, on lines of their own, with nothing to open first.
     expect(screen.getAllByText('analysis.score.notRated')).toHaveLength(2)
     expect(screen.queryByText(/NaN|undefined/)).not.toBeInTheDocument()
   })
 
-  it('flags a tier only once its gap is worth acting on', () => {
+  it('says a tier gap in euros only once it is worth acting on', () => {
     render(
       <PyramidSection
         pyramid={pyramid({
@@ -114,9 +145,9 @@ describe('PyramidSection', () => {
       />,
     )
 
-    expect(screen.getByText(/-20\.0/)).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.balance\.belowTarget:/)).toHaveTextContent(/33\D?333/)
     // A 2-point drift is noise, not advice.
-    expect(screen.queryByText(/^2\.0$/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^analysis\.balance\.aboveTarget:/)).not.toBeInTheDocument()
   })
 
   it('surfaces the excess cushion as money to redeploy', () => {
@@ -129,17 +160,18 @@ describe('PyramidSection', () => {
     )
 
     expect(screen.getByText('analysis.safetyNet.excess')).toBeInTheDocument()
-    expect(screen.getByText('analysis.safetyNet.excessHint')).toBeInTheDocument()
+    expect(screen.getByText(/^analysis\.balance\.excessHint:/)).toHaveTextContent(/4\D?000/)
   })
 
   it('hides the crypto penalty and leverage bonus when they are zero', () => {
     render(<PyramidSection pyramid={pyramid()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.balance.howTitle' }))
 
     expect(screen.queryByText('analysis.score.cryptoPenalty')).not.toBeInTheDocument()
     expect(screen.queryByText('analysis.score.leverageBonus')).not.toBeInTheDocument()
   })
 
-  it('shows the modifiers once they bite', () => {
+  it('explains the modifiers once they bite', () => {
     render(
       <PyramidSection
         pyramid={pyramid({
@@ -151,8 +183,10 @@ describe('PyramidSection', () => {
         })}
       />,
     )
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.balance.howTitle' }))
 
     expect(screen.getByText('analysis.score.cryptoPenalty')).toBeInTheDocument()
     expect(screen.getByText('analysis.score.leverageBonus')).toBeInTheDocument()
+    expect(screen.getByText('analysis.balance.howBody')).toBeInTheDocument()
   })
 })

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { chooseSelectOption, getSelectOptions } from '@/test/radix-select'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -56,11 +56,23 @@ function problem(status: number, code: string) {
   return { response: { status, headers: {}, data: { code, detail: 'raw upstream detail 10.0.0.1' } } }
 }
 
-const regionSelect = () => screen.findByLabelText('sync.banquePopulaire.region')
+/** The regional banks the tests pick, by the name the member reads in the list. */
+const REGION_LABELS: Record<string, string> = {
+  GRAND_OUEST: 'Grand Ouest',
+  NORD: 'Nord',
+  RIVES_DE_PARIS: 'Rives de Paris',
+}
+// A searchable Astryx Selector opens from a button (its search field is the combobox). Its name
+// is the label then the choice; the placeholder key shares the label's start, hence the boundary.
+const REGION_NAME = /^sync\.banquePopulaire\.region\b/
+const regionTrigger = () => screen.getByRole('button', { name: REGION_NAME })
+const regionSelect = () => screen.findByRole('button', { name: REGION_NAME })
+const queryRegion = () => screen.queryByRole('button', { name: REGION_NAME })
 const connectButton = () => screen.getByText('sync.banquePopulaire.connect').closest('button')!
 
 async function fillForm({ region = 'RIVES_DE_PARIS', customerId = '12345678' } = {}) {
-  chooseSelectOption(await regionSelect(), region)
+  await regionSelect()
+  await chooseSelectorOption(regionTrigger, REGION_LABELS[region])
   fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
     target: { value: customerId },
   })
@@ -93,43 +105,44 @@ describe('BanquePopulaireTab', () => {
   })
 
   describe('region step', () => {
-    it('asks for the regional bank before the identifier, with an empty first choice', async () => {
+    it('asks for the regional bank before the identifier, none chosen at first', async () => {
       renderTab()
       const select = await regionSelect()
       const identifier = screen.getByLabelText('sync.banquePopulaire.customerId')
 
-      expect(select).toHaveAttribute('role', 'combobox')
-      expect(select).toHaveAttribute('data-value', '')
+      // Nothing chosen: the trigger shows the placeholder, and the list offers the banks that sign in on
+      // the shared page only: BRED leaves for its own site.
+      expect(select).toHaveTextContent('sync.banquePopulaire.regionPlaceholder')
       expect(select.compareDocumentPosition(identifier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      const options = getSelectOptions(select)
-      expect(options[0]).toHaveTextContent('sync.banquePopulaire.regionPlaceholder')
-      expect(options[0]).toHaveAttribute('data-disabled')
-      expect(options.slice(1).map(o => o.getAttribute('data-option-value'))).toEqual([
-        'ALSACE_LORRAINE_CHAMPAGNE', 'AQUITAINE_CENTRE_ATLANTIQUE', 'AUVERGNE_RHONE_ALPES',
-        'BOURGOGNE_FRANCHE_COMTE', 'BRED', 'GRAND_OUEST', 'MEDITERRANEE', 'NORD', 'OCCITANE',
-        'RIVES_DE_PARIS', 'SUD', 'VAL_DE_FRANCE',
+      const list = await openSelector(regionTrigger)
+      expect(within(list).getAllByRole('option').map(o => o.textContent)).toEqual([
+        'Alsace Lorraine Champagne', 'Aquitaine Centre Atlantique', 'Auvergne Rhône-Alpes',
+        'Bourgogne Franche-Comté', 'Grand Ouest', 'Méditerranée', 'Nord', 'Occitane',
+        'Rives de Paris', 'Sud', 'Val de France',
       ])
-      expect(options.map(o => o.textContent)).toContain('Auvergne Rhône-Alpes')
       expect(document.querySelector('input[type="password"]')).toBeNull()
     })
 
-    it('keeps Connect disabled until a region and an identifier are given', async () => {
+    // Connect is never greyed out: a press says under each field what is missing.
+    it('says a region and an identifier are needed, and sends nothing until both are given', async () => {
       renderTab()
       await regionSelect()
-      expect(connectButton()).toBeDisabled()
+      expect(connectButton()).not.toHaveAttribute('aria-disabled')
+      fireEvent.click(connectButton())
+      expect(screen.getAllByText('sync.field.chooseOne').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('sync.field.missing').length).toBeGreaterThan(0)
 
       fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
         target: { value: '1234' },
       })
-      expect(connectButton()).toBeDisabled()
+      fireEvent.click(connectButton())
+      expect(apiPost).not.toHaveBeenCalled()
 
-      chooseSelectOption(await regionSelect(), 'BRED')
-      expect(connectButton()).toBeEnabled()
+      await chooseSelectorOption(regionTrigger, 'Nord')
 
       fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
         target: { value: '' },
       })
-      expect(connectButton()).toBeDisabled()
       fireEvent.click(connectButton())
       expect(apiPost).not.toHaveBeenCalled()
     })
@@ -156,8 +169,8 @@ describe('BanquePopulaireTab', () => {
 
       expect(await screen.findByText('sync.banquePopulaire.rememberedIdentifier')).toBeInTheDocument()
       expect(screen.queryByLabelText('sync.banquePopulaire.customerId')).not.toBeInTheDocument()
-      expect(screen.queryByLabelText('sync.banquePopulaire.region')).not.toBeInTheDocument()
-      expect(connectButton()).toBeEnabled()
+      expect(queryRegion()).not.toBeInTheDocument()
+      expect(connectButton()).not.toHaveAttribute('aria-disabled', 'true')
       fireEvent.click(connectButton())
 
       await waitFor(() =>
@@ -179,7 +192,7 @@ describe('BanquePopulaireTab', () => {
       fireEvent.click(connectButton())
 
       expect(await screen.findByLabelText('sync.banquePopulaire.customerId')).toBeInTheDocument()
-      expect(await screen.findByLabelText('sync.banquePopulaire.region')).toBeInTheDocument()
+      expect(await regionSelect()).toBeInTheDocument()
       expect(screen.queryByText('sync.banquePopulaire.rememberedIdentifier')).not.toBeInTheDocument()
     })
 
@@ -189,7 +202,7 @@ describe('BanquePopulaireTab', () => {
       renderTab()
 
       fireEvent.click(await screen.findByText('sync.banquePopulaire.useAnotherIdentifier'))
-      expect(await screen.findByLabelText('sync.banquePopulaire.region')).toBeInTheDocument()
+      expect(await regionSelect()).toBeInTheDocument()
       expect(screen.getByLabelText('sync.banquePopulaire.customerId')).toBeInTheDocument()
       await signIn({ region: 'GRAND_OUEST', customerId: '87654321' })
 
@@ -207,11 +220,11 @@ describe('BanquePopulaireTab', () => {
       renderTab()
 
       fireEvent.click(await screen.findByText('sync.banquePopulaire.useAnotherIdentifier'))
-      expect(await screen.findByLabelText('sync.banquePopulaire.region')).toBeInTheDocument()
+      expect(await regionSelect()).toBeInTheDocument()
       fireEvent.click(screen.getByText('sync.banquePopulaire.backToRememberedIdentifier'))
 
       expect(screen.queryByLabelText('sync.banquePopulaire.customerId')).not.toBeInTheDocument()
-      expect(screen.queryByLabelText('sync.banquePopulaire.region')).not.toBeInTheDocument()
+      expect(queryRegion()).not.toBeInTheDocument()
       fireEvent.click(connectButton())
       await waitFor(() =>
         expect(apiPost).toHaveBeenCalledWith('/banque-populaire/auth/initiate', {
@@ -279,7 +292,7 @@ describe('BanquePopulaireTab', () => {
 
     expect(await screen.findByText('sync.banquePopulaire.securPassPrompt')).toBeInTheDocument()
     expect(screen.getByTestId('banque-populaire-countdown')).toHaveTextContent('2:30')
-    expect(screen.queryByLabelText('sync.banquePopulaire.region')).not.toBeInTheDocument()
+    expect(queryRegion()).not.toBeInTheDocument()
   })
 
   describe('errors', () => {
@@ -309,7 +322,7 @@ describe('BanquePopulaireTab', () => {
       await signIn({ region: 'NORD' })
 
       expect(await screen.findByText('sync.banquePopulaire.errors.rateLimited')).toBeInTheDocument()
-      expect(await regionSelect()).toHaveAttribute('data-value', 'NORD')
+      expect(await regionSelect()).toHaveTextContent('Nord')
       expect(apiPost).toHaveBeenCalledTimes(1)
     })
 

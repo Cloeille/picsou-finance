@@ -27,6 +27,16 @@ normalises blank fields to null, and preserves nonblank passphrases verbatim. It
 required fields, unexpected fields or unknown regions before any network call. Both adapter methods
 receive an `ExchangeCredentials` record with a redacted string representation.
 
+The form picks the exchange from a list (four names do not fit side by side on a phone) and shows
+exchanges and networks by their names (`features/sync/crypto-names.ts`), never the API codes. The
+region list is not a native field: Connect pressed without a region says so under the list, and
+Enter in a text field submits nothing until one is chosen. An empty key or secret says so under
+itself, never in the browser's bubble. The secret has an eye beside it to check what was pasted. On the Sync
+page the connections and wallets are one list each: a row names a connection that is not working,
+never one that is, and a wallet without a label is named by its network. The add form opens in
+place of its button and takes the focus; closing it gives the focus back to the button. A wallet
+address is sent without the spaces or line break a paste brings.
+
 `CryptoEncryption` encrypts each supplied key, secret and passphrase separately with AES-256-GCM. V73 made `api_secret` nullable, and V155 adds the nullable `api_passphrase` and `region` columns. The region is stored in plaintext per connection and appears in the exchange status. Unused fields are stored as `NULL`. See [encryption at rest](./encryption-at-rest.md).
 
 ### Binance adapter
@@ -225,6 +235,9 @@ The on-chain adapters (EVM, Solana) validate the JSON-RPC envelope through `Json
 - `backend-rs/src/sync/exchanges/meria.rs` -- Meria REST API, single `API-KEY` header, wallets + stakings + lendings
 - `backend-rs/src/sync/exchanges/okx.rs` -- OKX v5 signed reads and position aggregation
 - `frontend/src/components/sync/CryptoExchangeForm.tsx` -- shared credential form with OKX region guidance
+- `frontend/src/components/sync/CryptoWalletForm.tsx` -- shared wallet form: network, address, optional label
+- `frontend/src/features/sync/crypto-names.ts` -- the names shown for exchange and network codes
+- `frontend/src/hooks/use-inline-form-focus.ts` -- focus into a form opened in place of its button, and back
 - `CryptoExchangePosition.java` -- per-product breakdown behind an exchange account's holdings
 - `frontend/src/components/shared/PositionsByProduct.tsx` -- Spot / Staking / Lending sections on the account page
 - `backend-rs/src/sync/wallets/bitcoin.rs` -- Blockstream Esplora, BIP32 key derivation
@@ -337,7 +350,7 @@ Upsert Account (type=CRYPTO, no ticker)
 - **The intraday chart degrades per ticker, not wholesale**: `HistoryService.buildIntradayHistory` guards each ticker's `getIntradayPricesEur` call, logging ERROR and omitting that series. Without it a single bug 500s the entire `/api/history/intraday` response. Note the fix deliberately lives in the *loop*, not in `PriceService.getIntradayPricesEur` — wrapping the service method and returning an empty map would re-hide bugs on that path, which is the thing this whole arrangement exists to prevent.
 - **`prices` payloads are parsed defensively**: `forEachPricePoint` checks each step (`prices` is a list, each entry is a >=2 list, both slots are `Number`) instead of casting, skipping malformed points and warning **once per call** rather than per point. A wholesale format change degrades to empty data plus one warn, instead of a `ClassCastException` propagating into the snapshot batch.
 - **Deleting a wallet's account removes the wallet, and the wallet row is what used to resurrect it**: `WalletSyncService.resolveAccount` was the **only** connector missing the `existsSoftDeletedByExternalAccountIdAndMemberId` guard every other one applies, so a user who deleted their wallet account from the Accounts page got it back on the next scheduled resync — with a *new* row, since `findByExternalAccountIdAndMemberId` cannot see through `@SQLRestriction("deleted_at IS NULL")`. Ten deletions left ten accounts on one `external_account_id`, each starting the balance history over; V77 merges them. Both halves are now fixed: the guard is in place, and `AccountConnectionService` deletes the `wallet_address` row with the account so nothing is left syncing. The skip is propagated as an `Optional` rather than an exception because `resyncAll` must count it as **skipped** — going through `sync()` would raise the 422 there and log an ERROR every scheduled run for a state the user chose deliberately.
-- **`removeWallet` and `removeExchange` soft-delete their account, they do not delete the row**: `balance_snapshot` is `ON DELETE CASCADE` on `account`, so the row delete these used to do erased the wallet's or exchange's entire net-worth history — silently, and irreversibly, on what reads like a disconnect. It also left nothing for the resurrection guard to find, so the account could immediately be rebuilt. Both now stamp `deletedAt` and save.
+- **`removeWallet` and `removeExchange` soft-delete their account, they do not delete the row**: `balance_snapshot` is `ON DELETE CASCADE` on `account`, so the row delete these used to do erased the wallet's or exchange's entire net-worth history — silently, and irreversibly, on what reads like a disconnect. It also left nothing for the resurrection guard to find, so the account could immediately be rebuilt. Both now stamp `deletedAt` and save. Adding the exchange again does not undo that delete: it answers 422 until the member restores the account in Settings (see [account restore](account-restore.md)), then takes the restored account up with its history. A wallet added again gets a new account.
 
 ## Tests
 
@@ -357,7 +370,10 @@ Upsert Account (type=CRYPTO, no ticker)
   OKX codes on both add and sync and verify that a refused probe writes neither an account nor a session.
 - `CryptoExchangeTab.test.tsx` and `SyncAllModal.test.tsx` -- OKX region help, passphrase masking,
   submission with an explicit region, display of the stored region and translation of the three OKX
-  error codes during connection, and of region mismatches during manual sync.
+  error codes during connection, and of region mismatches during manual sync; the exchanges listed
+  by name, a connection that is not working said on its row, the focus moved into the form and back.
+- `CryptoWalletTab.test.tsx` -- wallets named by label or network, the address sent trimmed, a sync
+  error scoped to its row, every sync button off while one runs, the focus moved into the form and back.
 - `PositionsByProduct.test.tsx` -- positions grouped per product, the same asset kept in both its spot and staking sections, principal/interest columns only where the exchange reports yield, no subtotal at all when a product is fully *or partly* unvalued (an EUR 0 there reads as "worth nothing"), and the recorded-price marker naming its own day under a time zone behind UTC
 - `WalletSyncServiceTest` -- unit tests for wallet sync
 - `JsonRpcResponseTest` -- envelope validation: valid/zero/empty-array results returned; null/error/missing/explicit-null throw

@@ -414,6 +414,20 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Whether the member had a session at that bank.
+pub async fn delete_of_member<'e>(
+    db: impl DbExec<'e>,
+    bank: SidecarBank,
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    let deleted = db::query("DELETE FROM sidecar_session WHERE bank = $1 AND member_id = $2")
+        .bind(bank.as_str())
+        .bind(member_id)
+        .execute(db)
+        .await?;
+    Ok(deleted.rows_affected() > 0)
+}
+
 /// markInterruptedSyncsFailed: every QUEUED or RUNNING row of the bank becomes an INTERNAL_ERROR
 /// failure. A bulk update, so updated_at is left as it was.
 pub async fn mark_interrupted_failed<'e>(

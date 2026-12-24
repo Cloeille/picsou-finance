@@ -99,3 +99,19 @@ export function monthlyContributions(plans: GoalProgress[], today: string): numb
     .filter(plan => isActiveThisMonth(plan, today))
     .reduce((sum, plan) => sum + (plan.monthlyAmount ?? 0), 0)
 }
+
+export type SavingsGoalState = 'onTrack' | 'late' | 'reached'
+
+/**
+ * Where a savings target stands. Reached wins over everything; a deadline gone by without the
+ * target is late whatever the past months said; otherwise the backend's verdict, which compares
+ * what went in with what each past month asked for. Without a deadline there is no pace to keep
+ * and no state is claimed, as on the home page.
+ */
+export function savingsGoalState(goal: GoalProgress, today: string): SavingsGoalState | null {
+  const target = goal.targetAmount ?? 0
+  if (target > 0 && goal.currentTotal >= target) return 'reached'
+  if (goal.deadline == null) return null
+  if (goal.deadline.slice(0, 7) < today.slice(0, 7)) return 'late'
+  return goal.isOnTrack ? 'onTrack' : 'late'
+}

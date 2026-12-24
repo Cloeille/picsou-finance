@@ -10,12 +10,14 @@ const inactiveSession = {
   lastSyncCompletedAt: null,
   lastSyncError: null,
   maskedPhone: '+33 * ** ** ** 78',
+  connectedAt: null,
 } satisfies TrSessionStatus
 
 const initiated = {
   processId: 'demo-tr-process',
   flow: 'confirmInApp',
   countdownInSeconds: 120,
+  startedAt: '2026-01-01T08:00:00Z',
 } satisfies TrAuthInitResponse
 
 describe('demo Trade Republic session contracts', () => {

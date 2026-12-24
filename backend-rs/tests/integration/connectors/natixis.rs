@@ -7,7 +7,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, count, d, n, seed_relabelled,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "NATIXIS_AUTH_URL";
@@ -754,4 +755,87 @@ async fn last_successful_sync_is_independent_of_attempts_and_token_renewals() {
             .get("lastSuccessfulSyncAt")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn an_unlisted_plan_closes_at_zero_whatever_its_provider_label() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/positions", positions(json!([]))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (_, member_id) = admin(&app).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_gone",
+        "PERCO",
+        "EMPLOYEE_SAVINGS",
+        false,
+    )
+    .await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_kept_by_hand",
+        "Prêt",
+        "PEER_LOAN",
+        true,
+    )
+    .await;
+
+    login(&app, &sidecar).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("natixis_gone".into(), d("0")),
+            ("natixis_kept_by_hand".into(), d("50")),
+            ("natixis_pee".into(), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_relabelled_plan_keeps_its_operations() {
+    let sidecar = MockServer::start().await;
+    let mut gone = operation("op-gone", "BUY", "2024-06-01");
+    gone["planExternalId"] = json!("gone");
+    answer(&sidecar, "/positions", positions(json!([gone]))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (_, member_id) = admin(&app).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_gone",
+        "PERCO",
+        "EMPLOYEE_SAVINGS",
+        false,
+    )
+    .await;
+
+    login(&app, &sidecar).await;
+
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT t.external_id, a.external_account_id FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![("natixis_op-gone".into(), "natixis_gone".into())],
+        "an operation of a plan the member relabelled still lands on its account"
+    );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        positions(json!([operation("op-1", "BUY", "2024-07-01")])),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/natixis", &sidecar, "natixis_pee").await;
 }

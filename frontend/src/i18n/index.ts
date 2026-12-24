@@ -2,6 +2,7 @@ import i18n, { type BackendModule, type ResourceKey } from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES, resolveLocale } from './locales'
+import { loadAstryxCatalog } from './astryx'
 import fr from './locales/fr.json'
 
 // Only the default (and fallback) language ships in the entry chunk. The others are separate
@@ -25,8 +26,10 @@ const lazyLocaleBackend: BackendModule = {
     // A truthy second argument on error marks it retryable (the i18next-http-backend convention):
     // the connector retries `maxRetries` times, then leaves the language loadable, so a later
     // changeLanguage fetches it again. With `false` the language would stay unloadable until reload.
-    load().then(
-      (bundle) => callback(null, bundle.default),
+    // Astryx's strings for the same language come with it. Its failure alone does not fail the
+    // language: Astryx then falls back to its English, never to raw keys.
+    Promise.all([load(), loadAstryxCatalog(language).catch(() => {})]).then(
+      ([bundle]) => callback(null, bundle.default),
       (error: Error) => callback(error, true),
     )
   },

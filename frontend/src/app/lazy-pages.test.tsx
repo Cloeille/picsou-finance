@@ -1,14 +1,15 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { StrictMode, Suspense } from 'react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { clearChunkReloadMarker, reloadOnceOnChunkError } from '@/lib/chunk-reload'
-import { BudgetLayout, BudgetTransactionsPage, SpendingPage } from './lazy-pages'
+import { reloadOnceOnChunkError } from '@/lib/chunk-reload'
+import { BudgetLayout, BudgetTransactionsPage, EnvelopesPage } from './lazy-pages'
 import * as preloadable from './preloadable'
 import { prefetchRoute } from './route-prefetch'
 
 const mounted = vi.hoisted(() => vi.fn())
-vi.mock('@/pages/budget/SpendingPage', () => ({
-  SpendingPage: () => <div>spending</div>,
+vi.mock('@/pages/budget/EnvelopesPage', () => ({
+  EnvelopesPage: () => <div>envelopes</div>,
 }))
 vi.mock('@/pages/budget/BudgetLayout', () => ({
   BudgetLayout: () => <div>layout</div>,
@@ -22,7 +23,8 @@ vi.mock('@/pages/budget/BudgetTransactionsPage', () => ({
 
 afterEach(() => {
   cleanup()
-  clearChunkReloadMarker()
+  vi.useRealTimers()
+  window.sessionStorage.clear()
 })
 
 it('renders both prefetched Budget chunks on the first commit without mounting on hover', async () => {
@@ -46,17 +48,17 @@ it('renders both prefetched Budget chunks on the first commit without mounting o
 it('keeps a cold navigation local to the page and renders synchronously on return', async () => {
   const { unmount } = render(
     <Suspense fallback="outer boundary">
-      <SpendingPage />
+      <EnvelopesPage />
     </Suspense>,
   )
 
   // The delayed route placeholder owns this wait, even when there was no hover.
   expect(screen.queryByText('outer boundary')).toBeNull()
-  await screen.findByText('spending')
+  await screen.findByText('envelopes')
   unmount()
 
-  render(<SpendingPage />)
-  expect(screen.getByText('spending')).toBeTruthy()
+  render(<EnvelopesPage />)
+  expect(screen.getByText('envelopes')).toBeTruthy()
 })
 
 it('shares an in-flight import and never mounts a page after navigation away', async () => {
@@ -118,5 +120,71 @@ it('retries a failed preload without consuming the reload guard until a page mou
   render(<Page />)
   expect(screen.getByText('recovered')).toBeTruthy()
   expect(load).toHaveBeenCalledTimes(2)
+})
+
+it('does not reload in a loop when a page loads and a part of it keeps failing', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-01-15T10:00:00Z'))
+  const reload = vi.fn()
   expect(reloadOnceOnChunkError(reload)).toBe(true)
+
+  // After that reload the page's own chunk is there, and its nested one fails again, at once or
+  // after the longest wait of a browser.
+  render(<EnvelopesPage />)
+  expect(await screen.findByText('envelopes')).toBeTruthy()
+  expect(reloadOnceOnChunkError(reload)).toBe(false)
+  vi.setSystemTime(new Date('2026-01-15T10:05:00Z'))
+  expect(reloadOnceOnChunkError(reload)).toBe(false)
+
+  // The tab stays open, and the server is updated later in the day.
+  vi.setSystemTime(new Date('2026-01-15T11:05:00Z'))
+  expect(reloadOnceOnChunkError(reload)).toBe(true)
+  expect(reload).toHaveBeenCalledTimes(2)
+})
+
+/** The page as it starts after a reload: fresh modules, the same sessionStorage. */
+async function openStalePage(error: unknown) {
+  vi.resetModules()
+  const fresh = await import('./preloadable')
+  const { RouteError } = await import('@/components/shared/RouteError')
+  const Page = fresh.lazy(() => Promise.reject(error))
+  const router = createMemoryRouter([{ path: '/', element: <Page />, errorElement: <RouteError /> }])
+  await act(async () => { render(<RouterProvider router={router} />) })
+}
+
+it('offers to reload by hand when a page still does not load after the automatic reload', async () => {
+  // jsdom reports the navigation it does not implement, and React the error the router catches.
+  const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const missing = new TypeError('Importing a module script failed.')
+    await openStalePage(missing)
+    expect(screen.queryByRole('button', { name: 'error.reload' })).toBeNull()
+    cleanup()
+
+    await openStalePage(missing)
+    expect(await screen.findByRole('button', { name: 'error.reload' })).toBeTruthy()
+    expect(screen.getByText('error.chunkDesc')).toBeTruthy()
+  } finally {
+    reported.mockRestore()
+  }
+})
+
+it('keeps the loading state while the page reloads, whatever the import turned into', async () => {
+  const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    vi.resetModules()
+    const { reloadOnceOnChunkError: reloadOnce, retryChunkError } = await import('@/lib/chunk-reload')
+    const brokenImport = new TypeError("Cannot read properties of undefined (reading 'GoalsPage')")
+    expect(retryChunkError(brokenImport)).toBe(false)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-15T10:00:00Z'))
+    expect(reloadOnce(vi.fn())).toBe(true)
+    expect(retryChunkError(brokenImport)).toBe(true)
+
+    // The member stopped the reload, and opens another page.
+    vi.setSystemTime(new Date('2026-01-15T10:00:10Z'))
+    expect(retryChunkError(brokenImport)).toBe(false)
+  } finally {
+    reported.mockRestore()
+  }
 })

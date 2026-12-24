@@ -659,3 +659,147 @@ async fn refresh_prices_records_todays_snapshot_even_when_quotes_already_warmed_
     let repeat = app.state.market.prices().refresh_prices(&tickers).await;
     assert_eq!(repeat.get("CW8.PA"), Some(&d("540.0")));
 }
+
+#[tokio::test]
+async fn a_yahoo_history_older_than_five_years_hides_the_trade_day_and_filters_the_result() {
+    use chrono::NaiveDate;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    let app = app(&yahoo, &coingecko).await;
+    // 2018-03-12 to the clock's 2026-01-15: past the 5y a named range would stop at.
+    let first = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2018, 3, 12, 9, 0, 0)
+        .unwrap()
+        .timestamp();
+    // The application zone's midnights on the first of the month and the day after today.
+    let midnight = |date: NaiveDate| {
+        date.and_time(chrono::NaiveTime::MIN)
+            .and_local_timezone(app.state.clock.zone())
+            .earliest()
+            .unwrap()
+            .timestamp()
+            .to_string()
+    };
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .and(query_param(
+            "period1",
+            midnight(NaiveDate::from_ymd_opt(2018, 3, 1).unwrap()),
+        ))
+        .and(query_param(
+            "period2",
+            midnight(NaiveDate::from_ymd_opt(2026, 1, 16).unwrap()),
+        ))
+        .and(query_param("interval", "1d"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 150.0},
+                "timestamp": [first - 86_400, first],
+                "indicators": {"quote": [{"close": [91.0, 95.5]}]}
+            }]}})),
+        )
+        .mount(&yahoo)
+        .await;
+
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2018, 3, 12).unwrap(),
+            false,
+        )
+        .await;
+
+    assert_eq!(saved, 1);
+    let row: (String, String) = picsou::db::query_as(
+        "SELECT date::text, price_eur::text FROM price_snapshot WHERE ticker = 'AI.PA'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "2018-03-12");
+    assert_eq!(d(&row.1), d("95.5"));
+}
+
+#[tokio::test]
+async fn todays_quote_alone_does_not_cover_the_days_before_it() {
+    use chrono::NaiveDate;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    let app = app(&yahoo, &coingecko).await;
+    // The hourly refresh recorded today's quote only; the line was bought three days ago.
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('AI.PA', $1, 150, $2)",
+    )
+    .bind(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap())
+    .bind(app.state.clock.now())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let day = |d: u32| {
+        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 1, d, 16, 0, 0)
+            .unwrap()
+            .timestamp()
+    };
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .and(query_param("range", "5d"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 150.0},
+                "timestamp": [day(12), day(13), day(14)],
+                "indicators": {"quote": [{"close": [147.0, 148.0, 149.0]}]}
+            }]}})),
+        )
+        .mount(&yahoo)
+        .await;
+
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+            false,
+        )
+        .await;
+
+    assert_eq!(saved, 3, "the three past closes are recorded");
+
+    // A quote dated yesterday alone (a fund NAV filed by its date) does not cover them either.
+    picsou::db::query("DELETE FROM price_snapshot WHERE ticker = 'AI.PA' AND date <> '2026-01-14'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+            false,
+        )
+        .await;
+    assert_eq!(saved, 2, "the closes before yesterday's are asked again");
+
+    // A future range also saves nothing if a request slips through and every bar is
+    // filtered out. Check the mock directly so the test catches that wasted request.
+    let before = yahoo.received_requests().await.unwrap().len();
+    let saved = app
+        .state
+        .market
+        .prices()
+        .backfill_historical_prices(
+            &BTreeSet::from(["AI.PA".to_owned()]),
+            NaiveDate::from_ymd_opt(2026, 1, 20).unwrap(),
+            false,
+        )
+        .await;
+    assert_eq!(saved, 0);
+    assert_eq!(yahoo.received_requests().await.unwrap().len(), before);
+}

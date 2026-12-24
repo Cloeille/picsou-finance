@@ -7,7 +7,7 @@
 # Static assets are the same on every architecture, so both build stages run
 # natively on the builder instead of once per target platform under emulation.
 # 1.4.5-alpine, multi-arch index.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS frontend-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS frontend-build
 
 WORKDIR /build/frontend
 
@@ -26,7 +26,7 @@ RUN bun run build
 # ---------- Stage 2: Build backend ----------
 # Cross-compiled on the builder for the target architecture: rustc under emulation
 # would take most of an hour. The runtime stage's Debian release, so glibc matches.
-FROM --platform=$BUILDPLATFORM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS backend-build
+FROM --platform=$BUILDPLATFORM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS backend-build
 
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -77,7 +77,7 @@ RUN . /cross.env \
 # One non-root process: the Rust backend serves the SPA and the API on 8080 and is PID 1.
 # A shell and coreutils stay: Compose's data-permissions service runs chown in this image,
 # and the Helm migration job runs the release CLI through sh.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN groupadd --gid 1000 picsou \
     && useradd --uid 1000 --gid 1000 --home-dir /app --no-create-home --shell /usr/sbin/nologin picsou \

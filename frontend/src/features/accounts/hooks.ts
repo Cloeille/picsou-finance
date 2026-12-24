@@ -1,13 +1,13 @@
+import { isGroupamaFund } from './employee-savings'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
-import { accountsApi, realEstateApi } from './api'
-import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
-import { isGroupamaFund } from './employee-savings'
+import { accountsApi, realEstateApi, type PriceLine } from './api'
+import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
-import { HOLDINGS_CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
+import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
 export interface HoldingWithAccount extends HoldingResponse {
   accountName: string
@@ -25,17 +25,12 @@ export interface PortfolioLine {
   isin?: string | null
   /** Cash-only rows have a balance but no tradable unit-price detail view. */
   isCash?: boolean
-  /** The holding's mark, as in `HoldingResponse`. Absent on the aggregated cash row. */
+  /** The holding's mark, as in `HoldingResponse`. Absent on a euro fund. */
   logoUrl?: string | null
   logoUrlDark?: string | null
   quantity: number
-  /**
-   * Needed to classify the line: the write is authorised by the account it was reached through.
-   * Null on the aggregated cash row, which spans several accounts and belongs to no one of them.
-   */
-  accountId: number | null
-  /** Source accounts represented by an aggregate row whose singular accountId is null. */
-  accountIds?: number[]
+  /** Needed to classify the line: the write is authorised by the account it was reached through. */
+  accountId: number
   accountName: string
   accountType: Account['type']
   accountColor: string
@@ -138,12 +133,6 @@ function holdingsValueChanged(previous: HoldingResponse[], current: HoldingRespo
   })
 }
 
-function sameAccountIds(previous: number[] | undefined, current: number[] | undefined): boolean {
-  const left = previous ?? []
-  const right = current ?? []
-  return left.length === right.length && left.every(id => right.includes(id))
-}
-
 function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: PortfolioLine[]): number[] {
   const previousById = new Map(previous.map(line => [line.id, line]))
   const currentById = new Map(current.map(line => [line.id, line]))
@@ -158,13 +147,10 @@ function portfolioValueChangedAccountIds(previous: PortfolioLine[], current: Por
       && currentLine
       && Object.is(previousLine.valueEur, currentLine.valueEur)
       && previousLine.accountId === currentLine.accountId
-      && sameAccountIds(previousLine.accountIds, currentLine.accountIds)
     ) continue
 
     for (const line of [previousLine, currentLine]) {
-      if (!line) continue
-      if (line.accountId !== null) affectedAccountIds.add(line.accountId)
-      for (const accountId of line.accountIds ?? []) affectedAccountIds.add(accountId)
+      if (line) affectedAccountIds.add(line.accountId)
     }
   }
 
@@ -199,6 +185,9 @@ function invalidatePortfolioDependentQueries(
   ])
 }
 
+// Balance and price screens opt into focus refetching: a mounted page in an installed web
+// app must refresh when it comes back to the foreground. staleTime still gates each refetch,
+// and the global default stays off so unrelated queries and form drafts are left alone.
 export function usePortfolio() {
   const queryClient = useQueryClient()
   const previousPortfolio = useRef<PortfolioLine[] | undefined>(undefined)
@@ -313,43 +302,14 @@ export function usePortfolio() {
         }
       })
 
-      // Cash accounts — aggregate into a single "Euros" line. Only bank and savings types:
-      // debts, property and SCPI are not cash. A pocket whose wallet is in the same cash list
-      // is left out, because the wallet's balance already carries it.
-      const cashTyped = accounts.filter(a => HOLDINGS_CASH_ACCOUNT_TYPES.includes(a.type))
-      const cashIds = new Set(cashTyped.map(a => a.id))
-      const cashAccounts = cashTyped.filter(
-        a => a.parentAccountId == null || !cashIds.has(a.parentAccountId),
-      )
-      if (cashAccounts.length > 0) {
-        enriched.push({
-          id: 'cash-aggregated',
-          name: 'Euros',
-          ticker: 'EUR',
-          isCash: true,
-          quantity: 0,
-          accountId: null,
-          accountIds: cashAccounts.map(a => a.id),
-          accountName: cashAccounts.map(a => a.name).join(', '),
-          accountType: cashAccounts[0].type,
-          accountColor: '#22c55e',
-          valueEur: cashAccounts.reduce((sum, a) => sum + a.currentBalanceEur, 0),
-          costBasisEur: null,
-          averageBuyIn: null,
-          quoteCurrency: 'EUR',
-          pnlEur: null,
-          pnlPercent: null,
-          priceUpdatedAt: null,
-        })
-      }
-
       return enriched
     },
     staleTime: QUERY_STALE_TIMES.accountDetail,
-    // Keep live prices actually live in an open tab (refetchOnWindowFocus is
-    // globally off). PriceFreshnessDot's 3 min "live" threshold deliberately
-    // sits above this 2 min interval (+ latency) so the dot doesn't flicker.
+    // Keep live prices actually live in an open tab, including while it stays in the
+    // foreground. PriceFreshnessDot's 3 min "live" threshold deliberately sits above
+    // this 2 min interval (+ latency) so the dot doesn't flicker.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -372,6 +332,7 @@ export function useAccounts() {
     queryKey: ['accounts'],
     queryFn: accountsApi.list,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -451,6 +412,7 @@ export function useAccount(id: number) {
     queryFn: () => accountsApi.get(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -488,6 +450,7 @@ export function useAccountPositions(id: number, enabled = true) {
     queryFn: () => accountsApi.positions(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -533,6 +496,7 @@ export function useHoldingsWithLivePrices(id: number, enabled = true) {
     // Same rationale as usePortfolio: the "live" dot must not outlive the data.
     refetchInterval: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+    refetchOnWindowFocus: true,
   })
 
   useEffect(() => {
@@ -739,15 +703,6 @@ export function useRealEstateSummary(enabled: boolean = true) {
   })
 }
 
-export function usePropertyValuations(accountId: number, enabled: boolean = true) {
-  return useQuery({
-    queryKey: ['real-estate', accountId, 'valuations'],
-    queryFn: () => realEstateApi.valuations(accountId),
-    staleTime: QUERY_STALE_TIMES.realEstate,
-    enabled: enabled && isValidAccountId(accountId),
-  })
-}
-
 /**
  * Triggers a fresh estimate.
  *
@@ -855,6 +810,75 @@ export function useExecuteImport(accountId: number) {
   })
 }
 
+/** The loans of a crowdfunding account, running and finished; empty for an account with none. */
+export function useCrowdfundingLoans(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans'],
+    queryFn: () => accountsApi.crowdfundingLoans(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // A failed read falls back to the generic lines at once rather than after three retries.
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** One loan of a crowdfunding account with its whole schedule; idle until a loan is chosen. */
+export function useCrowdfundingLoan(accountId: number, loanId: number | null) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', loanId],
+    queryFn: () => accountsApi.crowdfundingLoan(accountId, loanId as number),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // As the loans list: a failed read says so at once rather than after three retries.
+    retry: false,
+    enabled: isValidAccountId(accountId) && loanId != null,
+  })
+}
+
+/** The instalments of a crowdfunding account due within `months`, the late loans' overdue ones included. */
+export function useUpcomingInstalments(accountId: number, months: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'instalments', 'upcoming', months],
+    queryFn: () => accountsApi.upcomingInstalments(accountId, months),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/** What a crowdfunding account's loans paid back, month by month: the months with a payment only. */
+export function useLoanRepayments(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', 'repayments'],
+    queryFn: () => accountsApi.loanRepayments(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
+/**
+ * The loans of several crowdfunding accounts, one request per account on the same cache as
+ * `useCrowdfundingLoans`, by account id. An account still loading or that failed is absent.
+ */
+export function useCrowdfundingLoansByAccount(accountIds: number[]): Map<number, CrowdfundingLoan[]> {
+  const data = useQueries({
+    queries: accountIds.map(id => ({
+      queryKey: ['accounts', id, 'loans'],
+      queryFn: () => accountsApi.crowdfundingLoans(id),
+      staleTime: QUERY_STALE_TIMES.accountDetail,
+      retry: false,
+    })),
+    combine: loansData,
+  })
+  // A stable map while nothing changed, so the rows that read it keep their memo.
+  return useMemo(() => new Map(data.flatMap((loans, i) =>
+    Array.isArray(loans) ? [[accountIds[i], loans] as const] : [])), [data, accountIds])
+}
+
+/** Module scope: a stable `combine` keeps its result's identity while the data stays the same. */
+function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[] | undefined)[] {
+  return results.map(result => result.data)
+}
+
 export function useRealizedPnl(accountId: number, enabled = true) {
   return useQuery({
     queryKey: ['accounts', accountId, 'realized-pnl'],
@@ -868,42 +892,56 @@ export function useRealizedPnl(accountId: number, enabled = true) {
 // Price history
 // ---------------------------------------------------------------------------
 
-export type PricePoint = { date: string; priceEur: number }
+/** One reading; `followed` names the instrument whose price it is when the line follows one (#1034). */
+export type PricePoint = { date: string; priceEur: number; followed?: string }
 
 /**
  * Asset type + ETF composition for a ticker. Cached aggressively — composition
  * changes at most daily and the backend caches it for days too.
  */
-export function useSecurityInsight(ticker: string | null, name: string | null, enabled = true) {
+export function useSecurityInsight(
+  ticker: string | null,
+  name: string | null,
+  enabled = true,
+  line: PriceLine | null = null,
+) {
   return useQuery({
-    queryKey: ['security-insight', ticker],
-    queryFn: () => accountsApi.securityInsight(ticker!, name),
+    queryKey: ['security-insight', ticker, line?.accountId ?? null, line?.ticker ?? null],
+    queryFn: () => accountsApi.securityInsight(ticker!, name, line),
     enabled: enabled && !!ticker && !isGroupamaFund(ticker),
     staleTime: 24 * 60 * 60 * 1000,
   })
 }
 
-export function usePriceHistory(ticker: string | null, months: number, range: string) {
+/** A line's prices; with the line, the price it follows fills the days it has none of its own. */
+export function usePriceHistory(ticker: string | null, months: number, range: string, line: PriceLine | null = null) {
   const is24H = range === '24H'
   return useQuery({
-    queryKey: ['price-history', ticker, is24H ? 'intraday' : months],
+    queryKey: ['price-history', ticker, line?.accountId ?? null, line?.ticker ?? null, is24H ? 'intraday' : months],
     queryFn: async (): Promise<PricePoint[]> => {
       if (is24H) {
-        const data = await accountsApi.priceIntraday(ticker!)
-        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur }))
+        const data = await accountsApi.priceIntraday(ticker!, line)
+        return data.map(p => ({ date: p.timestamp, priceEur: p.priceEur, ...(p.followed ? { followed: p.followed } : {}) }))
       }
-      return accountsApi.priceHistory(ticker!, months)
+      return accountsApi.priceHistory(ticker!, months, line)
     },
     enabled: !!ticker && !isGroupamaFund(ticker),
     staleTime: 2 * 60 * 1000,
   })
 }
 
-export function useAllAccounts() {
+/**
+ * Every account, the hidden ones included. `refetchInterval` lets a screen poll while it waits
+ * for accounts a connection is still importing; the query is shared, so the poll refreshes every
+ * reader of the list.
+ */
+export function useAllAccounts({ refetchInterval }: { refetchInterval?: number | false } = {}) {
   return useQuery({
     queryKey: ['accounts', 'all'],
     queryFn: accountsApi.listAll,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchInterval,
+    refetchOnWindowFocus: true,
   })
 }
 

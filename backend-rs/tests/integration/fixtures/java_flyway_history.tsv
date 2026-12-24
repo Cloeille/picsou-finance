@@ -165,4 +165,11 @@
 165	169	ibkr cash history	SQL	V169__ibkr_cash_history.sql	775244890	t
 166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
-168	172	groupama es sidecar session	SQL	V172__groupama_es_sidecar_session.sql	-2097296489	t
+168	172	bricks sidecar session	SQL	V172__bricks_sidecar_session.sql	535955577	t
+169	173	crowdfunding loan	SQL	V173__crowdfunding_loan.sql	1431038735	t
+170	174	amex stored credentials	SQL	V174__amex_stored_credentials.sql	1649572439	t
+171	175	ibkr cash history backfill	SQL	V175__ibkr_cash_history_backfill.sql	-1833772744	t
+172	176	linxea sidecar session	SQL	V176__linxea_sidecar_session.sql	628881681	t
+173	177	balance snapshot carried back	SQL	V177__balance_snapshot_carried_back.sql	801394591	t
+174	178	revolut forget stored credentials	SQL	V178__revolut_forget_stored_credentials.sql	1429854394	t
+175	179	groupama es sidecar session	SQL	V179__groupama_es_sidecar_session.sql	1535225781	t

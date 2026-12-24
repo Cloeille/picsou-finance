@@ -11,7 +11,7 @@ use crate::error::AppResult;
 use crate::ledger::model::AccountType;
 use crate::ledger::sidecar::SyncStatus;
 use crate::ledger::snapshots::NewSnapshot;
-use crate::ledger::{accounts, holdings, providers, snapshots, valuation};
+use crate::ledger::{accounts, holdings, providers, purchase_history, snapshots, valuation};
 
 /// Max security profiles refreshed in one weekly pass (rate-limited unofficial sources).
 pub const SECURITY_PROFILE_BATCH: usize = 40;
@@ -93,6 +93,9 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
     let now = state.clock.now();
     let members = member_ids(state).await?;
     let mut written = 0usize;
+    if let Err(e) = purchase_history::forget_retyped(&state.db).await {
+        tracing::error!("Carried-back points of retyped accounts not deleted: {e}");
+    }
 
     for member_id in members {
         let member_accounts = match accounts::find_all_by_member(&state.db, member_id).await {
@@ -105,6 +108,20 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
             }
         };
         for account in member_accounts {
+            if let Err(e) = purchase_history::fill_missing(
+                &state.db,
+                &*state.ledger.prices,
+                &account,
+                today,
+                now,
+            )
+            .await
+            {
+                tracing::error!(
+                    "Account {} (member {member_id}) not carried back to its purchase: {e}",
+                    account.id
+                );
+            }
             let existing = match snapshots::find_by_account_and_date(&state.db, account.id, today)
                 .await
             {
@@ -140,8 +157,8 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
             };
             if !val.any_priced {
                 tracing::warn!(
-                    "No EUR price for any holding of account {} (member {member_id}) -- \
-                     skipping today's snapshot rather than recording a zero",
+                    "No EUR price for account {} (member {member_id}), or for any of its holdings \
+                     -- skipping today's snapshot rather than recording a wrong amount",
                     account.id
                 );
                 continue;
@@ -238,17 +255,14 @@ async fn resolve_instrument_logos(state: &AppState) {
 }
 
 /// Weekly on Sunday at 03:45: refresh stale security_profile rows (capped at 40 per pass).
-/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set.
+/// Tracked fund ISINs still without a ticker are retried first, then their keys join the set,
+/// with the instruments price aliases follow (`profiles::refresh_tickers`).
 pub async fn refresh_security_profiles(state: &AppState) -> AppResult<usize> {
     let linked = crate::accounts::tracked_fund::resolve_pending(state).await;
     if linked > 0 {
         tracing::info!("Security profiles: linked {linked} tracked fund ISINs to a ticker");
     }
-    let mut tickers: BTreeSet<String> = holdings::distinct_tickers(&state.db, None)
-        .await?
-        .into_iter()
-        .collect();
-    tickers.extend(crate::accounts::tracked_fund::profile_tickers(&state.db).await?);
+    let tickers = crate::accounts::analysis::profiles::refresh_tickers(&state.db).await?;
     if tickers.is_empty() {
         return Ok(0);
     }
@@ -272,7 +286,8 @@ pub async fn refresh_dividend_history(state: &AppState) -> AppResult<usize> {
 }
 
 /// Synchronous/awaitable body of `refresh_dividend_history`: refreshes up to 40 non-crypto (or
-/// ISIN-identified) held tickers via `wealth::dividends::history::refresh_stale`.
+/// ISIN-identified) held tickers and price alias targets via
+/// `wealth::dividends::history::refresh_stale`.
 pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize> {
     let held = holdings::distinct_tickers(&state.db, None).await?;
     if held.is_empty() {
@@ -294,6 +309,16 @@ pub async fn refresh_dividend_history_pass(state: &AppState) -> AppResult<usize>
     };
 
     let mut tickers: BTreeSet<String> = BTreeSet::new();
+    // The instruments price aliases follow (#1034): a line without a history of its own is
+    // forecast with its target's, which nobody may hold directly.
+    // A crypto pseudo-ISIN pays no dividend. A symbol is kept even when a coin shares it: the
+    // registry knows symbols, not which security a line follows.
+    tickers.extend(
+        crate::accounts::price_alias::all_targets(&state.db)
+            .await?
+            .into_iter()
+            .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t)),
+    );
     for ticker in held {
         if ticker.trim().is_empty() {
             continue;

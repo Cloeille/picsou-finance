@@ -111,8 +111,10 @@ the path filter did not select it, which a renamed job would never match.
 A draft pull request skips the slowest jobs (`DRAFT_SKIPPED` in `.github/scripts/sidecars.py`:
 image builds, browsers, the sidecar matrix, the macOS and Windows runners) and keeps backend-rs,
 frontend and the quick checks. `ready_for_review` is one of the `pull_request` triggers, so
-marking the draft ready starts the full run. `ci-ok` stays green on the light run, since it
-checks only what the selector picked, and says so in a notice; a draft cannot be merged anyway.
+marking the draft ready starts the full run. On the light run the gate checks only what the
+selector picked, says so in a notice, and reports as `ci-ok-draft` (since 2026-12-23). GitHub reads
+a required check by its name and commit, so a green `ci-ok` from the light run would let the pull
+request merge between "ready for review" and the end of the full run.
 A draft too large for the path filter (3000 files) runs everything, as any such pull request does.
 
 ## Addendum (2026-12-01): drop retired `native-sidecars` and scope slow PR jobs (#1006, #1007, #1009)
@@ -127,7 +129,8 @@ A draft too large for the path filter (3000 files) runs everything, as any such 
   every `backend-rs/**` PR (proving the shell builds and links, and catching missing
   `desktop/src-tauri/Cargo.lock` updates). Windows and macOS now run on PRs only when `desktop/**`,
   the Python/Playwright pins or shared desktop sidecar libraries under `services/base/`, or
-  `*workflows` change, and continue to run on every push to `main`.
+  `*workflows` change, and continue to run on every push to `main` (macOS every night since
+  [2026-12-23](./2026-12-23-one-main-ci-run-at-a-time.md)).
 - **`release-deployment` scoped on PRs (#1009):** since moving to the Rust backend, physical schema
   parity and the `picsou migrate`/`verify` CLI are already covered by `backend-rs` integration tests
   on PostgreSQL 16 and SQLite. To avoid leaving a blind spot on the production Vite bundle, the

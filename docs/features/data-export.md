@@ -1,6 +1,6 @@
 # Feature: GDPR-friendly data export (JSON + CSV)
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 > Status: ✅ Implemented
 
 ## Context
@@ -36,7 +36,7 @@ The export is **self-only**: a user exports their own data plus resources shared
 ### High-level flow
 
 ```
-Settings → Security & Privacy
+Settings → Space and system → Export data
    │
    │  user clicks "Export my data"
    ▼
@@ -184,7 +184,7 @@ Backend:
 
 Frontend:
 
-- `frontend/src/pages/settings/security/SecuritySection.tsx` — section card hosting the "Export my data" button
+- `frontend/src/pages/settings/sections/DataExportCard.tsx` — the card of Space and system hosting the "Export my data" row, and reopening the dialog confirmed on the way back from the identity provider (`resume=export`)
 - `frontend/src/pages/settings/security/ExportDataDialog.tsx` — modal with toggle + re-auth field + download trigger; for an account without a password it shows `ReauthPanel` (IdP re-authentication) first
 - `frontend/src/pages/settings/security/ReauthPanel.tsx` — mints the `reauth_proof` (password + TOTP, or an IdP round trip that returns with `resume=export`)
 - `frontend/src/features/export/api.ts` — `requestExport(opts)` returning a `Blob`
@@ -239,7 +239,6 @@ Frontend:
 ## Documentation
 
 - This file (`docs/features/data-export.md`).
-- Update `docs/INDEX.md` to add the entry under "Feature notes".
 - No ADR — synchronous streaming + per-entity exporter is a routine pattern, no new architectural decision worth recording.
 
 ## Links

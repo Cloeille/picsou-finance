@@ -126,6 +126,20 @@ pub fn log_safe(value: &str) -> String {
         .collect()
 }
 
+/// A failed request with its causes. `reqwest` prints only "error sending request for url (...)": the
+/// reason (refused connection, TLS alert, answer cut halfway) is in the errors it wraps. A JSON error is
+/// left out: it quotes the text it stumbled on, which from an IdP can be a token or a person's details.
+pub fn request_error(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source.filter(|cause| !cause.is::<serde_json::Error>()) {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 /// A 302 as Tomcat's sendRedirect writes it: a path becomes an absolute URL on the request's
 /// origin, a URL with a scheme is kept.
 pub fn redirect(origin: &RequestOrigin, location: &str) -> axum::response::Response {

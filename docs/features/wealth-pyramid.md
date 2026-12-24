@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -79,6 +79,15 @@ property card disagree about the same house. `summarizeVisible` is `summarize` o
 accounts as above: a hidden property is left out, and so is a loan whose account is hidden.
 Otherwise a hidden house's mortgage would be subtracted without the house.
 
+Each physical property or SCPI account carries its own equity. The member's share of each
+visible loan is deducted once from the member's share of the asset. Financed properties
+also carry `grossValueEur` for scenarios that change prices while keeping debt fixed.
+The concentration alert
+ranks these net amounts alongside the other accounts. For example, a property worth 300,000
+with 270,000 outstanding and a 50,000 securities account give the securities account 62.5%.
+Negative equity reduces net wealth. Only positive balances, including positive daily cash,
+enter the concentration denominator. Nonpositive total wealth still produces no alerts.
+
 ### The safety net, and the allocation base
 
 The cushion's target is an **absolute amount** (`monthlyEssentialExpenses × safetyNetMonths`),
@@ -143,7 +152,7 @@ which no edit to a target can silence:
 
 | Code | Fires when |
 |---|---|
-| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of total assets |
+| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of positive account balances |
 | `EMPTY_TIER` | an investment tier holds exactly zero — an absence, not a small gap |
 | `CUSHION_OVERFUNDED` | coverage above 1.20 **and** the excess is more than 1 % of total assets |
 
@@ -153,10 +162,28 @@ quarter-million stops being read.
 They are observations, not advice. Picsou states that 71 % of a patrimoine sits in one asset; it
 does not say whether that is wrong for this member.
 
+### How the Balance tab says it
+
+The tab is named **Équilibre** (Balance), not Pyramid: the word describes what the member checks,
+the pyramid is how Picsou sorts the accounts. It opens on **one sentence**, the most pressing fact
+first: no score yet, then a cushion short of its target (« Votre matelas de sécurité couvre 50 % de
+sa cible »), then money to move once `misplacedPercent` reaches 5, else « Votre patrimoine suit vos
+cibles ». Under it, a table: the score (« 91 sur 100 », how it is computed behind its info icon,
+which also says the score cannot judge the targets themselves), then its parts, one a row
+(cushion, allocation, and the crypto penalty and the leverage bonus when they bite). The cushion
+card gives its amount alone in large, then its target, the excess (explained behind an info icon)
+and the money on current accounts as rows.
+
+Each tier is one green bar with its target marked on the same bar, the tier's share, and one
+line under the bar: past 5 points, the gap in euros against the target (« 17 200 € en dessous de
+la cible de 50 % »), else the target alone. Tiers carry no colour of their own: their names say which is which, and the app's one
+saturated colour stays emerald. A cushion short of its target shows in amber, the colour of a risk
+to watch; red is kept for failures.
+
 ### Essential-expense estimate
 
 There is **no transfer marker in the schema** — `TransactionType` runs
-DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE and `category` is free text only the Finary importer
+DEPOSIT/WITHDRAWAL/BUY/SELL/DIVIDEND/FEE/INTEREST and `category` is free text only the Finary importer
 fills — so internal movements are inferred, and every rule leans towards *over*-estimating: an
 over-sized emergency fund costs a little yield, an under-sized one is the failure the figure
 exists to prevent.
@@ -196,8 +223,29 @@ Inside `AllocationTargetsModal`, the monthly essential expenses field uses a sin
 2. **Budget recurring series as fallback** (`useRecurring` + `recurringSummary().monthlyExpenses`), used only once the estimate query has settled with no figure.
 
 - **No saved value (`monthlyEssentialExpenses == null`)**: the field prefills with that single rounded figure as soon as its query resolves (unless the user has already typed in the field), with a provenance note stating whether it comes from the observed months or from recurring expenses and reminding the member to adjust it. Nothing is persisted until the dialog is saved.
-- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single inline row displays the suggestion on the left and a right-aligned minimalist `Use` link on the right, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
+- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single row under the field displays the suggestion with a small secondary `Use` button, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
 - **Neither source available**: the field remains empty with no suggestion.
+
+### The targets dialog
+
+`AllocationTargetsModal` is an Astryx dialog (`DialogForm`) in two sections, the safety net and
+the split of the rest, with no subtitle: the section titles say what it sets, and without one it
+fits a laptop screen with no scrolling.
+
+- **Each field says what is wrong under itself.** Negative expenses, months that are not a whole
+  number from 1 to 24, a share outside 0 to 100. Months are whole because the API stores them as a
+  small integer and refused "6,5" only after the save. An empty share counts as 0.
+- **The safety net in euros.** Under the months, "Your safety net target: 11 100 €", the product
+  of the two fields, or, with the expenses left empty, that the safety net then has no target and
+  no rating.
+- **The total in words.** Under the shares, a polite live region says they add up to 100 %, how
+  much is left to allocate, or how much is over. Only the overrun takes the destructive colour;
+  a total under 100 is not an error, only unfinished. Within a hundredth of 100 counts as 100, so
+  three thirds typed to the hundredth save.
+- **Save is never greyed out.** Pressed while a field is invalid or the total is not 100, it saves
+  nothing and each field says what is wrong under itself.
+- **Opened from a scenario that needs the expenses**, the expenses field takes the focus
+  (`hasAutoFocus`, which Astryx gives priority over the title).
 
 ### Key files
 
@@ -231,7 +279,7 @@ GET /api/analysis/pyramid
        │    ├─ no holdings → valuation().liveEur() × share → tracked fund's tier ▸ account's tier
        │    └─ holdings    → per line: override ▸ provider tier ▸ CoinGecko ▸ account tier
        │                     + residual (envelope cash, unpriced lines) → account tier
-       ├─ RealEstateSummaryService.summarize → subtract mortgage debt from REAL_ESTATE
+       ├─ visible_property_debt → deduct each loan from its linked property
        └─ assemble(): safety target → allocatable → tier vector → half-L1 → score
 ```
 
@@ -239,7 +287,7 @@ GET /api/analysis/pyramid
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Assets only, not net worth | The dashboard's rule already; counting property net of its mortgage would penalise exactly the leverage the pyramid is intended to maximise — LTV is surfaced beside the tier instead | Net-worth-based tiers |
+| Property equity | Use each property’s share of visible mortgage debt for allocation and report physical loan-to-value separately | Gross property values |
 | Absolute safety-net target | Six months of rent does not scale with the portfolio | A percentage target like the other four |
 | Passbooks only in the cushion | A current account holds money already committed to this month | Counting every liquid euro |
 | Cushion kept out of the allocation bars | It is measured in euros; a second line as a share of something else contradicts it on screen | A `SAFETY_NET` line carrying the excess at target 0 |
@@ -311,7 +359,9 @@ GET /api/analysis/pyramid
 - `AnalysisControllerTest` — the member id comes from `UserContext`
 - `tests/integration/accounts/analysis.rs` — a tracked account in its fund's tier, daily cash on
   the resolved tier, a recurring plan into a tracked account
-- `AnalysisPage.test.tsx`, `AllocationTargetsModal.test.tsx`, `PyramidSection.test.tsx`, `e2e/analysis.spec.ts`
+- `PyramidSection.test.tsx` — the conclusion's order (cushion before money to move), the score's
+  parts folded until asked, a tier gap in euros only past 5 points, the payload without nulls
+- `AnalysisPage.test.tsx`, `AllocationTargetsModal.test.tsx`, `e2e/analysis.spec.ts`
 
 ## Links
 

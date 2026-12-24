@@ -26,7 +26,9 @@ preserves explicit cache policies and the stricter CSP on logos.
 the setup wizard's Security step takes effect without a container restart:
 
 1. Look up `cors.allowed-origins` in the `app_setting` table (key
-   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here.
+   `SetupService.KEY_CORS_ALLOWED_ORIGINS`). The wizard / admin page writes a CSV here. The
+   admin « Accès au site » card saves each address as the exact origin a browser sends (no
+   path, no trailing slash) and refuses `*` before the request; see [admin-page.md](./admin-page.md).
 2. If absent/empty, fall back to the `ALLOWED_ORIGINS` env var (`app.cors.allowed-origins`).
 3. If still empty → return `null` ⇒ **fail closed** (no cross-origin allowed).
 
@@ -255,6 +257,8 @@ therefore passes on both chains. The 403 handler
   request is genuinely same-origin; the scheme just isn't reaching the backend. Check that the
   upstream proxy sends `X-Forwarded-Proto: https` and that `PICSOU_PROXY_IP` is that proxy's address. Pre-seeding
   `ALLOWED_ORIGINS=https://host` only *masks* it (the exact origin then passes the cross-origin check).
+  On a WebSocket upgrade Traefik sends `wss`, which the backend reads as `https`; a release that
+  did not shows the AMEX remote browser stuck on "Connection lost" behind Traefik (#1400).
 - **Never forward the container's own port as `X-Forwarded-Port`.** On a standard `:443` deployment the
   browser's Origin has no explicit port (implies 443); forwarding port 8080 makes the backend
   perceive 8080 and mismatch → 403. Send the public port, or none.

@@ -952,6 +952,7 @@ async fn upsert_account(
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
     let saved = match existing {
+        Some(account) if accounts::kept_by_hand(&account, provider) => return Ok(()),
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;
@@ -1021,7 +1022,10 @@ async fn close_unlisted_accounts(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX) || listed.contains(external_id) {
+        if !external_id.starts_with(EXTERNAL_ID_PREFIX)
+            || listed.contains(external_id)
+            || account.is_manual
+        {
             continue;
         }
         if !categories_read.contains(category_of(account.account_type)) {

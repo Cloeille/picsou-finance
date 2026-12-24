@@ -24,7 +24,9 @@ it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {
   fireEvent.click(submit())
   const code = await screen.findByLabelText('sync.degiro.totpCode')
   fireEvent.change(code, { target: { value: '0012' } })
-  expect(submit()).toBeDisabled()
+  // Never greyed out: a short code is refused under the field.
+  fireEvent.click(submit())
+  expect(screen.getAllByText('sync.field.digitsExact').length).toBeGreaterThan(0)
   expect(post).toHaveBeenCalledTimes(1)
   fireEvent.change(code, { target: { value: '001234' } })
   fireEvent.click(submit())
