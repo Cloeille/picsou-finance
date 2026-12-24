@@ -436,6 +436,23 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"useradd -r -u 999 -g revoauth .*revoauth")
         self.assertRegex(dockerfile, r"(?m)^USER revoauth$")
 
+    def test_every_sidecar_is_probed_on_the_port_it_listens_on(self):
+        # The health check of the shared base probes 8001 unless the image sets SIDECAR_PORT.
+        dockerfiles = sorted(ROOT.glob("services/*-auth/Dockerfile"))
+        self.assertGreater(len(dockerfiles), 10)
+        for path in dockerfiles:
+            with self.subTest(sidecar=path.parent.name):
+                # One instruction per line, comments out. An ARG does not exist at run time: only ENV counts.
+                text = re.sub(r"(?m)^\s*#.*\n", "", path.read_text(encoding="utf-8")).replace("\\\n", " ")
+                env = " ".join(re.findall(r"(?m)^ENV\s(.*)", text))
+                command = " ".join(re.findall(r"(?m)^(?:CMD|ENTRYPOINT)\s(.*)", text))
+                probed = (re.findall(r'\bSIDECAR_PORT[= ]"?(\d+)', env) or ["8001"])[-1]
+                listened = re.findall(r'--port(?:=|\s+|",\s*")(\d+)', command)
+                if not listened and "/entrypoint.sh" in command:
+                    # It starts uvicorn on SIDECAR_PORT, 8001 by default, as the health check does.
+                    listened = [probed]
+                self.assertEqual(listened, [probed])
+
     def test_camoufox_sidecars_also_run_on_a_native_arm64_runner(self):
         # A native runner proves the image contains an ARM Firefox binary; QEMU can
         # build the manifest but cannot provide this runtime guarantee.
@@ -1165,7 +1182,7 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/Dockerfile": sidecars
-            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | {"docker-compose", "sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/picsou_sidecar/app.py": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}

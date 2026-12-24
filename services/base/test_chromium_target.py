@@ -9,8 +9,7 @@ import chromium_target
 
 class ChromiumDownloadTest(unittest.TestCase):
     def browsers(self, root, machine):
-        for name in ("chromium-1/chrome-linux/chrome", "chromium_headless_shell-1/linux/chrome-headless-shell",
-                     "ffmpeg-1/ffmpeg-linux"):
+        for name in ("chromium_headless_shell-1/linux/chrome-headless-shell", "ffmpeg-1/ffmpeg-linux"):
             binary = root / name
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
@@ -50,4 +49,12 @@ class ChromiumDownloadTest(unittest.TestCase):
             duplicate.parent.mkdir(parents=True)
             duplicate.touch()
             with self.assertRaisesRegex(ValueError, "found 2"):
+                chromium_target.verify("amd64", root)
+
+    def test_rejects_the_full_browser_no_sidecar_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.browsers(root, 62)
+            (root / "chromium-1/chrome-linux").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "full Chromium"):
                 chromium_target.verify("amd64", root)
