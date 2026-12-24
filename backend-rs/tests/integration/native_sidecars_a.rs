@@ -1382,6 +1382,68 @@ async fn cmes_sms_retry_and_end_to_end_test_app() {
     assert_eq!(holdings_count, 2);
 }
 
+#[tokio::test]
+async fn cmes_sync_stores_the_balance_and_holdings_of_a_legacy_space_saver() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "sms",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec![],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+        legacy_space: true,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake))
+        .mount(&bank)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CMES_AUTH_URL", "native://cmes-auth")
+        .env("CMES_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin_client(&app).await;
+
+    let init = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+    let complete = client
+        .post("/api/cmes/auth/complete")
+        .json(&json!({"processId": init.json()["processId"], "code": "123456"}))
+        .send()
+        .await;
+    assert_eq!(complete.status, 200, "{}", complete.text());
+    settle(&app).await;
+
+    let status = client.get("/api/cmes/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+
+    let balances: Vec<Decimal> =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE provider = $1")
+            .bind(picsou::ledger::providers::CMES)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, [d("1500.50")]);
+
+    let mut holdings: Vec<(Decimal, Decimal)> = picsou::db::query_as(
+        "SELECT h.quantity, h.provider_value_eur FROM account_holding h JOIN account a ON a.id = h.account_id WHERE a.provider = $1",
+    )
+    .bind(picsou::ledger::providers::CMES)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    holdings.sort();
+    assert_eq!(
+        holdings,
+        [(d("25.0250"), d("500.50")), (d("50.0000"), d("1000.00"))]
+    );
+}
+
 struct CmesResponder(Arc<CmesFakeSite>);
 impl Respond for CmesResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
