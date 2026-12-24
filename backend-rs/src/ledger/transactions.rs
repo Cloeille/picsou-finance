@@ -358,19 +358,25 @@ pub async fn sum_amount_by_currency_after_statement<'e>(
     .await
 }
 
-/// Whether a sync stored a row on the account after `instant`.
-pub async fn has_synced_after<'e>(
+/// The sum, by currency, of the rows a sync stored on the account after `instant`; empty without any.
+pub async fn sum_synced_after<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
     instant: DateTime<Utc>,
-) -> sqlx::Result<bool> {
-    crate::db::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM \"transaction\" \
-         WHERE account_id = $1 AND is_manual = false AND created_at > $2)",
-    )
+) -> sqlx::Result<Vec<(String, Decimal)>> {
+    let sum = if db.is_sqlite() {
+        "COALESCE(dec_sum(amount), '0') AS amount"
+    } else {
+        "COALESCE(SUM(amount), 0)"
+    };
+    crate::db::query_as(&format!(
+        "SELECT native_currency, {sum} FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND created_at > $2 \
+         GROUP BY native_currency ORDER BY native_currency"
+    ))
     .bind(account_id)
     .bind(instant)
-    .fetch_one(db)
+    .fetch_all(db)
     .await
 }
 
