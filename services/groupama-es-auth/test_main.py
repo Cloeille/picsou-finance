@@ -125,6 +125,18 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.client.post("/complete", json=data).json(), {"detail": "UPSTREAM_FORMAT_CHANGED"})
         self.assertEqual(self.posts, [main.LOGIN])
 
+    def test_cancel_releases_only_the_named_browser_even_after_an_invalid_code(self):
+        first = self.start()["processId"]
+        second = self.start()["processId"]
+        self.assertEqual(self.client.post("/complete", json={"processId": first, "code": "0000"}).status_code, 401)
+        self.assertEqual(self.client.post("/cancel", json={"processId": first}).status_code, 204)
+        self.assertEqual(self.client.post("/cancel", json={"processId": first}).status_code, 204)
+        self.assertEqual(self.client.post("/complete", json={"processId": first, "code": "001234"}).status_code, 410)
+        third = self.start()["processId"]
+        self.assertNotEqual(first, third)
+        self.assertEqual(self.client.post("/complete", json={"processId": second, "code": "001234"}).status_code, 200)
+        self.assertEqual(self.client.post("/cancel", json={"processId": third}).status_code, 204)
+
     def test_expired_challenge_releases_the_browser(self):
         data = {"processId": self.start()["processId"], "code": "1234"}
         with patch.object(main.pending, "ttl_seconds", -1):

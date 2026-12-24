@@ -48,6 +48,96 @@ async fn complete(client: &Client, code: &str) -> Value {
         .json()
 }
 
+async fn cancellation_ids(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == "/cancel")
+        .map(|r| {
+            assert_eq!(r.method, "POST");
+            let body = r.body_json::<Value>().unwrap();
+            assert_eq!(body.as_object().unwrap().len(), 1);
+            body["processId"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+async fn challenge(server: &MockServer, id: &str) {
+    answer(
+        server,
+        "/initiate",
+        json!({"processId":id,"mfaRequired":true,"mfaType":"SMS"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn replacing_a_challenge_closes_only_its_own_browser_before_the_next_sign_in() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let (other, _) = member(&app, "another").await;
+    challenge(&sidecar, "first").await;
+    assert_eq!(initiate(&client).await["processId"], "first");
+    sidecar.reset().await;
+    challenge(&sidecar, "second").await;
+    assert_eq!(initiate(&other).await["processId"], "second");
+    sidecar.reset().await;
+    challenge(&sidecar, "third").await;
+    answer(&sidecar, "/cancel", json!({})).await;
+    assert_eq!(initiate(&client).await["processId"], "third");
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls[0].url.path(), "/cancel");
+    assert_eq!(calls[1].url.path(), "/initiate");
+    assert_eq!(cancellation_ids(&sidecar).await, ["first"]);
+    assert_eq!(
+        other.delete("/api/groupama-es/session").send().await.status,
+        204
+    );
+    assert_eq!(cancellation_ids(&sidecar).await, ["first", "second"]);
+}
+
+#[tokio::test]
+async fn disconnect_cancels_a_challenge_that_arrives_after_the_local_removal() {
+    use wiremock::{
+        Mock,
+        matchers::{method, path},
+    };
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .respond_with(super::support::DelayedNotify {
+            in_flight: reached.clone(),
+            delay: Duration::from_secs(2),
+            body: json!({"mfaRequired":true,"mfaType":"SMS","processId":"late"}),
+        })
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/cancel", json!({})).await;
+    let disconnect = async {
+        tokio::time::timeout(Duration::from_secs(5), reached.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            client
+                .delete("/api/groupama-es/session")
+                .send()
+                .await
+                .status,
+            204
+        );
+    };
+    let (result, ()) = tokio::join!(initiate(&client), disconnect);
+    assert_eq!(result["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert_eq!(cancellation_ids(&sidecar).await, ["late"]);
+    assert!(session_of(&app, BANK, owner).await.is_none());
+}
+
 #[tokio::test]
 async fn only_the_owner_can_retry_and_complete_a_challenge_once() {
     let sidecar = MockServer::start().await;
@@ -131,7 +221,8 @@ async fn a_wrong_code_does_not_extend_the_challenge_and_disconnect_revokes_it() 
         complete(&client, "1234").await["code"],
         "AUTH_ATTEMPT_EXPIRED"
     );
-    assert_eq!(sidecar.received_requests().await.unwrap().len(), 3);
+    assert_eq!(cancellation_ids(&sidecar).await, ["challenge", "challenge"]);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -173,6 +264,10 @@ async fn a_login_without_a_challenge_imports_the_pee_and_removing_it_disconnects
     assert_eq!(d(&fund["currentValueEur"].to_string()), d("30"));
     assert_eq!(d(&fund["costBasisEur"].to_string()), d("24"));
     assert!(fund["currentPrice"].is_null());
+    sidecar.reset().await;
+    challenge(&sidecar, "pending").await;
+    answer(&sidecar, "/cancel", json!({})).await;
+    assert_eq!(initiate(&client).await["processId"], "pending");
     assert!(fund["averageBuyIn"].is_null());
     assert_eq!(
         client
@@ -182,6 +277,14 @@ async fn a_login_without_a_challenge_imports_the_pee_and_removing_it_disconnects
             .status,
         204
     );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cancellation_ids(&sidecar).await.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(cancellation_ids(&sidecar).await, ["pending"]);
     assert!(session_of(&app, BANK, owner).await.is_none());
 }
 

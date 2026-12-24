@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::Json as AxumJson;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -17,8 +17,8 @@ use super::sidecar::savings::SavingsImport;
 use super::sidecar::template::error;
 use super::sidecar::web::consume;
 use super::sidecar::{
-    AuthInitResponse, SessionStatusResponse, SidecarClient, SidecarInitiate, SidecarSessionState,
-    SyncError, SyncTemplate,
+    AuthInitResponse, SessionStatusResponse, SidecarClient, SidecarHttp, SidecarInitiate,
+    SidecarSessionState, SyncError, SyncTemplate,
 };
 use crate::AppState;
 use crate::auth::Auth;
@@ -109,6 +109,32 @@ fn expired() -> SyncError {
     )
 }
 
+/// Caller holds the local write lock. Drop it before contacting the browser service.
+pub(crate) fn forget_attempts(state: &AppState, member_id: i64) -> Vec<String> {
+    let attempts = &state.connectors.groupama_es_logins;
+    let ids = attempts.member_process_ids(member_id);
+    attempts.forget_member(member_id);
+    ids
+}
+
+/// A failed cleanup only costs a browser slot until expiry. Never log the challenge.
+pub(crate) async fn cancel_attempts(state: &AppState, ids: Vec<String>) {
+    for id in ids {
+        let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
+        let reply = http
+            .send(
+                Method::POST,
+                "/cancel",
+                Some(&serde_json::json!({"processId": id})),
+                Duration::from_secs(10),
+            )
+            .await;
+        if !matches!(reply, Ok(r) if r.is_success()) {
+            tracing::warn!("Could not release a pending Groupama browser");
+        }
+    }
+}
+
 async fn initiate(
     State(state): State<AppState>,
     auth: Auth,
@@ -118,8 +144,17 @@ async fn initiate(
     consume(&state, &policies::GROUPAMA_ES_AUTH, &ip, AUTH_LIMIT)?;
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
-    let generation = attempts.generation(member_id);
-    let sign_in = template().sign_in(&state, member_id);
+    // Free this member's slot first. Another member may be using the second one.
+    let (generation, sign_in, replaced) = {
+        let _write = attempts.write_lock().await;
+        let replaced = forget_attempts(&state, member_id);
+        (
+            attempts.generation(member_id),
+            template().sign_in(&state, member_id),
+            replaced,
+        )
+    };
+    cancel_attempts(&state, replaced).await;
     let response: SidecarInitiate =
         SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
             .post(
@@ -134,22 +169,27 @@ async fn initiate(
 
     // Serialize only the local write with disconnect and last-account removal.
     let _write = attempts.write_lock().await;
-    if attempts.generation(member_id) != generation {
-        return Err(expired().into());
+    let stale = attempts.generation(member_id) != generation;
+    let unsupported = response.mfa_required && response.mfa_type.as_deref() != Some("SMS");
+    if stale || unsupported {
+        // Only a challenge nobody else owns may be released here.
+        let abandoned = response.process_id.filter(|id| attempts.get(id).is_none());
+        drop(_write);
+        cancel_attempts(&state, abandoned.into_iter().collect()).await;
+        if stale {
+            return Err(expired().into());
+        }
+        return Err(error(
+            SidecarErrorCode::MfaTypeUnsupported,
+            "Unsupported Groupama second factor",
+        )
+        .into());
     }
     let process_id = if response.mfa_required {
-        if response.mfa_type.as_deref() != Some("SMS") {
-            return Err(error(
-                SidecarErrorCode::MfaTypeUnsupported,
-                "Unsupported Groupama second factor",
-            )
-            .into());
-        }
         let id = non_blank(response.process_id, "Groupama did not return a challenge")?;
         if id.encode_utf16().count() > 100 || attempts.get(&id).is_some() {
             return Err(error(SidecarErrorCode::InvalidData, "Invalid Groupama challenge").into());
         }
-        attempts.forget_member(member_id);
         attempts.put(
             id.clone(),
             Pending {
@@ -158,7 +198,7 @@ async fn initiate(
                 site: None,
                 expires_at: state.clock.now() + chrono::Duration::minutes(10),
                 member_id,
-                generation: attempts.generation(member_id),
+                generation,
             },
         );
         template().wait_for_code(&state, member_id, Some(&id), sign_in);
@@ -168,7 +208,6 @@ async fn initiate(
         template()
             .replace_and_queue(&state, member_id, sign_in, session, false, |_| Ok(()))
             .await?;
-        attempts.forget_member(member_id);
         None
     };
     Ok(AxumJson(AuthInitResponse {
@@ -192,9 +231,14 @@ async fn complete(
         let _write = attempts.write_lock().await;
         let pending = attempts
             .get(id)
-            .filter(|p| p.member_id == member_id && p.expires_at > state.clock.now())
+            .filter(|p| p.member_id == member_id)
             .ok_or_else(expired)?;
         attempts.remove(id);
+        if pending.expires_at <= state.clock.now() {
+            drop(_write);
+            cancel_attempts(&state, vec![id.to_owned()]).await;
+            return Err(expired().into());
+        }
         pending
     };
     let sign_in = template().resume_sign_in(&state, member_id, id);
@@ -212,6 +256,9 @@ async fn complete(
     if attempts.generation(member_id) != pending.generation
         || pending.expires_at <= state.clock.now()
     {
+        // An invalid code may have parked the browser again while disconnect ran.
+        drop(_write);
+        cancel_attempts(&state, vec![id.to_owned()]).await;
         return Err(expired().into());
     }
     let response = result.inspect_err(|e| {
@@ -253,8 +300,11 @@ async fn status(
 
 async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCode> {
     let attempts = &state.connectors.groupama_es_logins;
-    let _write = attempts.write_lock().await;
-    attempts.forget_member(auth.member_id);
-    template().clear(&state, auth.member_id).await?;
+    let dropped = {
+        let _write = attempts.write_lock().await;
+        template().clear(&state, auth.member_id).await?;
+        forget_attempts(&state, auth.member_id)
+    };
+    cancel_attempts(&state, dropped).await;
     Ok(StatusCode::NO_CONTENT)
 }

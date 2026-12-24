@@ -686,8 +686,21 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::GroupamaEs => {
                 debug_assert!(lock.covers(K::GroupamaEs));
-                state.connectors.groupama_es_logins.forget_member(member_id);
-                delete_sidecar(&state, &mut *conn, SidecarBank::GroupamaEs, member_id).await?
+                let removed =
+                    delete_sidecar(&state, &mut *conn, SidecarBank::GroupamaEs, member_id).await?;
+                let dropped = connectors::groupama_es::forget_attempts(&state, member_id);
+                if !dropped.is_empty() {
+                    let release = state.clone();
+                    return Ok(RemovedConnection {
+                        removed,
+                        after_commit: Some(Box::new(move || {
+                            tokio::spawn(async move {
+                                connectors::groupama_es::cancel_attempts(&release, dropped).await;
+                            });
+                        })),
+                    });
+                }
+                removed
             }
             K::Natixis => {
                 debug_assert!(lock.covers(K::Natixis));

@@ -8,7 +8,7 @@ import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env
 from playwright.async_api import Error as BrowserError, Page, async_playwright
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -38,8 +38,11 @@ class Login(Request):
     password: SecretStr = Field(min_length=1, max_length=100)
 
 
-class Confirmation(Request):
+class Challenge(Request):
     processId: str = Field(min_length=1, max_length=100, repr=False)
+
+
+class Confirmation(Challenge):
     code: str = Field(pattern=r"^[0-9]{4,8}$", repr=False)
 
 
@@ -234,6 +237,13 @@ async def complete(body: Confirmation):
         finally:
             if state is not None:
                 await dispose(state)
+
+
+@app.post("/cancel", status_code=204)
+async def cancel(body: Challenge) -> Response:
+    """Close the parked browser, or prevent a concurrent retry from parking it again."""
+    await pending.close(body.processId)
+    return Response(status_code=204)
 
 
 @app.post("/positions")
