@@ -172,4 +172,5 @@
 172	176	linxea sidecar session	SQL	V176__linxea_sidecar_session.sql	628881681	t
 173	177	balance snapshot carried back	SQL	V177__balance_snapshot_carried_back.sql	801394591	t
 174	178	revolut forget stored credentials	SQL	V178__revolut_forget_stored_credentials.sql	1429854394	t
-175	180	price split	SQL	V180__price_split.sql	-401126986	t
+175	179	recurring series edited	SQL	V179__recurring_series_edited.sql	-1763720129	t
+176	181	price split	SQL	V181__price_split.sql	-1953676489	t

@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Saisissez l'un des codes de récupération notés quand vous avez activé la double authentification.",
     "mfaBackToLogin": "Revenir à la connexion"
   },
+  "christmas": {
+    "snowfall": "Neige",
+    "stopSnow": "Arrêter la neige",
+    "startSnow": "Faire tomber la neige",
+    "mode": "Mode Noël",
+    "modeHint": "De la neige et des cadeaux sur l'accueil et un sapin dans le menu.",
+    "bigGift": "Grand cadeau",
+    "smallGift": "Petit cadeau"
+  },
   "dashboard": {
     "title": "Accueil",
     "netWorth": "Patrimoine net",

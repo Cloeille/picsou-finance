@@ -718,6 +718,31 @@ pub async fn update(
     Ok(axum::Json(response))
 }
 
+/// How far a rate moves in the few days between a card's last point and its take-over: 1%.
+const RATE_MOVE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+
+/// Whether the balance counts the rows synced after `point`. The bank may list a card without a
+/// balance, and only a card: the stored one is still the point's then, instead of that plus the
+/// rows. The nearer of the two tells, as the rate has moved since the point. Rows no bigger than such
+/// a move cannot tell: they are added, as the bank that lists a card without a balance leaves them out.
+async fn balance_counts(
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    point: &BalanceSnapshot,
+    rows: &[(String, Decimal)],
+) -> AppResult<bool> {
+    if account.account_type != AccountType::CreditCard {
+        return Ok(true);
+    }
+    let before =
+        manual_ledger::to_native_or_fail(ctx.prices, point.balance, &account.currency).await?;
+    let booked =
+        manual_ledger::sum_in_account_currency(rows, &account.currency, ctx.prices).await?;
+    let gap = |figure: Decimal| (account.current_balance - figure).abs();
+    let is_the_rate = gap(before) <= before.abs() * RATE_MOVE;
+    Ok(!is_the_rate && gap(before + booked) < gap(before))
+}
+
 /// Turns what the bank reported into statements, so the rebuild of a manual ledger neither
 /// deletes nor contradicts them. The anchor is the first day of the newest run of equal
 /// snapshots: the daily job copies a balance the bank stopped refreshing (a livret Enable Banking
@@ -737,19 +762,20 @@ async fn take_over_synced_history(
         .filter(|s| s.date <= ctx.today)
         .collect();
     // Without a EUR rate the last sync left no point. The rows it stored are in the balance it
-    // brought, and a statement on an older point would add them again. A card is the one account
-    // the bank may list without a balance: its missing point says nothing about the rate.
+    // brought, and a statement on an older point would add them again.
     let last_synced_on = account
         .last_synced_at
         .map(|at| at.with_timezone(&zone).date_naive());
     let mut recorded = history.last();
     if let (Some(latest), Some(synced_on)) = (recorded, last_synced_on)
         && !account.currency.eq_ignore_ascii_case("EUR")
-        && account.account_type != AccountType::CreditCard
         && latest.date < synced_on
-        && transactions::has_synced_after(&mut *conn, account.id, latest.created_at).await?
     {
-        recorded = None;
+        let rows =
+            transactions::sum_synced_after(&mut *conn, account.id, latest.created_at).await?;
+        if !rows.is_empty() && balance_counts(ctx, account, latest, &rows).await? {
+            recorded = None;
+        }
     }
     let (anchor_id, anchor_date, entered_at) = match recorded {
         Some(latest) => {
@@ -832,6 +858,9 @@ pub async fn set_hidden(
     Path(id): Path<i64>,
     Json(req): Json<VisibilityRequest>,
 ) -> AppResult<axum::Json<AccountResponse>> {
+    if req.hidden {
+        crate::budget::detection::refresh(&state, auth.member_id).await;
+    }
     let mut tx = state.db.begin().await?;
     let mut account =
         super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
@@ -839,6 +868,9 @@ pub async fn set_hidden(
     let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
     account.updated_at = saved.updated_at;
     tx.commit().await?;
+    if req.hidden {
+        crate::budget::detection::refresh(&state, auth.member_id).await;
+    }
     let response = to_response(
         &mut state.db.pool_handle(),
         &*state.ledger.prices,

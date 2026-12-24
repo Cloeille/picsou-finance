@@ -2013,6 +2013,7 @@ export interface RulePreviewTransaction {
   date: string
   label: string
   amount: number
+  nativeCurrency: string
   currentCategoryName: string | null
 }
 

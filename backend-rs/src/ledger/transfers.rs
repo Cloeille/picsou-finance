@@ -15,35 +15,19 @@ use super::accounts;
 use super::categorize::{self, TRANSFER_SLUG};
 use super::model::{AccountType, CategoryKind, Transaction, TransactionType};
 use super::transactions;
-use crate::db::{AsDbHandle, Db, DbExec};
+use crate::db::{AsDbHandle, Db, DbExec, DbTx};
 use crate::error::AppResult;
 
-/// Matches the bank sync lookback: older rows were paired by an earlier sync.
+/// The least a sync looks back; it goes further when it imported older rows.
 pub const LOOKBACK_DAYS: u64 = 90;
 /// The largest booking gap, in days, between the two legs of a transfer.
 pub const MAX_DAY_GAP: u64 = 3;
 /// Raw Trade Republic category of a trade row: its importer already pairs it.
 const TRADING: &str = "TRADING";
 
-/// Pairs the recent transfer legs of the member's visible accounts, categorises them
-/// virement-interne in one transaction and returns the number of rows it recategorised.
-/// A second run changes nothing: a leg already in a TRANSFER category keeps it.
-///
-/// Rows up to MAX_DAY_GAP days past either end of the lookback window are loaded only as
-/// rivals that make a group ambiguous: a pair is taken only when both legs sit inside it.
-pub async fn pair_recent(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
-    now: DateTime<Utc>,
-) -> sqlx::Result<usize> {
-    let from = today - Days::new(LOOKBACK_DAYS);
-    pair_between(db, member_id, from, today, now).await
-}
-
 /// Pairs transfer legs across the member's full history up to `today`.
 /// Used by manual recategorization so historical cross-bank transfers older than
-/// [LOOKBACK_DAYS] are also matched.
+/// [LOOKBACK_DAYS] are also matched. The PayPal pass follows, as after an import.
 pub async fn pair_all(
     db: &Db,
     member_id: i64,
@@ -51,19 +35,74 @@ pub async fn pair_all(
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
-    pair_between(db, member_id, from, today, now).await
+    pair_then_give_back(db, member_id, from, today, |_, _| true, |_| true, now).await
 }
 
-async fn pair_between(
+/// [`pair_between`], then the PayPal pass, for the copies of the PayPal rows pairing took. In one
+/// transaction: a purchase taken as a transfer while its copy stays out would count nowhere.
+async fn pair_then_give_back(
     db: &Db,
     member_id: i64,
     from: NaiveDate,
     to: NaiveDate,
+    may_pair: impl Fn(&Transaction, &Transaction) -> bool,
+    may_give_back: impl Fn(&Transaction) -> bool,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     let mut tx = db.begin().await?;
+    let changed = pair_on(&mut tx, member_id, from, to, may_pair, now).await?;
+    super::paypal::leave_paypal_copies_out_of_budget(
+        &mut tx.as_handle(),
+        member_id,
+        from,
+        to,
+        may_give_back,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Pairs the transfer legs of the member's visible accounts booked from `from` to `to`, categorises
+/// them virement-interne in one transaction and returns the number of rows it recategorised.
+/// A second run changes nothing: a leg already in a TRANSFER category keeps it.
+///
+/// Rows up to MAX_DAY_GAP days past either end of the window are loaded only as rivals that make a
+/// group ambiguous: a pair is taken only when both legs sit inside it and `may_pair` accepts them.
+pub async fn pair_between(
+    db: &Db,
+    member_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+    may_pair: impl Fn(&Transaction, &Transaction) -> bool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    let mut tx = db.begin().await?;
+    let changed = pair_on(&mut tx, member_id, from, to, may_pair, now).await?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// [`pair_between`] in the caller's transaction.
+async fn pair_on(
+    tx: &mut DbTx<'_>,
+    member_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+    may_pair: impl Fn(&Transaction, &Transaction) -> bool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    // Locks the member, which an import does before it writes rows. The accounts and the legs are
+    // read after it: they include every rival such an import stored.
+    let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
+        .await?
+        .remove(TRANSFER_SLUG)
+        .filter(|c| c.kind == CategoryKind::Transfer)
+    else {
+        return Ok(0);
+    };
     // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
-    let account_ids: Vec<i64> = accounts::find_visible_by_member(&mut tx, member_id)
+    let account_ids: Vec<i64> = accounts::find_visible_by_member(&mut *tx, member_id)
         .await?
         .into_iter()
         .filter(|a| !matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan))
@@ -73,8 +112,8 @@ async fn pair_between(
         return Ok(0);
     }
     let gap = Days::new(MAX_DAY_GAP);
-    let mut legs: Vec<Transaction> =
-        transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
+    let legs: Vec<Transaction> =
+        transactions::find_by_accounts_between(&mut *tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
             .filter(is_candidate)
@@ -83,24 +122,17 @@ async fn pair_between(
     let pairs: Vec<(usize, usize)> = unique_pairs(&legs)
         .into_iter()
         .filter(|&(debit, credit)| in_window(&legs[debit]) && in_window(&legs[credit]))
+        .filter(|&(debit, credit)| may_pair(&legs[debit], &legs[credit]))
         .collect();
     if pairs.is_empty() {
         return Ok(0);
     }
-    // Locks the member, which an import does before it writes rows: the legs come after.
-    let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
-        .await?
-        .remove(TRANSFER_SLUG)
-        .filter(|c| c.kind == CategoryKind::Transfer)
-    else {
-        return Ok(0);
-    };
     let current: Vec<i64> = pairs
         .iter()
         .flat_map(|&(debit, credit)| [legs[debit].category_id, legs[credit].category_id])
         .flatten()
         .collect();
-    let already_transfer = transfer_category_ids(&mut tx, &current).await?;
+    let already_transfer = transfer_category_ids(&mut *tx, &current).await?;
     let is_filed = |i: usize| {
         legs[i]
             .category_id
@@ -110,14 +142,18 @@ async fn pair_between(
         .into_iter()
         .filter(|&(debit, credit)| !(is_filed(debit) && is_filed(credit)))
         .collect();
-    // A leg the member filed since it was read is theirs: both legs wait for the next pass.
+    // A leg the member filed or a sync corrected since it was read may be no transfer any more:
+    // both legs wait for a later pass, a recategorization when they are old.
     let ids: Vec<i64> = pairs
         .iter()
         .flat_map(|&(debit, credit)| [legs[debit].id, legs[credit].id])
         .collect();
-    let automatic: HashMap<i64, Option<i64>> =
-        transactions::lock_not_filed_by_hand(&mut tx, &ids).await?;
-    let as_read = |i: usize| automatic.get(&legs[i].id) == Some(&legs[i].category_id);
+    let mut automatic = transactions::lock_not_filed_by_hand(&mut *tx, &ids).await?;
+    let as_read = |i: usize| {
+        automatic
+            .get(&legs[i].id)
+            .is_some_and(|now| is_same_leg(&legs[i], now))
+    };
     let to_file: Vec<usize> = pairs
         .into_iter()
         .filter(|&(debit, credit)| as_read(debit) && as_read(credit))
@@ -126,14 +162,15 @@ async fn pair_between(
         .collect();
     let mut changed = 0;
     for i in to_file {
-        let leg = &mut legs[i];
+        let Some(mut leg) = automatic.remove(&legs[i].id) else {
+            continue;
+        };
         leg.category_id = Some(target.id);
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
-        transactions::update(&mut tx, leg).await?;
+        transactions::update(&mut *tx, &leg).await?;
         changed += 1;
     }
-    tx.commit().await?;
     Ok(changed)
 }
 
@@ -210,6 +247,17 @@ fn is_pairable(tx: &Transaction) -> bool {
         )
 }
 
+/// Whether a leg still makes the pair it was read for: a new label, for instance, changes nothing.
+fn is_same_leg(read: &Transaction, now: &Transaction) -> bool {
+    key(now) == key(read)
+        && now.amount == read.amount
+        && now.date == read.date
+        && now.account_id == read.account_id
+        && now.category_id == read.category_id
+        && is_candidate(now)
+        && is_pairable(now)
+}
+
 /// String.equalsIgnoreCase: char by char, equal after upper-casing or after lower-casing the
 /// upper case (the Kelvin sign matches "k", the dotless i matches "I").
 fn java_equals_ignore_case(a: &str, b: &str) -> bool {
@@ -269,25 +317,58 @@ impl DividendClassifier for NoDividendClassifier {
 /// ReceivedDividendClassifier.afterImport: classifies dividends, leaves PayPal copies out of the
 /// budget, then pairs transfers, so neither a recognised dividend nor a copy is ever paired; the
 /// PayPal pass runs again after, so a PayPal row pairing just took gives its copy back at once.
-/// Best effort: each pass is isolated, and a failure, its commit included, is logged and never
-/// reaches the caller.
+/// Pairing and the PayPal pass look back LOOKBACK_DAYS, or to the oldest row stored since
+/// `import_started` and the other leg it may have before it: a connector may read a year at once.
+/// Past LOOKBACK_DAYS, a pair needs a leg this import stored, and a bank row an earlier sync left out
+/// of the budget stays out unless pairing takes its PayPal row. That takes the copies the first PayPal
+/// pass found: when it fails, only recent legs are paired, and older ones wait for a recategorization.
+/// They wait as well when the second one fails, which undoes the pairing.
+/// Best effort: a failure, a commit's included, is logged and never reaches the caller.
 pub async fn after_import(
     db: &Db,
     classifier: &dyn DividendClassifier,
     member_id: i64,
+    import_started: DateTime<Utc>,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) {
+    let recent = today - Days::new(LOOKBACK_DAYS);
+    let from = match transactions::oldest_synced_since(db, member_id, import_started).await {
+        Ok(oldest) => oldest.map_or(recent, |date| recent.min(date - Days::new(MAX_DAY_GAP))),
+        Err(e) => {
+            tracing::error!("Import window unknown for member {member_id}: {e}");
+            recent
+        }
+    };
+    let is_recent = |t: &Transaction| t.date >= recent;
+    let is_new = |t: &Transaction| t.created_at >= import_started;
     if let Err(e) = classifier.classify_recent(db, member_id, today, now).await {
         tracing::error!("Dividend classification failed for member {member_id}: {e}");
     }
-    if let Err(e) = super::paypal::leave_paypal_copies_out_of_budget(db, member_id, today).await {
+    let may_give_back = |t: &Transaction| is_recent(t) || is_new(t);
+    let before = super::paypal::leave_paypal_copies_out_of_budget(
+        &mut db.pool_handle(),
+        member_id,
+        from,
+        today,
+        may_give_back,
+    )
+    .await
+    .inspect_err(|e| {
         tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
-    }
-    if let Err(e) = pair_recent(db, member_id, today, now).await {
+    })
+    .ok()
+    .map(|pass| pass.copies);
+    let may_pair = |debit: &Transaction, credit: &Transaction| {
+        (is_recent(debit) && is_recent(credit))
+            || (before.is_some() && (is_new(debit) || is_new(credit)))
+    };
+    // A copy that is one no more lost its PayPal row to pairing.
+    let was_copy = |t: &Transaction| before.as_ref().is_some_and(|ids| ids.contains(&t.id));
+    let may_give_back = |t: &Transaction| may_give_back(t) || was_copy(t);
+    if let Err(e) =
+        pair_then_give_back(db, member_id, from, today, may_pair, may_give_back, now).await
+    {
         tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
-    }
-    if let Err(e) = super::paypal::leave_paypal_copies_out_of_budget(db, member_id, today).await {
-        tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
     }
 }

@@ -61,7 +61,11 @@ const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
 
 const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
     include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
-const V27_PRICE_SPLIT: &str = include_str!("migrations/V27__price_split.sql");
+
+const V26_RECURRING_SERIES_EDITED: &str =
+    include_str!("migrations/V26__recurring_series_edited.sql");
+
+const V28_PRICE_SPLIT: &str = include_str!("migrations/V28__price_split.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -304,10 +308,17 @@ pub fn migrations() -> Vec<SqliteMigration> {
             mode: MigrationMode::Transactional,
         },
         SqliteMigration {
-            version: "27",
+            version: "26",
+            description: "recurring series edited",
+            sql: V26_RECURRING_SERIES_EDITED,
+            checksum: sha256_checksum(V26_RECURRING_SERIES_EDITED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "28",
             description: "price split",
-            sql: V27_PRICE_SPLIT,
-            checksum: sha256_checksum(V27_PRICE_SPLIT),
+            sql: V28_PRICE_SPLIT,
+            checksum: sha256_checksum(V28_PRICE_SPLIT),
             mode: MigrationMode::Transactional,
         },
     ]

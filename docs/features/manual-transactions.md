@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-12-21
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -151,7 +151,10 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
   (falling back to `created_at`) instead of `now`.
 - A sync of a foreign account that found no EUR rate left no snapshot. When it stored rows, the
   statement is its own balance, on the day of `last_synced_at`: the balance counts them already. A
-  card is left out, as the bank may list it without a balance, which leaves no snapshot either.
+  card may also be listed without a balance, which leaves no snapshot either and a stored balance
+  that does not count those rows: `balance_counts` takes the nearer of the last snapshot and of that
+  snapshot plus the rows. Within 1% of the snapshot, the gap may be the move of the rate alone: the
+  rows are added then, so a small purchase on a card served without a rate can count twice.
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
@@ -184,7 +187,7 @@ All existing holdings are loaded upfront (one query) to avoid N+1 lookups.
 
 ### Manual transactions survive re-syncs
 
-All sync services (`FinaryPersistenceHelper`, `BoursoSyncService`) now call `transactionRepository.deleteByAccountIdAndIsManualFalse(accountId)` instead of `deleteByAccountId(accountId)`. Manual transactions are preserved across any sync.
+A sync only updates or deletes the rows a sync stored (`is_manual = false`). Manual transactions are preserved across any sync.
 
 ### REST endpoints
 

@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Enter one of the recovery codes you saved when you turned on two-step verification.",
     "mfaBackToLogin": "Back to sign-in"
   },
+  "christmas": {
+    "snowfall": "Snow",
+    "stopSnow": "Stop the snow",
+    "startSnow": "Let it snow",
+    "mode": "Christmas mode",
+    "modeHint": "Snow and presents on the home page and a tree in the menu.",
+    "bigGift": "Large present",
+    "smallGift": "Small present"
+  },
   "dashboard": {
     "title": "Home",
     "netWorth": "Net worth",

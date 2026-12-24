@@ -31,7 +31,9 @@ vi.mock('react-i18next', () => ({
 
 // Mock CurrencyDisplay
 vi.mock('@/components/shared/CurrencyDisplay', () => ({
-  CurrencyDisplay: ({ value }: { value: number }) => <span>{value}</span>,
+  CurrencyDisplay: ({ value, currency }: { value: number; currency?: string }) => (
+    <span data-currency={currency}>{value}</span>
+  ),
 }))
 
 const noop = () => {}
@@ -64,7 +66,7 @@ function render(ui: ReactElement) {
 }
 
 function makeTx(id: number, label: string, amount = -15, date = '2026-06-15'): RulePreviewTransaction {
-  return { id, label, date, amount, currentCategoryName: null }
+  return { id, label, date, amount, nativeCurrency: 'EUR', currentCategoryName: null }
 }
 
 function previewOf(...transactions: RulePreviewTransaction[]): RulePreviewResponse {
@@ -196,8 +198,8 @@ describe('RuleDialog', () => {
     previewRuleMock.mockResolvedValue({
       matchCount: 2,
       transactions: [
-        { id: 1, label: 'Netflix France', date: '2026-11-02', amount: -13.49, currentCategoryName: 'Loisirs' },
-        { id: 2, label: 'Netflix France', date: '2026-10-02', amount: -13.49, currentCategoryName: null },
+        { id: 1, label: 'Netflix France', date: '2026-11-02', amount: -13.49, nativeCurrency: 'EUR', currentCategoryName: 'Loisirs' },
+        { id: 2, label: 'Netflix France', date: '2026-10-02', amount: -2000, nativeCurrency: 'JPY', currentCategoryName: null },
       ],
     })
     render(<RuleWordPicker label="Netflix France" onConfirm={noop} onClose={noop} />)
@@ -209,6 +211,7 @@ describe('RuleDialog', () => {
     expect(boxes).toHaveLength(2)
     boxes.forEach((box) => expect(box).toBeChecked())
     expect(screen.getByText(/Loisirs/)).toBeInTheDocument()
+    expect(screen.getByText('-2000')).toHaveAttribute('data-currency', 'JPY')
     expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
   })
 
