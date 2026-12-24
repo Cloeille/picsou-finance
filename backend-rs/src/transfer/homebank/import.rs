@@ -1329,7 +1329,7 @@ async fn write_import(
         // The file is complete, its own start included: it replaces the balance the account was
         // added with, unless the member typed another since.
         if source.states_initial_balance {
-            snapshots::forget_opening(&mut *conn, account.id, today).await?;
+            snapshots::forget_opening(&mut *conn, account.id, today, false).await?;
         }
         account.current_balance =
             manual_ledger::compute_manual_ledger_balance(&mut *conn, account, prices, today)

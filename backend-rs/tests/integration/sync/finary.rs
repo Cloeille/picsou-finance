@@ -1734,6 +1734,24 @@ async fn the_point_of_a_finary_account_with_lines_keeps_its_cost() {
 }
 
 impl Finary {
+    /// Finary said 1,400 on 10 January: what a sync of that day leaves.
+    async fn given_on_the_tenth(&self, id: i64) {
+        // Bound, as the app stores it: SQLite compares instants as text.
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, statement_entered_at, source) \
+             VALUES ($1, '2026-01-10', 1400, 1400, $2, $2, 'DERIVED')",
+        )
+        .bind(id)
+        .bind(
+            "2026-01-10T07:05:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap(),
+        )
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
     async fn point(&self, id: i64, day: &str) -> Option<Decimal> {
         picsou::db::query_scalar(
             "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
@@ -1763,4 +1781,238 @@ async fn a_statement_typed_over_a_sync_does_not_hide_the_past_at_the_next_one() 
     f.sync_later().await;
 
     assert!(f.point(id, "2026-01-14").await.is_some());
+}
+
+/// Finary gives a livret by its balance alone. The member enters one row on 5 January and one on the
+/// 15th. It said 1,400 on the 10th: the second row says nothing against it.
+#[tokio::test]
+async fn a_second_manual_row_keeps_the_days_finary_drew_since_the_first() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("savings", json!([eur_checking("sav-1", "1500")]))
+        .await;
+    let savings = f
+        .account("Livret", AccountType::Savings, |a| {
+            a.external_account_id = Some("finary_savings_sav-1".into());
+        })
+        .await;
+    let mut first = picsou::ledger::model::NewTransaction::new(
+        savings.id,
+        "2026-01-05".parse().unwrap(),
+        "Entry",
+        d("-10"),
+    );
+    first.is_manual = true;
+    let entered = "2026-01-05T09:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    picsou::ledger::transactions::insert(&f.app.state.db, &first, entered)
+        .await
+        .unwrap();
+    f.given_on_the_tenth(savings.id).await;
+    f.sync_later().await;
+    assert_eq!(f.point(savings.id, "2026-01-10").await, Some(d("1400")));
+
+    let second = f
+        .admin
+        .post(&format!("/api/accounts/{}/transactions", savings.id))
+        .json(&json!({"date": "2026-01-15", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(second.status, 201, "{}", second.text());
+
+    assert_eq!(f.point(savings.id, "2026-01-10").await, Some(d("1400")));
+}
+
+/// The oldest row Finary gives is of the 14th. What it said on the 10th stays at the next sync, which
+/// brings nothing new, as it does when a row is typed.
+#[tokio::test]
+async fn a_sync_keeps_the_days_recorded_before_the_first_row() {
+    let (f, id) = synced_at_1500().await;
+    f.given_on_the_tenth(id).await;
+
+    f.sync_later().await;
+
+    assert_eq!(f.point(id, "2026-01-10").await, Some(d("1400")));
+}
+
+/// Finary gives a livret by its balance alone: 1,400 on the 10th, 1,500 today. The member enters a row
+/// of the 8th. No row stands between the 8th and the 10th, so the account held 1,400 on the 8th, not
+/// what it holds today.
+#[tokio::test]
+async fn a_day_drawn_before_a_recorded_one_leads_to_it() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("savings", json!([eur_checking("sav-1", "1500")]))
+        .await;
+    let savings = f
+        .account("Livret", AccountType::Savings, |a| {
+            a.external_account_id = Some("finary_savings_sav-1".into());
+        })
+        .await;
+    f.given_on_the_tenth(savings.id).await;
+    f.sync_later().await;
+
+    let row = f
+        .admin
+        .post(&format!("/api/accounts/{}/transactions", savings.id))
+        .json(&json!({"date": "2026-01-08", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(f.point(savings.id, "2026-01-10").await, Some(d("1400")));
+    assert_eq!(f.point(savings.id, "2026-01-08").await, Some(d("1400")));
+}
+
+/// No sync on the 12th: the member types 10,000 instead of 10 that day, and the point of the day is
+/// written from that row, not from Finary. The next sync says 1,500 and the member deletes the row.
+/// Finary never said 11,500.
+#[tokio::test]
+async fn a_day_recorded_from_a_mistyped_row_does_not_outlive_it() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("savings", json!([eur_checking("sav-1", "1500")]))
+        .await;
+    let savings = f
+        .account("Livret", AccountType::Savings, |a| {
+            a.external_account_id = Some("finary_savings_sav-1".into());
+        })
+        .await;
+    // Bound, as the app stores it: SQLite compares instants as text.
+    let typed_at = "2026-01-12T09:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    let mut mistake = picsou::ledger::model::NewTransaction::new(
+        savings.id,
+        "2026-01-12".parse().unwrap(),
+        "Entry",
+        d("10000"),
+    );
+    mistake.is_manual = true;
+    let mistake = picsou::ledger::transactions::insert(&f.app.state.db, &mistake, typed_at)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, '2026-01-12', 11500, 11500, $2, 'DERIVED')",
+    )
+    .bind(savings.id)
+    .bind(typed_at)
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    f.sync_later().await;
+
+    let deleted = f
+        .admin
+        .delete(&format!(
+            "/api/accounts/{}/transactions/{}",
+            savings.id, mistake.id
+        ))
+        .send()
+        .await;
+    assert_eq!(deleted.status, 204, "{}", deleted.text());
+
+    assert_ne!(f.point(savings.id, "2026-01-12").await, Some(d("11500")));
+}
+
+/// Finary gives a livret by its balance alone, two days in a row. The row entered on the second day
+/// does not erase the first one.
+#[tokio::test]
+async fn the_day_of_a_sync_stays_once_a_row_is_entered_after_the_next_one() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    f.accounts("savings", json!([eur_checking("sav-1", "1500")]))
+        .await;
+    let savings = f
+        .account("Livret", AccountType::Savings, |a| {
+            a.external_account_id = Some("finary_savings_sav-1".into());
+        })
+        .await;
+    f.sync_later().await;
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+    f.sync_later().await;
+
+    let row = f
+        .admin
+        .post(&format!("/api/accounts/{}/transactions", savings.id))
+        .json(&json!({"date": "2026-01-16", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(f.point(savings.id, "2026-01-15").await, Some(d("1500")));
+}
+
+/// Finary said 1,400 on the 10th at 07:05. The member entered 1,000 received that day at noon, and
+/// Finary says 2,400 since.
+async fn a_livret_with_a_deposit_after_the_sync_of_the_tenth() -> (Finary, i64) {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("savings", json!([eur_checking("sav-1", "2400")]))
+        .await;
+    let savings = f
+        .account("Livret", AccountType::Savings, |a| {
+            a.external_account_id = Some("finary_savings_sav-1".into());
+        })
+        .await;
+    f.given_on_the_tenth(savings.id).await;
+    let mut deposit = picsou::ledger::model::NewTransaction::new(
+        savings.id,
+        "2026-01-10".parse().unwrap(),
+        "Deposit",
+        d("1000"),
+    );
+    deposit.is_manual = true;
+    let noon = "2026-01-10T12:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    picsou::ledger::transactions::insert(&f.app.state.db, &deposit, noon)
+        .await
+        .unwrap();
+    f.sync_later().await;
+    (f, savings.id)
+}
+
+/// The 1,400 of the morning do not hold the deposit of noon: the account held 1,400 on the 8th, not 400.
+#[tokio::test]
+async fn a_row_entered_after_the_sync_of_its_day_does_not_move_the_days_before() {
+    let (f, id) = a_livret_with_a_deposit_after_the_sync_of_the_tenth().await;
+
+    let row = f
+        .admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": "2026-01-08", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(f.point(id, "2026-01-08").await, Some(d("1400")));
+}
+
+/// The year opens at 1,400, and the 1,000 earn from 16 January: at 2.4%, 1.40 for the first fortnight
+/// and 23 times 2.40.
+#[tokio::test]
+async fn a_row_entered_after_the_sync_of_its_day_does_not_lower_the_interest() {
+    let (f, id) = a_livret_with_a_deposit_after_the_sync_of_the_tenth().await;
+    let config = f
+        .admin
+        .put(&format!("/api/accounts/{id}/savings-config"))
+        .json(&json!({"product": "COMMERCIAL", "annualRate": 2.4, "rateBasis": "NET"}))
+        .send()
+        .await;
+    assert_eq!(config.status, 200, "{}", config.text());
+
+    let projection = f
+        .admin
+        .get(&format!("/api/accounts/{id}/savings-interest"))
+        .send()
+        .await
+        .json();
+
+    assert_eq!(projection["projectedInterestFullYear"].to_string(), "56.60");
 }

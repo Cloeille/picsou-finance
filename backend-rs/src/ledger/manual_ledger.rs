@@ -2,6 +2,7 @@
 //! anchored on its latest hand-entered statement, and the balance history rebuilt from its
 //! transactions around those statements.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::db::DbHandle;
@@ -12,7 +13,7 @@ use rust_decimal::Decimal;
 
 use super::accounts;
 use super::decimal::{HALF_UP, divide};
-use super::model::{Account, BalanceSnapshot, SnapshotSource};
+use super::model::{Account, AccountType, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
 use super::purchase_history;
 use super::snapshots;
@@ -234,21 +235,46 @@ pub struct Reconstruction {
     pub inserts: Vec<(NaiveDate, Decimal)>,
 }
 
+/// The points a rebuild of a ledger leaves alone: what a source gave ([`BalanceSnapshot::is_given`])
+/// before `drawn_from`, the first day it has rows for. From there on its rows draw the history.
+pub fn kept_points(
+    kind: AccountType,
+    stored: &[BalanceSnapshot],
+    drawn_from: NaiveDate,
+) -> Vec<&BalanceSnapshot> {
+    let given = |s: &&BalanceSnapshot| kind.is_ledger() && s.is_given() && s.date < drawn_from;
+    stored.iter().filter(given).collect()
+}
+
+/// A stored row: its day, its amount in EUR, when it was stored.
+pub type StoredRow = (NaiveDate, Decimal, DateTime<Utc>);
+
+/// What the rows of a point's day moved, of those stored when it was written: its figure counts them.
+pub fn counted_by(point: &BalanceSnapshot, rows: &[StoredRow]) -> Decimal {
+    let written_at = point.statement_entered_at.unwrap_or(point.created_at);
+    rows.iter()
+        .filter(|(date, _, stored_at)| *date == point.date && *stored_at <= written_at)
+        .map(|(_, eur, _)| *eur)
+        .sum()
+}
+
 /// The rebuild of reconstructSnapshotsFromDb, given the current balance and the ledger
 /// (newest first) already in EUR. Each transaction day records its end-of-day balance; MANUAL
 /// rows are never touched, their dates are skipped, and no derived row predates the oldest
 /// statement reached by today (a future statement does not cut the past).
 ///
-/// `opening` is the day of the balance the account was added with and what it held in EUR when that
-/// day began. The rows of the days before lead up to that figure, whatever was typed since, so it
-/// cuts nothing.
+/// `known` are the days whose balance does not come from the rows, the opening's and those `kept`
+/// ([`kept_points`]), with what the account held in EUR when each began. The rows before such a day
+/// lead up to that figure, whatever was typed since, so it cuts nothing.
 pub fn plan_reconstruction(
     current_balance_eur: Decimal,
     ledger_newest_first: &[(NaiveDate, Decimal)],
     stored: &[BalanceSnapshot],
-    opening: Option<(NaiveDate, Decimal)>,
+    kept: &[&BalanceSnapshot],
+    known: &[(NaiveDate, Decimal)],
     today: NaiveDate,
 ) -> Reconstruction {
+    let kept_dates: HashSet<NaiveDate> = kept.iter().map(|s| s.date).collect();
     let manual_dates: HashSet<NaiveDate> = stored
         .iter()
         .filter(|s| s.source == SnapshotSource::Manual)
@@ -259,13 +285,17 @@ pub fn plan_reconstruction(
         .copied()
         .filter(|date| *date <= today)
         .min()
-        .filter(|date| opening.is_none_or(|(day, _)| day != *date));
+        .filter(|date| known.iter().all(|(day, _)| day != date));
+
+    // Newest first, as the rows: the walk back starts again from each.
+    let mut known = known.to_vec();
+    known.sort_by_key(|(day, _)| Reverse(*day));
+    let mut known = known.into_iter().peekable();
 
     let mut by_day: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
     let mut running = current_balance_eur;
-    let mut opening = opening;
     for (date, amount_eur) in ledger_newest_first {
-        if let Some((_, held)) = opening.take_if(|(day, _)| *date < *day) {
+        while let Some((_, held)) = known.next_if(|(day, _)| date < day) {
             running = held;
         }
         by_day.entry(*date).or_insert(running);
@@ -279,12 +309,13 @@ pub fn plan_reconstruction(
     inserts.extend(by_day.into_iter().rev().filter(|(date, _)| {
         *date != today
             && !manual_dates.contains(date)
+            && !kept_dates.contains(date)
             && oldest_manual.is_none_or(|oldest| *date >= oldest)
     }));
     Reconstruction {
         delete_ids: stored
             .iter()
-            .filter(|s| s.source != SnapshotSource::Manual)
+            .filter(|s| s.source != SnapshotSource::Manual && !kept_dates.contains(&s.date))
             .map(|s| s.id)
             .collect(),
         inserts,
@@ -303,8 +334,8 @@ pub async fn reconstruct_snapshots_from_db(
     now: DateTime<Utc>,
 ) -> AppResult<usize> {
     accounts::lock(&mut *conn, account.id).await?;
-    let ledger = crate::db::query_as::<(NaiveDate, Decimal, String, DateTime<Utc>)>(
-        "SELECT date, amount, native_currency, created_at FROM \"transaction\" \
+    let ledger = crate::db::query_as::<(NaiveDate, Decimal, String, DateTime<Utc>, bool)>(
+        "SELECT date, amount, native_currency, created_at, is_manual FROM \"transaction\" \
          WHERE account_id = $1 ORDER BY date DESC, id DESC",
     )
     .bind(account.id)
@@ -312,34 +343,35 @@ pub async fn reconstruct_snapshots_from_db(
     .await?;
     let current = to_eur_or_fail(prices, account.current_balance, &account.currency).await?;
     let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
-    let mut ledger_eur = Vec::with_capacity(ledger.len());
-    let first = stored.iter().find(|s| s.opening.is_some());
-    // At today's rate, like the rows and the balance the other days are drawn from.
-    let mut opening = match first {
-        Some(first) => {
-            let native = first.native_balance.unwrap_or(account.current_balance);
-            Some((
-                first.date,
-                to_eur_or_fail(prices, native, &account.currency).await?,
-            ))
+    let mut rows = Vec::with_capacity(ledger.len());
+    let mut drawn_from = today;
+    for (date, amount, currency, stored_at, is_manual) in ledger {
+        if !is_manual {
+            drawn_from = drawn_from.min(date);
         }
-        None => None,
-    };
-    for (date, amount, currency, created_at) in ledger {
         let eur = to_eur_or_fail(prices, amount, &currency).await?;
-        // Typed again after a row of its day, the figure counts that row.
-        if let (Some(first), Some((day, held))) = (first, &mut opening)
-            && date == *day
-            && first
-                .statement_entered_at
-                .is_some_and(|at| created_at <= at)
-        {
-            *held -= eur;
-        }
-        ledger_eur.push((date, eur));
+        rows.push((date, eur, stored_at));
     }
+    let kept = kept_points(account.account_type, &stored, drawn_from);
 
-    let plan = plan_reconstruction(current, &ledger_eur, &stored, opening, today);
+    let mut known = Vec::new();
+    if let Some(first) = stored.iter().find(|s| s.opening.is_some()) {
+        // At today's rate, like the rows and the balance the other days are drawn from.
+        let native = first.native_balance.unwrap_or(account.current_balance);
+        known.push((
+            first,
+            to_eur_or_fail(prices, native, &account.currency).await?,
+        ));
+    }
+    known.extend(kept.iter().map(|s| (*s, s.balance)));
+    let known: Vec<(NaiveDate, Decimal)> = known
+        .into_iter()
+        .map(|(point, figure)| (point.date, figure - counted_by(point, &rows)))
+        .collect();
+    let ledger_eur: Vec<(NaiveDate, Decimal)> =
+        rows.iter().map(|(date, eur, _)| (*date, *eur)).collect();
+
+    let plan = plan_reconstruction(current, &ledger_eur, &stored, &kept, &known, today);
     if !plan.delete_ids.is_empty() {
         crate::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND id = ANY($2) AND source = 'DERIVED'")
             .bind(account.id)
@@ -366,8 +398,8 @@ pub async fn reconstruct_snapshots_from_db(
         }
         query.execute(&mut *conn).await?;
     }
-    // The rebuild replaced every DERIVED row, the schedule's included: a loan's days before its
-    // rebuilt history come from its schedule again (#1490).
+    // The rebuild deleted what a schedule or a purchase had drawn: a loan's days before its rebuilt
+    // history come from its schedule again (#1490).
     purchase_history::refresh(conn, prices, account, today, now).await?;
     Ok(plan.inserts.len())
 }
