@@ -1613,3 +1613,154 @@ async fn an_old_row_filed_by_hand_is_not_made_a_transfer_by_the_next_finary_sync
 
     assert_eq!(slug_of(&f, "old out").await.as_deref(), Some("courses"));
 }
+
+/// A current account Finary gives at 1,500 with its last row only, synced once.
+async fn synced_at_1500() -> (Finary, i64) {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("checkings", json!([eur_checking("chk-1", "1500")]))
+        .await;
+    f.transactions(
+        "checkings",
+        json!([{"id": 1, "name": "BAKERY", "date": "2026-01-14T10:00:00Z", "value": -50,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "chk-1"}}]),
+    )
+    .await;
+    let account = f
+        .account("Courant", AccountType::Checking, |a| {
+            a.external_account_id = Some("finary_checkings_chk-1".into());
+        })
+        .await;
+    f.sync_later().await;
+    (f, account.id)
+}
+
+impl Finary {
+    async fn sync_later(&self) {
+        let r = self.admin.post("/api/finary/api-sync/auto").send().await;
+        assert_eq!(r.json()["status"], "OK", "{}", r.text());
+        self.app.clock.advance(std::time::Duration::from_secs(60));
+    }
+
+    /// The statements of the account: date, native balance, and whether it is the opening.
+    async fn statements(&self, id: i64) -> Vec<(String, Decimal, bool)> {
+        picsou::db::query_as(
+            "SELECT date::text, native_balance, opening IS NOT NULL FROM balance_snapshot \
+             WHERE account_id = $1 AND source = 'MANUAL' ORDER BY date",
+        )
+        .bind(id)
+        .fetch_all(&self.app.state.db)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_manual_row_moves_the_balance_finary_gave() {
+    let (f, id) = synced_at_1500().await;
+    // A second sync replaces the opening of the first.
+    f.sync_later().await;
+    assert_eq!(
+        f.statements(id).await,
+        [("2026-01-15".to_owned(), d("1500"), true)]
+    );
+
+    let row = f
+        .admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": "2026-01-15", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(f.reload(id).await.current_balance, d("1490"));
+}
+
+/// Typed over the balance Finary gave the same day, a statement stays the member's.
+#[tokio::test]
+async fn a_statement_typed_after_a_sync_survives_the_next_one() {
+    let (f, id) = synced_at_1500().await;
+    let typed = f
+        .admin
+        .post(&format!("/api/accounts/{id}/history"))
+        .json(&json!({"date": "2026-01-15", "balance": 1480}))
+        .send()
+        .await;
+    assert_eq!(typed.status, 201, "{}", typed.text());
+
+    f.sync_later().await;
+
+    assert_eq!(
+        f.statements(id).await,
+        [("2026-01-15".to_owned(), d("1480"), true)]
+    );
+}
+
+/// Ten coins bought 3,000 and worth 4,000. The sync runs, then the daily job: the point of the day
+/// keeps what was paid, or the curve claims for good that nothing was gained that day.
+#[tokio::test]
+async fn the_point_of_a_finary_account_with_lines_keeps_its_cost() {
+    let f = Finary::start().await;
+    f.ready().await;
+    let coins = json!({"id": "m1", "name": "Napoleon", "quantity": 10, "display_buying_value": 3000,
+        "display_current_value": 4000, "display_unrealized_pnl": 1000});
+    f.accounts(
+        "commodities",
+        json!([{"id": "gold-1", "name": "Gold", "balance": 4000, "display_balance": 4000,
+            "currency": {"code": "EUR"}, "securities": [], "cryptos": [], "fonds_euro": [], "fiats": [],
+            "generic_assets": [], "scpis": [], "precious_metals": [coins]}]),
+    )
+    .await;
+    // The type the wizard suggests for this category.
+    let gold = f
+        .account("Gold", AccountType::Other, |a| {
+            a.external_account_id = Some("finary_commodities_gold-1".into());
+        })
+        .await;
+
+    f.sync_later().await;
+    picsou::jobs::scheduler::daily_snapshots(&f.app.state)
+        .await
+        .unwrap();
+
+    let point: (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1",
+    )
+    .bind(gold.id)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(point, (d("4000"), d("3000")));
+}
+
+impl Finary {
+    async fn point(&self, id: i64, day: &str) -> Option<Decimal> {
+        picsou::db::query_scalar(
+            "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+        )
+        .bind(id)
+        .bind(day.parse::<chrono::NaiveDate>().unwrap())
+        .fetch_optional(&self.app.state.db)
+        .await
+        .unwrap()
+    }
+}
+
+/// Finary gives 1,500 and the bakery of the 14th. The member types 1,480 over it: the 14th is still
+/// drawn. The next sync brings nothing new, so it is drawn after it too.
+#[tokio::test]
+async fn a_statement_typed_over_a_sync_does_not_hide_the_past_at_the_next_one() {
+    let (f, id) = synced_at_1500().await;
+    let typed = f
+        .admin
+        .post(&format!("/api/accounts/{id}/history"))
+        .json(&json!({"date": "2026-01-15", "balance": 1480}))
+        .send()
+        .await;
+    assert_eq!(typed.status, 201, "{}", typed.text());
+    assert!(f.point(id, "2026-01-14").await.is_some());
+
+    f.sync_later().await;
+
+    assert!(f.point(id, "2026-01-14").await.is_some());
+}

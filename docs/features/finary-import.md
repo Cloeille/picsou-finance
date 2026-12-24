@@ -36,6 +36,8 @@ Both paths present the user with a mapping screen where they choose for each Fin
 - **MAP_EXISTING** -- Link the Finary account to an existing Picsou account (balance is updated). The balance typed when that account was added is no longer its first statement (`snapshots::forget_opening`).
 - **CREATE_NEW** -- Create a new Picsou account with user-specified name, type, provider, and color.
 
+Finary rarely has the whole ledger, so the balance it gives a manual cash account (loans excepted) becomes the account's opening statement of that day (`manual_ledger::open_from_source`): a transaction typed afterwards moves that balance instead of replacing it by the sum of the rows. Each sync or import replaces the opening of the previous one, whose day goes back to a plain point. A statement the member typed is left alone, the same day included: typing over an opening makes it theirs (`snapshots::mark_corrected`), and the days before still lead up to it. It counts the rows Finary gives for that day (`manual_ledger::counted_days`). The point keeps what the lines cost, when Finary gives some to an account of another kind (precious metals). Without an exchange rate there is no opening until the next sync.
+
 Type suggestions are auto-computed from the Finary category via `FinaryPersistenceHelper.suggestTypeFromDisplayCategory()` or `suggestTypeFromApiCategory()`.
 
 ### Holdings (API sync only)

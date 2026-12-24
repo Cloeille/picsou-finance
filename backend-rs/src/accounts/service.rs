@@ -890,31 +890,31 @@ async fn refit_opening(
         snapshots::close_opening(&mut *conn, account.id).await?;
         return Ok(());
     }
-    let Some(opening) = snapshots::find_opening(&mut *conn, account.id).await? else {
-        return Ok(());
-    };
-    let stored = opening.native_balance.unwrap_or(opening.balance);
-    // The form shows what a card owes without its sign: taken for a card by mistake, the account
-    // held that figure.
-    let was_a_card = previous_type == AccountType::CreditCard;
-    let typed = if was_a_card { -stored } else { stored };
-    let native = signed_balance(account.account_type, typed);
-    if native == stored && purchase_history::same_currency(previous_currency, &account.currency) {
-        return Ok(());
+    for opening in snapshots::find_openings(&mut *conn, account.id).await? {
+        let stored = opening.native_balance.unwrap_or(opening.balance);
+        // The form shows what a card owes without its sign: taken for a card by mistake, the account
+        // held that figure.
+        let was_a_card = previous_type == AccountType::CreditCard;
+        let typed = if was_a_card { -stored } else { stored };
+        let native = signed_balance(account.account_type, typed);
+        if native == stored && purchase_history::same_currency(previous_currency, &account.currency)
+        {
+            continue;
+        }
+        let eur = ctx
+            .prices
+            .to_eur_if_known(
+                native,
+                &account.currency,
+                account.ticker.as_deref(),
+                ctx.today,
+            )
+            .await
+            .ok_or_else(|| no_rate(account))?;
+        snapshots::update_amounts(&mut *conn, opening.id, eur, eur).await?;
+        let entered_at = opening.statement_entered_at.unwrap_or(opening.created_at);
+        snapshots::set_native_balance(&mut *conn, opening.id, native, entered_at).await?;
     }
-    let eur = ctx
-        .prices
-        .to_eur_if_known(
-            native,
-            &account.currency,
-            account.ticker.as_deref(),
-            ctx.today,
-        )
-        .await
-        .ok_or_else(|| no_rate(account))?;
-    snapshots::update_amounts(&mut *conn, opening.id, eur, eur).await?;
-    let entered_at = opening.statement_entered_at.unwrap_or(opening.created_at);
-    snapshots::set_native_balance(conn, opening.id, native, entered_at).await?;
     Ok(())
 }
 
@@ -937,7 +937,8 @@ fn no_rate(account: &Account) -> AppError {
     manual_ledger::no_rate(ticker.unwrap_or(&account.currency))
 }
 
-/// Marks a statement the member just typed.
+/// Marks a statement the member just typed. Over the balance the account was added with, or the one a
+/// source gave that day, it is theirs: the next sync leaves it, as any other.
 async fn mark_typed(
     conn: &mut DbHandle<'_>,
     snapshot_id: i64,

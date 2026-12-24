@@ -3,12 +3,13 @@
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
 use super::java_equals_ignore_case;
 use super::parse::{ParsedAccount, ParsedTransaction};
 use crate::error::AppResult;
-use crate::ledger::manual_ledger::{plan_reconstruction, to_eur_or_fail};
+use crate::ledger::manual_ledger::{counted_days, plan_reconstruction, to_eur_or_fail};
 use crate::ledger::model::{NewTransaction, SnapshotSource};
 use crate::ledger::prices::PriceRead;
 use crate::ledger::snapshots::{self, NewSnapshot};
@@ -101,6 +102,7 @@ pub async fn import_transactions(
     finary: &ParsedAccount,
     all: &[ParsedTransaction],
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> sqlx::Result<usize> {
     let rows: Vec<NewTransaction> = of_account(finary, all)
         .map(|tx| {
@@ -112,6 +114,7 @@ pub async fn import_transactions(
             row
         })
         .collect();
-    transactions::replace_synced(&mut *conn, account_id, &rows, now).await?;
+    let counted = counted_days(&mut *conn, account_id, zone).await?;
+    transactions::replace_synced(&mut *conn, account_id, &rows, &counted, now).await?;
     Ok(rows.len())
 }
