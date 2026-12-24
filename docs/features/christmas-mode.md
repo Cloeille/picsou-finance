@@ -4,7 +4,7 @@
 
 ## Context
 
-From 1 December to 6 January, Picsou wears a few decorations: falling snow, a bank of snow on the
+For Christmas, Picsou wears a few decorations: falling snow, a bank of snow on the
 net worth card, two presents, a tree in the menu. The mode is on by default, one click stops what
 moves, and one switch removes everything. It must never get in the way of a figure or a control.
 
@@ -21,8 +21,7 @@ choices:
 
 - The snowflake button in the home page's header switches between `snowing` and `still`.
 - The switch in Settings > Appearance switches between `off` and `snowing`.
-- Out of season (`isChristmasSeason`, local calendar) nothing shows, the button and the switch
-  included. The stored choice is kept for the next year.
+- No date takes the decor down: it stays until a release removes the mode, or the member does.
 
 The snow falls on the home page only. The tree belongs to the menu, so it stands on every page: on
 the release card, or on the account row once that card is closed. The presents leave the page of
@@ -33,7 +32,7 @@ stored: the presents are closed again on the next visit.
 
 ### Key files
 
-- `frontend/src/lib/christmas.ts` — the season and the three modes
+- `frontend/src/stores/app-store.ts` — `christmasMode` and its three values
 - `frontend/src/components/christmas/` — `Snowfall`, `SnowfallToggle`, `SnowCap`,
   `ChristmasGifts`, `Confetti`, `ChristmasTree`
 - `frontend/src/index.css` — the "Christmas mode" block: colours, layers and keyframes
@@ -46,7 +45,7 @@ stored: the presents are closed again on the next visit.
 |--------|-----|----------------------|
 | 14 small SVG layers of flakes (6 on a phone), moved by CSS `transform` and `translate` | The compositor moves them: no script and no layout per frame | A canvas redrawn on every frame, or one animated element per flake |
 | The snow lies behind the cards, on the shell's lowest layer | A flake over an amount reads as a separator or a decimal point | Snow over the whole page |
-| The date takes the decor down | An instance may run for months without an update | Removing the mode in a release |
+| A release takes the decor down | The maintainers choose when it ends, and no part of it depends on the date | A season window, from 1 December to 6 January |
 | Greens and pale blues, no red, no gold | Red means a loss or a delay in Picsou, and `DESIGN.md` keeps amber out of the interface | The usual red and gold |
 
 ## Gotchas / Pitfalls
@@ -59,8 +58,8 @@ stored: the presents are closed again on the next visit.
   18.4) make a `@container` the frame of its `fixed` children.
 - The presents share the header's row on a wide page, and the header's labels change width with the
   language: check German around 1366 px, where the snowflake button comes closest to them.
-- A page left open past midnight on 6 January keeps its decor until the member changes page: the
-  date is read when a page opens.
+- An instance that is not updated keeps its decor. The switch in Settings > Appearance is the way
+  out there.
 - While the snow falls, the shell's panels lose their background, which repeats the shell's own
   colour, so that the flakes show through. A panel added to the shell with a background of its own
   hides the snow behind it.
@@ -77,11 +76,10 @@ stored: the presents are closed again on the next visit.
 
 ## Tests
 
-- `christmas.test.ts` — the bounds of the season
-- `DashboardPage.test.tsx` — the default, the button, the mode off, out of season, reduced motion,
-  a present that opens
+- `DashboardPage.test.tsx` — the default, the button, the mode off, after the holidays, reduced
+  motion, a present that opens
 - `AppSidebar.test.tsx` — the tree, with and without the release card
-- `AppearanceSection.test.tsx` — the switch, in and out of season
+- `AppearanceSection.test.tsx` — the switch
 
 ## Links
 
