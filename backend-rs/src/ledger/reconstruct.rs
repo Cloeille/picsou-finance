@@ -167,8 +167,9 @@ pub enum Redrawn {
 ///
 /// - The day's cash was not known: its securities are right as they were drawn, so it moves by the
 ///   cash, on value and basis alike. No price is needed. Except when a trade up to that day was
-///   stored after it was drawn: its shares are not in the row, or the row is another import's total
-///   (a Finary import replaces the ledger, which the next sync stores again).
+///   stored after it was drawn (its shares are not in the row), or when no day written with it
+///   whose cash was not known either shows a gain or a loss: it may be another import's total,
+///   cash included (Finary).
 /// - The day's cash was known and changed: a movement was posted late, moved or withdrawn, and
 ///   shares may have moved with it.
 ///
@@ -209,6 +210,15 @@ async fn draw_with_cash(
         snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
             .await?;
     let known = |cash: &CashByDay, day: NaiveDate| cash.range(..=day).next().is_some();
+    // Another import's totals (Finary) count the cash already. It writes them all at once, each with
+    // its value for basis: days written together with one that shows a gain or a loss are ours. One
+    // whose cash was known proves nothing: a total drawn again shows a gain too.
+    let ours: HashSet<DateTime<Utc>> = stored
+        .iter()
+        .filter(|row| is_drawn(row, zone) && !known(before, row.date))
+        .filter(|row| row.balance != row.invested_amount)
+        .map(|row| row.created_at)
+        .collect();
     let (mut corrected, mut kept) = (0, Vec::new());
     for row in stored
         .iter()
@@ -227,7 +237,8 @@ async fn draw_with_cash(
         if was_known && was == is {
             continue;
         }
-        let figures = if was_known || late_trade() {
+        let maybe_a_total = !ours.contains(&row.created_at);
+        let figures = if was_known || late_trade() || maybe_a_total {
             // Shares gone since without a trade are taken off every past day: a replay that then
             // values the day's securities otherwise than they were drawn may be the wrong one.
             replayed
@@ -250,7 +261,7 @@ async fn draw_with_cash(
     }
     if !kept.is_empty() {
         tracing::warn!(
-            "{} past day(s) of account {} could not be drawn again after a late operation, and keep \
+            "{} past day(s) of account {} could not be drawn again with the cash now known, and keep \
              their balance until they can be",
             kept.len(),
             account.id

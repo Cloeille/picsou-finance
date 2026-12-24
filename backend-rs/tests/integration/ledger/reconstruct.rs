@@ -4726,6 +4726,62 @@ async fn past_balances_another_import_stored_never_count_the_cash_twice() {
     assert_eq!(drawn[2], (days_ago(3).to_string(), d("950"), d("850")));
 }
 
+/// The same import when it names the trades as the bank does: the rows stay in place, as old as
+/// they were.
+#[tokio::test]
+async fn past_balances_another_import_stored_never_count_the_cash_twice_when_it_keeps_the_trades() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(pea.id, days_ago(3), d("950"), d("950")),
+        now(),
+    )
+    .await
+    .unwrap();
+    let reported = [4, 2].map(|day| NewTransaction::new(pea.id, days_ago(day), "KEPT", d("0")));
+    transactions::replace_synced(&mut app.state.db.pool_handle(), pea.id, &reported, now())
+        .await
+        .unwrap();
+
+    let read = Some(cash(&[(7, "50"), (2, "500")]));
+    sync_with_cash(&app, member, &pea, read).await;
+
+    let drawn = snapshots_of(&app, pea.id).await;
+    let day = days_ago(3).to_string();
+    let day = drawn.iter().find(|row| row.0 == day).unwrap();
+    assert_eq!((day.1, day.2), (d("950"), d("850")));
+}
+
+/// Its first days are drawn again with a gain; the older ones are still totals when a longer read
+/// gives their cash.
+#[tokio::test]
+async fn past_balances_another_import_stored_never_count_the_cash_twice_over_two_reads() {
+    let (app, member) = app().await;
+    let pea = pea_after_a_sale(&app, member).await;
+    for day in 1..=4 {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("950"), d("950")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    let invested = async || -> Vec<Decimal> {
+        let days = snapshots_of(&app, pea.id).await;
+        assert!(days.iter().all(|day| day.1 == d("950")), "{days:?}");
+        days[..4].iter().map(|day| day.2).collect()
+    };
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(2, "500")]))).await;
+    assert_eq!(invested().await, ["950", "950", "900", "900"].map(d));
+
+    let longer = Some(cash(&[(4, "50"), (2, "500")]));
+    sync_with_cash(&app, member, &pea, longer).await;
+    assert_eq!(invested().await, ["850", "850", "900", "900"].map(d));
+}
+
 #[tokio::test]
 async fn the_cash_corrects_drawn_days_without_any_price_and_touches_nothing_else() {
     let (app, member) = app().await;
@@ -5141,6 +5197,70 @@ async fn balances_only(app: &TestApp, pea: &Account) -> Vec<Decimal> {
         .into_iter()
         .map(|(_, balance)| balance)
         .collect()
+}
+
+/// Days of ours written together without any gain nor loss look like another import's totals: without
+/// a price they wait, instead of moving by their cash at once.
+#[tokio::test]
+async fn a_day_worth_its_cost_waits_for_its_price_to_get_its_cash() {
+    let (app, member) = app().await;
+    let pea = pea_split_since(&app, member, &[]).await;
+    holds(&app, &pea, "SPLIT", "100").await;
+    let read = || Some(cash(&[(4, "20")]));
+    prices_away(&app, &[1], true).await;
+
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 3);
+    let waiting = snapshots_of(&app, pea.id).await;
+    assert_eq!((waiting[2].1, waiting[2].2), (d("920"), d("920")));
+    assert_eq!((waiting[3].1, waiting[3].2), (d("900"), d("900")));
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 0);
+
+    prices_away(&app, &[1], false).await;
+
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 1);
+    let drawn = snapshots_of(&app, pea.id).await;
+    assert_eq!((drawn[3].1, drawn[3].2), (d("920"), d("920")));
+    assert_eq!(sync_with_cash(&app, member, &pea, read()).await, 0);
+    assert_eq!(snapshots_of(&app, pea.id).await, drawn);
+}
+
+#[tokio::test]
+async fn a_day_worth_its_cost_moves_by_its_cash_as_the_days_written_with_it_do() {
+    // With every price; without any; after a reverse split, which the replay cannot follow.
+    for case in ["priced", "unpriced", "split"] {
+        let (app, member) = app().await;
+        let pea = pea_after_a_sale(&app, member).await;
+        // Three days ago the price was the purchase price.
+        picsou::db::query("UPDATE price_snapshot SET price_eur = 80 WHERE date = $1")
+            .bind(days_ago(3))
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        reconstruct::reconstruct_accounts(&app.state, member, &[pea.id])
+            .await
+            .unwrap();
+        let before = snapshots_of(&app, pea.id).await;
+        assert_eq!((before[1].1, before[1].2), (d("800"), d("800")));
+        match case {
+            "unpriced" => {
+                picsou::db::query("DELETE FROM price_snapshot")
+                    .execute(&app.state.db)
+                    .await
+                    .unwrap();
+            }
+            "split" => holds(&app, &pea, "KEPT", "0.5").await,
+            _ => {}
+        }
+
+        sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50"), (2, "500")]))).await;
+
+        let mut expected = before;
+        for (day, eur) in expected.iter_mut().zip(["50", "50", "500", "500"]) {
+            day.1 += d(eur);
+            day.2 += d(eur);
+        }
+        assert_eq!(snapshots_of(&app, pea.id).await, expected, "{case}");
+    }
 }
 
 #[tokio::test]

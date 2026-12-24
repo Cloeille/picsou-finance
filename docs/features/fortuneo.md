@@ -457,15 +457,22 @@ the securities history and returns it as `cashMovements`.
   were drawn, and no price is needed. When a known cash changes, an operation was posted
   late, moved or withdrawn, and shares may have moved with it: the day is drawn again from
   the ledger and today's holdings, as is a day drawn before one of its trades was stored
-  (a trade Fortuneo renamed counts as one, since its row is stored anew). Such a day keeps
+  (a trade Fortuneo renamed counts as one, since its row is stored anew). So is a day
+  whose cash becomes known when neither it nor any day written at the same moment, whose cash
+  was not known yet either, shows a gain or a loss: they may be the totals of a Finary import, which writes them all at once, cash
+  included, and adding the cash would count it twice. Such a day keeps
   its figure when it cannot be drawn, or when shares it held have left since without a
   trade (a reverse split) and the replay, which only knows today's count, values it
   otherwise. No day is ever removed.
 - **Kept days wait.** The cash stored for a day is the one its figure counts: a day kept
   is stored with the cash known before, so each sync finds the difference again and
-  retries it until its price is back. Three cases are left out. A day whose cash is zero
-  before and after, with a late trade and no price, shows no difference and is not
-  retried. After a reverse split a day keeps its figure as long as the replay does not
+  retries it until its price is back. Days of ours written
+  together without any gain nor loss (no cost known, for instance) look like Finary totals:
+  they take today's replay too, and wait without a price or after a reverse split, instead of
+  moving by their cash at once. So does a day worth exactly its cost that the former Java
+  backend drew, since it dated each row apart. Three cases are left out. A day whose cash is zero
+  before and after, with a late trade or a Finary total and no price, shows no difference and
+  is not retried. After a reverse split a day keeps its figure as long as the replay does not
   agree with it. A price alias changed meanwhile draws the day with the cash known before;
   the next sync completes it.
 
@@ -480,7 +487,7 @@ What one sync does to each past day (`ledger::reconstruct::sweep`):
 | Nothing held, not proven | no row; one already drawn follows the lines above | same | same | same |
 | Before the first trade | left alone | left alone | left alone | left alone |
 | Point a sync wrote on its day, `MANUAL` row | left alone | left alone | left alone | left alone |
-| Past total stored by another import (Finary) | drawn again: that import replaces the ledger, so its trades are stored since | same | left alone | left alone |
+| Past total stored by another import (Finary), or days written together, their cash not known yet, without any gain nor loss | drawn again, or keeps its figure, with a warning | same | left alone | left alone |
 
 Only the transfers (`versement`, `retrait`, the whole label) become transactions,
 `DEPOSIT` or `WITHDRAWAL` by their sign; most other movements are already in the
