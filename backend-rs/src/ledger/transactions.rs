@@ -45,20 +45,21 @@ pub async fn lock_by_id_and_account<'e>(
     .await
 }
 
-/// The current category of those of the rows no member filed by hand, locked until the transaction
-/// ends: what an automatic pass may still file.
+/// Those of the rows no member filed by hand, as they are now, locked until the transaction ends:
+/// what an automatic pass may still file. [`update`] writes the whole row, and a sync may have corrected
+/// it since the pass read it: the pass writes this version, or checks that the row is still the same.
 pub async fn lock_not_filed_by_hand<'e>(
     db: impl DbExec<'e>,
     ids: &[i64],
-) -> sqlx::Result<HashMap<i64, Option<i64>>> {
-    let rows: Vec<(i64, Option<i64>)> = crate::db::query_as(
-        "SELECT id, category_id FROM \"transaction\" \
-         WHERE id = ANY($1) AND category_manual = false ORDER BY id FOR UPDATE",
-    )
+) -> sqlx::Result<HashMap<i64, Transaction>> {
+    let rows: Vec<Transaction> = crate::db::query_as(&format!(
+        "{} ORDER BY t.id FOR UPDATE",
+        select("t.id = ANY($1) AND t.category_manual = false")
+    ))
     .bind(ids)
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows.into_iter().map(|t| (t.id, t)).collect())
 }
 
 /// A transaction on any account the member owns.
@@ -184,6 +185,23 @@ pub async fn find_by_accounts_between<'e>(
     .bind(from)
     .bind(to)
     .fetch_all(db)
+    .await
+}
+
+/// The date of the oldest synced row of the member's visible accounts stored since `since`.
+pub async fn oldest_synced_since<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    since: DateTime<Utc>,
+) -> sqlx::Result<Option<NaiveDate>> {
+    crate::db::query_scalar(
+        "SELECT MIN(t.date) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.hidden = false \
+         AND t.is_manual = false AND t.created_at >= $2",
+    )
+    .bind(member_id)
+    .bind(since)
+    .fetch_one(db)
     .await
 }
 

@@ -55,7 +55,9 @@ account whose provider is `PayPal` (an Enable Banking connection) have the same 
 signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
 those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
-is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
+is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
+older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
+a row an earlier sync left out stays out, unless pairing just took its PayPal row. Never left out:
 - a bank PayPal debit with no PayPal row (a PayPal account not linked here);
 - the bank credit for money received on PayPal and withdrawn: a PayPal credit followed within 3
   days by another debit of the same amount on its account is no refund (a debit the same day is
@@ -68,7 +70,7 @@ is gone, or whose PayPal account is hidden, counts again from the next sync. Nev
 A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
 first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
 The pass runs again after transfer pairing, in `after_import` and in recategorize, so such a purchase's bank debit
-counts from that same run. Enable Banking's PayPal feed holds no row for the bank funding of a
+counts from that same run. The two are saved together: if one fails, neither is kept. Enable Banking's PayPal feed holds no row for the bank funding of a
 purchase, only the purchase and its refund. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
 synced `CHECKING` rows.
 
@@ -84,8 +86,8 @@ Known gaps:
   amount reads as a withdrawal, so its bank credit counts as income. A refund more than 180 days
   after its purchase counts as income.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
-- A sync processes only the last 90 days: older rows stay counted twice until a recategorize, and
-  hiding or deleting the PayPal account brings back only the last 90 days of its debits.
+- A sync processes only the last 90 days and what it imports: older rows stay counted twice until a
+  recategorize, and hiding or deleting the PayPal account brings back only the last 90 days of its debits.
 - A PayPal purchase categorised by hand as a transfer gives its bank debit back at the next sync,
   or the next recategorize when it is older than 90 days; until then it counts nowhere.
 - A connection linked for the first time is processed at its next sync.
@@ -341,7 +343,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `InternalTransferPairingService` pairs the legs it can prove
+    `TRANSFER`. After each sync, `transfers::after_import` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -402,16 +404,19 @@ left untouched.
 
 ### Internal transfer pairing
 
-`InternalTransferPairingService.pairRecent(memberId, today)` finds the two legs of a transfer
-between two of a member's own accounts and categorises both `virement-interne` (#450). It runs
-through `ReceivedDividendClassifier` once an import has committed, right after dividend classification:
-after every member sync (`MemberSyncService`) and at the end of each Fortuneo and BoursoBank job.
+The pairing pass in `ledger/transfers.rs` finds the two legs of a transfer between two of a member's own accounts and
+categorises both `virement-interne` (#450). `transfers::after_import` runs it once an import has
+committed, right after dividend classification: after every member sync (`member_sync`), at the end of
+each bank sidecar job and after a Revolut import.
 
-- **Window**: the last 90 days of the member's owned, visible accounts (the bank sync lookback),
-  loaded 3 days wider on both sides. A row outside the window is never paired, but it still makes
-  its group ambiguous, so a leg at the edge is not taken for unique because its rival was not read.
-  Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
-  a repayment stays a `credit` expense.
+- **Window**: the last 90 days of the member's owned, visible accounts, or from 3 days before the
+  oldest row stored since the import began when that is earlier: Caisse d'Epargne and BNP read a
+  year at once. Past the 90 days, a pair needs a leg this import stored: two older rows are never
+  paired, but one can be when its other leg arrives. Finary stores its rows again at every sync, so with it the window is
+  the whole history each time. It is loaded 3 days wider on both sides: a row outside the window is never
+  paired, but it still makes its group ambiguous, so a leg at the edge is not taken for unique
+  because its rival was not read. Hidden accounts (often a second connector's copy) and loan and
+  peer-loan accounts are left out: a repayment stays a `credit` expense.
 - **Legs**: a debit and a credit on two different accounts, same currency, exactly opposite
   amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
   interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
@@ -426,7 +431,12 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
   by a rule, the brand base or the AI is replaced, and a pending AI suggestion is cleared.
 - **Known limits**: it pairs within one member's owned accounts only, never across family members
   or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
-  Budget) are paired by the next sync, not at import time. A transfer whose legs differ (fees,
+  Budget) and the first import of an Enable Banking connection are paired by the next sync, over
+  its own window: older rows wait for a recategorize. A Finary import run from the Sync page
+  (`/api/finary/api-sync/execute` and `/auto`) waits for the next successful Finary sync, which an
+  account with a second factor never has: there too, older rows wait for a recategorize.
+  Finary also stores its rows again without their category, one chosen by hand included, so such a
+  row can become a transfer at the next sync. A transfer whose legs differ (fees,
   currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
 ### Period navigation
@@ -763,9 +773,10 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed
   it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
-  out a row filed meanwhile; pairing locks the member first, as every import that locks it does. A
-  row a sync replaces by another (an Amex pending charge once posted) hands over the category it
-  read.
+  out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected
+  meanwhile (pairing still takes it when only its label changed, say, and keeps that label);
+  pairing locks the member first, as every import that locks it does. A row a sync replaces by
+  another (an Amex pending charge once posted) hands over the category it read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
   first access. The services are `@Transactional(readOnly = true)` at class level, and the seed
