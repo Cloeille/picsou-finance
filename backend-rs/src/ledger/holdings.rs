@@ -166,7 +166,7 @@ pub async fn distinct_tickers<'e>(
 }
 
 /// distinct_tickers(db, None) without the lines of accounts never priced from market quotes
-/// (providers::NEVER_MARKET_PRICED and synced Linxea contracts): their fund codes are quoted
+/// (providers::NEVER_MARKET_PRICED and synced Linxea or Groupama plans): their fund codes are quoted
 /// nowhere. Their ISINs stay in distinct_isins, whose history the holding chart shows.
 pub async fn distinct_market_priced_tickers<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     crate::db::query_scalar(
@@ -174,11 +174,13 @@ pub async fn distinct_market_priced_tickers<'e>(db: impl DbExec<'e>) -> sqlx::Re
          WHERE h.ticker IS NOT NULL AND a.deleted_at IS NULL \
          AND (a.provider IS NULL OR NOT (a.provider = ANY($1))) \
          AND (a.is_manual = true OR a.external_account_id IS NULL \
-              OR SUBSTR(a.external_account_id, 1, LENGTH($2)) <> $2) \
+              OR (SUBSTR(a.external_account_id, 1, LENGTH($2)) <> $2 \
+                  AND SUBSTR(a.external_account_id, 1, LENGTH($3)) <> $3)) \
          ORDER BY h.ticker",
     )
     .bind(super::providers::NEVER_MARKET_PRICED)
     .bind(super::model::LINXEA_EXTERNAL_ID_PREFIX)
+    .bind(super::providers::GROUPAMA_ES_ID_PREFIX)
     .fetch_all(db)
     .await
 }

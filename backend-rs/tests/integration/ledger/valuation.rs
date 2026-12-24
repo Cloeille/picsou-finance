@@ -2301,6 +2301,41 @@ async fn a_crypto_line_keeps_its_ticker_even_with_an_isin() {
 }
 
 #[tokio::test]
+async fn groupama_uses_import_identity_and_leaves_manual_portfolios_priced() {
+    let f = Fixture::new().await;
+    let manual = f
+        .account(AccountType::EmployeeSavings, "0", |a| {
+            a.provider = Some(providers::GROUPAMA_ES.to_owned());
+            a.is_manual = true;
+        })
+        .await;
+    let synced = f
+        .account(AccountType::Per, "30", |a| {
+            a.provider = Some("Renamed".to_owned());
+            a.is_manual = false;
+            a.external_account_id = Some("groupama_es_p1".to_owned());
+        })
+        .await;
+    let fund = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
+    f.hold(&manual, line("GES-ABC", "2")).await;
+    f.hold(&synced, line(fund, "0")).await;
+    let prices = StubPrices::new().equity("GES-ABC", "10");
+    assert_eq!(f.live_balance(&prices, &manual).await, d("20"));
+    assert!(!providers::is_provider_valued(&manual));
+    assert!(!providers::is_never_market_priced(&manual));
+    assert!(providers::is_provider_valued(&synced));
+    assert!(providers::is_never_market_priced(&synced));
+    assert!(!providers::has_security_profile(fund));
+    assert!(providers::has_security_profile("GES-ABC"));
+    assert_eq!(
+        holdings::distinct_market_priced_tickers(&f.app.state.db)
+            .await
+            .unwrap(),
+        ["GES-ABC"]
+    );
+}
+
+#[tokio::test]
 async fn the_price_jobs_leave_out_the_fund_codes_of_never_market_priced_accounts() {
     let f = Fixture::new().await;
     let pea = f.account(AccountType::Pea, "0", eur()).await;

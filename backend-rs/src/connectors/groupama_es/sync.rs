@@ -8,9 +8,12 @@ use super::identity::BrowserSession;
 use crate::AppState;
 use crate::connectors::sidecar::plans::PreparedPlan;
 use crate::connectors::sidecar::savings::SavingsImport;
+use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{JobResult, SidecarSession, SyncJob, SyncStrategy};
 use crate::db::DbHandle;
 use crate::error::AppError;
+use crate::ledger::providers::is_groupama_fund_code;
+use crate::ledger::sidecar::SidecarErrorCode;
 
 pub(crate) struct GroupamaImport(pub(super) SavingsImport);
 
@@ -23,6 +26,14 @@ impl SyncStrategy for GroupamaImport {
         let positions = self.0.positions(state, &session.browser).await?;
         let mut plans = self.0.rules.prepare(positions)?;
         for plan in &mut plans {
+            // A malformed code or label fallback could otherwise reach a public lookup.
+            if !plan.tickers().all(is_groupama_fund_code) {
+                return Err(error(
+                    SidecarErrorCode::InvalidData,
+                    "Invalid Groupama fund reference",
+                )
+                .into());
+            }
             plan.external_id = session.plan_id(&plan.external_id)?;
         }
         Ok(plans)

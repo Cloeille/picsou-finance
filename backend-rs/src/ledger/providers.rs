@@ -71,7 +71,6 @@ pub const PROVIDER_VALUED: &[&str] = &[
     BOURSE_DIRECT,
     AMUNDI,
     CMES,
-    GROUPAMA_ES,
     NATIXIS,
     BOURSO,
     FORTUNEO,
@@ -82,10 +81,9 @@ pub const PROVIDER_VALUED: &[&str] = &[
 /// Accounts never priced from market quotes: Natixis, CMES and Groupama employer funds
 /// are quoted nowhere, so a quote found for one of their tickers belongs to another instrument,
 /// and asking for their internal fund codes only gets 404s. La Première Brique's
-/// lines are loans, each carrying its own value (the capital still owed). Synced Linxea
-/// contracts are checked separately via [`Account::is_synced_linxea`] so manual accounts labelled
-/// `"Linxea"` keep live market pricing.
-pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, GROUPAMA_ES, PREMIERE_BRIQUE];
+/// lines are loans, each carrying its own value (the capital still owed). Linxea and
+/// Groupama are recognized by their imported account ids so manual portfolios keep live prices.
+pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, PREMIERE_BRIQUE];
 
 /// The fund codes these syncs store as tickers (their `fund_code_prefix`).
 pub const NATIXIS_FUND_CODE_PREFIX: &str = "NATIXIS-";
@@ -96,6 +94,23 @@ pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
 pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 
+/// The service hashes the support id or label to 24 hex digits. A public symbol can
+/// start with GES- too. Only this precise format is private.
+pub(crate) fn is_groupama_fund_code(upper: &str) -> bool {
+    upper
+        .strip_prefix(GROUPAMA_ES_FUND_CODE_PREFIX)
+        .is_some_and(|code| code.len() == 24 && code.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn is_synced_groupama(account: &Account) -> bool {
+    !account.is_manual
+        && account
+            .external_account_id
+            .as_deref()
+            .and_then(groupama_login)
+            .is_some()
+}
+
 /// An employee savings or Linxea fund code, or a La Première Brique loan: no market quotes it, so
 /// neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
@@ -103,28 +118,27 @@ pub fn is_fund_code(ticker: &str) -> bool {
     [
         NATIXIS_FUND_CODE_PREFIX,
         CMES_FUND_CODE_PREFIX,
-        GROUPAMA_ES_FUND_CODE_PREFIX,
         LINXEA_FUND_CODE_PREFIX,
         PREMIERE_BRIQUE_LINE_PREFIX,
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
+        || is_groupama_fund_code(&upper)
 }
 
 /// Whether a line can have a security profile (sector, country, composition). A La Première
 /// Brique loan has none: the weekly sweep would only spend its batch on them, ahead of the
 /// member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
-    !ticker
-        .trim()
-        .to_uppercase()
-        .starts_with(PREMIERE_BRIQUE_LINE_PREFIX)
+    let upper = ticker.trim().to_uppercase();
+    !upper.starts_with(PREMIERE_BRIQUE_LINE_PREFIX) && !is_groupama_fund_code(&upper)
 }
 
 /// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
 /// provider-valued provider.
 pub fn is_provider_valued(account: &Account) -> bool {
-    account.is_synced_corum_life()
+    is_synced_groupama(account)
+        || account.is_synced_corum_life()
         || account.is_synced_yomoni_life()
         || account.is_synced_linxea()
         || account
@@ -134,7 +148,8 @@ pub fn is_provider_valued(account: &Account) -> bool {
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
-    account.is_synced_linxea()
+    is_synced_groupama(account)
+        || account.is_synced_linxea()
         || account
             .provider
             .as_deref()

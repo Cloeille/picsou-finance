@@ -43,18 +43,33 @@ async fn get_prices_never_asks_yahoo_for_an_employee_savings_fund_code() {
     let yahoo = MockServer::start().await;
     let coingecko = MockServer::start().await;
     stub_chart(&yahoo, "CMES-1613", "EUR", 10.0, 0).await;
-    stub_chart(&yahoo, "GES-A1", "EUR", 10.0, 0).await;
+    stub_chart(&yahoo, "GES-A1B2C3D4E5F6A1B2C3D4E5F6", "EUR", 10.0, 0).await;
     stub_chart(&yahoo, "NATIXIS-42", "EUR", 10.0, 0).await;
     let app = app(&yahoo, &coingecko).await;
     let admin = app.login_admin().await;
 
     // Even a direct request must keep internal codes away from quote providers.
     let response = admin
-        .get("/api/prices?tickers=CMES-1613,natixis-42,ges-a1")
+        .get("/api/prices?tickers=CMES-1613,natixis-42,ges-a1b2c3d4e5f6a1b2c3d4e5f6")
         .send()
         .await;
     assert_eq!(response.status, 200, "{}", response.text());
     assert_eq!(response.json(), json!({}));
+}
+
+#[tokio::test]
+async fn a_public_symbol_starting_with_ges_still_has_a_price() {
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    stub_chart(&yahoo, "GES-ABC", "EUR", 10.0, 1).await;
+    let app = app(&yahoo, &coingecko).await;
+    let response = app
+        .login_admin()
+        .await
+        .get("/api/prices?tickers=GES-ABC")
+        .send()
+        .await;
+    assert_eq!(d(&response.json()["GES-ABC"].to_string()), d("10"));
 }
 
 #[tokio::test]

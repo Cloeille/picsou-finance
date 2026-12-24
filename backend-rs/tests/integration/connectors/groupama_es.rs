@@ -24,7 +24,7 @@ fn portfolio() -> Value {
     json!([{
         "externalId": "p1", "name": "PEE", "balanceEur": "30",
         "snapshotComplete": true, "positions": [{
-            "label": "Fonds A", "fundCode": "a1", "quantity": "0",
+            "label": "Fonds A", "fundCode": "a1b2c3d4e5f6a1b2c3d4e5f6", "quantity": "0",
             "unitValue": null, "valueEur": "30", "pnlEur": "6"
         }]
     }])
@@ -265,7 +265,7 @@ async fn a_login_without_a_challenge_imports_the_pee_and_removing_it_disconnects
         .await
         .json();
     let fund = &funds[0];
-    assert_eq!(fund["ticker"], "GES-A1");
+    assert_eq!(fund["ticker"], "GES-A1B2C3D4E5F6A1B2C3D4E5F6");
     assert_eq!(d(&fund["currentValueEur"].to_string()), d("30"));
     assert_eq!(d(&fund["costBasisEur"].to_string()), d("24"));
     assert!(fund["currentPrice"].is_null());
@@ -885,4 +885,35 @@ async fn deletion_waiting_on_the_first_import_rechecks_the_plan_owner() {
     );
     assert!(session_of(&app, BANK, owner).await.is_none());
     assert_eq!(history(&app, id).await, [d("30")]);
+}
+
+#[tokio::test]
+async fn a_malformed_support_code_never_becomes_a_public_ticker() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &server, "saver", "30").await;
+    let old = account_rows(&app).await;
+    server.reset().await;
+    let mut invalid = portfolio();
+    invalid[0]["positions"][0]["fundCode"] = json!("ABC");
+    answer(&server, "/positions", invalid).await;
+    assert_eq!(
+        client.post("/api/groupama-es/sync").send().await.status,
+        202
+    );
+    settle(&app).await;
+    assert_eq!(
+        client.get(STATUS).send().await.json()["lastSyncError"],
+        "INVALID_DATA"
+    );
+    assert_eq!(account_rows(&app).await, old);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account_holding WHERE ticker = 'GES-A1B2C3D4E5F6A1B2C3D4E5F6'"
+        )
+        .await,
+        1
+    );
 }
