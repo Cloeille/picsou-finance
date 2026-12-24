@@ -62,6 +62,16 @@ class PortfolioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["externalId"], again["externalId"])
         self.assertEqual(again["positions"][0]["pnlEur"], "-100")
 
+    async def test_gain_cannot_discard_an_earlier_amount_in_the_same_fragment(self):
+        for gain in ("Gain : 30 € Frais : 2 €", "Gain 30 EUR Frais : 2 €", "30EUR Frais : 2 EUR"):
+            with self.subTest(gain=gain):
+                with self.assertRaises(HTTPException) as error:
+                    await self.read(plan(ROW) + f'<div id="dv::s::gain:1">{gain}</div>')
+                self.assertEqual(error.exception.detail, "UPSTREAM_FORMAT_CHANGED")
+
+        [pee] = await self.read(plan(ROW) + '<div id="dv::s::gain:1">Plus-value : 30EUR</div>')
+        self.assertEqual(pee["positions"][0]["pnlEur"], "30")
+
     async def test_unmarked_funds_and_explicit_totals(self):
         rows = """<tr><td>Support test</td><td>20,00 €</td></tr>
                   <tr><td>Total du compte</td><td>20,00 €</td></tr>"""

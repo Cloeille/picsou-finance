@@ -64,8 +64,13 @@ def _money(parts: list[str], *, gain: bool = False) -> Decimal | None:
     # monetary fragment. Never choose between competing amounts.
     amounts = set()
     for index, part in enumerate(parts):
-        if not re.search(r"€|\bEUR\b", part, re.I):
+        # Check the whole fragment before removing a gain label. A second label
+        # can introduce fees after the gain. Accept 30EUR, but ignore "valeur".
+        currencies = re.findall(r"€|(?<![a-z])EUR\b", part, re.I)
+        if not currencies:
             continue
+        if len(currencies) != 1:
+            raise HTTPException(502, "UPSTREAM_FORMAT_CHANGED")
         raw = part.rsplit(":", 1)[-1].strip() if gain else part
         if index and (sign_prefix := re.search(r"(?:^|:) *([+−-])$", parts[index - 1])):
             raw = sign_prefix[1] + raw
