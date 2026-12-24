@@ -118,6 +118,24 @@ test.describe('Connections page', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Connexions' })).toBeVisible()
   })
 
+  test('keeps the Bitvavo credentials out of the next exchange form', async ({ page }) => {
+    await page.getByRole('link', { name: 'Plateformes crypto' }).click()
+    await page.getByRole('button', { name: 'Ajouter une plateforme' }).click()
+    const picker = page.getByRole('combobox', { name: /^Plateforme/ })
+    await picker.click()
+    await page.getByRole('option', { name: 'Bitvavo', exact: true }).click()
+    const key = page.getByRole('textbox', { name: /^Clé API/ })
+    const secret = page.getByLabel('Secret API', { exact: true })
+    await expect(key).toHaveAccessibleDescription(/View access/)
+    await key.fill('synthetic-key')
+    await secret.fill('synthetic-secret')
+    await picker.click()
+    await page.getByRole('option', { name: 'Kraken', exact: true }).click()
+    await expect(key).toHaveValue('')
+    await expect(secret).toHaveValue('')
+    await expect(page.getByText(/View access/)).toHaveCount(0)
+  })
+
   test('should open the Wallets page', async ({ page }) => {
     await page.getByRole('link', { name: 'Portefeuilles crypto' }).click()
     await expect(page.getByText('Ajouter un portefeuille')).toBeVisible()
