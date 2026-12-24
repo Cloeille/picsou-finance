@@ -124,10 +124,12 @@ class AccountCardsTest(unittest.TestCase):
 
     def test_an_unread_account_card_next_to_a_life_insurance_is_a_format_error(self):
         renamed = '<li><div class="new-card"><a href="releve.ea?compte.numero=1111">Livret A</a></div></li>'
-        for cards in (fixtures.INSURANCE_CARD_HTML + renamed, renamed + fixtures.INSURANCE_CARD_HTML):
-            with self.subTest(first=cards[:20]), self.assertRaises(parsers.FormatError):
+        linkless = '<li><div class="new-card">Livret A <p class="amount-euro">1,00 &euro;</p></div></li>'
+        insurance = fixtures.INSURANCE_CARD_HTML
+        for cards in (insurance + renamed, renamed + insurance, insurance + linkless, insurance + linkless + insurance):
+            with self.subTest(cards=cards), self.assertRaises(parsers.FormatError):
                 parsers.parse_account_cards("<html><body><ul>" + cards + "</ul></body></html>")
-        two = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML * 2 + "</ul></body></html>"
+        two = "<html><body><ul>" + insurance * 2 + "</ul></body></html>"
         self.assertEqual(parsers.parse_account_cards(two), [])
 
     def test_a_card_without_statement_link_still_fails_next_to_a_life_insurance(self):

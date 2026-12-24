@@ -301,7 +301,9 @@ def parse_account_cards(source: str) -> list[dict]:
     for block in _card_blocks(source):
         if _insurance_contract_number(block):
             saw_insurance_card = True
-            remainder = remainder.replace(block, " ", 1)
+            # A block runs to the next known card: take out this card only, not what follows its list item.
+            card = re.split(r"</li\s*>", block, maxsplit=1, flags=re.I)[0]
+            remainder = remainder.replace(card, " ", 1)
             continue
         link = re.search(r'href="([^"]*compte\.numero=[^"]*)"', block, re.I)
         if not link:
