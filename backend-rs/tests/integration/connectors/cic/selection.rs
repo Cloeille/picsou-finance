@@ -321,6 +321,60 @@ async fn a_paused_legacy_account_keeps_its_id_balance_and_history_even_when_abse
     );
 }
 
+#[tokio::test]
+async fn a_valuation_started_by_hand_cannot_write_after_a_paused_account_changes_back() {
+    use picsou::ledger::accounts;
+    use picsou::ledger::snapshots::{NewSnapshot, insert_daily_if_tracked};
+
+    let bank = MockServer::start().await;
+    let app = app_with_sidecar(URL, &bank).await;
+    let (client, id) = admin(&app).await;
+    store_with_credentials(&app, id, "s").await;
+    refresh(&bank, &app, &client, vec![current("12340001", "10")]).await;
+    let pause = select(&choices(&client).await, &[]);
+    assert_eq!(client.put(SELECTION).json(&pause).send().await.status, 204);
+    let account_id = saved(&app, id).await[0].0;
+    let key = "cic_cic_12340001";
+    keep_by_hand(&app, &client, key).await;
+    let db = &app.state.db;
+    let manual = accounts::get_or_throw(db, account_id, id).await.unwrap();
+    assert!(manual.is_kept_by_hand());
+    let now = app.state.clock.now();
+    let today = app.state.clock.today();
+    let snapshot = NewSnapshot::derived(account_id, today, d("7"), Decimal::ZERO);
+
+    // A valuation is valid while the account is kept by hand, even with a pause.
+    let mut previous = snapshot.clone();
+    previous.date = today.pred_opt().unwrap();
+    assert_eq!(
+        insert_daily_if_tracked(db, &manual, &previous, now)
+            .await
+            .unwrap(),
+        1
+    );
+
+    // Simulate the account form changing the type between valuation and insert.
+    edit_account(&app, &client, key, "CHECKING", None).await;
+    let current = accounts::get_or_throw(db, account_id, id).await.unwrap();
+    assert!(!current.is_kept_by_hand());
+    assert_eq!(
+        insert_daily_if_tracked(db, &manual, &snapshot, now)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        insert_daily_if_tracked(db, &current, &snapshot, now)
+            .await
+            .unwrap(),
+        0
+    );
+    let day = picsou::ledger::snapshots::find_by_account_and_date(db, account_id, today)
+        .await
+        .unwrap();
+    assert!(day.is_none());
+}
+
 async fn preview_without_mfa(bank: &MockServer, app: &TestApp, client: &Client) {
     answer(
         bank,
