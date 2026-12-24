@@ -18,6 +18,7 @@ use super::purchase_history;
 use super::snapshots;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
+use super::valuation;
 use crate::error::{AppError, AppResult};
 
 /// SyncException without a code: 422 with the message as detail.
@@ -199,6 +200,30 @@ pub async fn counted_days(
         counts.then_some((s.date, typed_at))
     });
     Ok(counted.collect())
+}
+
+/// Makes the balance a source just gave a manual cash account its opening statement, once its rows
+/// are stored: it rarely has the whole ledger, so what the member adds counts from that figure and
+/// not from the sum of the rows. The previous opening is forgotten beforehand. Without a rate there
+/// is none, and the next import tries again.
+pub async fn open_from_source(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    if !account.opens_with_a_statement() {
+        return Ok(());
+    }
+    let native = account.current_balance;
+    let eur = prices.to_eur_if_known(native, &account.currency, None, today);
+    if let Some(eur) = eur.await {
+        // Finary also gives lines to an account it does not call an investment (precious metals).
+        let invested = valuation::cost_from_lines(&mut *conn, account.id, eur).await?;
+        snapshots::open(conn, account.id, today, eur, invested, native, now).await?;
+    }
+    Ok(())
 }
 
 /// What a rebuild writes: the derived rows to delete, then the rows to insert in order.

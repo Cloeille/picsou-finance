@@ -26,6 +26,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Validate};
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::manual_ledger;
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature, RecurringCadence};
 use crate::ledger::purchase_history;
@@ -577,8 +578,10 @@ async fn execute(
             finary,
             &parsed.transactions,
             now,
+            state.clock.zone(),
         )
         .await?;
+        manual_ledger::open_from_source(&mut tx.as_handle(), &account, prices, today, now).await?;
         result.imported_accounts.push(ImportedAccountSummary {
             id: account.id,
             name: account.name,

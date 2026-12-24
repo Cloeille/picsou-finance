@@ -484,17 +484,49 @@ pub async fn mark_corrected<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()
     Ok(())
 }
 
-/// The balance the account was added with, while it is still a statement.
-pub async fn find_opening<'e>(
+/// Writes the day's opening statement over its point, unless the member typed a statement that day.
+pub async fn open<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
-) -> sqlx::Result<Option<BalanceSnapshot>> {
+    date: NaiveDate,
+    balance: Decimal,
+    invested_amount: Decimal,
+    native: Decimal,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, \
+         native_balance, statement_entered_at, opening) VALUES ($1, $2, $3, $4, $5, 'MANUAL', $6, $7, 'GIVEN') \
+         ON CONFLICT (account_id, date) DO UPDATE SET balance = EXCLUDED.balance, \
+         invested_amount = EXCLUDED.invested_amount, source = EXCLUDED.source, \
+         native_balance = EXCLUDED.native_balance, \
+         statement_entered_at = EXCLUDED.statement_entered_at, opening = EXCLUDED.opening, \
+         carried_back = FALSE WHERE balance_snapshot.source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .bind(now)
+    .bind(native)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The balance the account was added with, while it is still a statement, then those a source gave
+/// since the member corrected it.
+pub async fn find_openings<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<BalanceSnapshot>> {
     crate::db::query_as(&format!(
         "SELECT {SNAPSHOT_COLUMNS} FROM balance_snapshot s \
-         WHERE s.account_id = $1 AND s.opening IS NOT NULL ORDER BY s.date LIMIT 1"
+         WHERE s.account_id = $1 AND s.opening IS NOT NULL ORDER BY s.date"
     ))
     .bind(account_id)
-    .fetch_optional(db)
+    .fetch_all(db)
     .await
 }
 
@@ -517,7 +549,7 @@ pub async fn forget_opening(
     let Some(day) = forgotten.into_iter().min() else {
         return Ok(());
     };
-    if find_opening(&mut *conn, account_id).await?.is_some() {
+    if !find_openings(&mut *conn, account_id).await?.is_empty() {
         return Ok(());
     }
     crate::db::query(
