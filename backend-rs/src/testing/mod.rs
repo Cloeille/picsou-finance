@@ -338,6 +338,34 @@ impl TestApp {
         }
     }
 
+    /// Returns once `wanted` connections wait for another one's lock, so that a test can order
+    /// requests that overlap. SQLite has one writer and shows no queue: a short pause stands for it.
+    pub async fn wait_for_blocked(&self, wanted: i64) {
+        use std::time::Duration;
+
+        if self.state.db.is_sqlite() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            return;
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let blocked: i64 = crate::db::query_scalar(
+                    "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                     AND cardinality(pg_blocking_pids(pid)) > 0",
+                )
+                .fetch_one(&self.state.db)
+                .await
+                .expect("count the blocked connections");
+                if blocked >= wanted {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the requests wait for each other");
+    }
+
     /// A fresh app before setup.
     pub async fn spawn() -> Self {
         Self::builder().spawn().await

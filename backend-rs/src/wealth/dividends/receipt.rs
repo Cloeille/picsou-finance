@@ -441,6 +441,7 @@ pub async fn classify_recent(
     let mut target: Option<Option<i64>> = None;
     let mut changed = Vec::new();
     for mut credit in credits {
+        let read_category = credit.category_id;
         let Some(account) = by_id.get(&credit.account_id) else {
             continue;
         };
@@ -456,16 +457,22 @@ pub async fn classify_recent(
             );
         }
         if apply(&mut credit, holding, target.flatten(), &kinds) {
-            changed.push(credit);
+            changed.push((read_category, credit));
         }
     }
-    if !changed.is_empty() {
-        let mut db_tx = db.begin().await?;
-        for tx in &changed {
-            transactions::update(&mut db_tx, tx).await?;
-        }
-        db_tx.commit().await?;
+    if changed.is_empty() {
+        return Ok(0);
     }
+    let mut db_tx = db.begin().await?;
+    let ids: Vec<i64> = changed.iter().map(|(_, credit)| credit.id).collect();
+    // A credit the member filed since it was read is not a dividend to them: no later pass would
+    // take the type back.
+    let automatic = transactions::lock_not_filed_by_hand(&mut db_tx, &ids).await?;
+    changed.retain(|(read_category, credit)| automatic.get(&credit.id) == Some(read_category));
+    for (_, credit) in &changed {
+        transactions::update(&mut db_tx, credit).await?;
+    }
+    db_tx.commit().await?;
     Ok(changed.len())
 }
 
