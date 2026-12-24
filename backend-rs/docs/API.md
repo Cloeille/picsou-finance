@@ -2363,12 +2363,16 @@ The member can retry an invalid code within the original ten-minute window.
 The initiation and completion budgets per IP are 5 and 10 attempts per
 15 minutes respectively. A rate limit returns 429.
 
-Domain failures return 422 with a stable `code` field. Authentication may report
+Immediate domain failures return 422 with a stable `code` field. Authentication may report
 `INVALID_CREDENTIALS`, `INVALID_OTP`, `AUTH_ATTEMPT_EXPIRED`, `CAPTCHA_BLOCKED`,
-`MFA_TYPE_UNSUPPORTED` or `ACTION_REQUIRED`. A stored session becomes inactive
-on `SESSION_EXPIRED` or `INVALID_SESSION_STATE`. Failed imports retain the last
-successful snapshot, including on `PORTFOLIO_INCOMPLETE`, `INVALID_DATA`,
-`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE` and `INTERNAL_ERROR`.
+`MFA_TYPE_UNSUPPORTED` or `ACTION_REQUIRED`.
+
+A 202 from `/sync` means the import was queued or already running. Poll
+`GET /api/groupama-es/status` for the outcome. A failed import sets `syncStatus`
+to `FAILED` and reports its code in `lastSyncError`. For example, an incomplete PEE
+sets `PORTFOLIO_INCOMPLETE` after the 202 response. The previous accounts, holdings
+and snapshots remain intact. A stored session becomes inactive on `SESSION_EXPIRED`
+or `INVALID_SESSION_STATE`.
 
 ---
 

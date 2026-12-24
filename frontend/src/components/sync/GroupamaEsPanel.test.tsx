@@ -39,9 +39,11 @@ it('retries a rejected 4-digit code with 8 digits without restarting the login',
   const code = await screen.findByLabelText('sync.groupamaEs.otpCode')
   expect(code).toHaveAttribute('maxlength', '8')
   fireEvent.change(code, { target: { value: '001' } })
-  expect(screen.getByText('sync.groupamaEs.validate')).toBeDisabled()
+  expect(code).toBeInvalid()
+  fireEvent.click(screen.getByRole('button', { name: 'sync.groupamaEs.validate' }))
+  expect(post).toHaveBeenCalledTimes(1)
   fireEvent.change(code, { target: { value: '0012' } })
-  fireEvent.click(screen.getByText('sync.groupamaEs.validate'))
+  fireEvent.click(screen.getByRole('button', { name: 'sync.groupamaEs.validate' }))
   await waitFor(() => expect(post).toHaveBeenLastCalledWith('/groupama-es/auth/complete', {
     processId: 'attempt', code: '0012',
   }))
@@ -49,7 +51,7 @@ it('retries a rejected 4-digit code with 8 digits without restarting the login',
   const retry = screen.getByLabelText('sync.groupamaEs.otpCode')
   expect(retry).toHaveValue('')
   fireEvent.change(retry, { target: { value: '00123456' } })
-  fireEvent.click(screen.getByText('sync.groupamaEs.validate'))
+  fireEvent.click(screen.getByRole('button', { name: 'sync.groupamaEs.validate' }))
   await waitFor(() => expect(post).toHaveBeenLastCalledWith('/groupama-es/auth/complete', {
     processId: 'attempt', code: '00123456',
   }))
