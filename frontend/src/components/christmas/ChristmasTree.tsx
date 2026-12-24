@@ -1,13 +1,13 @@
 /**
- * The tree at the foot of the menu: it stands flush on whatever comes next in the footer, the
- * release card or, once that is closed, the account row. A window too short for both the
- * destinations and the tree keeps the destinations.
+ * The tree at the foot of the menu, flush on what comes next: the release card or, once that is
+ * closed, the account row. A window too short for both the destinations and the tree keeps the
+ * destinations.
  */
 export function ChristmasTree() {
   return (
     <svg
       viewBox="0 0 84 100"
-      className="pointer-events-none -mb-2 ml-1 h-26 self-start [@media(max-height:44rem)]:hidden"
+      className="pointer-events-none ml-1 h-26 self-start [@media(max-height:44rem)]:hidden"
       aria-hidden
       data-testid="christmas-tree"
     >

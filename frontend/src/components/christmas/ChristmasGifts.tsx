@@ -5,7 +5,8 @@ import { Confetti } from './Confetti'
 
 /**
  * One present: a click lifts its lid and lets a burst of confetti out, the next one shuts it. The
- * hit area reaches past the drawing, small on a phone, on the sides where its neighbour is not.
+ * hit area reaches past the drawing, small on a phone, on the sides where its neighbour is not:
+ * down into the card's padding more than up, where the sync button ends 4 px above.
  */
 function Gift({ name, viewBox, className, opening, lid, children }: {
   name: string
@@ -31,7 +32,7 @@ function Gift({ name, viewBox, className, opening, lid, children }: {
       aria-label={name}
       aria-pressed={open}
       onClick={toggle}
-      className={`picsou-gift relative h-full cursor-pointer rounded-md before:absolute before:-inset-y-2 ${className}`}
+      className={`picsou-gift relative h-full cursor-pointer rounded-md before:absolute before:-top-1 before:-bottom-3 ${className}`}
       style={{ '--gift-opening': opening } as CSSProperties}
     >
       <svg viewBox={viewBox} className="h-full overflow-visible" aria-hidden>
@@ -48,13 +49,14 @@ function Gift({ name, viewBox, className, opening, lid, children }: {
  * mound covers their base. In the brand's greens: red means a loss or a delay in Picsou.
  *
  * On the wide grid they stand between the title and the period, the only place with room for them
- * above the card. Everywhere else that room is 24 px, so they shrink and stand lower in the snow.
+ * above the card, far enough from its end for the header's longest labels (German). Everywhere
+ * else that room is 24 px, so they shrink and stand lower in the snow.
  */
 export function ChristmasGifts() {
   const { t } = useTranslation()
   return (
     <div
-      className="absolute right-5 bottom-full -mb-2 flex h-7 [--confetti-reach:0.42] @min-[65rem]:right-40 @min-[65rem]:-mb-1.5 @min-[65rem]:h-14 @min-[65rem]:[--confetti-reach:1]"
+      className="absolute right-5 bottom-full -mb-2 flex h-7 [--confetti-reach:0.42] @min-[65rem]:right-56 @min-[65rem]:-mb-1.5 @min-[65rem]:h-14 @min-[65rem]:[--confetti-reach:1]"
       data-testid="christmas-gifts"
     >
       <Gift

@@ -1,6 +1,6 @@
 # Feature: Christmas mode
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -25,7 +25,8 @@ choices:
   included. The stored choice is kept for the next year.
 
 The snow falls on the home page only. The tree belongs to the menu, so it stands on every page: on
-the release card, or on the account row once that card is closed.
+the release card, or on the account row once that card is closed. The presents leave the page of
+an empty space, where the first-account card takes their room.
 
 A click on a present opens its lid and lets confetti out; the next click shuts it. Nothing is
 stored: the presents are closed again on the next visit.
@@ -53,9 +54,19 @@ stored: the presents are closed again on the next visit.
 - The snow animates a `div` around each SVG, never the SVG itself: Chromium runs an animated
   `translate` on an SVG element on the main thread. DevTools, Performance, Animations names the
   reason when an animation is not composited.
+- `Snowfall` is rendered beside the page's root, never in it. Inside, `space-y-*` gives it a margin
+  that cuts the snow 24 px above the window's bottom, and browsers from before 2025 (Safari before
+  18.4) make a `@container` the frame of its `fixed` children.
+- The presents share the header's row on a wide page, and the header's labels change width with the
+  language: check German around 1366 px, where the snowflake button comes closest to them.
+- A page left open past midnight on 6 January keeps its decor until the member changes page: the
+  date is read when a page opens.
 - While the snow falls, the shell's panels lose their background, which repeats the shell's own
   colour, so that the flakes show through. A panel added to the shell with a background of its own
   hides the snow behind it.
+- A scroller without an opaque background loses its own layer in Chromium on a 1x screen, and is
+  painted again on every scrolled frame (about ten times the raster work). `will-change:
+  scroll-position` on the shell's scroller, while it snows, gives the layer back.
 - Astryx's header controls are translucent. Their wrappers on the home page carry the page's
   colour, otherwise the flakes pass through their labels.
 - Under `prefers-reduced-motion`, no snow falls, its button is not shown, and a present opens

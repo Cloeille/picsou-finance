@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState } from 'react'
+import { Suspense, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button as AstryxButton } from '@astryxdesign/core/Button'
 import { Card as AstryxCard } from '@astryxdesign/core/Card'
@@ -64,7 +64,15 @@ export function DashboardPage() {
   const christmas = christmasMode !== 'off' && isChristmasSeason(now)
   // Under "reduce motion" nothing falls, so there is nothing to stop either: no button.
   const canSnow = !useReducedMotion() && christmas
-  const snowfall = canSnow && christmasMode === 'snowing' && <Snowfall />
+  // The snow goes beside the page's root, never in it: `space-y` would give it a margin that cuts
+  // it 24 px above the window's bottom, and in browsers from before 2025 a container
+  // (`@container`) holds its `fixed` children, so the snow would cover the column alone.
+  const withSnow = (page: ReactElement) => (
+    <>
+      {canSnow && christmasMode === 'snowing' && <Snowfall />}
+      {page}
+    </>
+  )
 
   const { data, isLoading, isError, refetch } = useDashboard()
   const { data: bankConnections } = useBankSyncStatus()
@@ -139,9 +147,8 @@ export function DashboardPage() {
   if (isLoading || !data) {
     // The header does not wait for the figures, and the placeholders take the grid and about
     // the height of the cards they stand for, so little moves when the figures arrive.
-    return (
+    return withSnow(
       <div className="@container relative space-y-6" aria-busy="true">
-        {snowfall}
         {header}
         <div className={TOP_GRID}>
           <div className={HERO_CELL}><Skeleton height={420} /></div>
@@ -173,9 +180,8 @@ export function DashboardPage() {
   const hasDebts = data.liabilities.length > 0
   const bottomCell = hasDebts ? '@min-[65rem]:col-span-4' : '@min-[65rem]:col-span-6'
 
-  return (
+  return withSnow(
     <div className="@container relative space-y-6">
-      {snowfall}
       {header}
 
       {isError && <ErrorState title={t('common.error')} onRetry={() => void refetch()} />}
@@ -204,13 +210,16 @@ export function DashboardPage() {
       {/* The figure and its curve, and beside them what needs a decision and the month so far. */}
       <div className={TOP_GRID}>
         <div className={`relative ${HERO_CELL}`}>
-          <WealthCard data={data} mode={wealthMode} onModeChange={setWealthMode} range={range} now={now} />
+          {/* Before the card, so Tab meets the presents in the order the eye does; positioned,
+              they still paint over it. An empty space has its first-account card right above:
+              the presents would cover its text. */}
           {christmas && (
             <>
               <SnowCap />
-              <ChristmasGifts />
+              {!hasNoAccounts && <ChristmasGifts />}
             </>
           )}
+          <WealthCard data={data} mode={wealthMode} onModeChange={setWealthMode} range={range} now={now} />
         </div>
         <div className={SIDE_CELL}>
           <TodoCard items={todo} onFixBanks={() => setShowSyncModal(true)} />

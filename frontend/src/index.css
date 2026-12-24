@@ -464,6 +464,12 @@
     :is(.astryx-layout-content, .astryx-app-shell-header, .astryx-app-shell-sidenav, .astryx-side-nav) {
     background-color: transparent;
   }
+  /* The page scrolls in this panel. On a screen at 1x, Chromium gives a scroller a layer of its own
+     only over an opaque background, which the rule above takes away: without this hint every
+     scrolled frame is painted again. */
+  .astryx-app-shell:has(.picsou-snowfall) .astryx-layout-content {
+    will-change: scroll-position;
+  }
   .picsou-snowfall > div {
     position: absolute;
     top: 0;

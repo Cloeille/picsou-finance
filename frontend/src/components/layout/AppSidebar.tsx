@@ -197,10 +197,12 @@ export function AppSidebar() {
       }
       footer={
         <div className="flex flex-col gap-2">
-          {/* In the flow, so it stands on the release card and comes down onto the account row
-              as the card collapses. */}
-          {christmas && <ChristmasTree />}
-          <SidebarWhatsNewCard />
+          {/* One block, whose last margin is the card's own: as the card collapses, the tree
+              comes down onto the account row in one move, without a gap left to jump at the end. */}
+          <div className="-mb-2 flex flex-col">
+            {christmas && <ChristmasTree />}
+            <SidebarWhatsNewCard />
+          </div>
           <div className="flex items-center gap-1">
             <AccountMenu />
             {/* Below 1024 px the top bar carries the eye, and this footer sits in the drawer. */}

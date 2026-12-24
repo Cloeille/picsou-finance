@@ -501,6 +501,17 @@ describe('DashboardPage Christmas mode', () => {
   it('snows by default in season, over the settled snow and the presents', () => {
     renderDashboard()
     expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
+    // In the page's root, the snow would take its `space-y` margin and stop short of the window.
+    expect(screen.getByTestId('snowfall').parentElement).not.toHaveClass('space-y-6')
+    // Tab reaches the presents, drawn above the card, before what the card holds.
+    const present = screen.getByRole('button', { name: 'christmas.smallGift' })
+    expect(present.compareDocumentPosition(radio('dashboard.modes.net')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leaves the presents out of an empty space, where they would cover the first-account card', () => {
+    serve({ ...EMPTY, totalNetWorth: 0 })
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap'])
   })
 
   it('stops the falling snow in one click, keeps the decor, and starts it again', () => {

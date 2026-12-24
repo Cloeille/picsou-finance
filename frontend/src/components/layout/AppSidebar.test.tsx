@@ -304,10 +304,12 @@ describe('AppSidebar Christmas tree', () => {
     expect(screen.getByTestId('christmas-tree')).toBeInTheDocument()
   })
 
-  it('goes with the mode, and with the season', () => {
-    useAppStore.setState({ christmasMode: 'off' })
+  it('goes with the mode, which a reload keeps, and with the season', () => {
+    useAppStore.getState().setChristmasMode('off')
     renderSidebar()
     expect(screen.queryByTestId('christmas-tree')).not.toBeInTheDocument()
+    // `partialize` again: left out of it, the mode would come back with every reload.
+    expect(JSON.parse(localStorage.getItem('picsou-app') ?? '{}').state.christmasMode).toBe('off')
 
     useAppStore.setState({ christmasMode: 'snowing' })
     vi.setSystemTime(new Date(2027, 1, 10, 10))
