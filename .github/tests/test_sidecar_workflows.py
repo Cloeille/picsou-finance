@@ -441,11 +441,16 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertGreater(len(dockerfiles), 10)
         for path in dockerfiles:
             with self.subTest(sidecar=path.parent.name):
-                text = path.read_text(encoding="utf-8")
-                probed = re.search(r"\bSIDECAR_PORT=(\d+)", text)
-                # Without `--port`, the sidecar starts through entrypoint.sh, which reads SIDECAR_PORT.
-                listened = re.search(r'"--port", "(\d+)"', text) or probed
-                self.assertEqual(probed.group(1) if probed else "8001", listened.group(1) if listened else None)
+                # One instruction per line, comments out. An ARG does not exist at run time: only ENV counts.
+                text = re.sub(r"(?m)^\s*#.*\n", "", path.read_text(encoding="utf-8")).replace("\\\n", " ")
+                env = " ".join(re.findall(r"(?m)^ENV\s(.*)", text))
+                command = " ".join(re.findall(r"(?m)^(?:CMD|ENTRYPOINT)\s(.*)", text))
+                probed = (re.findall(r'\bSIDECAR_PORT[= ]"?(\d+)', env) or ["8001"])[-1]
+                listened = re.findall(r'--port(?:=|\s+|",\s*")(\d+)', command)
+                if not listened and "/entrypoint.sh" in command:
+                    # It starts uvicorn on SIDECAR_PORT, 8001 by default, as the health check does.
+                    listened = [probed]
+                self.assertEqual(listened, [probed])
 
     def test_camoufox_sidecars_also_run_on_a_native_arm64_runner(self):
         # A native runner proves the image contains an ARM Firefox binary; QEMU can
@@ -1155,7 +1160,7 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/Dockerfile": sidecars
-            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | {"docker-compose", "sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/picsou_sidecar/app.py": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
