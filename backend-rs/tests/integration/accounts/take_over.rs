@@ -978,3 +978,48 @@ async fn a_small_purchase_is_not_lost_when_the_rate_moved_since_the_last_point()
     let point = [("2026-01-14", "-1244")];
     assert_eq!(card_taken_over(&point, -5000, -30).await, d("-5030"));
 }
+
+/// Added in euros by mistake, then corrected: 1,000 zlotys were 250 EUR that day, and the ledger
+/// counts from them.
+#[tokio::test]
+async fn correcting_the_currency_revalues_the_balance_typed_with_the_account() {
+    let (app, _yahoo) = zloty_app().await;
+    let admin = app.login_admin().await;
+    let account = |currency: &str| {
+        json!({"name": "Compte", "type": "CHECKING", "currency": currency, "isManual": true,
+               "currentBalance": 1000})
+    };
+    let created = admin
+        .post("/api/accounts")
+        .json(&account("EUR"))
+        .send()
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let corrected = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&account("PLN"))
+        .send()
+        .await;
+    assert_eq!(corrected.status, StatusCode::OK, "{}", corrected.text());
+    let point: rust_decimal::Decimal =
+        picsou::db::query_scalar("SELECT balance FROM balance_snapshot WHERE account_id = $1")
+            .bind(id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(point, d("250"));
+
+    let row = admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(
+            &json!({"date": app.state.clock.today().to_string(), "description": "Entry",
+                      "amount": -50}),
+        )
+        .send()
+        .await;
+    assert_eq!(row.status, StatusCode::CREATED, "{}", row.text());
+    assert_eq!(balance(&admin, id).await, d("950"));
+}

@@ -3,6 +3,7 @@
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use rust_decimal::Decimal;
 
 use super::java_equals_ignore_case;
 use super::parse::{ParsedAccount, ParsedTransaction};
@@ -36,6 +37,8 @@ pub async fn reconstruct_snapshots(
     let mut account_tx: Vec<&ParsedTransaction> = of_account(finary, all).collect();
     account_tx.sort_by_key(|tx| std::cmp::Reverse(tx.date));
     let anchor = to_eur_or_fail(prices, finary.balance.value, &finary.currency).await?;
+    // The account shows the file's balance, which its rows lead up to.
+    snapshots::forget_opening(&mut *conn, account_id, today).await?;
     let stored = snapshots::find_by_account(&mut *conn, account_id).await?;
 
     if account_tx.is_empty() {
@@ -66,7 +69,16 @@ pub async fn reconstruct_snapshots(
             to_eur_or_fail(prices, tx.amount, &tx.currency).await?,
         ));
     }
-    let plan = plan_reconstruction(anchor, &ledger_eur, &stored, today);
+    let mut opening = None;
+    if let Some(typed) = stored.iter().find(|s| s.opening.is_some()) {
+        // Typed over the balance of a file, it counts the rows of its day.
+        let native = typed.native_balance.unwrap_or(finary.balance.value);
+        let held = to_eur_or_fail(prices, native, &finary.currency).await?;
+        let of_the_day = ledger_eur.iter().filter(|(date, _)| *date == typed.date);
+        let booked: Decimal = of_the_day.map(|(_, amount)| *amount).sum();
+        opening = Some((typed.date, held - booked));
+    }
+    let plan = plan_reconstruction(anchor, &ledger_eur, &stored, opening, today);
     for id in &plan.delete_ids {
         snapshots::delete(&mut *conn, *id).await?;
     }

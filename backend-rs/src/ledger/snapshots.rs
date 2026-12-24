@@ -464,6 +464,91 @@ pub async fn set_native_balance<'e>(
     .await
 }
 
+/// Marks a statement as the balance its account was added with.
+pub async fn mark_opening<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query("UPDATE balance_snapshot SET opening = 'GIVEN' WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The member typed another figure over the statement. Any but the opening stays as it is.
+pub async fn mark_corrected<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET opening = 'CORRECTED' WHERE id = $1 AND opening IS NOT NULL",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The balance the account was added with, while it is still a statement.
+pub async fn find_opening<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Option<BalanceSnapshot>> {
+    crate::db::query_as(&format!(
+        "SELECT {SNAPSHOT_COLUMNS} FROM balance_snapshot s \
+         WHERE s.account_id = $1 AND s.opening IS NOT NULL ORDER BY s.date LIMIT 1"
+    ))
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Makes the balance the account was added with a plain point again, for a source that brings its
+/// own balance: a file or a sync mapped onto the account. One the member corrected stays the opening,
+/// and one typed on a later day takes its place: the days before still lead up to it.
+pub async fn forget_opening(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let forgotten: Vec<NaiveDate> = crate::db::query_scalar(
+        "UPDATE balance_snapshot SET source = 'DERIVED', native_balance = NULL, \
+         statement_entered_at = NULL, opening = NULL \
+         WHERE account_id = $1 AND opening = 'GIVEN' RETURNING date",
+    )
+    .bind(account_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(day) = forgotten.into_iter().min() else {
+        return Ok(());
+    };
+    if find_opening(&mut *conn, account_id).await?.is_some() {
+        return Ok(());
+    }
+    crate::db::query(
+        "UPDATE balance_snapshot SET opening = 'CORRECTED' WHERE id = (\
+         SELECT id FROM balance_snapshot WHERE account_id = $1 AND source = 'MANUAL' \
+         AND date > $2 AND date <= $3 ORDER BY date LIMIT 1)",
+    )
+    .bind(account_id)
+    .bind(day)
+    .bind(today)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// For an account that is valued or follows a schedule from now on: the balance it was added with is
+/// a point, and one the member typed since a statement like any other.
+pub async fn close_opening<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET \
+         source = CASE WHEN opening = 'GIVEN' THEN 'DERIVED' ELSE source END, \
+         native_balance = CASE WHEN opening = 'GIVEN' THEN NULL ELSE native_balance END, \
+         statement_entered_at = CASE WHEN opening = 'GIVEN' THEN NULL ELSE statement_entered_at END, \
+         opening = NULL WHERE account_id = $1 AND opening IS NOT NULL",
+    )
+    .bind(account_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     crate::db::query("DELETE FROM balance_snapshot WHERE id = $1")
         .bind(id)

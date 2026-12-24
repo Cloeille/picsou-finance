@@ -33,7 +33,7 @@ Authenticates directly with Finary via Clerk (their auth provider) and fetches a
 Both paths present the user with a mapping screen where they choose for each Finary account:
 
 - **SKIP** -- Ignore this account entirely.
-- **MAP_EXISTING** -- Link the Finary account to an existing Picsou account (balance is updated).
+- **MAP_EXISTING** -- Link the Finary account to an existing Picsou account (balance is updated). The balance typed when that account was added is no longer its first statement (`snapshots::forget_opening`).
 - **CREATE_NEW** -- Create a new Picsou account with user-specified name, type, provider, and color.
 
 Type suggestions are auto-computed from the Finary category via `FinaryPersistenceHelper.suggestTypeFromDisplayCategory()` or `suggestTypeFromApiCategory()`.

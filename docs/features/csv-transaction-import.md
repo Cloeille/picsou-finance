@@ -108,9 +108,12 @@ Shares `manual_transactions::recompute_derived_state` with the hand-typed lines:
   latest hand-entered statement), then the derived snapshots are rebuilt.
 - Synced account: lines are added, the provider balance is never touched.
 - Valued types (SCPI, property, employee savings): lines are history, the valuation stays.
-- A manual account with no hand-entered statement has its balance replaced by the sum of its lines,
-  as with a hand-typed line (issue #543 behaviour). Enter a statement first when the file does not
-  start at the account's opening.
+- The balance typed when the account was added is its first statement: the lines dated before are in
+  it.
+- A balance typed on its own day counts the lines of that day (`manual_ledger::counted_days`).
+- An account added at zero has no statement: its balance is the sum of its lines, as with a
+  hand-typed line (issue #543 behaviour). Type the balance first when the file does not start at
+  the account's opening.
 
 ## Technical choices
 
