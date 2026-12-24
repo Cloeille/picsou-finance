@@ -565,8 +565,8 @@ async fn execute(
             &account,
             finary,
             &parsed.transactions,
-            today,
             now,
+            state.clock.zone(),
         )
         .await?;
         // The rebuild deleted the days drawn before: a property or a loan is carried back again

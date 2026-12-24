@@ -725,8 +725,8 @@ pub async fn update(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -1218,8 +1218,8 @@ pub async fn add_snapshot(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -1254,6 +1254,7 @@ fn entry_ctx(state: &AppState) -> ManualEntryContext<'_> {
         prices: &*state.ledger.prices,
         today: state.clock.today(),
         now: state.clock.now(),
+        zone: state.clock.zone(),
     }
 }
 
