@@ -30,6 +30,7 @@ pub(super) struct LegacyAccount {
     external_id: String,
 }
 
+/// Use the imported id even when the member has edited the account type or label.
 /// Include deleted plans. Their exclusion belongs to one login too.
 pub(super) async fn legacy_accounts(
     state: &AppState,
@@ -37,7 +38,7 @@ pub(super) async fn legacy_accounts(
 ) -> AppResult<Vec<LegacyAccount>> {
     let mut rows: Vec<LegacyAccount> = db::query_as(
         "SELECT id, name, deleted_at IS NOT NULL AS deleted, external_account_id AS external_id \
-         FROM account WHERE member_id = $1 AND type = 'EMPLOYEE_SAVINGS' \
+         FROM account WHERE member_id = $1 \
          AND substr(external_account_id, 1, length($2)) = $2 ORDER BY id",
     )
     .bind(member_id)
@@ -191,7 +192,7 @@ impl BrowserSession {
             let changed = db::query(
                 "UPDATE account SET external_account_id = $1 \
                  WHERE id = $2 AND member_id = $3 AND external_account_id = $4 \
-                 AND type = 'EMPLOYEE_SAVINGS' AND NOT EXISTS \
+                 AND NOT EXISTS \
                  (SELECT 1 FROM account WHERE member_id = $3 AND external_account_id = $1)",
             )
             .bind(&scoped)

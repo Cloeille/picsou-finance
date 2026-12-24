@@ -572,6 +572,12 @@ async fn only_an_explicit_member_choice_can_link_an_older_plan_through_sms() {
     assert_eq!(first["syncStatus"], "SUCCESS");
     let (id, legacy, _) = account_rows(&app).await.remove(0);
     assert_eq!(legacy, "groupama_es_p1");
+    // Changing the account type and display label never changes its origin.
+    picsou::db::query("UPDATE account SET type = 'PER', provider = 'Renamed' WHERE id = $1")
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     assert_eq!(
         client
             .delete("/api/groupama-es/session")
@@ -687,6 +693,11 @@ async fn a_deleted_legacy_plan_can_only_exclude_its_confirmed_owner() {
     answer(&server, "/positions", portfolio()).await;
     sync_stored(&app, &client, BANK, owner, BASE).await;
     let old = account_rows(&app).await[0].0;
+    picsou::db::query("UPDATE account SET type = 'PER' WHERE id = $1")
+        .bind(old)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     delete_with_impact(&client, old, true).await;
     assert_eq!(
         client.get(STATUS).send().await.json()["legacyAccounts"][0]["deleted"],
