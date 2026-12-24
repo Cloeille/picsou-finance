@@ -2643,6 +2643,11 @@
       "title": "Groupama Épargne Salariale",
       "login": "Numéro de client",
       "password": "Mot de passe",
+      "legacyPrompt": "Pour chaque ancien plan, indiquez s’il appartient à ce numéro client. Le rattachement conserve l’historique et respecte les suppressions. Les autres plans restent séparés.",
+      "sameLogin": "Ce numéro",
+      "otherLogin": "Autre numéro",
+      "deleted": "supprimé",
+      "chooseLogin": "Indiquez pour chaque plan s’il appartient à ce numéro client.",
       "otpCode": "Code de confirmation",
       "otpPrompt": "Saisissez le code de 4 à 8 chiffres envoyé par Groupama.",
       "connect": "Se connecter",
@@ -2668,7 +2673,7 @@
         "formatChanged": "Le format du site Groupama a changé. Vos données existantes ont été conservées.",
         "invalidData": "Groupama a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre Groupama. Veuillez réessayer.",
-        "actionRequired": "Connectez-vous à votre espace Groupama pour terminer les étapes demandées, puis réessayez.",
+        "actionRequired": "Vérifiez le rattachement de vos anciens plans. Si Groupama demande une action, terminez-la dans votre espace client puis reconnectez-vous.",
         "mfaTypeUnsupported": "Picsou ne prend pas en charge cette méthode de confirmation. Vérifiez les options de connexion dans votre espace Groupama.",
         "invalidSessionState": "Picsou ne peut plus utiliser cette session. Reconnectez-vous à Groupama."
       }

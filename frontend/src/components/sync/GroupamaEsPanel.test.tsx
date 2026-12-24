@@ -95,3 +95,38 @@ it('identifies an unreachable Picsou server during Groupama login', async () => 
   expect(alert).toHaveTextContent('common.errors.network')
   expect(alert).not.toHaveTextContent('sync.groupamaEs.errors.serverError')
 })
+
+it('requires a decision per earlier plan, clears choices on a login change and sends them only at sign-in', async () => {
+  get.mockResolvedValue({ data: {
+    isActive: false, syncStatus: 'IDLE',
+    legacyAccounts: [{ id: 1, name: 'Plan A', deleted: false }, { id: 2, name: 'Plan B', deleted: true }],
+  } })
+  post.mockResolvedValueOnce({ data: { mfaRequired: true, mfaType: 'SMS', processId: 'attempt' } })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GroupamaEsPanel />
+    </QueryClientProvider>,
+  )
+  const login = await screen.findByLabelText('sync.groupamaEs.login')
+  fireEvent.change(login, { target: { value: 'first' } })
+  fireEvent.change(screen.getByLabelText('sync.groupamaEs.password'), { target: { value: 'example' } })
+  const connect = screen.getByText('sync.groupamaEs.connect')
+  expect(screen.getByText('Plan A')).toBeInTheDocument()
+  expect(screen.getByText(/Plan B.*sync.groupamaEs.deleted/)).toBeInTheDocument()
+  fireEvent.click(screen.getAllByText('sync.groupamaEs.sameLogin')[0])
+  fireEvent.click(connect)
+  expect(await screen.findByText('sync.groupamaEs.chooseLogin')).toBeInTheDocument()
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(login, { target: { value: 'second' } })
+  fireEvent.click(screen.getAllByText('sync.groupamaEs.otherLogin')[1])
+  fireEvent.click(connect)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(screen.getAllByText('sync.groupamaEs.sameLogin')[0])
+  fireEvent.click(connect)
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/groupama-es/auth/initiate', {
+    login: 'second', password: 'example',
+    legacyAccounts: [{ id: 1, sameLogin: true }, { id: 2, sameLogin: false }],
+  }))
+  expect(await screen.findByLabelText('sync.groupamaEs.otpCode')).toBeInTheDocument()
+  expect(screen.queryByText('Plan A')).not.toBeInTheDocument()
+})

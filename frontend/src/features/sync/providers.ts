@@ -25,6 +25,7 @@ import type {
   CorumSessionStatus,
   PremiereBriqueSessionStatus,
   AmexSessionStatus,
+  LegacyAccountChoice,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
 } from '@/types/api'
@@ -38,7 +39,8 @@ type LoginCredentials = { login: string; password: string }
  */
 export interface Credentials extends LoginCredentials {
   remember?: boolean
-  [key: string]: string | boolean | undefined
+  legacyAccounts?: LegacyAccountChoice[]
+  [key: string]: string | boolean | LegacyAccountChoice[] | undefined
 }
 
 export type SecondFactor = { processId: string; code?: string }
@@ -203,6 +205,8 @@ export const sidecarProviders = {
     queryKey: syncKeys.groupamaEs(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     ...loginFlow(groupamaEsApi),
+    initiate: ({ login, password, legacyAccounts }: Credentials) =>
+      groupamaEsApi.initiateAuth(login, password, legacyAccounts),
   },
 
   natixis: {

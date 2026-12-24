@@ -2643,6 +2643,11 @@
       "title": "Groupama Épargne Salariale",
       "login": "Customer number",
       "password": "Password",
+      "legacyPrompt": "For each earlier plan, choose whether it belongs to this customer number. Linking keeps its history and respects prior deletions. Other plans stay separate.",
+      "sameLogin": "This number",
+      "otherLogin": "Other number",
+      "deleted": "deleted",
+      "chooseLogin": "Choose a customer number option for each earlier plan.",
       "otpCode": "Confirmation code",
       "otpPrompt": "Enter the 4 to 8 digit code sent by Groupama.",
       "connect": "Connect",
@@ -2668,7 +2673,7 @@
         "formatChanged": "The Groupama website format changed. Your existing data was kept.",
         "invalidData": "Groupama returned inconsistent data. Your existing data was kept.",
         "serverError": "Could not reach Groupama. Please try again.",
-        "actionRequired": "Sign in on the Groupama website to complete the steps requested, then try again.",
+        "actionRequired": "Check which earlier plans belong to this login. Complete any actions requested on the Groupama website, then sign in again.",
         "mfaTypeUnsupported": "Picsou does not support this confirmation method. Check your sign-in options on the Groupama website.",
         "invalidSessionState": "Picsou can no longer use this session. Sign in to Groupama again."
       }

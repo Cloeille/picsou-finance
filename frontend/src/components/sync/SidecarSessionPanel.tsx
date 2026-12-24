@@ -180,6 +180,7 @@ export function SidecarSessionPanel({
   const [code, setCode] = useState("")
   const [extraValue, setExtraValue] = useState(extraField?.defaultValue ?? "")
   const [extraInputValue, setExtraInputValue] = useState("")
+  const [planChoices, setPlanChoices] = useState<Record<number, string>>({})
   const [remember, setRemember] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
@@ -195,6 +196,7 @@ export function SidecarSessionPanel({
   const [minCode, maxCode] = "otp" in fields ? fields.otp : [4, 10]
   const session = useProviderSession(provider)
   const status = session.status as UseQueryResult<SidecarSessionStatus>
+  const earlierPlans = status.data?.legacyAccounts ?? []
   const initiate = session.initiate as UseMutationResult<SidecarAuthInitResponse, Error, Credentials>
   const { reconnect, clear: logout } = session
   const complete = session.complete as UseMutationResult<SidecarSessionStatus, Error, SecondFactor>
@@ -256,6 +258,7 @@ export function SidecarSessionPanel({
 
   /** What follows a login request, typed or from stored credentials: a second factor, or a session. */
   const handleInitResult = (result: SidecarAuthInitResponse) => {
+    setPlanChoices({})
     setPassword("")
     if (result.mfaRequired) {
       if (!result.processId) {
@@ -604,9 +607,16 @@ export function SidecarSessionPanel({
           onSubmit={(event) => {
             event.preventDefault()
             setError(null)
+            if (earlierPlans.some(({ id }) => !planChoices[id])) {
+              setError(t(key("chooseLogin")))
+              return
+            }
             initiate.mutate(
               {
                 login,
+                ...(earlierPlans.length > 0 && {
+                  legacyAccounts: earlierPlans.map(({ id }) => ({ id, sameLogin: planChoices[id] === "same" })),
+                }),
                 password,
                 ...(extraField ? { [extraField.id]: extraValue } : {}),
                 ...(extraInput && extraInputValue.trim()
@@ -642,12 +652,41 @@ export function SidecarSessionPanel({
           <ConnectorField
             id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
             format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
-            value={login} onChange={setLogin}
+            value={login} onChange={(value) => {
+              setLogin(value)
+              if (earlierPlans.length > 0) setPlanChoices({})
+            }}
           />
           <ConnectorField
             id={`${fieldIdPrefix}-password`} kind="password" label={t(key("password"))}
             value={password} onChange={setPassword}
           />
+          {earlierPlans.length > 0 && (
+            <>
+              <ConnectorNote>{t(key("legacyPrompt"))}</ConnectorNote>
+              {earlierPlans.map(({ id, name, deleted }) => {
+                const field = `${fieldIdPrefix}-plan-${id}`
+                const label = deleted ? `${name} (${t(key("deleted"))})` : name
+                return (
+                  <Field key={id} label={label} inputID={field} labelID={`${field}-label`} isGroupLabel>
+                    <SegmentedControl
+                      id={field}
+                      label={label}
+                      value={planChoices[id] ?? ""}
+                      onChange={(value) => {
+                        setPlanChoices((choices) => ({ ...choices, [id]: value }))
+                        setError(null)
+                      }}
+                      layout="fill"
+                    >
+                      <SegmentedControlItem value="same" label={t(key("sameLogin"))} />
+                      <SegmentedControlItem value="other" label={t(key("otherLogin"))} />
+                    </SegmentedControl>
+                  </Field>
+                )
+              })}
+            </>
+          )}
           {extraInput && (
             <ConnectorField
               id={`${fieldIdPrefix}-${extraInput.id}`} kind="text" label={extraInput.label}

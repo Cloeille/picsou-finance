@@ -2214,6 +2214,11 @@
       "title": "Groupama Épargne Salariale",
       "login": "Kundennummer",
       "password": "Passwort",
+      "legacyPrompt": "Gib für jeden früheren Plan an, ob er zu dieser Kundennummer gehört. Beim Verknüpfen bleibt der Verlauf erhalten. Gelöschte Pläne bleiben gelöscht und andere Pläne separat.",
+      "sameLogin": "Diese Nummer",
+      "otherLogin": "Andere Nummer",
+      "deleted": "gelöscht",
+      "chooseLogin": "Wähle für jeden früheren Plan eine Kundennummernoption aus.",
       "otpCode": "Bestätigungscode",
       "otpPrompt": "Geben Sie den 4- bis 8-stelligen Code von Groupama ein.",
       "connect": "Verbinden",
@@ -2239,7 +2244,7 @@
         "formatChanged": "Das Format der Groupama-Website hat sich geändert. Ihre vorhandenen Daten wurden beibehalten.",
         "invalidData": "Groupama hat inkonsistente Daten zurückgegeben. Ihre vorhandenen Daten wurden beibehalten.",
         "serverError": "Groupama ist nicht erreichbar. Bitte erneut versuchen.",
-        "actionRequired": "Melden Sie sich auf der Groupama-Website an, führen Sie die angeforderten Schritte aus und versuchen Sie es erneut.",
+        "actionRequired": "Prüfe, welche früheren Pläne zu dieser Kundennummer gehören. Erledige offene Schritte im Groupama-Kundenportal und melde dich erneut an.",
         "mfaTypeUnsupported": "Picsou unterstützt diese Bestätigungsmethode nicht. Prüfen Sie die Anmeldeoptionen auf der Groupama-Website.",
         "invalidSessionState": "Picsou kann diese Sitzung nicht mehr verwenden. Melden Sie sich erneut bei Groupama an."
       }

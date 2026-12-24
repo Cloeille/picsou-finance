@@ -57,6 +57,7 @@ import type {
   CmesSessionStatus,
   CmesAuthInitResponse,
   GroupamaEsSessionStatus,
+  LegacyAccountChoice,
   GroupamaEsAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
@@ -532,7 +533,14 @@ export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cme
 
 // --- Groupama Épargne Salariale ---
 
-export const groupamaEsApi = sidecarApi<GroupamaEsSessionStatus, GroupamaEsAuthInitResponse>('/groupama-es')
+export const groupamaEsApi = {
+  ...sidecarApi<GroupamaEsSessionStatus, GroupamaEsAuthInitResponse>('/groupama-es'),
+  initiateAuth: (login: string, password: string, legacyAccounts?: LegacyAccountChoice[]) =>
+    api.post<GroupamaEsAuthInitResponse>(
+      '/groupama-es/auth/initiate',
+      legacyAccounts?.length ? { login, password, legacyAccounts } : { login, password },
+    ).then(r => r.data),
+}
 
 // --- Natixis Interépargne (the login is an e-mail, sent as `email`; the code arrives by SMS, e-mail or voice call) ---
 
