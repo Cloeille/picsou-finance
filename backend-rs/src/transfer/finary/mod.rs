@@ -26,6 +26,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Validate};
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::manual_ledger;
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature, RecurringCadence};
 use crate::ledger::purchase_history;
@@ -561,14 +562,14 @@ async fn execute(
         result.snapshots_created += persist::reconstruct_snapshots(
             &mut tx.as_handle(),
             prices,
-            account.id,
+            &account,
             finary,
             &parsed.transactions,
             today,
             now,
         )
         .await?;
-        // The rebuild replaced every DERIVED row: a property or a loan is carried back again
+        // The rebuild deleted the days drawn before: a property or a loan is carried back again
         // before the imported history (#1490).
         purchase_history::refresh(&mut tx.as_handle(), prices, &account, today, now).await?;
         result.transactions_imported += persist::import_transactions(
@@ -577,8 +578,10 @@ async fn execute(
             finary,
             &parsed.transactions,
             now,
+            state.clock.zone(),
         )
         .await?;
+        manual_ledger::open_from_source(&mut tx.as_handle(), &account, prices, today, now).await?;
         result.imported_accounts.push(ImportedAccountSummary {
             id: account.id,
             name: account.name,

@@ -712,7 +712,7 @@ async fn execute_in(
         }
 
         // The account shows Finary's balance now, not the one it was added with.
-        snapshots::forget_opening(&mut *conn, account.id, today).await?;
+        snapshots::forget_opening(&mut *conn, account.id, today, true).await?;
         let account_txs: Vec<&Transaction> = session
             .transactions
             .get(category)
@@ -725,7 +725,9 @@ async fn execute_in(
             for tx in account_txs {
                 rows.push(transaction_row(&account, tx, finary)?);
             }
-            transactions::replace_synced(&mut *conn, account.id, &rows, now).await?;
+            let counted =
+                manual_ledger::counted_days(&mut *conn, account.id, state.clock.zone()).await?;
+            transactions::replace_synced(&mut *conn, account.id, &rows, &counted, now).await?;
             imported_count += rows.len();
             manual_ledger::reconstruct_snapshots_from_db(
                 &mut *conn,
@@ -740,6 +742,9 @@ async fn execute_in(
             purchase_history::refresh(&mut *conn, &*state.ledger.prices, &account, today, now)
                 .await?;
         }
+
+        manual_ledger::open_from_source(&mut *conn, &account, &*state.ledger.prices, today, now)
+            .await?;
 
         imported.push(ImportedAccountSummary {
             id: account.id,

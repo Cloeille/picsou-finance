@@ -3,13 +3,16 @@
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
 use super::java_equals_ignore_case;
 use super::parse::{ParsedAccount, ParsedTransaction};
 use crate::error::AppResult;
-use crate::ledger::manual_ledger::{plan_reconstruction, to_eur_or_fail};
-use crate::ledger::model::{NewTransaction, SnapshotSource};
+use crate::ledger::manual_ledger::{
+    counted_days, kept_points, plan_reconstruction, to_eur_or_fail,
+};
+use crate::ledger::model::{Account, NewTransaction, SnapshotSource};
 use crate::ledger::prices::PriceRead;
 use crate::ledger::snapshots::{self, NewSnapshot};
 use crate::ledger::transactions;
@@ -28,7 +31,7 @@ fn of_account<'a>(
 pub async fn reconstruct_snapshots(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
-    account_id: i64,
+    account: &Account,
     finary: &ParsedAccount,
     all: &[ParsedTransaction],
     today: NaiveDate,
@@ -38,8 +41,8 @@ pub async fn reconstruct_snapshots(
     account_tx.sort_by_key(|tx| std::cmp::Reverse(tx.date));
     let anchor = to_eur_or_fail(prices, finary.balance.value, &finary.currency).await?;
     // The account shows the file's balance, which its rows lead up to.
-    snapshots::forget_opening(&mut *conn, account_id, today).await?;
-    let stored = snapshots::find_by_account(&mut *conn, account_id).await?;
+    snapshots::forget_opening(&mut *conn, account.id, today, true).await?;
+    let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
 
     if account_tx.is_empty() {
         if stored
@@ -49,13 +52,13 @@ pub async fn reconstruct_snapshots(
             return Ok(0);
         }
         if let Some(existing) =
-            snapshots::find_by_account_and_date(&mut *conn, account_id, today).await?
+            snapshots::find_by_account_and_date(&mut *conn, account.id, today).await?
         {
             snapshots::delete(&mut *conn, existing.id).await?;
         }
         snapshots::insert(
             &mut *conn,
-            &NewSnapshot::derived(account_id, today, anchor, anchor),
+            &NewSnapshot::derived(account.id, today, anchor, anchor),
             now,
         )
         .await?;
@@ -69,23 +72,26 @@ pub async fn reconstruct_snapshots(
             to_eur_or_fail(prices, tx.amount, &tx.currency).await?,
         ));
     }
-    let mut opening = None;
+    let oldest = ledger_eur.last().map_or(today, |(date, _)| *date);
+    // Each is older than the first row of the file.
+    let kept = kept_points(account.account_type, &stored, oldest.min(today));
+    let mut known: Vec<(NaiveDate, Decimal)> = kept.iter().map(|s| (s.date, s.balance)).collect();
     if let Some(typed) = stored.iter().find(|s| s.opening.is_some()) {
         // Typed over the balance of a file, it counts the rows of its day.
         let native = typed.native_balance.unwrap_or(finary.balance.value);
         let held = to_eur_or_fail(prices, native, &finary.currency).await?;
         let of_the_day = ledger_eur.iter().filter(|(date, _)| *date == typed.date);
         let booked: Decimal = of_the_day.map(|(_, amount)| *amount).sum();
-        opening = Some((typed.date, held - booked));
+        known.push((typed.date, held - booked));
     }
-    let plan = plan_reconstruction(anchor, &ledger_eur, &stored, opening, today);
+    let plan = plan_reconstruction(anchor, &ledger_eur, &stored, &kept, &known, today);
     for id in &plan.delete_ids {
         snapshots::delete(&mut *conn, *id).await?;
     }
     for (date, balance) in &plan.inserts {
         snapshots::insert(
             &mut *conn,
-            &NewSnapshot::derived(account_id, *date, *balance, *balance),
+            &NewSnapshot::derived(account.id, *date, *balance, *balance),
             now,
         )
         .await?;
@@ -101,6 +107,7 @@ pub async fn import_transactions(
     finary: &ParsedAccount,
     all: &[ParsedTransaction],
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> sqlx::Result<usize> {
     let rows: Vec<NewTransaction> = of_account(finary, all)
         .map(|tx| {
@@ -112,6 +119,7 @@ pub async fn import_transactions(
             row
         })
         .collect();
-    transactions::replace_synced(&mut *conn, account_id, &rows, now).await?;
+    let counted = counted_days(&mut *conn, account_id, zone).await?;
+    transactions::replace_synced(&mut *conn, account_id, &rows, &counted, now).await?;
     Ok(rows.len())
 }

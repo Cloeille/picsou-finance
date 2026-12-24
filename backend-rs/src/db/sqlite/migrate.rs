@@ -68,8 +68,10 @@ const V26_RECURRING_SERIES_EDITED: &str =
 const V27_OPENING_BALANCE_STATEMENTS: &str =
     include_str!("migrations/V27__opening_balance_statements.sql");
 
-const V28_GROUPAMA_ES_SIDECAR_SESSION: &str =
-    include_str!("migrations/V28__groupama_es_sidecar_session.sql");
+const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
+
+const V29_GROUPAMA_ES_SIDECAR_SESSION: &str =
+    include_str!("migrations/V29__groupama_es_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -327,9 +329,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "28",
+            description: "points a source gave",
+            sql: V28_POINTS_A_SOURCE_GAVE,
+            checksum: sha256_checksum(V28_POINTS_A_SOURCE_GAVE),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "29",
             description: "groupama es sidecar session",
-            sql: V28_GROUPAMA_ES_SIDECAR_SESSION,
-            checksum: sha256_checksum(V28_GROUPAMA_ES_SIDECAR_SESSION),
+            sql: V29_GROUPAMA_ES_SIDECAR_SESSION,
+            checksum: sha256_checksum(V29_GROUPAMA_ES_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1014,6 +1023,60 @@ mod tests {
     }
 
     #[test]
+    fn v28_marks_the_points_finary_gave() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..27])?, 27);
+            conn.execute_batch(
+                r#"INSERT INTO family_member (id, display_name, is_managed) VALUES (900, 'Doe', 0);
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id) VALUES
+                 (1, 'By its balance', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_1'),
+                 (2, 'With a hand entry', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_2'),
+                 (3, 'Loan', 'LOAN', 'EUR', '1500', 1, 900, 'finary_loans_3'),
+                 (4, 'By hand', 'SAVINGS', 'EUR', '1500', 1, 900, NULL),
+                 (5, 'Emptied by a deleted entry', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_5'),
+                 (6, 'Securities', 'PEA', 'EUR', '1500', 1, 900, 'finary_investments_6');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency, is_manual) VALUES
+                 (1, '2026-01-02', 'Expense', '-50', 'EUR', 0),
+                 (2, '2026-01-02', 'Expense', '-50', 'EUR', 1);
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) VALUES
+                 (1, '2026-01-02', '1400', '1400', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (1, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (1, '2026-01-06', '1500', '1500', 'DERIVED', '2026-01-05T23:05:00.000000Z'),
+                 (2, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (3, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (4, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (5, '2026-01-04', '0', '0', 'DERIVED', '2026-01-04T09:00:00.000000Z'),
+                 (5, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (6, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z');"#,
+            )?;
+            assert_eq!(migrate_with(conn, &all[..28])?, 1);
+
+            let mut stmt = conn.prepare(
+                "SELECT account_id, date FROM balance_snapshot \
+                 WHERE statement_entered_at = created_at ORDER BY account_id, date",
+            )?;
+            let given: Vec<(i64, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                given,
+                [
+            (1, "2026-01-05".to_owned()),
+            (1, "2026-01-06".to_owned()),
+            (5, "2026-01-05".to_owned()),
+        ]
+            );
+            drop(stmt);
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v28 points");
+        db.verify_schema().expect("schema parity after V28");
+    }
+
+    #[test]
     fn v3_refuses_a_malformed_isin() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         assert_eq!(db.migrate().expect("migrate"), migrations().len());
@@ -1610,11 +1673,11 @@ mod tests {
     }
 
     #[test]
-    fn v28_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
+    fn v29_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..27])?, 27);
+            assert_eq!(migrate_with(conn, &all[..28])?, 28);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Test', 0);
                  INSERT INTO sidecar_session (id, bank, member_id, session_state, encrypted_credentials)
@@ -1629,7 +1692,7 @@ mod tests {
             let groupama = "INSERT INTO sidecar_session (bank, member_id, session_state)
                             VALUES ('GROUPAMA_ES', 1, 'test')";
             assert!(conn.execute(groupama, []).is_err());
-            assert_eq!(migrate_with(conn, &all[..28])?, 1);
+            assert_eq!(migrate_with(conn, &all[..29])?, 1);
             let unchanged: i64 = conn.query_row(
                 "SELECT count(*) FROM (SELECT * FROM saved INTERSECT SELECT * FROM sidecar_session)",
                 [], |row| row.get(0),
@@ -1643,7 +1706,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v28");
-        db.verify_schema().expect("schema parity after V28");
+        .expect("v29");
+        db.verify_schema().expect("schema parity after V29");
     }
 }

@@ -638,6 +638,14 @@ pub struct BalanceSnapshot {
     pub opening: Option<Opening>,
 }
 
+impl BalanceSnapshot {
+    /// The balance a source gave that day, kept as a point: a rebuild cannot draw it again. A point
+    /// the daily job or a rebuild wrote comes from the account's own balance and has no such instant.
+    pub fn is_given(&self) -> bool {
+        self.source == SnapshotSource::Derived && self.statement_entered_at.is_some()
+    }
+}
+
 pub(crate) const SNAPSHOT_COLUMNS: &str = "s.id, s.account_id, s.date, s.balance, s.invested_amount, \
     s.created_at, s.source, s.native_balance, s.statement_entered_at, s.opening";
 

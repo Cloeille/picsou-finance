@@ -1,4 +1,4 @@
--- Groupama sessions, PostgreSQL V181. Rebuild the V23 table with only the bank and
+-- Groupama sessions, PostgreSQL V182. Rebuild the V23 table with only the bank and
 -- error checks extended. Preserve all rows, credentials, indexes and the sequence.
 CREATE TABLE sidecar_session_new (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

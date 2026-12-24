@@ -411,6 +411,66 @@ async fn v180_makes_the_balance_typed_with_an_account_its_first_statement() {
     );
 }
 
+/// The first point was drawn from a transaction three days later, the third written just after midnight
+/// in Paris.
+#[tokio::test]
+async fn v181_marks_the_points_finary_gave() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v181 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == "V181__points_a_source_gave.sql")
+        .expect("V181 is embedded");
+    sqlx::raw_sql(
+        r#"INSERT INTO family_member (id, display_name) VALUES (900, 'Doe');
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id) VALUES
+                 (1, 'By its balance', 'SAVINGS', 'EUR', 1500, TRUE, 900, 'finary_savings_1'),
+                 (2, 'With a hand entry', 'SAVINGS', 'EUR', 1500, TRUE, 900, 'finary_savings_2'),
+                 (3, 'Loan', 'LOAN', 'EUR', 1500, TRUE, 900, 'finary_loans_3'),
+                 (4, 'By hand', 'SAVINGS', 'EUR', 1500, TRUE, 900, NULL),
+                 (5, 'Emptied by a deleted entry', 'SAVINGS', 'EUR', 1500, TRUE, 900, 'finary_savings_5'),
+                 (6, 'Securities', 'PEA', 'EUR', 1500, TRUE, 900, 'finary_investments_6');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency, is_manual) VALUES
+                 (1, '2026-01-02', 'Expense', -50, 'EUR', FALSE),
+                 (2, '2026-01-02', 'Expense', -50, 'EUR', TRUE);
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) VALUES
+                 (1, '2026-01-02', 1400, 1400, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (1, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (1, '2026-01-06', 1500, 1500, 'DERIVED', '2026-01-05T23:05:00Z'),
+                 (2, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (3, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (4, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (5, '2026-01-04', 0, 0, 'DERIVED', '2026-01-04T09:00:00Z'),
+                 (5, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z'),
+                 (6, '2026-01-05', 1500, 1500, 'DERIVED', '2026-01-05T07:00:00Z');"#,
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v181.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let given: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT account_id, date::text FROM balance_snapshot \
+         WHERE statement_entered_at = created_at ORDER BY account_id, date",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        given,
+        [
+            (1, "2026-01-05".to_owned()),
+            (1, "2026-01-06".to_owned()),
+            (5, "2026-01-05".to_owned()),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn v156_refuses_a_malformed_isin() {
     let db = fresh_database().await;
@@ -531,7 +591,7 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
 /// The prototype rebuilt the constraints from V170 and could no longer accept a
 /// BRICKS or LINXEA row. Exercise the upgrade on an already populated table.
 #[tokio::test]
-async fn v181_keeps_existing_sessions_and_account_history_when_adding_groupama() {
+async fn v182_keeps_existing_sessions_and_account_history_when_adding_groupama() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
     let migrations = flyway::migrations().unwrap();
@@ -564,7 +624,7 @@ async fn v181_keeps_existing_sessions_and_account_history_when_adding_groupama()
          CREATE TEMP TABLE saved AS SELECT * FROM sidecar_session;"
     ).execute(&mut conn).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(script(
-        "V181__groupama_es_sidecar_session.sql",
+        "V182__groupama_es_sidecar_session.sql",
     )))
     .execute(&mut conn)
     .await
