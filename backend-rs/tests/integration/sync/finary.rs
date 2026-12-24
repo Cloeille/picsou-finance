@@ -1461,3 +1461,155 @@ async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_
     .unwrap();
     assert_eq!(carried, d("240000"));
 }
+
+#[tokio::test]
+async fn a_category_chosen_by_hand_survives_the_next_finary_sync() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("checkings", json!([eur_checking("chk-1", "1000")]))
+        .await;
+    f.transactions(
+        "checkings",
+        json!([{"id": 1, "name": "BAKERY", "date": "2026-01-14T10:00:00Z", "value": -50,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "chk-1"}}]),
+    )
+    .await;
+    f.account("Courant", AccountType::Checking, |a| {
+        a.external_account_id = Some("finary_checkings_chk-1".into());
+    })
+    .await;
+    let sync = || async {
+        let r = f.admin.post("/api/finary/api-sync/auto").send().await;
+        assert_eq!(r.json()["status"], "OK", "{}", r.text());
+    };
+    sync().await;
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM \"transaction\"")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    let categories = f.admin.get("/api/categories").send().await.json();
+    let chosen = categories[3]["id"].as_i64().unwrap();
+    let r = f
+        .admin
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": chosen}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+
+    sync().await;
+
+    let after: Vec<(Option<i64>, bool)> =
+        picsou::db::query_as("SELECT category_id, category_manual FROM \"transaction\"")
+            .fetch_all(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(after, vec![(Some(chosen), true)]);
+}
+
+async fn slug_of(f: &Finary, description: &str) -> Option<String> {
+    picsou::db::query_scalar(
+        "SELECT c.slug FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.description = $1",
+    )
+    .bind(description)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Two current accounts at Finary, and a transfer between them seven months ago: far past the 90
+/// days every sync looks back.
+async fn with_an_old_transfer() -> Finary {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts(
+        "checkings",
+        json!([eur_checking("chk-1", "1000"), eur_checking("chk-2", "300")]),
+    )
+    .await;
+    f.transactions(
+        "checkings",
+        json!([
+            {"id": 1, "name": "old out", "date": "2025-06-10T10:00:00Z", "value": -300, "account": {"id": "chk-1"}},
+            {"id": 2, "name": "old in", "date": "2025-06-11T10:00:00Z", "value": 300, "account": {"id": "chk-2"}}
+        ]),
+    )
+    .await;
+    f
+}
+
+async fn map_both_accounts(f: &Finary) {
+    for (name, id) in [
+        ("Courant", "finary_checkings_chk-1"),
+        ("Second", "finary_checkings_chk-2"),
+    ] {
+        f.account(name, AccountType::Checking, |a| {
+            a.external_account_id = Some(id.into());
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_import_run_from_the_sync_page_pairs_its_old_transfers() {
+    let f = with_an_old_transfer().await;
+    let preview = f.preview().await;
+    let mappings = json!([
+        create_new("chk-1", "checkings", "Courant", "CHECKING", "EUR"),
+        create_new("chk-2", "checkings", "Second", "CHECKING", "EUR")
+    ]);
+    let (status, body) = f
+        .execute(preview["fileToken"].as_str().unwrap(), mappings)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    for leg in ["old out", "old in"] {
+        assert_eq!(slug_of(&f, leg).await.as_deref(), Some("virement-interne"));
+    }
+
+    let f = with_an_old_transfer().await;
+    map_both_accounts(&f).await;
+    let r = f.admin.post("/api/finary/api-sync/auto").send().await;
+    assert_eq!(r.json()["status"], "OK", "{}", r.text());
+    for leg in ["old out", "old in"] {
+        assert_eq!(slug_of(&f, leg).await.as_deref(), Some("virement-interne"));
+    }
+}
+
+#[tokio::test]
+async fn an_old_row_filed_by_hand_is_not_made_a_transfer_by_the_next_finary_sync() {
+    let f = with_an_old_transfer().await;
+    map_both_accounts(&f).await;
+    let sync = async || {
+        picsou::sync::member_sync::resync_for_user(&f.app.state, f.member_id, None).await;
+    };
+    sync().await;
+    assert_eq!(
+        slug_of(&f, "old out").await.as_deref(),
+        Some("virement-interne")
+    );
+    let debit: i64 =
+        picsou::db::query_scalar("SELECT id FROM \"transaction\" WHERE description = 'old out'")
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    let groceries =
+        picsou::ledger::categorize::categories_by_slug(&f.app.state.db, f.member_id, epoch())
+            .await
+            .unwrap()
+            .remove("courses")
+            .unwrap()
+            .id;
+    let filed = f
+        .admin
+        .put(&format!("/api/transactions/{debit}/category"))
+        .json(&json!({"categoryId": groceries}))
+        .send()
+        .await;
+    assert_eq!(filed.status, 204, "{}", filed.text());
+
+    f.app.clock.advance(std::time::Duration::from_secs(60));
+    sync().await;
+
+    assert_eq!(slug_of(&f, "old out").await.as_deref(), Some("courses"));
+}

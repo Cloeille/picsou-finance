@@ -5,7 +5,6 @@ mod api;
 mod client;
 mod holdings;
 mod matcher;
-mod persistence;
 mod service;
 mod session;
 mod upstream;
@@ -210,22 +209,41 @@ async fn execute(
     auth: Auth,
     Body(request): Body<ExecuteRequest>,
 ) -> AppResult<axum::Json<ImportResultResponse>> {
-    Ok(axum::Json(
-        service::execute(
-            &state,
-            auth.member_id,
-            request.sync_token.as_deref(),
-            request.mappings.as_deref(),
-        )
-        .await?,
-    ))
+    let started = state.clock.now();
+    let result = service::execute(
+        &state,
+        auth.member_id,
+        request.sync_token.as_deref(),
+        request.mappings.as_deref(),
+    )
+    .await?;
+    after_import(&state, auth.member_id, started).await;
+    Ok(axum::Json(result))
+}
+
+/// The passes a member sync runs once its sources are imported (`member_sync::after_import`), for
+/// an import run from the Sync page. The next sync finds the rows already stored, so it would look
+/// no further back than its 90 days, and an account with a second factor has no next sync.
+async fn after_import(state: &AppState, member_id: i64, started: chrono::DateTime<chrono::Utc>) {
+    crate::ledger::transfers::after_import(
+        &state.db,
+        &*state.ledger.dividends,
+        member_id,
+        started,
+        state.clock.today(),
+        state.clock.now(),
+    )
+    .await;
 }
 
 async fn auto(
     State(state): State<AppState>,
     auth: Auth,
 ) -> AppResult<axum::Json<FinaryAutoSyncResponse>> {
-    Ok(axum::Json(
-        service::auto_sync(&state, auth.member_id).await?,
-    ))
+    let started = state.clock.now();
+    let result = service::auto_sync(&state, auth.member_id).await?;
+    if result.status == AutoSyncStatus::Ok {
+        after_import(&state, auth.member_id, started).await;
+    }
+    Ok(axum::Json(result))
 }
