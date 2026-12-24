@@ -736,7 +736,22 @@ async fn take_over_synced_history(
         .into_iter()
         .filter(|s| s.date <= ctx.today)
         .collect();
-    let (anchor_id, anchor_date, entered_at) = match history.last() {
+    // Without a EUR rate the last sync left no point. The rows it stored are in the balance it
+    // brought, and a statement on an older point would add them again. A card is the one account
+    // the bank may list without a balance: its missing point says nothing about the rate.
+    let last_synced_on = account
+        .last_synced_at
+        .map(|at| at.with_timezone(&zone).date_naive());
+    let mut recorded = history.last();
+    if let (Some(latest), Some(synced_on)) = (recorded, last_synced_on)
+        && !account.currency.eq_ignore_ascii_case("EUR")
+        && account.account_type != AccountType::CreditCard
+        && latest.date < synced_on
+        && transactions::has_synced_after(&mut *conn, account.id, latest.created_at).await?
+    {
+        recorded = None;
+    }
+    let (anchor_id, anchor_date, entered_at) = match recorded {
         Some(latest) => {
             // ponytail: compares EUR values, so a foreign-currency account anchors on the newest
             // day its rate moved; compare native figures if such accounts need the older anchor.
@@ -752,7 +767,7 @@ async fn take_over_synced_history(
                 anchor.statement_entered_at.unwrap_or(anchor.created_at),
             )
         }
-        None if balance.is_zero() => return Ok(()),
+        None if history.is_empty() && balance.is_zero() => return Ok(()),
         None => {
             let anchored_at = account.last_synced_at.unwrap_or(account.created_at);
             let anchor_date = anchored_at.with_timezone(&zone).date_naive().min(ctx.today);

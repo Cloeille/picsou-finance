@@ -157,8 +157,8 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
             };
             if !val.any_priced {
                 tracing::warn!(
-                    "No EUR price for any holding of account {} (member {member_id}) -- \
-                     skipping today's snapshot rather than recording a zero",
+                    "No EUR price for account {} (member {member_id}), or for any of its holdings \
+                     -- skipping today's snapshot rather than recording a wrong amount",
                     account.id
                 );
                 continue;
