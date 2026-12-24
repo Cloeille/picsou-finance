@@ -5,7 +5,6 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Switch } from '@astryxdesign/core/Switch'
 import { Text } from '@astryxdesign/core/Text'
 import { SUPPORTED_LOCALES, resolveLocale } from '@/i18n/locales'
-import { isChristmasSeason } from '@/lib/christmas'
 import { type Theme, applyTheme, getStoredTheme } from '@/lib/theme'
 import { formatDate, getLocale } from '@/lib/utils'
 import { useAppStore, type DateFormat } from '@/stores/app-store'
@@ -87,24 +86,21 @@ export function AppearanceSection() {
         </div>
       </Card>
 
-      {/* Out of season the mode shows nothing, so neither does its switch. */}
-      {isChristmasSeason(new Date()) && (
-        <Card padding={5}>
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 flex-col gap-1">
-              <Text weight="medium">{t('christmas.mode')}</Text>
-              <Text id={christmasHintId} type="supporting" color="secondary">{t('christmas.modeHint')}</Text>
-            </div>
-            <Switch
-              label={t('christmas.mode')}
-              isLabelHidden
-              aria-describedby={christmasHintId}
-              value={christmasMode !== 'off'}
-              onChange={(on) => setChristmasMode(on ? 'snowing' : 'off')}
-            />
+      <Card padding={5}>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Text weight="medium">{t('christmas.mode')}</Text>
+            <Text id={christmasHintId} type="supporting" color="secondary">{t('christmas.modeHint')}</Text>
           </div>
-        </Card>
-      )}
+          <Switch
+            label={t('christmas.mode')}
+            isLabelHidden
+            aria-describedby={christmasHintId}
+            value={christmasMode !== 'off'}
+            onChange={(on) => setChristmasMode(on ? 'snowing' : 'off')}
+          />
+        </div>
+      </Card>
 
       {desktopMode && (
         <Card padding={5}>

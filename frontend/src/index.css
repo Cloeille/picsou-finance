@@ -446,7 +446,7 @@
   }
 }
 
-/* Christmas mode, in season (docs/features/christmas-mode.md). */
+/* Christmas mode (docs/features/christmas-mode.md). */
 @layer components {
   /* The whole window, behind everything: the shell becomes the stacking context whose lowest
      layer is the snow, and its panels, which repeat the shell's own colour, let it through. */

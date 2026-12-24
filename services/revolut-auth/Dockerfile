@@ -41,7 +41,9 @@ USER revoauth
 
 COPY --chown=revoauth:revoauth main.py remote.py session.py harvest.py ./
 
-ENV REVOLUT_PROFILES_DIR=/data/revolut-profiles
+# The base image's health check probes 8001 unless SIDECAR_PORT says otherwise.
+ENV REVOLUT_PROFILES_DIR=/data/revolut-profiles \
+    SIDECAR_PORT=8002
 VOLUME /data
 EXPOSE 8002
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8002"]
