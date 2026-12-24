@@ -59,6 +59,24 @@ impl Previews {
         }
     }
 
+    // A sync can publish another revision after the database releases the
+    // session lock. Only update the preview this save actually consumed.
+    fn finish_save(&self, member: i64, previous: Option<&str>, preview: Preview) {
+        let mut entries = self.entries();
+        let Some(current) = entries.get_mut(&member) else {
+            return;
+        };
+        let same_revision = Some(current.revision.as_str()) == previous;
+        if current.session_id != preview.session_id || !same_revision {
+            return;
+        }
+        if preview.accounts.is_empty() {
+            entries.remove(&member);
+        } else {
+            *current = Arc::new(preview);
+        }
+    }
+
     fn get(
         &self,
         session: &SidecarSession,
@@ -508,7 +526,11 @@ async fn save_step(
         synced_at: choices.synced_at,
         accounts: remaining,
     };
-    state.connectors.cic_previews.replace(member, preview);
+    // Keep the previous revision available for retry if the commit fails.
     tx.commit().await?;
+    state
+        .connectors
+        .cic_previews
+        .finish_save(member, input.revision.as_deref(), preview);
     Ok(SaveStep::Saved)
 }

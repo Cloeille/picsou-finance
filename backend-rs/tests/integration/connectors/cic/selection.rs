@@ -390,6 +390,47 @@ async fn proposals_are_bound_to_this_member_bank_and_listing_and_expire_in_ten_m
 }
 
 #[tokio::test]
+async fn a_failed_commit_keeps_the_same_proposals_for_retry_without_extending_expiry() {
+    let bank = MockServer::start().await;
+    let app = app_with_sidecar(URL, &bank).await;
+    let (client, id) = admin(&app).await;
+    preview_without_mfa(&bank, &app, &client).await;
+    let view = choices(&client).await;
+    let payload = select(&view, &["0001"]);
+
+    // Defer the failure until COMMIT, after the account and revision writes.
+    for sql in [
+        "CREATE UNIQUE INDEX test_revision ON cic_account_selection (revision)",
+        "CREATE TABLE held_revision (revision VARCHAR(36) REFERENCES cic_account_selection(revision) \
+         DEFERRABLE INITIALLY DEFERRED)",
+        "INSERT INTO held_revision SELECT revision FROM cic_account_selection",
+    ] {
+        picsou::db::query(sql).execute(&app.state.db).await.unwrap();
+    }
+    let failed = client.put(SELECTION).json(&payload).send().await;
+    assert!(!failed.status.is_success());
+    assert!(saved(&app, id).await.is_empty());
+    app.clock.advance(std::time::Duration::from_secs(60));
+    let retry = choices(&client).await;
+    assert_eq!(retry["revision"], view["revision"]);
+    assert_eq!(retry["accounts"], view["accounts"]);
+    assert_eq!(retry["previewExpiresInMs"], 540_000);
+
+    picsou::db::query("DELETE FROM held_revision")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        client.put(SELECTION).json(&payload).send().await.status,
+        204
+    );
+    let remaining = choices(&client).await;
+    assert_eq!(remaining["previewExpiresInMs"], 540_000);
+    assert_eq!(remaining["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(saved(&app, id).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_failed_refresh_or_disconnect_invalidates_unaccepted_balances() {
     let bank = MockServer::start().await;
     let app = app_with_sidecar(URL, &bank).await;
