@@ -13,7 +13,7 @@ Run from services/revolut-auth: python -m unittest test_harvest_shape
 
 import unittest
 
-import main
+import harvest
 
 
 def _pocket(external_id, balance, currency, parent):
@@ -34,7 +34,7 @@ class WalletParentsTest(unittest.IsolatedAsyncioTestCase):
             _pocket("p3", 20.0, "GBP", "W"),
         ]
 
-        result = main._with_wallet_parents(accounts, {"W": "EUR"}, {"W": "FR7630006000011234567890189"})
+        result = harvest._with_wallet_parents(accounts, {"W": "EUR"}, {"W": "FR7630006000011234567890189"})
 
         by_id = {a["externalId"]: a for a in result}
         self.assertEqual(len(result), 4, result)
@@ -58,7 +58,7 @@ class WalletParentsTest(unittest.IsolatedAsyncioTestCase):
         silently attached to (or dropped from) the wrong parent."""
         accounts = [_pocket("vault1", 30.0, "EUR", "not-a-real-wallet")]
 
-        result = main._with_wallet_parents(accounts, {"W": "EUR"}, {"W": None})
+        result = harvest._with_wallet_parents(accounts, {"W": "EUR"}, {"W": None})
 
         by_id = {a["externalId"]: a for a in result}
         self.assertIsNone(by_id["vault1"]["parentExternalId"], by_id["vault1"])
@@ -69,7 +69,7 @@ class WalletParentsTest(unittest.IsolatedAsyncioTestCase):
         """Every wallet from _fetch_wallets must get a parent account even with zero (or
         zero same-currency) children -- the parent is what the backend/dashboard counts for
         net-worth, so an empty wallet must not vanish."""
-        result = main._with_wallet_parents([], {"W": "EUR"}, {"W": None})
+        result = harvest._with_wallet_parents([], {"W": "EUR"}, {"W": None})
 
         self.assertEqual(len(result), 1, result)
         self.assertEqual(result[0]["externalId"], "W")
@@ -82,7 +82,7 @@ class WalletParentsTest(unittest.IsolatedAsyncioTestCase):
         that same externalId would produce a duplicate -- skip it instead."""
         accounts = [_pocket("W", 40.0, "EUR", None)]  # self-parent already refused upstream
 
-        result = main._with_wallet_parents(accounts, {"W": "EUR"}, {"W": "FR76..."})
+        result = harvest._with_wallet_parents(accounts, {"W": "EUR"}, {"W": "FR76..."})
 
         self.assertEqual(len(result), 1, result)  # no duplicate "W" account added
         self.assertEqual(result[0]["externalId"], "W")

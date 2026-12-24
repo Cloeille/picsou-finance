@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -21,8 +21,9 @@ One release creates:
   unset so the backend uses `native://cic-auth`. It ignores old `sidecars.cic-auth` entries
   on upgrade. Explicit `app.env` and `app.extraEnv` overrides still apply.
 - **sidecars** — one Deployment and Service per enabled container in `sidecars`.
-  `nativeSidecars: true` also moves BoursoBank, CMES, DEGIRO, Natixis and Sofidy into
-  the app, omitting their workloads and generated URLs. For each remaining sidecar,
+  The default `nativeSidecars: true` runs BoursoBank, CMES, DEGIRO and Natixis
+  inside the app. Sofidy, CIC and Crédit Mutuel stay there in either mode.
+  The chart omits their workloads and generated URLs. For each remaining sidecar,
   `*_AUTH_URL` points at the release Service when enabled and at loopback
   (`http://127.0.0.1:<port>`) when disabled, preventing fallback to unrelated Services.
   Explicit app environment overrides still take precedence. `revolut-auth` gets a PVC for its browser profiles.
@@ -40,10 +41,11 @@ One release creates:
 - **migration Job** — `pre-upgrade` hook running `ReleaseMigrationCli migrate` then `verify`
   with the new image.
 - **NetworkPolicies** — ingress to each sidecar and to PostgreSQL only from the app (and the
-  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth` also
-  gets an Egress policy (DNS and public TCP 443 only; private, link-local, CGNAT and loopback
-  ranges blocked; `networkPolicy.amexEgress`), the chart's counterpart of Compose's
-  `amex-auth-net` / `amex-egress` pair.
+  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth` and `revolut-auth` also
+  get an Egress policy (DNS and public TCP 443 only; private, link-local, CGNAT and loopback
+  ranges blocked; `networkPolicy.amexEgress` and `networkPolicy.revolutEgress`), the chart's
+  counterpart of Compose's `amex-auth-net` / `amex-egress` and `revolut-auth-net` /
+  `revolut-egress` pairs.
 - **Ingress or HTTPRoute** — optional, TLS terminated by the controller. NOTES accept empty or
   null hostname lists and direct operators to their controller or Gateway listener address.
   Empty or null `ingress.hosts` routes requests to the app through the Ingress default backend;
@@ -269,7 +271,7 @@ helm upgrade
   (PostgreSQL starts as root and sidecar images declare non-numeric users). The app, migration
   Job and `test-health` pod run as numeric non-root UIDs with `runAsNonRoot`,
   `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`, meeting `restricted` when
-  `postgresql.enabled=false`, `nativeSidecars=true` and browser sidecars are disabled; the app
+  `postgresql.enabled=false`, `nativeSidecars=true` (the default) and browser sidecars are disabled; the app
   pod sets `fsGroup: 1000` with `OnRootMismatch` for `/data`.
 - **Annotation values are quoted** in pod templates: `--set app.podAnnotations.x=1` would
   otherwise send a number, which the API server rejects.

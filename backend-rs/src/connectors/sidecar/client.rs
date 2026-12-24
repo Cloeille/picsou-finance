@@ -119,7 +119,7 @@ impl SidecarHttp {
             );
         }
         Self(Transport::Http(HttpSidecar {
-            http: state.http.clone(),
+            http: state.connectors.sidecar_http.clone(),
             base: base.to_owned(),
             key: state.connectors.api_key().map(str::to_owned),
             sidecar_name,
@@ -211,6 +211,13 @@ impl HttpSidecar {
         }
         let mut response = request.send().await.map_err(classify)?;
         let status = response.status();
+        // A redirect says nothing about the bank session. Do not let a detail in
+        // its body trigger a fresh login or invalidate saved credentials.
+        if status.is_redirection() {
+            return Err(CallError::Transport(format!(
+                "unexpected sidecar redirect ({status})"
+            )));
+        }
         let headers = response.headers().clone();
         if status == StatusCode::UNAUTHORIZED
             && headers

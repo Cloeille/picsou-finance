@@ -32,9 +32,9 @@ import {
 } from '@/components/sync/FinaryImportSteps'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { useFinaryImport } from '@/features/sync/use-finary-import'
-import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
 import { RevolutSelectionCard } from '@/components/sync/RevolutSelectionCard'
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { revolutPhaseLabel } from '@/features/sync/revolut-phase'
 import {
   buildEnableBankingCallbackPath,
@@ -242,14 +242,11 @@ export function TradeRepublicWizard({ onDone, onBack }: { onDone: () => void; on
 }
 
 // ---------------------------------------------------------------------------
-// Wizard: Revolut (on-demand phone+passcode sync — mirrors TradeRepublicWizard)
+// Wizard: Revolut (interactive sign-in: Desktop window or remote browser)
 // ---------------------------------------------------------------------------
-
-const EMPTY_REVOLUT_CREDENTIALS: RevolutCredentials = { phoneNumber: '', passcode: '', remember: false }
 
 export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const { t } = useTranslation()
-  const [credentials, setCredentials] = useState<RevolutCredentials>(EMPTY_REVOLUT_CREDENTIALS)
   // Set once a discovery completes successfully; distinguishes a fresh mount (no result yet,
   // possibly stale cached progress from an earlier discovery elsewhere) from an actual result.
   const [resultReady, setResultReady] = useState(false)
@@ -257,12 +254,20 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   const { data: status, isLoading: statusLoading } = useRevolutStatus()
   const confirmSync = useConfirmRevolutSync()
 
-  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
+  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, attachDiscovery } = useRevolutDiscovery({
     onStart: () => setResultReady(false),
     onFinished: () => setResultReady(true),
   })
 
-  const { webviewState, webviewInProgress, webviewStarting, startWebview, cancelWebview } = useRevolutWebview({
+  const {
+    webviewState,
+    webviewInProgress,
+    webviewStarting,
+    webviewProcessId,
+    webviewRemoteView,
+    startWebview,
+    cancelWebview,
+  } = useRevolutWebview({
     onStart: () => {
       setErrorMsg(null)
       setResultReady(false)
@@ -271,29 +276,23 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
     onError: (msg, code) => setErrorMsg(msg, code),
   })
 
-  const remembered = status?.remembered ?? false
   const webviewSupported = status?.webviewLoginSupported === true
   const busy = isSyncing || startPending || webviewStarting || webviewInProgress
 
-  function handleQuickSync() {
-    startDiscovery({})
-  }
-
-  function handleFormSync(e: React.FormEvent) {
-    e.preventDefault()
-    if (!credentials.phoneNumber || credentials.passcode.length !== 6) return
-    startDiscovery({ phoneNumber: credentials.phoneNumber, passcode: credentials.passcode })
-  }
-
   function handleConfirm(selectedExternalIds: string[]) {
     confirmSync.mutate(
-      { selectedExternalIds, remember: credentials.remember, voluntary: true },
+      { selectedExternalIds, voluntary: true },
       {
         onSuccess: onDone,
         onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
       },
     )
   }
+
+  // Once signed in (FETCHING) the accounts are read in the background: the fetching state
+  // replaces the remote view.
+  const showRemoteView =
+    webviewInProgress && webviewState !== 'FETCHING' && webviewRemoteView && webviewProcessId !== null
 
   // Add-account is purely additive: only offer accounts not already imported.
   const newAccounts = (progress.data?.discovered ?? []).filter((d) => !d.alreadyImported)
@@ -315,8 +314,17 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
         )}
 
+        {showRemoteView && (
+          <RemoteLoginDialog
+            processId={webviewProcessId}
+            wsPath="/api/revolut/webview/view"
+            title={t('sync.revolut.webview.remoteWaiting')}
+            onCancel={cancelWebview}
+          />
+        )}
+
         {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}
-        {webviewInProgress && (
+        {webviewInProgress && !showRemoteView && (
           <ConnectorWaiting
             title={webviewState === 'FETCHING' ? t('sync.revolut.webview.fetching') : t('sync.revolut.webview.waiting')}
             hint={webviewState === 'WAITING' ? t('sync.revolut.webview.waitingHint') : undefined}
@@ -336,8 +344,8 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           />
         )}
 
-        {/* Which way in (the desktop window, the remembered sign-in or the form) is only known
-            once the status is in: the form drawn meanwhile would flash before the button. */}
+        {/* Which way in (the sign-in button or the notice) is only known
+            once the status is in: the notice drawn meanwhile would flash before the button. */}
         {!resultReady && !webviewInProgress && statusLoading && (
           <Text type="supporting" color="secondary">{t('common.loading')}</Text>
         )}
@@ -356,23 +364,8 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
                 onClick={() => void startWebview()}
               />
             </ConnectorSection>
-          ) : remembered ? (
-            <Button
-              label={busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
-              icon={<Icon icon={ArrowsClockwise} />}
-              variant="primary"
-              width="100%"
-              isLoading={busy}
-              onClick={handleQuickSync}
-            />
           ) : (
-            <RevolutCredentialsForm
-              variant="modal"
-              value={credentials}
-              onChange={setCredentials}
-              onSubmit={handleFormSync}
-              busy={busy}
-            />
+            <ConnectorNote>{t('sync.revolut.unavailable')}</ConnectorNote>
           )
         )}
       </div>

@@ -1,6 +1,7 @@
 //! SimpleFIN Bridge sync over HTTP: SimplefinControllerTest, SimplefinSyncServiceTest and
 //! SimplefinClientTest, with the bridge stubbed by wiremock behind the production host checks.
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use std::time::Duration;
 
 use base64::Engine;
@@ -121,7 +122,7 @@ fn account(id: &str, currency: &str, balance: &str) -> Value {
         "currency": currency,
         "balance": balance,
         "transactions": [
-            { "id": "TX1", "posted": POSTED, "amount": "-12.34", "description": "Coffee" },
+            { "id": "TX1", "posted": POSTED, "amount": "-12.34", "description": "Coffee", "payee": "Cafe Test" },
             { "id": "TX2", "posted": POSTED, "amount": "-5.00", "description": "Pending", "pending": true },
         ],
     })
@@ -442,13 +443,75 @@ async fn sync_creates_a_checking_account_with_its_bank_balance_and_transactions(
     assert!(status["lastSyncedAt"].as_str().unwrap().ends_with('Z'));
 }
 
+/// SimpleFIN names one currency for the whole account, and lists its history at each sync: a
+/// corrected currency must not store that history again.
+#[tokio::test]
+async fn an_account_whose_currency_is_corrected_keeps_each_operation_once() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    let listed_in = |currency: &str| {
+        let mut listed = account("A1", currency, "100.00");
+        listed["transactions"] = json!([{
+            "id": "TX-OLD", "posted": POSTED - 60 * 86_400, "amount": "-40.00",
+            "description": "Old purchase", "payee": "Shop Test"
+        }]);
+        account_set(vec![listed])
+    };
+    f.accounts_answer(200, listed_in("USD")).await;
+    let first = f.sync().await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let id = first.json()[0]["id"].as_i64().unwrap();
+
+    f.accounts_answer(200, listed_in("CAD")).await;
+    let second = f.sync().await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.text());
+
+    let rows = f
+        .admin
+        .get(&format!("/api/accounts/{id}/transactions"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        rows.as_array().unwrap().len(),
+        1,
+        "the member made one purchase: {rows}"
+    );
+}
+
+/// No provider answers in this test, so the zloty has no rate: the balance is saved, and 5,000 PLN
+/// is not put on the curve as 5,000 EUR.
+#[tokio::test]
+async fn a_foreign_balance_synced_without_a_rate_leaves_no_point_on_the_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.accounts_answer(200, account_set(vec![account("A1", "PLN", "5000.00")]))
+        .await;
+
+    let synced = f.sync().await;
+
+    assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
+    let stored = f.admin.get("/api/accounts").send().await.json();
+    assert_eq!(dec(&stored[0]["currentBalance"]), Decimal::from(5000));
+    assert_eq!(
+        f.scalar_i64("SELECT COUNT(*) FROM balance_snapshot").await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_resync_keeps_the_members_type_and_inserts_nothing_new() {
     let f = Fixture::new().await;
+    let groceries = super::rule(&f.app, f.member_id, "COUNTERPARTY", "cafe test").await;
     f.connect().await;
     f.accounts_answer(200, account_set(vec![account("A1", "EUR", "100.00")]))
         .await;
     let id = f.sync().await.json()[0]["id"].as_i64().unwrap();
+    let category: Option<i64> = picsou::db::query_scalar("SELECT category_id FROM transaction")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(category, Some(groceries));
     picsou::db::query("UPDATE account SET type = 'SAVINGS' WHERE id = $1")
         .bind(id)
         .execute(&f.app.state.db)
@@ -762,4 +825,19 @@ async fn an_undecryptable_access_shows_error_and_a_fixed_mask() {
         .unwrap();
     assert_eq!(stored, "ERROR");
     assert!(f.bridge.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.accounts_answer(200, account_set(vec![account("A1", "EUR", "100.00")]))
+        .await;
+    assert_eq!(f.sync().await.status, StatusCode::OK);
+    keep_by_hand(&f.app, &f.admin, "sfin_CONN1_A1").await;
+
+    let synced = f.sync().await;
+
+    assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
+    assert_left_alone(&f.app, "sfin_CONN1_A1").await;
 }

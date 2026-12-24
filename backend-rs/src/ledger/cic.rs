@@ -1,9 +1,15 @@
 //! The key shared by CIC import and account restoration. Never guess a legacy key's bank
 //! from the member's current connection.
 
-use super::providers;
+use super::{model::Account, providers};
 
 pub const PREFIX: &str = "cic_";
+
+/// Older forms left the manual flag on imported rows, including a peer loan
+/// converted back to a checking account. Preserve genuinely hand-kept balances.
+pub(crate) fn tracks_balance(account: &Account) -> bool {
+    !account.is_manual || (account.last_synced_at.is_some() && !account.is_kept_by_hand())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {

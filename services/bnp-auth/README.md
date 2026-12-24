@@ -7,7 +7,7 @@
 > [Verification boundary](../../docs/features/bnp-paribas.md#verification-boundary) and the
 > [ADR](../../docs/decisions/2026-11-09-bnp-paribas-sidecar.md).
 
-Built on `services/base` (`sidecar-camoufox`, like `amex-auth`). The login runs in Camoufox because of
+Built on `services/base` (`sidecar-camoufox`, like `revolut-auth`). The login runs in Camoufox because of
 Akamai, ThreatMetrix and a nonce CSP: the sidecar types the customer number, reads the ten digits on the
 keypad buttons, and **clicks the buttons the member picked by DOM position**. It never builds the login
 POST. No password, key digit or SMS code is stored; a code is typed into the page and dropped.

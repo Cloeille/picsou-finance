@@ -1,6 +1,6 @@
 # Feature: Settings page (a list of sections)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -165,4 +165,5 @@ Sections:
 ## Links
 
 - [admin-page.md](./admin-page.md), [budget.md](./budget.md), [member-profile.md](./member-profile.md),
-  [privacy-mode.md](./privacy-mode.md), [sidebar-navigation.md](./sidebar-navigation.md)
+  [privacy-mode.md](./privacy-mode.md), [sidebar-navigation.md](./sidebar-navigation.md),
+  [christmas-mode.md](./christmas-mode.md) (its switch, in Appearance, shows in season only)

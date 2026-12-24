@@ -949,24 +949,41 @@ handlers.set(key('GET', '/prices'), (config) => {
 })
 
 // Both series end exactly on the live quote, so the chart's last point matches the table.
+// A line without a demo price of its own draws the one its alias follows (#1034), marked; only
+// for a request that names its account and line, as the backend does.
+function demoQuoteOf(ticker: string, params: { accountId?: unknown; line?: unknown } | undefined): { price: number; followed?: string } | null {
+  const own = demoPrices[ticker]
+  if (own != null) return { price: own }
+  const line = params?.line
+  if (params?.accountId == null || typeof line !== 'string' || !line) return null
+  const target = demoPriceAliases.get(line.toUpperCase())
+  const followed = target != null ? demoPrices[target] : undefined
+  return target != null && followed != null ? { price: followed, followed: target } : null
+}
+
 handlers.set(key('GET', '/prices/:ticker/history'), (config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   const days = Math.round((Number(config.params?.months) || 12) * 30.4)
   return Array.from({ length: days + 1 }, (_, i) => {
     const back = days - i
-    return { date: daysFromToday(-back), priceEur: quoteDaysAgo(price, back) }
+    return {
+      date: daysFromToday(-back),
+      priceEur: quoteDaysAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
+    }
   })
 })
 
-handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
-  const price = demoPrices[ticker]
-  if (price == null) return []
+handlers.set(key('GET', '/prices/:ticker/intraday'), (config, { ticker }) => {
+  const quote = demoQuoteOf(ticker, config.params)
+  if (quote == null) return []
   return Array.from({ length: 24 }, (_, i) => {
     const back = 23 - i
     return {
       timestamp: hoursAgo(back),
-      priceEur: quoteHoursAgo(price, back),
+      priceEur: quoteHoursAgo(quote.price, back),
+      ...(quote.followed ? { followed: quote.followed } : {}),
     }
   })
 })
@@ -1982,6 +1999,8 @@ const demoIdleSidecar = {
 }
 handlers.set(key('GET', '/bourse-direct/status'), () => ({ ...demoIdleSidecar, expiresAt: null }))
 handlers.set(key('GET', '/amex/status'), () => demoIdleSidecar)
+handlers.set(key('PUT', '/amex/auto-reconnect'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/amex/auto-reconnect'), () => demoIdleSidecar)
 handlers.set(key('POST', '/amex/webview/start'), () => ({
   processId: 'demo',
   status: 'WAITING_LOGIN',
@@ -2030,7 +2049,7 @@ const demoIdleSyncProgress = {
   errorCode: null,
   discovered: [],
 }
-handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, remembered: false, lastSyncedAt: null }))
+handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, lastSyncedAt: null }))
 handlers.set(key('GET', '/revolut/sync/progress'), () => demoIdleSyncProgress)
 handlers.set(key('POST', '/revolut/webview/start'), () => ({
   processId: 'demo',
@@ -2038,7 +2057,7 @@ handlers.set(key('POST', '/revolut/webview/start'), () => ({
 }))
 handlers.set(key('GET', '/revolut/webview/status/:processId'), () => ({
   status: 'SYNCING',
-  session: { connected: true, remembered: false, lastSyncedAt: null },
+  session: { connected: true, lastSyncedAt: null },
 }))
 handlers.set(key('POST', '/revolut/webview/cancel/:processId'), () => ({
   cancelled: true,
@@ -2052,17 +2071,18 @@ const demoTrStatus = {
   lastSyncCompletedAt: null,
   lastSyncError: null,
   maskedPhone: '+33 * ** ** ** 78',
+  connectedAt: null,
 }
 handlers.set(key('GET', '/tr/status'), () => demoTrStatus)
 
 // Trade Republic - initiate auth
 handlers.set(key('POST', '/tr/auth/initiate'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - reconnect with the stored phone (PIN or password only)
 handlers.set(key('POST', '/tr/auth/reconnect'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - complete auth
@@ -2190,7 +2210,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
       ? JSON.parse(config.data || '{}')
       : ((config.data as { provider?: string } | undefined) ?? {})
   const modelsByProvider: Record<string, string[]> = {
-    anthropic: ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
+    anthropic: ['claude-haiku-5-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
     openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
     gemini: ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-pro'],
     mistral: ['mistral-small-latest', 'mistral-medium-latest', 'ministral-8b-latest'],
@@ -2199,7 +2219,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
   return {
     ok: true,
-    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-4-5', 'mistral-small-latest'],
+    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-5-5', 'mistral-small-latest'],
   }
 })
 
@@ -2228,7 +2248,7 @@ const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
     merchantLabel: merchant,
     batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
     provider: 'anthropic',
-    model: 'claude-haiku-4-5',
+    model: 'claude-haiku-5-5',
     prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
     response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
     promptTokens: 182 + (i % 5) * 3,

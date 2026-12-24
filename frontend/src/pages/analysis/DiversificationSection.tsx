@@ -1,13 +1,17 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowsClockwise, CaretRight, ChartPieSlice, List, SquaresFour, Tag } from '@phosphor-icons/react'
+import { ArrowsClockwise, CaretRight, ChartPieSlice, List, SquaresFour } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
+import { InfoTip } from '@astryxdesign/core/InfoTip'
+// Aliased: Phosphor's List icon names the list view.
+import { List as RowList, ListItem } from '@astryxdesign/core/List'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Text } from '@astryxdesign/core/Text'
 import { CardHeader } from '@/components/shared/CardHeader'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { useMoney } from '@/hooks/use-money'
 import { OTHERS_SLICE_COLOR, sliceColor } from '@/lib/chart-palette'
 import { cn, formatDecimal, formatPercent, translateInsightLabel } from '@/lib/utils'
@@ -230,16 +234,19 @@ function BreakdownAxis({
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <Text as="h3" id={headingId} weight="semibold">{title}</Text>
-          <Text weight="semibold" hasTabularNumbers>
-            {t('analysis.balance.outOf100', { value: breakdown.score })}
-          </Text>
+          <span className="flex items-center gap-1.5">
+            <Text weight="semibold" hasTabularNumbers>
+              {t('analysis.balance.outOf100', { value: breakdown.score })}
+            </Text>
+            <InfoTip
+              label={t('analysis.diversification.scoreHelp', { dimension: title })}
+              content={t(axis === 'sectors' ? 'analysis.diversification.effectiveSectors' : 'analysis.diversification.effectiveCountries', {
+                value: formatDecimal(breakdown.effectiveCount, 1),
+                target: breakdown.targetCount,
+              })}
+            />
+          </span>
         </div>
-        <Text type="supporting" color="secondary">
-          {t(axis === 'sectors' ? 'analysis.diversification.effectiveSectors' : 'analysis.diversification.effectiveCountries', {
-            value: formatDecimal(breakdown.effectiveCount, 1),
-            target: breakdown.targetCount,
-          })}
-        </Text>
         {unclassifiedValueEur > 0 && (
           <div>
             <UnclassifiedButton
@@ -360,7 +367,11 @@ function UnclassifiedList({
         )}
       </div>
 
-      <ul className="flex flex-col">
+      {/* The line itself opens the classification, as a to-do row does: a "Classify" button
+          beside each amount set two things at the end of every line, and none on the lines it
+          cannot help. Those lines keep an empty slot where the chevron goes, so every amount
+          stands in one column. */}
+      <RowList density="compact" edge="outset" hasDividers>
         {shown.map((line) => {
           const isIncomplete = isIncompleteCompositionOnly(data, line.ticker)
           const canEdit = line.accountId != null && !isIncomplete
@@ -375,43 +386,33 @@ function UnclassifiedList({
               })
             : t('analysis.classification.notLookedUp')
           return (
-            <li
+            <ListItem
               key={line.ticker}
-              // The amount stays beside the name at every width; Classify drops under the reason
-              // on a phone and takes a column of its own from 576 px, kept empty on the lines it
-              // cannot help, so the amounts line up.
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 border-b border-border py-3 first:pt-0 last:border-b-0 last:pb-0 @xl:grid-cols-[minmax(0,1fr)_auto_7rem] @xl:items-center"
-            >
-              <div className="flex min-w-0 flex-col gap-0.5">
+              onClick={canEdit ? () => onEdit(line) : undefined}
+              label={
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <Text weight="medium" className="[overflow-wrap:anywhere]">{line.name ?? line.ticker}</Text>
                   {line.name && <Text type="supporting" color="secondary">{line.ticker}</Text>}
                 </span>
-                {/* Body size, not supporting: why a line cannot be placed is the part to read. */}
-                <Text color="secondary">
+              }
+              description={
+                // Why a line cannot be placed is the part to read: at body size, not supporting.
+                <Text type={isIncomplete ? 'body' : 'supporting'} color="secondary">
                   {isIncomplete ? t('analysis.diversification.incompleteCompositionHint') : state}
                 </Text>
-              </div>
-              <Text weight="medium" hasTabularNumbers className="text-right">
-                {money.amount(line.valueEur, undefined, WHOLE)}
-              </Text>
-              {canEdit && (
-                <div className="col-span-2 @xl:col-span-1 @xl:justify-self-end">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<Icon icon={Tag} />}
-                    label={t('analysis.classification.editAria', { ticker: line.ticker })}
-                    onClick={() => onEdit(line)}
-                  >
-                    {t('analysis.classification.action')}
-                  </Button>
-                </div>
-              )}
-            </li>
+              }
+              endContent={
+                <span className="flex items-center gap-2">
+                  <Text weight="medium" hasTabularNumbers>{money.amount(line.valueEur, undefined, WHOLE)}</Text>
+                  <span className="flex size-5 items-center justify-center">
+                    {canEdit && <Icon icon="chevronRight" color="secondary" />}
+                  </span>
+                </span>
+              }
+            />
           )
         })}
-      </ul>
+      </RowList>
 
       {hidden > 0 && (
         <Text type="supporting" color="secondary">
@@ -490,20 +491,21 @@ export function DiversificationSection({ data }: { data: Diversification }) {
             <Text type="large" weight="semibold">
               {hasBreakdowns ? conclusionOf(data, t, language) : t('analysis.diversification.pendingProfiles')}
             </Text>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Text color="secondary">
-                {t('analysis.diversification.coverage', {
-                  value: formatPercent(data.coveragePercent, { fractionDigits: 0 }),
-                })}
-              </Text>
-              {data.unclassifiedValueEur > 0 && (
-                <UnclassifiedButton
-                  amountEur={data.unclassifiedValueEur}
-                  ariaLabel={t('analysis.diversification.unclassifiedAria')}
-                  onClick={() => setDialogAxis(headlineAxis)}
-                />
-              )}
-            </div>
+            {/* How much of the stocks the sentence rests on, as a figure; what it means is behind
+                the icon. The unplaced amount opens from each axis below, not a third time here. */}
+            <FactTable>
+              <FactRow
+                id="coverage"
+                label={t('analysis.diversification.coverageLabel')}
+                help={{
+                  label: t('analysis.diversification.coverageLabel'),
+                  content: t('analysis.diversification.coverage', {
+                    value: formatPercent(data.coveragePercent, { fractionDigits: 0 }),
+                  }),
+                }}
+                value={formatPercent(data.coveragePercent, { fractionDigits: 0 })}
+              />
+            </FactTable>
           </div>
 
           {data.unclassified.length > 0 && (

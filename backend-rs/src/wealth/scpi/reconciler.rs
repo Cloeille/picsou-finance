@@ -265,14 +265,20 @@ async fn apply_fund(
         return Ok(Outcome::Ignored);
     }
     let column = provider.fund_code_column();
-    let linked: Option<(i64, i64)> = crate::db::query_as::<(i64, i64)>(&format!(
-        "SELECT id, account_id FROM scpi_position WHERE member_id = $1 AND {column} = $2 ORDER BY id LIMIT 1"
+    let linked: Option<(i64, i64, bool)> = crate::db::query_as::<(i64, i64, bool)>(&format!(
+        "SELECT p.id, p.account_id, a.type = 'SCPI' FROM scpi_position p JOIN account a ON a.id = p.account_id \
+         WHERE p.member_id = $1 AND p.{column} = $2 ORDER BY p.id LIMIT 1"
     ))
     .bind(member_id)
     .bind(&fund.fund_code)
     .fetch_optional(&mut *conn)
     .await?;
-    if let Some((position_id, account_id)) = linked {
+    if let Some((position_id, account_id, is_scpi)) = linked {
+        if !is_scpi {
+            // The member turned the account into another type and keeps it by hand since. The link
+            // stays, so the fund gets no second account and turning it back resumes the sync.
+            return Ok(Outcome::Ignored);
+        }
         let complete = apply(conn, position_id, account_id, fund, now).await?;
         claimed.insert(account_id);
         return Ok(if complete {

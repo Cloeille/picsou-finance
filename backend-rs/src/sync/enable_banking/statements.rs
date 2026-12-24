@@ -28,11 +28,11 @@ use super::entries::Statement;
 use super::error::EbError;
 use super::service::AskedTransactions;
 use super::wire::fingerprint;
-use crate::db::{self, DbHandle};
+use crate::db::{self, DbFromRow, DbHandle};
 use crate::ledger::accounts;
 use crate::ledger::bank_import::TransactionData;
-use crate::ledger::categorize::{self, TRANSFER_SLUG};
-use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind};
+use crate::ledger::categorize::{self, CategorizationContext, TRANSFER_SLUG};
+use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind, NewTransaction};
 
 /// What a sync writes once the statements of each card are folded together.
 pub(super) struct Folded {
@@ -52,8 +52,12 @@ pub(super) struct Card {
     pub generated_names: Vec<String>,
     /// The latest statement: its amount (positive) and debit date.
     pub due: Option<(Decimal, NaiveDate)>,
-    /// Statements debited on or before today: debit date and the (negative) amount debited.
-    pub settled: Vec<(NaiveDate, Decimal)>,
+    /// The latest statement's currency: the folded account takes it when the fold gives the card a
+    /// balance.
+    pub currency: String,
+    /// Statements debited on or before today: debit date, the (negative) amount debited and the
+    /// currency the statement is in.
+    pub settled: Vec<(NaiveDate, Decimal, String)>,
 }
 
 impl Card {
@@ -64,6 +68,16 @@ impl Card {
 
 /// One statement of a card, with the operations asked for it.
 type Member = (AccountData, CardStatement, Option<AskedTransactions>);
+
+/// The currency a statement's balance is in: the card account's, or EUR when the bank omits it.
+fn card_currency(data: &AccountData) -> String {
+    data.currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .unwrap_or("EUR")
+        .to_uppercase()
+}
 
 /// Folds the statements of each card into one entry, keeping every other entry as it is. The
 /// folded entry is the latest statement's, with the operations of all of them and, as its
@@ -109,8 +123,9 @@ pub(super) fn fold(
         let mut generated_names = Vec::new();
         let mut since: Option<NaiveDate> = None;
         let mut rows = Vec::new();
+        let mut fallbacks: Vec<Option<String>> = Vec::new();
         let mut any_asked = false;
-        for (d, statement, a) in &members {
+        for (index, (d, statement, a)) in members.iter().enumerate() {
             if statement.debit_date > today {
                 // A pending statement without a readable balance leaves the stored one as is.
                 owed = owed.zip(d.balance).map(|(sum, b)| sum + b);
@@ -120,7 +135,7 @@ pub(super) fn fold(
                 // Tagged only once the statement's purchases are imported (its transactions
                 // answered with at least one): tagging the debit while they are missing, or on an
                 // empty answer, would drop both from the budget.
-                settled.push((statement.debit_date, amount));
+                settled.push((statement.debit_date, amount, card_currency(d)));
             }
             if let Some(name) = &d.legacy_name {
                 generated_names.push(name.clone());
@@ -128,13 +143,24 @@ pub(super) fn fold(
             if let Some(a) = a {
                 any_asked = true;
                 since = Some(since.map_or(a.since, |s| s.min(a.since)));
-                // Two statements asked from the same day may both list an operation near their
-                // boundary: it is one operation of the card, kept once. Only a copy from another
-                // statement is dropped, one for one: two identical purchases within one statement
-                // are two purchases, as the importer keeps them.
+                // The latest statement's operations import into the folded account, whose currency
+                // they take when the bank sends none; an older statement's keep their own, so they
+                // are not re-denominated in the latest one's. Two statements asked from the same
+                // day may both list an operation near their boundary: it is one operation of the
+                // card, kept once. Only a copy from another statement is dropped, one for one: two
+                // identical purchases within one statement are two purchases, as the importer
+                // keeps them.
+                let currency = card_currency(d);
                 let earlier = rows.len();
                 let mut claimed = vec![false; earlier];
                 for row in &a.rows {
+                    let mut row = row.clone();
+                    row.currency = row
+                        .currency
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|c| !c.is_empty())
+                        .map(str::to_uppercase);
                     let copy = (0..earlier).find(|&i| {
                         let r: &TransactionData = &rows[i];
                         !claimed[i]
@@ -143,13 +169,37 @@ pub(super) fn fold(
                             && r.date == row.date
                             && r.amount == row.amount
                             && r.description == row.description
-                            && r.currency == row.currency
+                            // A row with no currency of its own takes its account's, so it
+                            // matches a copy the bank reported in any currency.
+                            && (r.currency.is_none()
+                                || row.currency.is_none()
+                                || r.currency == row.currency)
                     });
                     match copy {
-                        Some(i) => claimed[i] = true,
-                        None => rows.push(row.clone()),
+                        Some(i) => {
+                            claimed[i] = true;
+                            // The bank named the operation's currency in one statement and not
+                            // the other: the copy kept takes what it reported, rather than the
+                            // account's currency at import.
+                            if rows[i].currency.is_none() {
+                                rows[i].currency.clone_from(&row.currency);
+                            }
+                        }
+                        None => {
+                            rows.push(row);
+                            fallbacks.push((index > 0).then(|| currency.clone()));
+                        }
                     }
                 }
+            }
+        }
+        // A currency-less operation of an older statement takes that statement's currency; one of
+        // the latest statement (the folded account) stays currency-less and takes the account's at
+        // import. Applied after matching so an older fallback never overrides a reported currency
+        // or a newer copy's account currency.
+        for (row, fallback) in rows.iter_mut().zip(fallbacks) {
+            if row.currency.is_none() {
+                row.currency = fallback;
             }
         }
         let (latest, latest_statement, _) = &members[0];
@@ -163,6 +213,7 @@ pub(super) fn fold(
             due: latest
                 .balance
                 .map(|b| (b.abs(), latest_statement.debit_date)),
+            currency: card_currency(latest),
             settled,
         };
         let mut entry = latest.clone();
@@ -404,27 +455,56 @@ pub(super) async fn finish(
     if account.card_nature.is_none() {
         account.card_nature = Some(CardNature::DeferredDebit);
     }
-    if let Some((amount, date)) = card.due {
+    // The due is shown in the account's currency, and the bank sends no rate from a statement's:
+    // one in another currency is no due for this card.
+    if let Some((amount, date)) = card.due
+        && card.currency.eq_ignore_ascii_case(&account.currency)
+    {
         account.payment_due_amount = Some(amount);
         account.payment_due_date = Some(date);
     }
     Ok(Some(accounts::update(&mut *conn, &account, now).await?))
 }
 
-/// A settlement candidate: id, account, label, category, day and bank reference.
-type Candidate = (i64, i64, String, Option<i64>, NaiveDate, Option<String>);
+#[derive(DbFromRow)]
+struct SettlementRow {
+    id: i64,
+    account_id: i64,
+    description: String,
+    category_id: Option<i64>,
+    category_manual: bool,
+    counterparty: Option<String>,
+    date: NaiveDate,
+    amount: Decimal,
+    external_transaction_id: Option<String>,
+    native_currency: String,
+}
 
-/// A current-account operation a settlement may be: id, account, label, category, date, amount
-/// and bank reference.
-type SettlementRow = (
-    i64,
-    i64,
-    String,
-    Option<i64>,
-    NaiveDate,
-    Decimal,
-    Option<String>,
-);
+impl SettlementRow {
+    fn same_operation(&self, other: &Self) -> bool {
+        self.external_transaction_id.is_some()
+            && self.external_transaction_id == other.external_transaction_id
+            && self.account_id == other.account_id
+            && self.date == other.date
+            && self.description == other.description
+    }
+
+    fn can_tag(&self, categories: &CategorizationContext) -> bool {
+        if self.category_manual {
+            return false;
+        }
+        if self.category_id.is_none() {
+            return true;
+        }
+        // A statement can arrive after its debit. Only replace a category the importer
+        // can reproduce, so even older choices without a manual marker survive.
+        let mut debit =
+            NewTransaction::new(self.account_id, self.date, &self.description, self.amount);
+        debit.counterparty.clone_from(&self.counterparty);
+        categorize::auto_categorize(&mut debit, categories);
+        debit.category_id == self.category_id
+    }
+}
 
 /// Days a one-resource card's statement closes at least before its debit date: more than a long
 /// weekend, which a bank booking on the next business day groups on one date (observed at
@@ -438,24 +518,24 @@ const SETTLEMENT_SLACK_DAYS: u64 = 3;
 const GENERIC_NAME: &str = "Account";
 
 /// Tags the current-account debit of each settled statement as an internal transfer: the debit
-/// day, exactly the statement's amount, on a non-card account of the same connection, still
-/// uncategorised and synced. All the candidates must be one operation (one account, one label):
-/// the same debit imported twice is still that debit, two different ones are left alone. Whether
-/// each statement's debit was found, in order.
+/// day, exactly the statement's amount in the statement's currency, on a non-card account of the
+/// same connection, synced and without a manual category. All the candidates must be one
+/// operation (one account, one label): the same debit imported twice is still that debit, two
+/// different ones are left alone. Whether each statement's debit was found, in order.
 pub(super) async fn tag_settlements(
     conn: &mut DbHandle<'_>,
-    settled: &[(NaiveDate, Decimal)],
+    settled: &[(NaiveDate, Decimal, String)],
     requisition_id: i64,
     member_id: i64,
-    now: DateTime<Utc>,
+    categories: &CategorizationContext,
 ) -> Result<Vec<bool>, EbError> {
     let mut found = vec![false; settled.len()];
     if settled.is_empty() {
         return Ok(found);
     }
-    let transfer = categorize::categories_by_slug_on(&mut *conn, member_id, now)
-        .await?
-        .remove(TRANSFER_SLUG)
+    let transfer = categories
+        .categories_by_slug
+        .get(TRANSFER_SLUG)
         .filter(|c| c.kind == CategoryKind::Transfer);
     if transfer.is_none() {
         // The debits are still looked for: a card's payment due follows the one found.
@@ -466,12 +546,13 @@ pub(super) async fn tag_settlements(
     let (mut tagged, mut left) = (0, 0);
     // A debit pays one statement: once taken, a later statement of the same pass looks further.
     let mut used: Vec<i64> = Vec::new();
-    for (index, (date, amount)) in settled.iter().enumerate() {
+    for (index, (date, amount, statement_currency)) in settled.iter().enumerate() {
         // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
-        // `-120.00000000` differ. Only a current account pays a card.
+        // `-120.00000000` differ. Only a current account pays a card, and only in the currency
+        // the card is debited in.
         let rows: Vec<SettlementRow> = db::query_as(
-            "SELECT t.id, t.account_id, t.description, t.category_id, t.date, t.amount, \
-             t.external_transaction_id FROM transaction t \
+            "SELECT t.id, t.account_id, t.description, t.category_id, t.category_manual, t.counterparty, t.date, t.amount, \
+             t.external_transaction_id, t.native_currency FROM transaction t \
              JOIN account a ON a.id = t.account_id \
              WHERE a.requisition_id = $1 AND a.member_id = $2 AND a.deleted_at IS NULL \
              AND a.type = 'CHECKING' AND t.is_manual = false AND t.date BETWEEN $3 AND $4",
@@ -486,55 +567,55 @@ pub(super) async fn tag_settlements(
         // holding the amount is the settlement.
         let matching: Vec<_> = rows
             .into_iter()
-            .filter(|(id, .., value, _)| value == amount && !used.contains(id))
-            .collect();
-        let nearest = matching
-            .iter()
-            .map(|(_, _, _, _, day, ..)| (*day - *date).num_days().abs())
-            .min();
-        let candidates: Vec<Candidate> = matching
-            .into_iter()
-            .filter(|(_, _, _, _, day, ..)| Some((*day - *date).num_days().abs()) == nearest)
-            .map(|(id, account, label, category, day, _, reference)| {
-                (id, account, label, category, day, reference)
+            .filter(|row| {
+                // A row stored before the currency was read carries the column's EUR default.
+                let stored = row.native_currency.trim();
+                let stored = if stored.is_empty() { "EUR" } else { stored };
+                row.amount == *amount
+                    && stored.eq_ignore_ascii_case(statement_currency.trim())
+                    && !used.contains(&row.id)
             })
             .collect();
-        // One debit, or copies of one: the same bank reference on the same account, day and
-        // label. Two debits that only share an amount, a day and a label are left alone, as are
-        // two on either side of the debit date.
+        let distance = |row: &SettlementRow| (row.date - *date).num_days().abs();
+        let nearest = matching.iter().map(distance).min();
+        let candidates: Vec<_> = matching
+            .into_iter()
+            .filter(|row| Some(distance(row)) == nearest)
+            .collect();
+        // Copies need the same bank reference, account, day and label. Two independent
+        // debits on equally near days remain ambiguous.
         let one_operation = match candidates.as_slice() {
-            [_] => true,
-            [(_, account, label, _, day, Some(reference)), rest @ ..] => {
-                rest.iter().all(|(_, a, l, _, d, r)| {
-                    a == account
-                        && l == label
-                        && d == day
-                        && r.as_deref() == Some(reference.as_str())
-                })
-            }
-            _ => false,
+            [first, rest @ ..] => rest.iter().all(|other| first.same_operation(other)),
+            [] => false,
         };
         if !one_operation {
             left += 1;
             continue;
         }
-        // A debit the member put in another category was no settlement.
-        found[index] = candidates.iter().all(|(_, _, _, category, ..)| {
-            category.is_none_or(|c| transfer.as_ref().is_some_and(|t| t.id == c))
-        });
+        used.extend(candidates.iter().map(|row| row.id));
+        let already_tagged =
+            |row: &SettlementRow| transfer.is_some_and(|t| row.category_id == Some(t.id));
+        found[index] = candidates
+            .iter()
+            .all(|row| already_tagged(row) || row.can_tag(categories));
+        let Some(transfer) = transfer.filter(|_| found[index]) else {
+            continue;
+        };
         let mut changed = false;
-        for (id, _, _, category, ..) in &candidates {
-            used.push(*id);
-            if let (None, Some(transfer)) = (category, &transfer) {
-                db::query(
-                    "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_id IS NULL",
-                )
-                .bind(*id)
-                .bind(transfer.id)
-                .execute(&mut *conn)
-                .await?;
-                changed = true;
-            }
+        for row in candidates.iter().filter(|row| !already_tagged(row)) {
+            // A manual edit can commit between selection and update.
+            let written = db::query(
+                "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_manual = false \
+                 AND (category_id IS NULL OR category_id = $3)",
+            )
+            .bind(row.id)
+            .bind(transfer.id)
+            .bind(row.category_id)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+            found[index] &= written > 0;
+            changed |= written > 0;
         }
         if changed {
             tagged += 1;
@@ -548,11 +629,15 @@ pub(super) async fn tag_settlements(
 
 /// A deferred-debit card published as one resource (Boursorama) books every operation on its
 /// statement's debit date, the pending ones too: the operations of a debit date before today (on
-/// the day, the forecast still shows it to come), all imported, bought over several days and at
-/// least [`STATEMENT_CLOSE_DAYS`] before it, are a settled statement. Debit date and the (negative)
-/// amount debited; none unless an operation is already booked on a future debit date. A bank
-/// booking each purchase on its day, or the next business day, has no such statement.
-pub(super) fn settled_of(statements: &[Statement], today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
+/// the day, the forecast still shows it to come), all imported in one currency, bought over
+/// several days and at least [`STATEMENT_CLOSE_DAYS`] before it, are a settled statement. Debit
+/// date, the (negative) amount debited and its currency; none unless an operation is already
+/// booked on a future debit date. A bank booking each purchase on its day, or the next business
+/// day, has no such statement.
+pub(super) fn settled_of(
+    statements: &[Statement],
+    today: NaiveDate,
+) -> Vec<(NaiveDate, Decimal, String)> {
     let closed = |last: NaiveDate, debit: NaiveDate| {
         last.checked_add_days(Days::new(STATEMENT_CLOSE_DAYS))
             .is_some_and(|closed| closed <= debit)
@@ -564,12 +649,15 @@ pub(super) fn settled_of(statements: &[Statement], today: NaiveDate) -> Vec<(Nai
         .iter()
         .filter(|s| {
             s.debit_date < today
-                && s.booked
                 && s.amount < Decimal::ZERO
                 && s.purchased
                     .is_some_and(|(first, last)| first < last && closed(last, s.debit_date))
         })
-        .map(|s| (s.debit_date, s.amount))
+        .filter_map(|s| {
+            s.currency
+                .as_ref()
+                .map(|currency| (s.debit_date, s.amount, currency.clone()))
+        })
         .collect()
 }
 
@@ -600,13 +688,17 @@ mod tests {
         text.parse().unwrap()
     }
 
-    /// Debited on January `d`, bought from 20 to 27 December.
-    fn statement(d: u32, debited: &str, booked: bool) -> Statement {
+    /// Debited on January `d`, bought from 20 to 27 December, in `currency` when imported.
+    fn statement(d: u32, debited: &str, currency: Option<&str>) -> Statement {
         let december = |d| NaiveDate::from_ymd_opt(2025, 12, d).unwrap();
         Statement {
             debit_date: day(d),
-            amount: amount(debited),
-            booked,
+            amount: if currency.is_some() {
+                amount(debited)
+            } else {
+                Decimal::ZERO
+            },
+            currency: currency.map(str::to_owned),
             purchased: Some((december(20), december(27))),
         }
     }
@@ -614,27 +706,30 @@ mod tests {
     #[test]
     fn a_booked_statement_debited_before_today_is_settled_once_one_is_booked_ahead() {
         let mut statements = vec![
-            statement(2, "-10", true),
-            statement(14, "-20", true),
-            statement(15, "-25", true),
-            statement(5, "-30", false),
+            statement(2, "-10", Some("EUR")),
+            statement(14, "-20", Some("EUR")),
+            statement(15, "-25", Some("EUR")),
+            statement(5, "-30", None),
             // A weekend's purchases booked on Monday: no statement.
             Statement {
                 purchased: Some((day(10), day(11))),
-                ..statement(12, "-40", true)
+                ..statement(12, "-40", Some("EUR"))
             },
             // One purchase day (a subscription), and refunds netting to a credit: no statement.
             Statement {
                 purchased: Some((day(1), day(1))),
-                ..statement(9, "-50", true)
+                ..statement(9, "-50", Some("EUR"))
             },
-            statement(8, "60", true),
+            statement(8, "60", Some("EUR")),
         ];
         assert_eq!(settled_of(&statements, day(15)), []);
-        statements.push(statement(31, "-5", false));
+        statements.push(statement(31, "-5", None));
         assert_eq!(
             settled_of(&statements, day(15)),
-            [(day(2), amount("-10")), (day(14), amount("-20"))]
+            [
+                (day(2), amount("-10"), "EUR".to_owned()),
+                (day(14), amount("-20"), "EUR".to_owned())
+            ]
         );
     }
 

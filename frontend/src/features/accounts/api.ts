@@ -1,6 +1,14 @@
 import { api } from '@/lib/api-client'
 import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
+/** The line a price chart draws: its account and ticker. */
+export type PriceLine = { accountId: number; ticker: string | null }
+
+function lineParams(line: PriceLine | null | undefined) {
+  if (!line) return {}
+  return line.ticker ? { accountId: line.accountId, line: line.ticker } : { accountId: line.accountId }
+}
+
 export const accountsApi = {
   list: () => api.get<Account[]>('/accounts').then(r => r.data),
   get: (id: number) => api.get<Account>(`/accounts/${id}`).then(r => r.data),
@@ -30,13 +38,21 @@ export const accountsApi = {
     api.get<Record<string, number>>('/prices', { params: { tickers: tickers.join(',') } }).then(r => r.data),
   preciousMetals: () =>
     api.get<PreciousMetalProduct[]>('/prices/precious-metals').then(r => r.data),
-  priceHistory: (ticker: string, months: number = 12) =>
-    api.get<Array<{ date: string; priceEur: number }>>(`/prices/${ticker}/history`, { params: { months } }).then(r => r.data),
-  priceIntraday: (ticker: string) =>
-    api.get<Array<{ timestamp: string; priceEur: number }>>(`/prices/${ticker}/intraday`).then(r => r.data),
-  securityInsight: (ticker: string, name?: string | null) =>
+  // `line` names the line drawn, its account and ticker: the owner's price alias (#1034) of that
+  // line fills the days it has no price of its own, those points carrying `followed`, the
+  // instrument followed. Without it, only the instrument's own prices.
+  priceHistory: (ticker: string, months: number = 12, line?: PriceLine | null) =>
+    api.get<Array<{ date: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/history`, {
+      params: { months, ...lineParams(line) },
+    }).then(r => r.data),
+  priceIntraday: (ticker: string, line?: PriceLine | null) =>
+    api.get<Array<{ timestamp: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/intraday`, {
+      params: line ? lineParams(line) : undefined,
+    }).then(r => r.data),
+  // With `line`, the instrument the line's price follows stands in when its own insight is empty.
+  securityInsight: (ticker: string, name?: string | null, line?: PriceLine | null) =>
     api.get<SecurityInsight>(`/securities/${encodeURIComponent(ticker)}/insight`, {
-      params: name ? { name } : undefined,
+      params: name || line ? { ...(name ? { name } : {}), ...lineParams(line) } : undefined,
     }).then(r => r.data),
   addSnapshot: (id: number, balance: number, date: string) =>
     api.post<BalanceSnapshot>(`/accounts/${id}/history`, { balance, date }).then(r => r.data),

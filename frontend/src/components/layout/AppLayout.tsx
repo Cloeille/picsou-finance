@@ -17,6 +17,7 @@ import { DesktopUpdateBanner } from '@/components/shared/DesktopUpdateBanner'
 import { TelemetryRuntime } from '@/components/shared/TelemetryRuntime'
 import { InstanceStatusDialog } from '@/components/shared/InstanceStatusDialog'
 import { TelemetryConsentDialog } from '@/components/shared/TelemetryConsentDialog'
+import { useProfileStore } from '@/stores/profile-store'
 
 /**
  * The app frame: Astryx's AppShell with the menu at the side from 1024 px. Below that, a top bar
@@ -30,6 +31,7 @@ import { TelemetryConsentDialog } from '@/components/shared/TelemetryConsentDial
 export function AppLayout() {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const activeMemberId = useProfileStore((s) => s.activeMemberId)
   // AppShell's own switch point (`breakpoint: 'lg'`): the top bar exists only without the menu.
   const compact = useMediaQuery('(width < 1024px)')
   useHideAmountsShortcut()
@@ -42,6 +44,7 @@ export function AppLayout() {
         topNav={compact ? (
           <TopNav
             label={t('nav.topBar')}
+            className="px-4 md:px-6"
             heading={<Link to="/" className="block rounded-md"><PicsouWordmark className="h-6" /></Link>}
             endContent={<PrivacyToggle />}
           />
@@ -53,10 +56,14 @@ export function AppLayout() {
             tables). Without it they are placed against the window and, below the fold, stretch
             the document, which then scrolls too. Below 1024 px the 5rem bottom padding holds the
             fixed tab bar (57 px) and leaves the last card at least 16 px above it, plus the
-            safe area (e2e/mobile-layout). */}
-        <div className="relative mx-auto flex min-h-full w-full max-w-7xl flex-col px-4 pt-4 pb-[calc(5rem+env(safe-area-inset-bottom))] md:px-6 lg:px-8 lg:pt-6 lg:pb-8">
+            safe area (e2e/mobile-layout). The sides add the safe area to their gutter as
+            AppShell does around the top bar: a phone held sideways keeps the page clear of its
+            camera cutout and in line with the logo. */}
+        <div className="relative mx-auto flex min-h-full w-full max-w-7xl flex-col pt-4 pr-[calc(1rem+env(safe-area-inset-right))] pb-[calc(5rem+env(safe-area-inset-bottom))] pl-[calc(1rem+env(safe-area-inset-left))] md:pr-[calc(1.5rem+env(safe-area-inset-right))] md:pl-[calc(1.5rem+env(safe-area-inset-left))] lg:px-8 lg:pt-6 lg:pb-8">
           <DesktopUpdateBanner />
-          <Outlet />
+          {/* Another profile gets a page of its own: a draft, or the figures a list keeps while it
+              loads the next ones, belong to the member they were read for. */}
+          <Outlet key={activeMemberId ?? 'own'} />
         </div>
       </AppShell>
       <MobileBottomNav menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />

@@ -248,11 +248,10 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
     let mut tx = state.db.begin().await?;
     for mut row in repo::uncategorized(&mut tx, member_id).await? {
         let before = row.clone();
-        if categorize::auto_categorize(&mut row, &ctx) {
+        let categorized = categorize::auto_categorize(&mut row, &ctx);
+        if row != before && repo::save_automatic_categorization(&mut tx, &row).await? && categorized
+        {
             assigned += 1;
-        }
-        if row != before {
-            repo::save_categorization(&mut tx, &row).await?;
         }
     }
     tx.commit().await?;
@@ -272,8 +271,6 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
             "Internal transfer pairing failed during recategorize for member {member_id}: {e}"
         ),
     }
-    // As after a sync: no copy is paired, and a purchase pairing took gives its copy back.
-    leave_paypal_copies_out(state, member_id).await;
     Ok(assigned)
 }
 

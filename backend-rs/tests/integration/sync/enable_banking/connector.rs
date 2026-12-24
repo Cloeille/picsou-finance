@@ -207,6 +207,42 @@ async fn a_stored_key_id_wins_over_the_application_id() {
 }
 
 #[tokio::test]
+async fn institution_search_ignores_accents_but_keeps_distinct_bank_ids() {
+    let b = bank().await;
+    Mock::given(method("GET"))
+        .and(path("/aspsps"))
+        .and(query_param("country", "FR"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aspsps": [
+            {"name": "Crédit Test"}, {"name": "Credit Test"}, {"name": "Other Bank"}
+        ]})))
+        .mount(&b.server)
+        .await;
+
+    // Unaccented, precomposed and decomposed input must return the same two choices.
+    for query in ["CREDIT", "cr%C3%A9dit", "cre%CC%81dit"] {
+        let response = b
+            .admin
+            .get(&format!("/api/sync/institutions?query={query}&country=FR"))
+            .send()
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        let rows = response.json();
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{query}");
+        assert_eq!(rows[0]["id"], "Crédit Test::FR::personal");
+        assert_eq!(rows[0]["name"], "Crédit Test");
+        assert_eq!(rows[1]["id"], "Credit Test::FR::personal");
+    }
+
+    let marks = b
+        .admin
+        .get("/api/sync/institutions?query=%CC%81&country=FR")
+        .send()
+        .await;
+    assert_eq!(marks.status, StatusCode::OK);
+    assert_eq!(marks.json(), json!([]));
+}
+
+#[tokio::test]
 async fn institution_search_caps_the_result_at_thirty() {
     let b = bank().await;
     let aspsps: Vec<Value> = (0..40)

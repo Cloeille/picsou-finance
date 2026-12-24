@@ -31,10 +31,13 @@ resync never changes the type, so that choice is kept. The reported balance is s
 snapshotted in EUR through the existing FX path.
 
 Posted transactions from the same response go through `BankTransactionImportService.importProvided`,
-which dedups on the provider id and cuts a description longer than 255 characters to fit the
+which dedups on the provider id, whatever the currency (the bridge names one for the whole
+account and can correct it, and the rows already stored stay the same operations), and cuts a description longer than 255 characters to fit the
 ledger column. The download always asks for the shared history window, clamped to 89 days on the
 UTC date: the bridge rejects an inclusive 90-day span, and `start-date` is sent as midnight UTC.
-Every account shares that one response; rows already stored are dropped.
+Every account shares that one response. Only newly posted rows go through the member's budget
+rules and merchant matching. Exact counterparty rules use the optional `payee` field.
+Without it, keyword rules can still match the description. A resync preserves manual choices.
 
 The claim URL and the access URL must be `https://beta-bridge.simplefin.org`, on the default port
 or 443. Any other scheme, host or port is refused before a request is sent, so a pasted token

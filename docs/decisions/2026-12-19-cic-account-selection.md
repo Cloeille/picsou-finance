@@ -36,7 +36,7 @@ until a member saves a selection or signs in with approval enabled.
 
 ## Consequences
 
-PostgreSQL V174 and SQLite V21 add empty tables. Pausing hides the account and
+PostgreSQL V179 and SQLite V26 add empty tables. Pausing hides the account and
 stops importing balances, closing it at zero and copying the last balance daily.
 Ordinary hidden accounts still receive updates. The bank continues to supply
 the entire page, including rows the member has chosen to skip.

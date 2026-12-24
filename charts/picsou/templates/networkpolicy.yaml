@@ -14,10 +14,13 @@ spec:
   podSelector:
     matchLabels:
       {{- include "picsou.selectorLabels" (dict "ctx" $ "component" $name) | nindent 6 }}
-  {{- $amexEgress := and (eq $name "amex-auth") $.Values.networkPolicy.amexEgress.enabled }}
+  {{- /* Sidecars a member drives a real browser in get the restricted egress policy. */}}
+  {{- $egressKeys := dict "amex-auth" "amexEgress" "revolut-auth" "revolutEgress" }}
+  {{- $egress := get $.Values.networkPolicy (get $egressKeys $name | default "") | default dict }}
+  {{- $restrictEgress := $egress.enabled | default false }}
   policyTypes:
     - Ingress
-    {{- if $amexEgress }}
+    {{- if $restrictEgress }}
     - Egress
     {{- end }}
   ingress:
@@ -28,14 +31,14 @@ spec:
       ports:
         - port: http
           protocol: TCP
-  {{- if $amexEgress }}
+  {{- if $restrictEgress }}
   {{- /* A member drives a real browser in this pod: it may reach the public internet on 443
          and DNS, never the node, the cloud metadata service, other pods or services. */}}
   egress:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.amexEgress.dnsNamespace }}
+              kubernetes.io/metadata.name: {{ $egress.dnsNamespace }}
       ports:
         - port: 53
           protocol: UDP
@@ -45,7 +48,7 @@ spec:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              {{- range (concat (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "100.64.0.0/10" "127.0.0.0/8") $.Values.networkPolicy.amexEgress.extraBlockedCidrs) }}
+              {{- range (concat (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "100.64.0.0/10" "127.0.0.0/8") ($egress.extraBlockedCidrs | default (list))) }}
               - {{ . }}
               {{- end }}
         - ipBlock:

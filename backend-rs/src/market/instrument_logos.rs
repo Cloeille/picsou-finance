@@ -24,10 +24,12 @@ use url::{Position, Url};
 use crate::clock::AppClock;
 use crate::db::{self, Db};
 use crate::ledger::holdings;
+use crate::ledger::instrument::is_isin;
 use crate::ledger::model::AccountType;
 
 use super::coingecko::CoinGecko;
 use super::cooldown::YahooCooldown;
+use super::openfigi::OpenFigi;
 use super::quote_page::{self, QuotePage};
 use super::yahoo::{PATH_SEGMENT, YahooFinance, transport_message};
 
@@ -66,6 +68,14 @@ pub enum Miss {
     RateLimited,
 }
 
+/// The market clients a pass shares with the price path.
+pub struct SharedClients {
+    pub cooldown: Arc<YahooCooldown>,
+    pub coingecko: Arc<CoinGecko>,
+    /// Resolves an ISIN a price alias follows to the symbol whose page carries its mark.
+    pub openfigi: Arc<OpenFigi>,
+}
+
 /// The instance's logo resolver (state.market.instrument_logos()).
 pub struct InstrumentLogos {
     db: Db,
@@ -75,6 +85,7 @@ pub struct InstrumentLogos {
     image_base_url: String,
     cooldown: Arc<YahooCooldown>,
     coingecko: Arc<CoinGecko>,
+    openfigi: Arc<OpenFigi>,
 }
 
 impl InstrumentLogos {
@@ -86,8 +97,7 @@ impl InstrumentLogos {
         http: reqwest::Client,
         page_base_url: &str,
         image_base_url: &str,
-        cooldown: Arc<YahooCooldown>,
-        coingecko: Arc<CoinGecko>,
+        shared: SharedClients,
     ) -> Self {
         Self {
             db,
@@ -95,8 +105,9 @@ impl InstrumentLogos {
             http,
             page_base_url: page_base_url.trim_end_matches('/').to_owned(),
             image_base_url: image_base_url.trim_end_matches('/').to_owned(),
-            cooldown,
-            coingecko,
+            cooldown: shared.cooldown,
+            coingecko: shared.coingecko,
+            openfigi: shared.openfigi,
         }
     }
 
@@ -116,10 +127,36 @@ impl InstrumentLogos {
             if i > 0 {
                 tokio::time::sleep(PACING).await;
             }
-            match self.lookup(ticker).await {
+            // A price alias may follow an ISIN (#1034): its mark is the one of the symbol that
+            // quotes it, stored under the ISIN the lines follow.
+            let symbol = if is_isin(ticker) {
+                // The symbol is verified on Yahoo: while it pauses, nothing is asked or recorded.
+                if self.cooldown.active() {
+                    return Ok(stored);
+                }
+                let resolved = self.openfigi.resolve_uncached(ticker).await.ticker;
+                // A 429 while verifying the symbol arms the cooldown: the answer is no verdict.
+                if self.cooldown.active() {
+                    return Ok(stored);
+                }
+                if resolved.eq_ignore_ascii_case(ticker) {
+                    // No quoted symbol yet, or OpenFIGI did not answer: asked again later.
+                    self.record(ticker, "FAILED", None).await?;
+                    continue;
+                }
+                resolved
+            } else {
+                ticker.clone()
+            };
+            match self.lookup(&symbol).await {
                 Ok(mark) => {
                     self.record(ticker, "STORED", Some(&mark)).await?;
                     stored += 1;
+                }
+                // A symbol resolved from an ISIN may be OpenFIGI's unverified pick (Yahoo did not
+                // answer its probe): its miss settles nothing, the ISIN is asked again later.
+                Err(Miss::Absent(_)) if symbol != *ticker => {
+                    self.record(ticker, "FAILED", None).await?
                 }
                 Err(Miss::Absent(_)) => self.record(ticker, "ABSENT", None).await?,
                 Err(Miss::Unavailable(reason)) => {
@@ -148,19 +185,29 @@ impl InstrumentLogos {
         Ok(stored)
     }
 
-    /// Held, quoted, not crypto, and never answered for (or answered with a failure long enough
-    /// ago), capped at BATCH. Sorted so a capped pass is deterministic.
+    /// Held or followed by a price alias, quoted, not crypto, and never answered for (or answered
+    /// with a failure long enough ago), capped at BATCH. Sorted so a capped pass is deterministic.
     ///
     /// A recorded price is the proof that a ticker is a real quoted symbol, before a quote-page
     /// request is spent on it: a fund code or a cash line no provider can price never has one.
+    /// An instrument an alias follows has its prices fetched like a held line's, so a line that
+    /// follows one nobody holds directly can show its mark (#1034).
     pub async fn due_tickers(&self) -> sqlx::Result<Vec<String>> {
         let in_crypto_accounts =
             upper(holdings::distinct_tickers(&self.db, Some((AccountType::Crypto, false))).await?);
         let mut candidates = upper(holdings::distinct_tickers(&self.db, None).await?);
+        let (followed_isins, followed_symbols): (BTreeSet<String>, BTreeSet<String>) =
+            crate::accounts::price_alias::all_targets(&self.db)
+                .await?
+                .into_iter()
+                .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t))
+                .partition(|t| is_isin(t));
+        candidates.extend(followed_symbols);
         candidates.retain(|t| !in_crypto_accounts.contains(t) && YahooFinance::supports(t));
         // The same split the price path makes: a coin never reaches the equity page.
         let coins = self.coingecko.coin_ids(&candidates).await;
         candidates.retain(|t| !coins.contains_key(t));
+        candidates.extend(followed_isins);
         if candidates.is_empty() {
             return Ok(Vec::new());
         }

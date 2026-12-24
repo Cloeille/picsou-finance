@@ -14,12 +14,15 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { CaretUpDown, Shield, SignOut, UserCircle } from '@phosphor-icons/react'
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
+import { readAsNewProfile } from '@/features/family/profile-switch'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
 import { useLogout } from '@/features/auth/hooks'
+import { isChristmasSeason } from '@/lib/christmas'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
+import { ChristmasTree } from '@/components/christmas/ChristmasTree'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { settingsPath } from '@/pages/settings/settings-paths'
 import { HOUSEHOLD_NAV_ITEMS, NAV_ITEMS, isNavActive, type NavEntry } from './sidebar-nav-items'
@@ -97,7 +100,7 @@ function AccountMenu() {
     if (!canSwitchProfile || !familyMembersLoaded || activeMemberId == null) return
     if (!switchableMembers.some((member) => member.id === activeMemberId)) {
       setActiveMember(null)
-      void queryClient.invalidateQueries()
+      readAsNewProfile(queryClient)
     }
   }, [canSwitchProfile, familyMembersLoaded, activeMemberId, switchableMembers, setActiveMember, queryClient])
 
@@ -106,7 +109,7 @@ function AccountMenu() {
     if (nextMemberId !== null && !Number.isFinite(nextMemberId)) return
     if (nextMemberId === activeMemberId) return
     setActiveMember(nextMemberId)
-    void queryClient.invalidateQueries()
+    readAsNewProfile(queryClient)
   }
 
   const showSwitcher = canSwitchProfile && (switchableMembers.length > 0 || activeMemberId != null)
@@ -180,16 +183,26 @@ function AccountMenu() {
  */
 export function AppSidebar() {
   const { t } = useTranslation()
+  const christmas = useAppStore((s) => s.christmasMode) !== 'off' && isChristmasSeason(new Date())
   return (
     <SideNav
       header={
-        <Link to="/" className="block w-fit rounded-md px-2 pt-1 pb-3">
+        // From 1024 px the menu stands beside the page: 16 px more above the wordmark sets it on
+        // the page title's line (the page starts 24 px down, the menu 8), and 2 px less under
+        // it brings the first item level with the top of the first card. The drawer of smaller
+        // screens has no page beside it and keeps its own spacing.
+        <Link to="/" className="block w-fit rounded-md px-2 pt-1 pb-3 lg:pt-5 lg:pb-2.5">
           <PicsouWordmark className="h-7" />
         </Link>
       }
       footer={
         <div className="flex flex-col gap-2">
-          <SidebarWhatsNewCard />
+          {/* One block, whose last margin is the card's own: as the card collapses, the tree
+              comes down onto the account row in one move, without a gap left to jump at the end. */}
+          <div className="-mb-2 flex flex-col">
+            {christmas && <ChristmasTree />}
+            <SidebarWhatsNewCard />
+          </div>
           <div className="flex items-center gap-1">
             <AccountMenu />
             {/* Below 1024 px the top bar carries the eye, and this footer sits in the drawer. */}

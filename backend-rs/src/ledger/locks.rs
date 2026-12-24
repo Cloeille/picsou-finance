@@ -12,7 +12,10 @@ use crate::error::AppResult;
 pub enum LockedConnection {
     Cic,
     Corum,
+    Fortuneo,
+    Ibkr,
     Louve,
+    PremiereBrique,
     Yomoni,
 }
 

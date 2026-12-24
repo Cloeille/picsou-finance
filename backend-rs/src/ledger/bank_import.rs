@@ -1,7 +1,7 @@
 //! BankTransactionImportService without the connector fetch: the deduplicating insert of bank
-//! transactions shared by Enable Banking (importFor, EUR rows only) and SimpleFIN
-//! (importProvided, native currency kept). It never edits an existing row, so a manual
-//! category survives every re-sync.
+//! transactions shared by Enable Banking (importFor) and SimpleFIN (importProvided). Each row
+//! keeps the currency the bank reported. It never edits an existing row, so a manual category
+//! survives every re-sync.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::categorize::{self, CategorizationContext};
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, NewTransaction};
 use super::sidecar_import::is_sidecar_key;
@@ -34,6 +35,7 @@ pub struct TransactionData {
     pub external_id: Option<String>,
     pub date: Option<NaiveDate>,
     pub description: Option<String>,
+    pub counterparty: Option<String>,
     pub amount: Option<Decimal>,
     pub currency: Option<String>,
     pub category: Option<String>,
@@ -70,31 +72,36 @@ fn minus_days(date: NaiveDate, days: u64) -> NaiveDate {
         .unwrap_or(NaiveDate::MIN)
 }
 
-/// importFor after the fetch: keeps the EUR rows only (the budget ledger is EUR-only) and
-/// inserts the ones not stored yet. window_start is the date the rows were fetched from.
+/// importFor after the fetch: inserts the rows not stored yet, in the currency the bank reported.
+/// The Budget converts a non-EUR row to euros when it totals, as it does for a SimpleFIN or a
+/// manual row. window_start is the date the rows were fetched from.
 pub async fn import_fetched(
     conn: &mut DbHandle<'_>,
     account: &Account,
     window_start: NaiveDate,
     fetched: &[TransactionData],
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if account.external_account_id.is_none() || fetched.is_empty() {
         return Ok(0);
     }
-    let eur_only: Vec<TransactionData> = fetched
-        .iter()
-        .filter(|d| java_trim(currency_of(d, account)).eq_ignore_ascii_case(DEFAULT_CURRENCY))
-        .cloned()
-        .collect();
-    let to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
+    let mut to_insert = select_new(
+        &mut *conn,
+        account,
+        window_start,
+        fetched,
+        CurrencyScope::Row,
+    )
+    .await?;
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        &mut to_insert,
         fetched.len(),
         window_start,
         now,
+        ctx,
     )
     .await
 }
@@ -107,19 +114,22 @@ pub async fn import_provided(
     today: NaiveDate,
     initial_history_days: u64,
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if fetched.is_empty() {
         return Ok(0);
     }
     let start = window_start(&mut *conn, account.id, today, initial_history_days).await?;
-    let to_insert = select_new(&mut *conn, account, start, fetched).await?;
+    let mut to_insert =
+        select_new(&mut *conn, account, start, fetched, CurrencyScope::Account).await?;
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        &mut to_insert,
         fetched.len(),
         start,
         now,
+        ctx,
     )
     .await
 }
@@ -127,10 +137,11 @@ pub async fn import_provided(
 async fn save_all(
     conn: &mut DbHandle<'_>,
     account: &Account,
-    rows: &[NewTransaction],
+    rows: &mut [NewTransaction],
     fetched: usize,
     since: NaiveDate,
     now: DateTime<Utc>,
+    ctx: &CategorizationContext,
 ) -> sqlx::Result<usize> {
     if rows.is_empty() {
         tracing::debug!(
@@ -138,6 +149,10 @@ async fn save_all(
             account.id
         );
         return Ok(0);
+    }
+    // Only new rows reach this point. A resync must leave manual categories and labels alone.
+    for row in rows.iter_mut() {
+        categorize::auto_categorize(row, ctx);
     }
     // saveAll: all rows or none (a savepoint inside the caller's transaction).
     let mut batch = conn.begin().await?;
@@ -151,23 +166,48 @@ async fn save_all(
     Ok(rows.len())
 }
 
+/// Who names the currency of the rows of a source, which says whether it can tell two rows apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurrencyScope {
+    /// The bank names one for each row (Enable Banking): two currencies are two operations.
+    Row,
+    /// The account has one, stamped on all its rows (SimpleFIN). The bridge can correct it between
+    /// two syncs: the rows already stored are then the same operations, not new ones.
+    Account,
+}
+
+impl CurrencyScope {
+    /// The part of a row's identity its currency makes.
+    fn identity(self, currency: &str) -> String {
+        match self {
+            Self::Row => normalized_currency(currency),
+            Self::Account => String::new(),
+        }
+    }
+}
+
+type StableDateAmountKey = (String, NaiveDate, String, String);
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Fingerprint {
     date: NaiveDate,
     amount: String,
     description: String,
+    currency: String,
 }
 
-/// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; then the same stable id, date and amount when one description extends the other
-/// (see [`re_describes`]); the rest overlaps by content only with rows that carry no stable id
-/// (legacy and sidecar rows, and positional references, see [`is_positional_reference`]), each
-/// stored row consuming at most one incoming row.
+/// The rows of fetched not stored yet. A stable bank id plus content (date, amount, description
+/// and currency) matches one stored row one-for-one; then the same stable id, date, amount and
+/// currency when one description extends the other (see [`re_describes`]); the rest overlaps by
+/// content only with rows that carry no stable id (legacy and sidecar rows, and positional
+/// references, see [`is_positional_reference`]), each stored row consuming at most one incoming
+/// row. The currency counts only where [`CurrencyScope`] says it tells two rows apart.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
     window_start: NaiveDate,
     fetched: &[TransactionData],
+    scope: CurrencyScope,
 ) -> sqlx::Result<Vec<NewTransaction>> {
     if fetched.is_empty() {
         return Ok(Vec::new());
@@ -179,18 +219,19 @@ async fn select_new<'e>(
         .filter(|oldest| *oldest < window_start)
         .unwrap_or(window_start);
     let existing = transactions::synced_for_import(db, account.id, Some(comparison_from)).await?;
-    Ok(select_against(account, &existing, fetched))
+    Ok(select_against(account, &existing, fetched, scope))
 }
 
 fn select_against(
     account: &Account,
     existing: &[transactions::StoredMovement],
     fetched: &[TransactionData],
+    scope: CurrencyScope,
 ) -> Vec<NewTransaction> {
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
-    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), Vec<(usize, String)>> =
+    let mut by_stable_date_amount: HashMap<StableDateAmountKey, Vec<(usize, String)>> =
         HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
@@ -207,15 +248,24 @@ fn select_against(
         {
             stable_ids.insert(bounded_external_transaction_id(id));
         }
-        let fingerprint =
-            content_fingerprint(stored.date, stored.amount, Some(&stored.description));
+        let fingerprint = content_fingerprint(
+            stored.date,
+            stored.amount,
+            Some(&stored.description),
+            &scope.identity(&stored.native_currency),
+        );
         for id in &stable_ids {
             by_stable
                 .entry((id.clone(), fingerprint.clone()))
                 .or_default()
                 .push_back(index);
             by_stable_date_amount
-                .entry((id.clone(), fingerprint.date, fingerprint.amount.clone()))
+                .entry((
+                    id.clone(),
+                    fingerprint.date,
+                    fingerprint.amount.clone(),
+                    fingerprint.currency.clone(),
+                ))
                 .or_default()
                 .push((index, fingerprint.description.clone()));
         }
@@ -238,9 +288,10 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
+        let currency = scope.identity(currency_of(data, account));
         let key = (
             bounded_external_transaction_id(external_id),
-            content_fingerprint(date, amount, data.description.as_deref()),
+            content_fingerprint(date, amount, data.description.as_deref(), &currency),
         );
         if let Some(stored) = consume_next(by_stable.get_mut(&key), &consumed_existing) {
             consumed_existing[stored] = true;
@@ -258,12 +309,14 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let currency = scope.identity(currency_of(data, account));
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         let incoming = fingerprint.description;
         let key = (
             bounded_external_transaction_id(external_id),
             fingerprint.date,
             fingerprint.amount,
+            fingerprint.currency,
         );
         let stored = by_stable_date_amount.get(&key).and_then(|candidates| {
             candidates.iter().find(|(stored, description)| {
@@ -283,7 +336,8 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let currency = scope.identity(currency_of(data, account));
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         // A positional reference identifies nothing: such a row overlaps like one without an id.
         let candidates =
             if clean_external_id(data.external_id.as_deref()).is_none_or(is_positional_reference) {
@@ -319,9 +373,13 @@ fn select_against(
             bounded_text(data.description.as_deref().unwrap_or_default()),
             normalize_amount(amount),
         );
+        row.counterparty = data.counterparty.as_deref().map(bounded_text);
         row.category = data.category.as_deref().map(|c| clip(c, CATEGORY_MAX));
         row.native_currency = currency_of(data, account).to_owned();
-        row.external_transaction_id = Some(dedup_key(data));
+        row.external_transaction_id = Some(dedup_key_for(
+            data,
+            &normalized_currency(&row.native_currency),
+        ));
         row.budget_neutral = account.account_type.is_investment();
         to_insert.push(row);
     }
@@ -394,12 +452,18 @@ fn bounded_text(text: &str) -> String {
     text.chars().take(TEXT_LIMIT).collect()
 }
 
-fn content_fingerprint(date: NaiveDate, amount: Decimal, description: Option<&str>) -> Fingerprint {
+fn content_fingerprint(
+    date: NaiveDate,
+    amount: Decimal,
+    description: Option<&str>,
+    currency: &str,
+) -> Fingerprint {
     let bounded = bounded_text(description.unwrap_or_default());
     Fingerprint {
         date,
         amount: canonical_amount(amount),
         description: collapse_whitespace(java_trim(&bounded)).to_lowercase(),
+        currency: currency.to_owned(),
     }
 }
 
@@ -422,12 +486,22 @@ pub(crate) fn collapse_whitespace(value: &str) -> String {
 }
 
 /// The stored dedup key: the bank's id (hashed past 128 characters), else a content fingerprint.
-pub fn dedup_key(data: &TransactionData) -> String {
+/// A row without a currency falls back to its account's, as `currency_of` does at import.
+pub fn dedup_key(data: &TransactionData, account_currency: &str) -> String {
+    let effective = data
+        .currency
+        .as_deref()
+        .filter(|c| !java_is_blank(c))
+        .unwrap_or(account_currency);
+    dedup_key_for(data, &normalized_currency(effective))
+}
+
+fn dedup_key_for(data: &TransactionData, currency: &str) -> String {
     if let Some(id) = clean_external_id(data.external_id.as_deref()) {
         return bounded_external_transaction_id(id);
     }
     let canonical = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         data.date
             .map(|d| d.to_string())
             .unwrap_or_else(|| "null".to_owned()),
@@ -435,7 +509,8 @@ pub fn dedup_key(data: &TransactionData) -> String {
         data.description
             .as_deref()
             .map(java_trim)
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        currency
     );
     format!("{FINGERPRINT_PREFIX}{}", sha256_hex(&canonical))
 }
@@ -472,6 +547,15 @@ fn currency_of<'a>(data: &'a TransactionData, account: &'a Account) -> &'a str {
         return &account.currency;
     }
     DEFAULT_CURRENCY
+}
+
+fn normalized_currency(currency: &str) -> String {
+    let currency = java_trim(currency);
+    if java_is_blank(currency) {
+        DEFAULT_CURRENCY.to_owned()
+    } else {
+        currency.to_uppercase()
+    }
 }
 
 #[cfg(test)]

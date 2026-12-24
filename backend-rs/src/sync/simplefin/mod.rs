@@ -144,8 +144,12 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
 
 /// SimplefinSyncService.deleteConnection, for account deletion (AccountConnectionService):
 /// true when a connection was removed.
-pub async fn delete_connection(state: &AppState, member_id: i64) -> AppResult<bool> {
-    service::delete_connection(state, member_id).await
+pub async fn delete_connection<'e>(
+    state: &AppState,
+    db: impl crate::db::DbExec<'e>,
+    member_id: i64,
+) -> AppResult<bool> {
+    service::delete_connection(state, db, member_id).await
 }
 
 /// SimplefinSyncService.getConnectionStatus, also read by the MCP sync status.
@@ -208,6 +212,6 @@ async fn sync(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> AppRes
 }
 
 async fn clear_connection(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
-    service::delete_connection(&state, auth.member_id).await?;
+    service::delete_connection(&state, &state.db, auth.member_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -16,6 +16,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::connectors::sidecar::pending::{Pending, PendingLogins};
+use crate::connectors::sidecar::removals::SignIn;
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
@@ -147,11 +148,20 @@ struct Fetched {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SkippedKind {
     PerUnreadable,
+    /// Any other investment account whose own page could not be read.
+    AccountUnreadable,
     ThirdParty,
 }
 
+impl SkippedKind {
+    /// One of the member's own accounts, which keeps its last synced values.
+    fn is_unreadable(self) -> bool {
+        matches!(self, Self::PerUnreadable | Self::AccountUnreadable)
+    }
+}
+
 /// An account the dashboard lists that the last sync neither imported nor refreshed, as stored
-/// on the session. Only a PER carries its external id.
+/// on the session. Only an unreadable account carries its external id.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SkippedAccount {
@@ -335,6 +345,7 @@ pub async fn initiate_auth(
     password: &str,
     member_id: i64,
 ) -> AppResult<AuthInitResponse> {
+    let sign_in = template().sign_in(state, member_id);
     let result = sidecar_initiate(state, customer_id, password).await?;
     if !result.mfa_required {
         let session_state = result
@@ -350,10 +361,12 @@ pub async fn initiate_auth(
             state,
             session_state,
             member_id,
+            sign_in,
             Some((customer_id, password)),
         )
         .await?;
     } else if let Some(process_id) = &result.process_id {
+        template().wait_for_code(state, member_id, Some(process_id), sign_in);
         let now = state.clock.now();
         let logins = pending(state);
         logins.evict_expired(now);
@@ -381,6 +394,7 @@ pub async fn complete_auth(
     process_id: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
+    let sign_in = template().resume_sign_in(state, member_id, process_id);
     // The sidecar forbids unknown fields but declares "code", so it carries an explicit null.
     let response: SidecarSessionState = client(state)
         .post(
@@ -419,6 +433,7 @@ pub async fn complete_auth(
         state,
         plain_state,
         member_id,
+        sign_in,
         valid
             .as_ref()
             .map(|c| (c.login.as_str(), c.password.as_str())),
@@ -436,6 +451,7 @@ async fn store_session_and_queue(
     state: &AppState,
     plain_state: String,
     member_id: i64,
+    sign_in: SignIn,
     credentials: Option<(&str, &str)>,
 ) -> AppResult<SessionStatusResponse> {
     let encrypted = credentials
@@ -446,7 +462,7 @@ async fn store_session_and_queue(
         })
         .transpose()?;
     let session = template()
-        .replace_and_queue(state, member_id, plain_state, false, |session| {
+        .replace_and_queue(state, member_id, sign_in, plain_state, false, |session| {
             session.encrypted_credentials = encrypted;
             Ok(())
         })
@@ -454,8 +470,8 @@ async fn store_session_and_queue(
     Ok(SessionStatusResponse::of(&session))
 }
 
-/// One skipped account as the Sync tab shows it: a PER is named from the member's own account,
-/// never by its BoursoBank id.
+/// One skipped account as the Sync tab shows it: an unreadable one is named from the member's own
+/// account, never by its BoursoBank id.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedView {
@@ -633,13 +649,12 @@ fn is_line_valued(account_type: AccountType) -> bool {
 
 /// A missing, incomplete, duplicate or unsupported account refuses the whole sync, and an
 /// investment account must reconcile with its balance so a truncated position list never
-/// overwrites a correct portfolio. A snapshot whose only account is an unreadable PER is
-/// complete: the PER keeps its values. The sidecar refuses a dashboard without an own account, so
+/// overwrites a correct portfolio. A snapshot whose only account is an unreadable one is
+/// complete: that account keeps its values. The sidecar refuses a dashboard without an own account, so
 /// only third-party ones mean a misread.
 async fn prepare_accounts(state: &AppState, fetched: Fetched) -> Result<Snapshot, SyncError> {
     let skipped = prepare_skipped(fetched.skipped)?;
-    if fetched.accounts.is_empty() && !skipped.iter().any(|s| s.kind == SkippedKind::PerUnreadable)
-    {
+    if fetched.accounts.is_empty() && !skipped.iter().any(|s| s.kind.is_unreadable()) {
         return Err(incomplete("BoursoBank returned no account"));
     }
     let mut external_ids = HashSet::new();
@@ -723,14 +738,14 @@ fn prepare_skipped(raw: Vec<Option<SkippedData>>) -> Result<Vec<SkippedAccount>,
             let entry = entry.ok_or_else(refused)?;
             let kind = match entry.kind.as_deref() {
                 Some("PER_UNREADABLE") => SkippedKind::PerUnreadable,
+                Some("ACCOUNT_UNREADABLE") => SkippedKind::AccountUnreadable,
                 Some("THIRD_PARTY") => SkippedKind::ThirdParty,
                 _ => return Err(refused()),
             };
-            let external_id = match kind {
-                SkippedKind::PerUnreadable => {
-                    Some(stable_external_id(entry.external_id.as_deref())?)
-                }
-                SkippedKind::ThirdParty => None,
+            let external_id = if kind.is_unreadable() {
+                Some(stable_external_id(entry.external_id.as_deref())?)
+            } else {
+                None
             };
             Ok(SkippedAccount {
                 kind,
@@ -985,7 +1000,8 @@ async fn find_target(
             member_id,
             &PROVIDER_FAMILY,
         )
-        .await?;
+        .await?
+        .filter(|account| !account.is_kept_by_hand());
     }
     if existing.is_some() {
         return Ok(Some(existing));
@@ -1024,6 +1040,7 @@ async fn upsert_account(
     let now = state.clock.now();
     let iban = data.iban.clone().filter(|i| !i.trim().is_empty());
     let account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(()),
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;

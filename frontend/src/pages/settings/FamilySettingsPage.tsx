@@ -41,14 +41,14 @@ export function FamilySettingsPage() {
   const canManageMembers = visibleSections({ isAdmin, isAdvancedMode, desktopUnlocked }).some((s) => s.id === 'members')
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col space-y-6">
       <PageHeader title={t('family.settings.title')} back={{ to: '/settings?tab=system' }} />
 
       {canManageMembers && (
         <Card padding={5}>
           <CardHeader
             title={t('family.settings.membersTitle')}
-            hint={t('family.settings.membersHint')}
+            help={t('family.settings.membersHint')}
             actions={
               <Button
                 label={t('family.settings.membersOpen')}

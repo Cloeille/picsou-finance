@@ -2,11 +2,13 @@
 
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType};
-use picsou::testing::{Client, TestApp, epoch};
+use picsou::testing::{Client, TestApp, UNREACHABLE, epoch};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::native_sidecars_a::euro_info_login::capture_logs;
 
 type TxRow = (String, String, Decimal, Option<String>, Option<String>);
 type HoldingRow = (
@@ -422,13 +424,10 @@ async fn check_totp_is_false_without_a_second_factor_and_maps_clerk_failures() {
 
 #[tokio::test]
 async fn an_unreachable_clerk_is_a_bad_gateway() {
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", unused.local_addr().unwrap());
-    drop(unused);
     let app = TestApp::builder()
         .with_admin()
-        .env("FINARY_CLERK_URL", &url)
-        .env("FINARY_API_URL", &url)
+        .env("FINARY_CLERK_URL", UNREACHABLE)
+        .env("FINARY_API_URL", UNREACHABLE)
         .spawn()
         .await;
     let admin = app.login_admin().await;
@@ -607,6 +606,75 @@ async fn a_401_after_the_password_step_keeps_the_session() {
         true,
         "a refused second factor does not forget the password"
     );
+}
+
+/// What the server logs of a refused sync, with Clerk's answers to the password then the code.
+async fn refused_sign_in_log(password: ResponseTemplate, code: ResponseTemplate) -> String {
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    ok(&f.server, "GET", "/v1/environment", json!({})).await;
+    ok(&f.server, "GET", "/v1/client", json!({})).await;
+    for (step, answer) in [("", password), ("/sia_1/attempt_second_factor", code)] {
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/client/sign_ins{step}")))
+            .respond_with(answer)
+            .with_priority(1)
+            .mount(&f.server)
+            .await;
+    }
+    let (logs, _capture) = capture_logs();
+    let r = f
+        .admin
+        .post("/api/finary/api-sync/preview?totp=123456")
+        .send()
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    logs.text()
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_logs_clerks_codes_and_nothing_else_of_its_answers() {
+    let asks_for_a_code = || {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"response": {"id": "sia_1", "status": "needs_second_factor"}}))
+    };
+    let refused = |status, code: &str| {
+        ResponseTemplate::new(status).set_body_json(json!({"errors": [
+            {"code": code, "message": "Verification of jane@example.com"},
+            {"code": "Code of jane@example.com"},
+        ]}))
+    };
+    let no_session = |status: &str| {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"response": {"status": status}, "client": {"sessions": []}}))
+    };
+    for (password, code, expected) in [
+        (
+            refused(422, "form_password_incorrect"),
+            no_session("complete"),
+            "(HTTP 422; codes: form_password_incorrect)",
+        ),
+        (
+            asks_for_a_code(),
+            refused(403, "protect_check_required"),
+            "(HTTP 403; codes: protect_check_required)",
+        ),
+        (
+            asks_for_a_code(),
+            no_session("needs_protect_check"),
+            "without a session (status: needs_protect_check)",
+        ),
+        (
+            asks_for_a_code(),
+            no_session("Check of jane@example.com"),
+            "without a session (status: unreadable)",
+        ),
+    ] {
+        let text = refused_sign_in_log(password, code).await;
+        assert!(text.contains(expected), "{expected}: {text}");
+        assert!(!text.contains("jane@example.com"), "{text}");
+    }
 }
 
 #[tokio::test]
@@ -1027,6 +1095,11 @@ async fn transactions_keep_their_currency_and_rebuild_the_history() {
     let target = f.account("Courant", AccountType::Checking, |_| {}).await;
     picsou::db::query("INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) VALUES ($1, '2026-01-01', 'manual', 7, 'EUR', true, now()), ($1, '2026-01-02', 'synced', 9, 'EUR', false, now())")
         .bind(target.id).execute(&f.app.state.db).await.unwrap();
+    // A row the import brings back keeps its recurring series.
+    picsou::db::query("INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Rent', -1000.5, 'MONTHLY')")
+        .bind(f.member_id).execute(&f.app.state.db).await.unwrap();
+    picsou::db::query("INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, recurring_series_id) SELECT $1, '2026-01-14', 'Rent', -1000.5, 'EUR', false, id FROM recurring_series")
+        .bind(target.id).execute(&f.app.state.db).await.unwrap();
     let preview = f.preview().await;
     assert_eq!(preview["totalTransactionCount"], 3);
     assert_eq!(row(&preview, "chk-1")["transactionCount"], 2);
@@ -1061,6 +1134,8 @@ async fn transactions_keep_their_currency_and_rebuild_the_history() {
         "the UTC date of the instant"
     );
     assert_eq!(rows[2].3.as_deref(), Some(""));
+    let linked = "SELECT COUNT(*) FROM \"transaction\" t JOIN recurring_series s ON s.id = t.recurring_series_id WHERE t.description = 'Rent'";
+    assert_eq!(f.count(linked).await, 1);
     let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
         "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
     )
@@ -1336,4 +1411,53 @@ async fn transactions_page_until_a_short_batch() {
         .mount(&f.server)
         .await;
     assert_eq!(f.preview().await["totalTransactionCount"], 201);
+}
+
+#[tokio::test]
+async fn a_property_mapped_in_another_currency_is_carried_back_again_at_its_new_rate() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts(
+        "real_estates",
+        json!([{"id": "re-1", "name": "Flat", "balance": 275000, "currency": {"code": "EUR"}}]),
+    )
+    .await;
+    let flat = f
+        .account("Flat", AccountType::RealEstate, |a| {
+            a.currency = "CHF".into();
+            a.is_manual = true;
+        })
+        .await
+        .id;
+    // Drawn while the flat was in CHF.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
+             VALUES ({flat}, {member}, 240000, '2018-01-01'); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, carried_back) \
+             VALUES ({flat}, '2018-01-01', 252000, 252000, now(), 'DERIVED', TRUE)",
+            member = f.member_id,
+        ))
+        .await
+        .unwrap();
+
+    let preview = f.preview().await;
+    let (status, body) = f
+        .execute(
+            preview["fileToken"].as_str().unwrap(),
+            json!([map_existing("re-1", "real_estates", flat)]),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(f.reload(flat).await.currency, "EUR");
+    let carried: rust_decimal::Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2018-01-01'",
+    )
+    .bind(flat)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(carried, d("240000"));
 }

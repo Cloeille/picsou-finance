@@ -28,11 +28,22 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
+vi.mock('@novnc/novnc', () => ({
+  default: class {
+    scaleViewport = false
+    resizeSession = true
+    focusOnClick = true
+    sendKey = vi.fn()
+    _sendMouse = vi.fn()
+    disconnect = vi.fn()
+    addEventListener = vi.fn()
+  },
+}))
+
 const { RevolutTab } = await import('./RevolutTab')
 
 const DISCONNECTED = {
   connected: false,
-  remembered: false,
   lastSyncedAt: null,
 }
 
@@ -54,16 +65,72 @@ describe('RevolutTab', () => {
     apiGet.mockResolvedValue({ data: DISCONNECTED })
   })
 
-  it('shows the phone and passcode form in Web/Docker mode', async () => {
+  it('shows a not-available notice and no credentials form when no Revolut login exists on this install', async () => {
     renderTab()
-    expect(await screen.findByLabelText(/sync\.revolut\.phone/)).toBeInTheDocument()
-    const passcode = screen.getByLabelText(/sync\.revolut\.passcode/)
-    expect(passcode).toBeInTheDocument()
-    expect(passcode).toHaveAttribute('type', 'password')
-    expect(passcode).toHaveAttribute('inputmode', 'numeric')
-    fireEvent.change(passcode, { target: { value: '00x12' } })
-    expect(passcode).toHaveValue('0012')
+    expect(await screen.findByText('sync.revolut.unavailable')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
+    expect(screen.queryByLabelText(/sync\.revolut\.passcode/)).toBeNull()
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
+  })
+
+  it('offers sign-in as the primary action, never a quick sync, to a connected member in remote-browser mode', async () => {
+    apiGet.mockResolvedValue({
+      data: { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true, remoteLogin: true },
+    })
+    renderTab()
+
+    const signIn = await screen.findByRole('button', { name: 'sync.revolut.webview.connect' })
+    expect(signIn).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.revolut.sync' })).toBeNull()
+    expect(screen.queryByText('sync.revolut.connected')).toBeNull()
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
+  })
+
+  it('swaps the remote browser for the fetching state once signed in, while the accounts are read', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') return Promise.resolve({ data: { ...DISCONNECTED, webviewLoginSupported: true, remoteLogin: true } })
+      if (url === '/revolut/webview/status/rv-revo-3') return Promise.resolve({ data: { status: 'FETCHING' } })
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/revolut/webview/start') {
+        return Promise.resolve({ data: { processId: 'rv-revo-3', status: 'WAITING_LOGIN', remoteView: true } })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    renderTab()
+
+    fireEvent.click(await screen.findByText('sync.revolut.webview.connect'))
+    expect(await screen.findByText('sync.revolut.webview.fetching', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'sync.revolut.webview.remoteWaiting' })).toBeNull()
+    expect(screen.queryByLabelText('sync.remoteView.screen')).toBeNull()
+  })
+
+  it('shows the remote browser instead of the spinner and no credentials form when start answers remoteView', async () => {
+    apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/revolut/webview/start') {
+        return Promise.resolve({ data: { processId: 'rv-revo-1', status: 'WAITING_LOGIN', remoteView: true } })
+      }
+      if (url === '/revolut/webview/cancel/rv-revo-1') return Promise.resolve({ data: { cancelled: true } })
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    renderTab()
+
+    expect(await screen.findByText('sync.revolut.webview.connect')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.revolut\.phone/)).toBeNull()
+    fireEvent.click(screen.getByText('sync.revolut.webview.connect'))
+
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start', { viewport: { width: 1024, height: 712 } }),
+    )
+    expect(await screen.findByLabelText('sync.remoteView.screen')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'sync.revolut.webview.remoteWaiting' })).toHaveClass('fixed', 'inset-0')
+    expect(screen.queryByText('sync.revolut.webview.waiting')).toBeNull()
+
+    fireEvent.click(screen.getByText('common.cancel'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/cancel/rv-revo-1'))
+    await waitFor(() => expect(screen.queryByLabelText('sync.remoteView.screen')).toBeNull())
   })
 
   it('uses the 1-click native WebView flow on Desktop and cancels cleanly', async () => {
@@ -81,7 +148,7 @@ describe('RevolutTab', () => {
 
     fireEvent.click(connectBtn)
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/webview/start', { viewport: { width: 1024, height: 712 } }))
     expect(await screen.findByText('sync.revolut.webview.waiting')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('common.cancel'))
@@ -98,7 +165,7 @@ describe('RevolutTab', () => {
           data:
             statusCalls === 1
               ? { ...DISCONNECTED, webviewLoginSupported: true }
-              : { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true },
+              : { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true },
         })
       }
       if (url === '/revolut/webview/status/wv-revo-2') {
@@ -146,7 +213,6 @@ describe('RevolutTab', () => {
       () =>
         expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
           selectedExternalIds: ['w-1'],
-          remember: false,
           voluntary: false,
         }),
       { timeout: 5000 },
@@ -160,8 +226,8 @@ describe('RevolutTab', () => {
       if (url === '/revolut/status') {
         return Promise.resolve({
           data: connected
-            ? { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
-            : { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true },
+            ? { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
+            : { connected: false, lastSyncedAt: null, webviewLoginSupported: true },
         })
       }
       return Promise.reject(new Error(`unexpected ${url}`))
@@ -192,14 +258,42 @@ describe('RevolutTab', () => {
     expect(screen.queryByRole('button', { name: 'sync.revolut.forget' })).toBeNull()
   })
 
+  it('lets a connected remote-browser member forget the session even though no quick sync exists', async () => {
+    let connected = true
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') {
+        return Promise.resolve({
+          data: { connected, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true },
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiDelete.mockImplementation((url: string) => {
+      if (url === '/revolut/session') {
+        connected = false
+        return Promise.resolve({ data: undefined })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.revolut.forget' }))
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
+
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'sync.revolut.forget' })).toBeNull())
+    expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
+  })
+
   it('translates coded WebView poll errors and refreshes Revolut status after a failed reconnect', async () => {
     let connected = true
     apiGet.mockImplementation((url: string) => {
       if (url === '/revolut/status') {
         return Promise.resolve({
           data: connected
-            ? { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
-            : { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true },
+            ? { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
+            : { connected: false, lastSyncedAt: null, webviewLoginSupported: true },
         })
       }
       if (url === '/revolut/webview/status/wv-revo-exp') {
@@ -238,8 +332,8 @@ describe('RevolutTab', () => {
       if (url === '/revolut/status') {
         return Promise.resolve({
           data: connected
-            ? { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
-            : { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true },
+            ? { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
+            : { connected: false, lastSyncedAt: null, webviewLoginSupported: true },
         })
       }
       return Promise.reject(new Error(`unexpected ${url}`))
@@ -284,7 +378,7 @@ describe('RevolutTab', () => {
     apiGet.mockImplementation((url: string) => {
       if (url === '/revolut/status') {
         return Promise.resolve({
-          data: { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true },
+          data: { connected: false, lastSyncedAt: null, webviewLoginSupported: true },
         })
       }
       return Promise.reject(new Error(`unexpected ${url}`))
@@ -314,8 +408,8 @@ describe('RevolutTab', () => {
       if (url === '/revolut/status') {
         return Promise.resolve({
           data: connected
-            ? { connected: true, remembered: false, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
-            : { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true },
+            ? { connected: true, lastSyncedAt: '2026-11-21T12:00:00Z', webviewLoginSupported: true }
+            : { connected: false, lastSyncedAt: null, webviewLoginSupported: true },
         })
       }
       if (url === '/revolut/webview/status/wv-revo-fail') {

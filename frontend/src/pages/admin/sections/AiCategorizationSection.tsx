@@ -35,7 +35,7 @@ interface ProviderSpec {
 }
 
 const PROVIDERS: readonly ProviderSpec[] = [
-  { value: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-haiku-4-5', maxConcurrency: 8, apiKey: 'required' },
+  { value: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-haiku-5-5', maxConcurrency: 8, apiKey: 'required' },
   { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini', maxConcurrency: 8, apiKey: 'required' },
   { value: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-flash-latest', maxConcurrency: 4, apiKey: 'required' },
   { value: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai', model: 'mistral-small-latest', maxConcurrency: 4, apiKey: 'required' },
@@ -154,7 +154,7 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
     <Card padding={5}>
       <CardHeader
         title={t('admin.ai.title')}
-        hint={t('admin.ai.description')}
+        help={t('admin.ai.description')}
         actions={
           !isConfigured && (
             <Button

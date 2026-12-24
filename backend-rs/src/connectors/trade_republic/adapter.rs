@@ -317,23 +317,43 @@ pub fn is_eur_nominal(instrument_payload: &str) -> bool {
     false
 }
 
+/// Whether a bond's book can be trusted for its price: both sides are quoted, no more than 20 % of
+/// their midpoint apart. For an illiquid bond, TR sends a placeholder book (0.75 against 2.3, in
+/// percent of the nominal) whose last price is the bid.
+fn is_tradable_book(ticker: &Value) -> bool {
+    let side = |name: &str| {
+        let price = as_text_or_none(ticker.get(name).and_then(|s| s.get("price")))?;
+        big_decimal(&price).filter(|p| *p > Decimal::ZERO)
+    };
+    let (Some(bid), Some(ask)) = (side("bid"), side("ask")) else {
+        return false;
+    };
+    // 20 % of the midpoint, (bid + ask) / 2.
+    (ask - bid).abs() * Decimal::TEN <= bid + ask
+}
+
 /// The venue to price an instrument on: LSX whenever listed, else the first venue, else LSX.
 fn ticker_exchange(instrument_payload: &str) -> String {
+    listed_exchange(instrument_payload).unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned())
+}
+
+/// The venue the instrument answer names: LSX whenever listed, else the first one.
+fn listed_exchange(instrument_payload: &str) -> Option<String> {
     let Ok(root) = serde_json::from_str::<Value>(instrument_payload) else {
-        tracing::warn!("Unparsable TR instrument answer, pricing on {DEFAULT_EXCHANGE}");
-        return DEFAULT_EXCHANGE.to_owned();
+        tracing::warn!("Unparsable TR instrument answer, no venue read");
+        return None;
     };
     let mut first = None;
     for id in elements(root.get("exchangeIds")) {
         let exchange = as_text(Some(id), "");
         if exchange == DEFAULT_EXCHANGE {
-            return exchange;
+            return Some(exchange);
         }
         if first.is_none() && !is_blank(&exchange) {
             first = Some(exchange);
         }
     }
-    first.unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned())
+    first
 }
 
 /// Whether a securities account's answer this sync is a portfolio to persist: any error or
@@ -752,6 +772,7 @@ struct Exchange<'a> {
     ticker_prices: HashMap<String, Decimal>,
     bond_isins: HashSet<String>,
     unpriced_bond_isins: HashSet<String>,
+    private_fund_isins: HashSet<String>,
     ticker_subs: HashMap<i64, String>,
     instrument_subs: HashMap<i64, String>,
     resolving_isins: HashSet<String>,
@@ -810,6 +831,7 @@ impl<'a> Exchange<'a> {
             ticker_prices: HashMap::new(),
             bond_isins: HashSet::new(),
             unpriced_bond_isins: HashSet::new(),
+            private_fund_isins: HashSet::new(),
             ticker_subs: HashMap::new(),
             instrument_subs: HashMap::new(),
             resolving_isins: HashSet::new(),
@@ -877,6 +899,13 @@ impl<'a> Exchange<'a> {
         } else if let Some(isin) = self.instrument_subs.remove(&ws_id) {
             if self.bond_isins.contains(&isin) && !is_eur_nominal(payload) {
                 self.unpriced_bond_isins.insert(isin.clone());
+            }
+            if self.private_fund_isins.contains(&isin) && listed_exchange(payload).is_none() {
+                // No venue quotes this fund: a ticker on a guessed one would never answer and
+                // hold the read until its cap.
+                tracing::info!("TR private fund {isin}: no venue named, no ticker to subscribe");
+                self.expected_tickers -= 1;
+                return Vec::new();
             }
             let ticker_id = format!("{isin}.{}", ticker_exchange(payload));
             let tid = self.id();
@@ -1065,11 +1094,9 @@ impl<'a> Exchange<'a> {
                 );
             }
             if instrument_type == "privateFund" {
-                // Not publicly traded: TR never sends a price tick for them.
-                tracing::info!(
-                    "TR compactPortfolioByType [{name}]: skipping ticker subscription for privateFund {isin}"
-                );
-            } else if self.resolving_isins.insert(isin.clone()) {
+                self.private_fund_isins.insert(isin.clone());
+            }
+            if self.resolving_isins.insert(isin.clone()) {
                 // The instrument answer names the venue the ticker is subscribed on.
                 let id = self.id();
                 self.instrument_subs.insert(id, isin.clone());
@@ -1099,6 +1126,11 @@ impl<'a> Exchange<'a> {
             Some(_) if self.unpriced_bond_isins.contains(isin) => {
                 tracing::warn!(
                     "TR bond {isin}: nominal currency is not EUR or unknown -- current price left empty"
+                );
+            }
+            Some(_) if self.bond_isins.contains(isin) && !is_tradable_book(&root) => {
+                tracing::warn!(
+                    "TR bond {isin}: one-sided or placeholder book -- current price left empty"
                 );
             }
             Some(text) => match big_decimal(&text) {
@@ -1412,6 +1444,53 @@ mod tests {
     fn a_bond_ticker_is_a_percentage_of_its_nominal() {
         assert_eq!(ticker_price_in_eur(d("98.25"), true).to_string(), "0.9825");
         assert_eq!(ticker_price_in_eur(d("98.25"), false), d("98.25"));
+    }
+
+    /// A ticker that never comes would hold every sync until `WS_WAIT_CAP`.
+    #[test]
+    fn a_private_fund_without_a_venue_is_not_waited_for() {
+        let id_of = |messages: &[String], kind: &str| {
+            let message = messages.iter().find(|m| m.contains(kind)).unwrap();
+            message.split(' ').nth(1).unwrap().to_owned()
+        };
+        let accounts = [SecAccount {
+            wrapper: "default".to_owned(),
+            account_numbers: vec!["1".to_owned()],
+            cash_account_numbers: Vec::new(),
+            external_id: "tr_securities".to_owned(),
+            name: "TR Titres".to_owned(),
+            account_type: AccountType::CompteTitres,
+        }];
+        let mut exchange = Exchange::new("token", &accounts);
+        let sent = exchange.on_frame("connected");
+        let cash = id_of(&sent, "availableCash");
+        let portfolio = id_of(&sent, "compactPortfolioByType");
+        exchange.on_frame(&format!(r#"{cash} A [{{"currencyId":"EUR","amount":1}}]"#));
+        let fund = r#"{"isin":"LU0000000001","instrumentType":"privateFund","netSize":"5","averageBuyIn":"100"}"#;
+        let sent = exchange.on_frame(&format!(
+            r#"{portfolio} A {{"categories":[{{"categoryType":"privateMarkets","positions":[{fund}]}}]}}"#
+        ));
+        let instrument = id_of(&sent, "instrument");
+        assert!(!exchange.all_answered(), "its venue may still come");
+
+        let sent = exchange.on_frame(&format!(r#"{instrument} A {{"exchangeIds":[]}}"#));
+
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(exchange.all_answered());
+    }
+
+    #[test]
+    fn a_bond_book_needs_two_sides_close_to_each_other() {
+        let book = |bid: &str, ask: &str| {
+            is_tradable_book(&json!({ "bid": { "price": bid }, "ask": { "price": ask } }))
+        };
+        assert!(book("96.5", "97.2"));
+        assert!(book("90", "110"), "20 % of the midpoint");
+        assert!(!book("90", "110.1"));
+        assert!(!book("0.75", "2.3"));
+        assert!(!book("0", "0"));
+        assert!(!is_tradable_book(&json!({ "bid": { "price": "96.5" } })));
+        assert!(!is_tradable_book(&json!({ "last": { "price": "96.5" } })));
     }
 
     #[test]

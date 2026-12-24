@@ -1,6 +1,6 @@
 # Feature: Multi-account family system
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -281,7 +281,8 @@ The app shell exposes a visible profile switcher for admins.
 ```
 Admin selects a managed profile from the sidebar switcher
   → setActiveMember(memberId) in profile-store
-  → queryClient.invalidateQueries() marks cached queries stale
+  → readAsNewProfile(queryClient) drops what was read for the previous member and the
+    answers still on their way (features/family/profile-switch.ts); the page starts over
   → Axios interceptor reads activeMemberId from store
   → Adds ?memberId=X to every outgoing API request
   → UserContext.currentMemberId() sees admin + memberId param → returns X
@@ -290,9 +291,17 @@ Admin selects a managed profile from the sidebar switcher
 
 Admin selects their own account
   → setActiveMember(null) in profile-store
-  → queryClient.invalidateQueries()
+  → readAsNewProfile(queryClient)
   → Axios interceptor stops adding ?memberId
 ```
+
+Query keys do not name the member, so marking them stale is not enough: a page shows what it has
+until the next answer, and keeps it when that answer fails. Everything is therefore dropped, except
+the few reads that do not depend on the profile shown (`PROFILE_FREE`). `AppLayout` also keys the
+page on the profile, so a draft or a figure kept by the page itself does not pass to the next
+member. A save already sent stays with the member it was sent for, even when it is sent again after a
+token refresh, and its answer does not enter the next member's cache. One still held back without a network is given
+up, with a message, since it would leave for the member shown by then.
 
 ## Technical choices
 
@@ -302,7 +311,7 @@ Admin selects their own account
 | `?memberId` query param for admin override | Zero changes to existing controllers (they all call `userContext.currentMemberId()`) | Custom header, separate endpoint, request-scoped bean |
 | `@JsonIgnore` on all lazy entity relations | Prevents LazyInitializationException when entities are serialized directly (open-in-view is disabled) | Open-in-view: true, DTOs for every entity (too many for existing code) |
 | `@JdbcTypeCode(SqlTypes.NAMED_ENUM)` on PG native enums | Required for Hibernate to properly cast Java enum → PG enum on writes | Default `@Enumerated(STRING)` sends varchar, PG rejects it |
-| TanStack Query invalidation on profile switch | Simple, works for all queries at once | Adding memberId to every query key (invasive, many files to change) |
+| TanStack Query cache dropped on profile switch, except `PROFILE_FREE` | One place, and a new view is covered without being listed | Adding memberId to every query key (invasive, many files to change) |
 
 ## Gotchas / Pitfalls
 
@@ -315,7 +324,7 @@ Admin selects their own account
 - **Member deletion cascades everything — but order matters**: `FamilyService.deleteMember(id, requesterMemberId)` must delete the loaded `AppUser` **before** the member. `AppUser.member` is a non-nullable `@OneToOne`; deleting the member while a managed `AppUser` still references it makes Hibernate throw `TransientObjectException` at flush (before any SQL), so the DB `ON DELETE CASCADE` never runs. After the `AppUser` is removed, `memberRepository.delete(member)` cascades the rest (accounts, goals, sessions…) at the DB level. A Mockito `InOrder` test (`FamilyServiceTest.deleteMember_withLogin_deletesUserBeforeMember`) locks the ordering; a true flush test isn't possible because the PG-specific schema (`TIMESTAMPTZ`, native enums) won't replay on H2 (see "Member deletion" and `docs/conventions/testing.md`). Only two 403 guards remain — self-delete and last-admin (see "Member deletion"). Activated members are deletable (the old "cannot delete an activated member" rule was removed). The frontend requires retyping the display name (`ConfirmDialog confirmPhrase`) before deleting an activated member, and surfaces any backend error inside the dialog via `formatApiError` (see `docs/conventions/error-handling.md`).
 - **Cannot impersonate independent members or peer admins**: `Auth::effective_member` returns 403 when an admin's `?memberId=X` targets any activated user, any `ADMIN` user (even when deactivated during `ADMIN_RECOVERY_ENABLED=true`), any user with a password set, or any non-managed profile other than themselves. The sidebar switcher hides them via `selectSwitchableMembers`, but the backend is the authoritative guard — never rely on the frontend filter alone.
 - **Yahoo Finance null closes**: Yahoo can return `null` in historical price arrays for non-trading days. Must check `close == null` before unboxing to avoid NPE.
-- **Profile switch cache**: TanStack Query cache is global. The sidebar switcher must invalidate queries on every effective switch; otherwise the old member's data persists visually.
+- **Profile switch cache**: TanStack Query cache is global. Every change of `activeMemberId` must be followed by `readAsNewProfile(queryClient)`: marking queries stale leaves the old member's data on screen, and its forms ready to be saved for the next one.
 - **Cross-user leak on a shared browser**: query keys are not scoped by user and `activeMemberId` is persisted to localStorage, so every auth-boundary crossing MUST `queryClient.clear()` + `useProfileStore.getState().reset()` — centralised in `resetClientState` (`frontend/src/lib/reset-client-state.ts`), wired into `useLogout` (logout) and `useLoginWithRememberMe`/`useVerifyMfa` (login). Otherwise the next person to log in on the same device briefly sees the previous user's balance/history (and, for an admin re-login, the stale `?memberId` returns another member's real data). Regression that prompted the fix: a member reported seeing "un solde et historique qui n'est pas du tout le sien" on first login. A related **identity** bleed — entering one user's credentials but landing on *another* user's account — is the server-side cookie-severing case in [mfa-and-remember-me.md](./mfa-and-remember-me.md#cross-identity-session-bleed-at-login).
 
 ## Tests

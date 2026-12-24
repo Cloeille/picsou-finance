@@ -73,7 +73,7 @@ function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, u
       case '/degiro/status':
         return Promise.resolve({ data: { isActive: false, status: null, lastSyncedAt: null } })
       case '/ibkr/status':
-        return Promise.resolve({ data: { connected: false, connectionId: null, status: null, lastSyncedAt: null, maskedToken: null } })
+        return Promise.resolve({ data: ibkrStatus })
       case '/simplefin/status':
         return Promise.resolve({ data: simplefinStatus })
       case '/yomoni/status':
@@ -116,12 +116,18 @@ let amundiStatus: Record<string, unknown>
 let simplefinStatus: Record<string, unknown>
 let yomoniStatus: Record<string, unknown>
 let wiseStatus: Record<string, unknown>
+let ibkrStatus: Record<string, unknown>
 let accountsFixture: unknown[]
 let revolutStatus: Record<string, unknown>
 let revolutProgress: Record<string, unknown>
 
-const REVOLUT_NOT_REMEMBERED = { connected: false, remembered: false, lastSyncedAt: null }
-const REVOLUT_REMEMBERED = { connected: false, remembered: true, lastSyncedAt: '2026-08-10T08:00:00Z' }
+const REVOLUT_DISCONNECTED = { connected: false, lastSyncedAt: null }
+const REVOLUT_DESKTOP_CONNECTED = {
+  connected: true, lastSyncedAt: '2026-08-10T08:00:00Z', webviewLoginSupported: true,
+}
+const REVOLUT_REMOTE_CONNECTED = {
+  connected: true, lastSyncedAt: '2026-08-10T08:00:00Z', webviewLoginSupported: true, remoteLogin: true,
+}
 const REVOLUT_RUNNING = {
   running: true, phase: 'LOGIN', elapsedSeconds: 1, remainingSeconds: null,
   accountsFound: null, done: false, error: null, errorCode: null, discovered: [],
@@ -234,6 +240,7 @@ function resetFixtures() {
   simplefinStatus = SIMPLEFIN_DISCONNECTED
   yomoniStatus = { connected: false, status: null, lastSyncedAt: null }
   wiseStatus = SIMPLEFIN_DISCONNECTED
+  ibkrStatus = SIMPLEFIN_DISCONNECTED
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
   banquePopulaireStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
@@ -245,7 +252,7 @@ function resetFixtures() {
   lbpStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0, savedIdentifier: null }
   trStatus = TR_NO_SESSION
   accountsFixture = [TR_ACCOUNT]
-  revolutStatus = REVOLUT_NOT_REMEMBERED
+  revolutStatus = REVOLUT_DISCONNECTED
   revolutProgress = REVOLUT_DONE
 }
 
@@ -412,6 +419,63 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     )
   })
 
+  it('keeps waiting when the phone drops the request, until the session says it is connected', async () => {
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/tr/auth/initiate') {
+        return Promise.resolve({
+          data: { processId: 'process-123', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      }
+      return Promise.reject(new Error('Network Error'))
+    })
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(screen.getByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+
+      trStatus = { ...TR_NO_SESSION, isActive: true, syncStatus: 'RUNNING', connectedAt: '2026-07-08T08:01:00Z' }
+      await vi.advanceTimersByTimeAsync(3_000)
+      await waitFor(() => expect(screen.queryByText('sync.tr.appConfirmPrompt')).not.toBeInTheDocument())
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+      expect(apiPost.mock.calls.filter(([url]) => url === '/tr/auth/complete')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves a new attempt alone when the wait of the abandoned one is over', async () => {
+    const answers = [
+      { processId: 'process-1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+      { processId: 'process-2', flow: 'otp', countdownInSeconds: 120, startedAt: '2026-07-08T08:01:00Z' },
+    ]
+    apiPost.mockImplementation((url: string) => url === '/tr/auth/initiate'
+      ? Promise.resolve({ data: answers.shift() })
+      : Promise.reject(new Error('Network Error')))
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_000)
+
+      await openTrFormAndFillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      expect(await screen.findByLabelText('sync.tr.tan')).toBeInTheDocument()
+
+      await vi.advanceTimersByTimeAsync(170_000)
+      expect(screen.getByLabelText('sync.tr.tan')).toBeInTheDocument()
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('moves to the TAN step without an error message when initiation succeeds', async () => {
     apiPost.mockResolvedValue({ data: { processId: 'process-123', flow: 'otp', countdownInSeconds: 120 } })
 
@@ -503,6 +567,18 @@ describe('SyncAllModal session providers', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=wise'))
     expect(apiPost).not.toHaveBeenCalledWith('/wise/sync')
+  })
+
+  it('sends an Interactive Brokers row whose Flex token expired to its tab and says to reconnect', async () => {
+    ibkrStatus = { ...SIMPLEFIN_DISCONNECTED, connected: true, connectionId: 1, status: 'REAUTH_REQUIRED' }
+    renderModal()
+
+    const row = (await screen.findByText('Interactive Brokers')).closest('li') as HTMLElement
+    expect(within(row).getByText('sync.failure.reconnect')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button'))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=ibkr'))
+    expect(apiPost).not.toHaveBeenCalledWith('/ibkr/sync')
   })
 
   it('spins a row while its server-side sync job is queued or running', async () => {
@@ -1191,9 +1267,9 @@ describe('SyncAllModal exchange sync', () => {
 })
 
 /**
- * #207: "Sync all" used to reach Revolut's navigate('/sync?tab=revolut') for a remembered
+ * #207: "Sync all" used to reach Revolut's navigate('/sync?tab=revolut') for a stored
  * session, closing the modal mid-batch. Revolut now syncs in place; only its own row button
- * (without remembered credentials) opens the tab.
+ * (without an active Desktop session) opens the tab.
  */
 describe('SyncAllModal Revolut and "Sync all"', () => {
   beforeEach(() => {
@@ -1221,32 +1297,32 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     fireEvent.click(button)
   }
 
-  it('never navigates nor closes the modal when Revolut has a remembered session', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+  it('never navigates nor closes the modal when Revolut has a connected Desktop session', async () => {
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     const onOpenChange = vi.fn()
 
     await clickSyncAll(onOpenChange)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
     expect(navigate).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
-  it('never navigates nor closes the modal when Revolut has no remembered session', async () => {
-    revolutStatus = REVOLUT_NOT_REMEMBERED
+  it('never navigates nor closes the modal when Revolut has no session', async () => {
+    revolutStatus = REVOLUT_DISCONNECTED
     const onOpenChange = vi.fn()
 
     await clickSyncAll(onOpenChange)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
     expect(navigate).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
-  it('still opens the Revolut tab from the row button when there is no remembered session', async () => {
-    revolutStatus = REVOLUT_NOT_REMEMBERED
+  it('still opens the Revolut tab from the row button when there is no session', async () => {
+    revolutStatus = REVOLUT_DISCONNECTED
     const onOpenChange = vi.fn()
     renderModal(onOpenChange)
 
@@ -1255,23 +1331,35 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
   })
 
-  it('syncs a remembered Revolut session in place: discover then auto-confirm everything', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+  it('sends a connected remote-browser Revolut row to its tab and leaves it out of "Sync all"', async () => {
+    revolutStatus = REVOLUT_REMOTE_CONNECTED
+    const onOpenChange = vi.fn()
+
+    await clickSyncAll(onOpenChange)
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
+
+    const row = (await screen.findByText('Revolut')).closest('li') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'sync.all.openRevolut' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
+  })
+
+  it('syncs a connected Desktop Revolut session in place: discover then auto-confirm everything', async () => {
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     const onOpenChange = vi.fn()
     renderModal(onOpenChange)
 
     const row = (await screen.findByText('Revolut')).closest('li') as HTMLElement
     fireEvent.click(within(row).getByRole('button', { name: 'sync.all.syncOne' }))
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
-    // The poll reports the finished job; remember=true so the stored credentials survive the
-    // confirm, voluntary=false so accounts the user deleted stay deleted.
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
+    // The poll reports the finished job; voluntary=false so accounts the user deleted stay deleted.
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
       selectedExternalIds: ['acc-1', 'acc-2'],
-      remember: true,
       voluntary: false,
     }))
     expect(navigate).not.toHaveBeenCalled()
@@ -1279,7 +1367,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   })
 
   it('confirms accounts when discovery finishes before the start request returns', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     const immediateSuccess = { ...REVOLUT_DONE }
     apiPost.mockImplementation((url: string) => {
       if (url === '/revolut/sync') return Promise.resolve({ data: immediateSuccess })
@@ -1293,13 +1381,12 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
       selectedExternalIds: ['acc-1', 'acc-2'],
-      remember: true,
       voluntary: false,
     }))
   })
 
   it('notifies onActiveSyncChange while Revolut discovery runs and still confirms after the dialog closes', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     const onActiveSyncChange = vi.fn()
     let finishDiscovery!: () => void
     const defaultGet = apiGet.getMockImplementation()!
@@ -1319,13 +1406,13 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     finishDiscovery()
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
-      selectedExternalIds: ['acc-1', 'acc-2'], remember: true, voluntary: false,
+      selectedExternalIds: ['acc-1', 'acc-2'], voluntary: false,
     }))
     await waitFor(() => expect(onActiveSyncChange).toHaveBeenLastCalledWith(false))
   })
 
   it('shows an immediate discovery error without confirming accounts', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     apiPost.mockImplementation((url: string) => {
       if (url === '/revolut/sync') {
         return Promise.resolve({ data: { ...REVOLUT_DONE, error: 'REVOLUT_LOGIN_FAILED', discovered: [] } })
@@ -1345,7 +1432,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   })
 
   it('clears the spinner and refreshes Revolut status when starting discovery fails', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     apiPost.mockImplementation((url: string) => {
       if (url === '/revolut/sync') return Promise.reject(new Error('offline'))
       return Promise.resolve({ data: amundiStatus })
@@ -1362,7 +1449,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   })
 
   it('finishes an immediate discovery with no accounts without confirming', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     apiPost.mockImplementation((url: string) => {
       if (url === '/revolut/sync') {
         return Promise.resolve({ data: { ...REVOLUT_DONE, discovered: [] } })
@@ -1381,7 +1468,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   })
 
   it('shows a translated captcha message on the Revolut row, never the approval countdown', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     revolutProgress = {
       ...REVOLUT_DONE, phase: 'LOGGING_IN', discovered: [],
       error: 'English sentence', errorCode: 'HUMAN_VERIFICATION_REQUIRED',
@@ -1398,7 +1485,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   })
 
   it('shows the discovery error on the Revolut row and skips the confirm', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
+    revolutStatus = REVOLUT_DESKTOP_CONNECTED
     revolutProgress = { ...REVOLUT_DONE, error: 'REVOLUT_LOGIN_FAILED', discovered: [] }
     renderModal()
 
@@ -1413,7 +1500,6 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   it('treats a connected Desktop WebView Revolut session as ready and syncs it with "Sync all"', async () => {
     revolutStatus = {
       connected: true,
-      remembered: false,
       lastSyncedAt: '2026-11-21T12:00:00Z',
       webviewLoginSupported: true,
     }
@@ -1431,10 +1517,9 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     fireEvent.click(syncAll)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync', {}))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
       selectedExternalIds: ['acc-1', 'acc-2'],
-      remember: false,
       voluntary: false,
     }))
     expect(navigate).not.toHaveBeenCalled()
@@ -1444,7 +1529,6 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
   it('shows Revolut as not connected without credentials tooltip on Desktop after Forget', async () => {
     revolutStatus = {
       connected: false,
-      remembered: false,
       lastSyncedAt: null,
       webviewLoginSupported: true,
     }
@@ -1461,25 +1545,15 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     fireEvent.click(syncAll)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
 
     fireEvent.click(within(row).getByRole('button', { name: 'sync.all.openRevolut' }))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('keeps server-mode Revolut badge and tooltip semantics for remembered and unremembered sessions', async () => {
-    revolutStatus = REVOLUT_REMEMBERED
-    renderModal()
-
-    const rememberedRow = (await screen.findByText('Revolut')).closest('li') as HTMLElement
-    expect(within(rememberedRow).queryByText('sync.revolut.notConnected')).not.toBeInTheDocument()
-    expect(within(rememberedRow).getByRole('button', { name: 'sync.all.syncOne' })).toBeInTheDocument()
-    expect(within(rememberedRow).queryByRole('button', { name: 'sync.all.whyManual' })).toBeNull()
-  })
-
-  it('keeps server-mode Revolut not ready with credentials tooltip even when connected is true without webviewLoginSupported', async () => {
-    revolutStatus = { connected: true, remembered: false, lastSyncedAt: '2026-08-10T08:00:00Z' }
+  it('keeps server-mode Revolut not ready with the manual tooltip even when connected is true without webviewLoginSupported', async () => {
+    revolutStatus = { connected: true, lastSyncedAt: '2026-08-10T08:00:00Z' }
     const onOpenChange = vi.fn()
     renderModal(onOpenChange)
 
@@ -1492,7 +1566,7 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     fireEvent.click(syncAll)
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amundi/sync'))
-    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync', expect.anything())
+    expect(apiPost).not.toHaveBeenCalledWith('/revolut/sync')
 
     fireEvent.click(within(row).getByRole('button', { name: 'sync.all.openRevolut' }))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=revolut'))

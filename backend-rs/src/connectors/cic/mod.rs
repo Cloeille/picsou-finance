@@ -1054,6 +1054,10 @@ async fn close_unlisted_accounts(
         .collect();
     let categories_read = fetched.categories_read.as_ref().unwrap_or(&returned);
     for account in unlisted {
+        // A legacy manual flag is cleared only by a matching bank listing.
+        if account.is_manual {
+            continue;
+        }
         if !categories_read.contains(category_of(account.account_type)) {
             tracing::info!(
                 "CIC returned no account of an imported account's category, keeping it (member={member_id}; account={})",

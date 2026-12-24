@@ -51,6 +51,17 @@ pub async fn aliases_of<'e>(
         .collect())
 }
 
+/// The instrument a member's line follows, upper-cased, if any.
+pub async fn target_of<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    ticker: &str,
+) -> sqlx::Result<Option<String>> {
+    Ok(find(db, member_id, &java_trim(ticker).to_uppercase())
+        .await?
+        .map(|a| a.target.to_uppercase()))
+}
+
 /// Every instrument some alias follows, upper-cased and deduplicated, for the price backfill.
 pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     let targets: Vec<String> =
@@ -61,6 +72,56 @@ pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
     upper.sort();
     upper.dedup();
     Ok(upper)
+}
+
+/// Keep the verified ticker with its target. The chart key can be the holding's ISIN,
+/// while the provider and the daily store know this line by ticker.
+pub(crate) struct ChartAlias {
+    pub ticker: String,
+    pub target: String,
+}
+
+/// A named line must be held under the chart key. Older callers without an account
+/// continue to get the requested instrument's own prices only.
+pub(crate) async fn followed_for_chart(
+    conn: &mut db::DbHandle<'_>,
+    member_id: i64,
+    key: &str,
+    account_id: Option<i64>,
+    line: Option<&str>,
+) -> AppResult<Option<ChartAlias>> {
+    let Some(account_id) = account_id else {
+        return Ok(None);
+    };
+    let upper = java_trim(key).to_uppercase();
+    let line = line
+        .map(|l| java_trim(l).to_uppercase())
+        .unwrap_or_default();
+    // Read access, the holding and its alias in one statement. A revoked share must never
+    // authorize a later lookup. No account row means 404, a readable account with no matching
+    // holding or alias returns NULL. An ISIN can match the chart key but never grants access
+    // to the alias of a different line whose ticker happens to equal that ISIN.
+    let row: Option<(Option<String>, Option<String>)> = db::query_as(
+        "SELECT p.ticker, p.target FROM account a \
+         LEFT JOIN account_holding h ON h.account_id = a.id \
+             AND (upper(h.ticker) = $3 OR upper(h.isin) = $3) \
+             AND ($4 = '' OR upper(h.ticker) = $4) \
+         LEFT JOIN price_alias p ON p.member_id = a.member_id AND p.ticker = upper(h.ticker) \
+         WHERE a.id = $1 AND a.deleted_at IS NULL \
+         AND (a.member_id = $2 OR EXISTS (SELECT 1 FROM account_ownership o \
+              WHERE o.account_id = a.id AND o.member_id = $2 AND o.share_percent > 0)) \
+         ORDER BY (p.target IS NULL), h.id LIMIT 1",
+    )
+    .bind(account_id)
+    .bind(member_id)
+    .bind(upper)
+    .bind(line)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (ticker, target) = row.ok_or_else(crate::ledger::accounts::account_not_found)?;
+    Ok(ticker
+        .zip(target)
+        .map(|(ticker, target)| ChartAlias { ticker, target }))
 }
 
 async fn find<'e>(
@@ -115,6 +176,18 @@ impl Validate for PriceAliasRequest {
     }
 }
 
+/// Whether the account holds a line under `ticker` (upper-cased): what a co-owner may read the
+/// owner's alias of.
+pub async fn holds<'e>(db: impl DbExec<'e>, account_id: i64, ticker: &str) -> sqlx::Result<bool> {
+    db::query_scalar::<bool>(
+        "SELECT EXISTS (SELECT 1 FROM account_holding WHERE account_id = $1 AND upper(ticker) = $2)",
+    )
+    .bind(account_id)
+    .bind(ticker)
+    .fetch_one(db)
+    .await
+}
+
 /// Readable, not owner-gated: looking at which price a shared line follows is not a write. The
 /// alias read is the owner's, since the owner's aliases are the ones that value the account.
 async fn view(
@@ -127,16 +200,7 @@ async fn view(
     let upper = java_trim(&ticker).to_uppercase();
     // Aliases are member-wide: a co-owner may only read the one of a line this account holds,
     // never probe the owner's aliases of lines on accounts that are not shared.
-    if account.member_id != auth.member_id
-        && !db::query_scalar::<bool>(
-            "SELECT EXISTS (SELECT 1 FROM account_holding WHERE account_id = $1 \
-             AND upper(ticker) = $2)",
-        )
-        .bind(account.id)
-        .bind(&upper)
-        .fetch_one(&mut conn)
-        .await?
-    {
+    if account.member_id != auth.member_id && !holds(&mut conn, account.id, &upper).await? {
         return Err(AppError::NotFound("Holding not found".to_owned()));
     }
     let found = find(&mut conn, account.member_id, &upper).await?;

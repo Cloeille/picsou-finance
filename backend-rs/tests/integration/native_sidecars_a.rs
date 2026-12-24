@@ -23,6 +23,8 @@ use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+pub(crate) mod euro_info_login;
+
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")
 }
@@ -68,6 +70,31 @@ fn base_url_accepts_native_schemes_and_rejects_malformed_ones() {
         "native://degiro.example.com",
     ] {
         assert!(base_url::validate("x", bad).is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn cic_warns_only_when_the_global_python_fallback_no_longer_applies() {
+    for (flag, url, expected) in [
+        ("true", None, false),
+        ("false", None, true),
+        ("false", Some("http://legacy-cic:8001"), false),
+    ] {
+        let (logs, _guard) = euro_info_login::capture_logs();
+        let mut builder = TestApp::builder().env("APP_NATIVE_SIDECARS", flag);
+        if let Some(url) = url {
+            builder = builder.env("CIC_AUTH_URL", url);
+        }
+        let app = builder.spawn().await;
+        assert_eq!(
+            app.state.config.sidecar_url("cic-auth"),
+            Some(url.unwrap_or("native://cic-auth"))
+        );
+        assert_eq!(
+            logs.text()
+                .contains("APP_NATIVE_SIDECARS=false no longer selects a Python container for CIC"),
+            expected
+        );
     }
 }
 
@@ -1241,6 +1268,49 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
 }
 
 #[tokio::test]
+async fn an_unknown_confirmation_state_is_named_in_the_log() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "mobile",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec!["REFUSED"],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake.clone()))
+        .mount(&bank)
+        .await;
+    let mut site = cmes::default_site(&bank.uri());
+    site.app_validation_poll = Duration::ZERO;
+    let cmes_sidecar = NativeCmes::with_site(site);
+    let init = cmes_sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret"}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+    let (logs, _capture) = euro_info_login::capture_logs();
+
+    let err = cmes_sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": Value::Null}),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.detail, "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(fake.cancelled.load(Ordering::SeqCst), 1);
+    let text = logs.text();
+    assert!(text.contains("unknown state (state=REFUSED)"), "{text}");
+}
+
+#[tokio::test]
 async fn cmes_sms_retry_and_end_to_end_test_app() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CmesFakeSite {
@@ -1419,6 +1489,17 @@ fn sofidy_positions_parser_covers_all_validation_rules() {
     );
     assert!(
         sofidy::parse_portfolio(&sofidy_page(&row, &sofidy_total_row("3.00000", "300.01"))).is_ok()
+    );
+
+    // A fund row with no product code is a format change, not a row to drop
+    assert_eq!(
+        sofidy::parse_portfolio(&sofidy_page(
+            &row.replace("Code_Produit=XY", "Code=XY"),
+            &tot
+        ))
+        .unwrap_err()
+        .code,
+        "UPSTREAM_FORMAT_CHANGED"
     );
 
     // Duplicate fund codes, comma-formatted numbers, truncated row -> UPSTREAM_FORMAT_CHANGED

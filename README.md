@@ -24,7 +24,7 @@ Picsou is a personal finance dashboard. It shows your bank accounts, investments
 
 - **Your data on your computer.** Picsou stores it in a local database on your machine. No online account is needed.
 - **Your banks in the app.** The bank connections run inside the app. Some of them use a browser component of about 150 MB, which the app downloads once in the background after the first launch.
-- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu.
+- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu. To try the next version early, turn on **Nightly versions** in **Settings > System**.
 - **First launch.** The installers are not signed yet, so macOS Gatekeeper or Windows SmartScreen asks you to confirm the first launch. The [opening guide](docs/features/desktop-app.md#opening-the-unsigned-desktop-app-macos-gatekeeper--windows-smartscreen) shows each step.
 
 Use the download buttons above for macOS on Apple Silicon (Intel Macs are not supported), Windows 64-bit, or Linux x86_64 (AppImage).
@@ -155,19 +155,19 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 | `ghcr.io/cloeille/picsou-finance/cmes-auth` | Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar |
 | `ghcr.io/cloeille/picsou-finance/natixis-auth` | Natixis Interépargne login/2FA and plans sidecar |
 
-CIC and Crédit Mutuel online banking run in the app by default. They need no Compose profile or sidecar key. On upgrade, remove `cic` from `COMPOSE_PROFILES`. Keep `cmes` for employee savings if you use that separate connector.
+CIC and Crédit Mutuel run in the app. Remove `cic` from `COMPOSE_PROFILES` and any `CIC_AUTH_URL` pointing to the former service when upgrading. Employee savings (`cmes`) remains a separate connector.
 
-Bank containers (the `*-auth` sidecars) are opt-in. With no profile, Compose runs only the app and the database. List the profiles you use in `COMPOSE_PROFILES`, separated by commas, or use `all-connectors`. Add `tls` to that list for the bundled Caddy proxy. The connector profiles are `amex`, `amundi`, `banque-populaire`, `bnp`, `bourse-direct`, `bourso`, `bricks`, `caisse-epargne`, `cmes`, `corum`, `credit-agricole`, `degiro`, `fortuneo`, `lbp`, `natixis`, `premiere-brique`, `revolut`, `sofidy` and `tr` (Trade Republic). Louve Invest uses its official API directly. If you enable any sidecar, set `APP_SIDECAR_API_KEY` before the first launch so it can authenticate the app.
+Bank containers (the `*-auth` sidecars) are opt-in. With no profile, Compose runs only the app and the database. List the profiles you use in `COMPOSE_PROFILES`, separated by commas, or use `all-connectors`. Add `tls` for the bundled Caddy proxy. The connector profiles include `amex`, `amundi`, `banque-populaire`, `bnp`, `bourse-direct`, `bricks`, `caisse-epargne`, `corum`, `credit-agricole`, `fortuneo`, `lbp`, `premiere-brique`, `revolut` and `tr` (Trade Republic). BoursoBank, CIC Épargne Salariale, DEGIRO, Natixis Interépargne, Louve Invest and Sofidy need no profile by default. If you enable any sidecar, set `APP_SIDECAR_API_KEY` before the first launch so it can authenticate the app.
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env
-grep -q '^COMPOSE_PROFILES=' docker/.env || printf '\nCOMPOSE_PROFILES=%s\n' bourso,revolut >> docker/.env
+grep -q '^COMPOSE_PROFILES=' docker/.env || printf '\nCOMPOSE_PROFILES=%s\n' fortuneo,revolut >> docker/.env
 grep -q '^APP_SIDECAR_API_KEY=' docker/.env || printf '\nAPP_SIDECAR_API_KEY=%s\n' "$(openssl rand -base64 32)" >> docker/.env
 ```
 
-Edit `docker/.env` and set `COMPOSE_PROFILES=bourso,revolut`. If the file already has a
+Edit `docker/.env` and set `COMPOSE_PROFILES=fortuneo,revolut`. If the file already has a
 `COMPOSE_PROFILES` entry, edit that line instead of adding another one. Include `tls` in the
-same list when you use the Caddy proxy, for example `COMPOSE_PROFILES=bourso,revolut,tls`.
+same list when you use the Caddy proxy, for example `COMPOSE_PROFILES=fortuneo,revolut,tls`.
 
 Compose reads `COMPOSE_PROFILES` from `docker/.env`, so every later `pull`, `up` and `down` covers the same connectors. Enable another bank by adding it to the list and running `pull` then `up -d`. To disable a bank, remove it from the list and stop and remove its container with `docker compose -f docker/docker-compose.yml rm --stop --force <bank>-auth`. `up -d` and `down` leave a connector outside the active profiles running, and the app keeps syncing through it. Repeat the stop step whenever you disable a bank. You do not need it when the list contains `all-connectors`. Syncing a bank whose connector is not running shows that bank's "unavailable" error.
 
@@ -178,7 +178,7 @@ docker compose -f docker/docker-compose.yml pull    # fetch the published images
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-> The compose file pins `:latest`, the highest release tag. To follow the bleeding edge instead, override with `:nightly`, which follows `main` and may carry migrations not yet released, or pin a release such as `:1.0.0`.
+> You get the newest release (`:latest`, also named `:stable`), about one every week or two. To try the next version early, set `PICSOU_TAG=nightly` in `docker/.env`, then `pull` and `up -d` again. Back up first: a nightly may carry migrations not yet released, and an older version refuses to start on a migrated database, so you stay on `nightly` until the next release. `PICSOU_TAG` also pins a release, such as `PICSOU_TAG=1.3.0`. See [release channels](docs/features/docker-deployment.md#release-channels).
 >
 > Building from source instead of pulling? Run `docker compose -f docker/docker-compose.yml up --build` — the `build:` sections are kept for contributors.
 
@@ -210,7 +210,7 @@ before declaring the release ready. Keep Flyway enabled; a historical
 
 ### 2b. Single-Container SQLite Mode (optional, no PostgreSQL)
 
-Want the lightest possible self-hosted setup with a single container and a single `/data` volume? Picsou can run directly on an embedded SQLite database (`DATABASE_URL=sqlite:///data/picsou.db`) instead of PostgreSQL, with the 6 pure-HTTP bank connectors compiled natively in-process (`APP_NATIVE_SIDECARS=true`):
+Want the lightest possible self-hosted setup with a single container and a single `/data` volume? Picsou can run directly on an embedded SQLite database (`DATABASE_URL=sqlite:///data/picsou.db`) instead of PostgreSQL, with the pure-HTTP bank connectors running inside the app:
 
 ```bash
 docker compose -f docker/compose.sqlite.yml pull
@@ -223,17 +223,17 @@ Or without Compose, as a single `docker run`:
 docker run -d --name picsou --restart unless-stopped \
   -p 8080:8080 \
   -e DATABASE_URL=sqlite:///data/picsou.db \
-  -e APP_NATIVE_SIDECARS=true \
   -v picsou_data:/data \
   ghcr.io/cloeille/picsou-finance:latest
 ```
 
 Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 
-CIC and Crédit Mutuel are native by default. `APP_NATIVE_SIDECARS=true` also runs `bourso`, `cmes`, `degiro`, `natixis` and `sofidy` in the app. Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
+BoursoBank, CIC and Crédit Mutuel, CMES, DEGIRO, Natixis and Sofidy run inside the app. An explicit `<BANK>_AUTH_URL` can still point to a compatible service you run yourself. Browser-based connectors, including **Trade Republic** (`tr`, Chromium), use opt-in container profiles in `docker/compose.sqlite.yml`.
 
 - **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
-- **Camoufox profiles:** `amex`, `bnp`, `revolut`
+- **Camoufox profile:** `bnp`
+- **Firefox over VNC profiles** (a plain Firefox the member drives): `amex`, `revolut`
 
 To enable one or more browser connectors on SQLite (or `all-connectors` for all 11), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
 
@@ -248,7 +248,7 @@ docker compose -f docker/compose.sqlite.yml up -d
 PostgreSQL (`docker/docker-compose.yml` and the Helm chart) remains the default for multi-member deployments and the bundled Caddy `tls` profile.
 
 > [!TIP]
-> **Native connectors on PostgreSQL and Helm.** CIC and Crédit Mutuel use Rust by default. To switch the five remaining HTTP-only connectors away from their deprecated Python sidecars, set `APP_NATIVE_SIDECARS=true` in `docker/.env` or `nativeSidecars: true` in the Helm values. Explicit `<BANK>_AUTH_URL` variables still take precedence.
+> **A bank stopped syncing after an upgrade?** BoursoBank, CMES, DEGIRO and Natixis still offer a Python fallback. Set `APP_NATIVE_SIDECARS=false` in `docker/.env` and keep the bank's profile, or set `nativeSidecars: false` in Helm. Report the problem before the next release removes those containers. CIC and Crédit Mutuel stay on Rust. Explicit `<BANK>_AUTH_URL` variables still take precedence.
 
 #### Backing up SQLite
 
@@ -431,8 +431,9 @@ docker compose -f docker/docker-compose.yml exec app \
 
 Skip the profile entirely and point Traefik / Nginx Proxy Manager / a Cloudflare Tunnel at the app
 container's `:8080`. Your proxy **must** forward `X-Forwarded-Proto: https` (all of the above do by
-default). Set `PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by
-the app, then recreate the app. The app accepts forwarded client addresses only from that
+default). Traefik sends `wss` instead on WebSocket upgrades; the app counts it as HTTPS too. Set
+`PICSOU_PROXY_IP` in `docker/.env` to the proxy's exact IPv4 address as seen by the app, then
+recreate the app. The app accepts forwarded client addresses only from that
 peer; direct connections retain their connection address. The bundled `tls` profile configures
 its dedicated proxy address automatically. See [proxy configuration](docs/features/docker-deployment.md#trusted-proxy-client-addresses)
 for subnet overrides.
@@ -502,8 +503,8 @@ cp docker/.env.example docker/.env
 | Variable | When to set | Description |
 |----------|-------------|-------------|
 | `DATABASE_URL` | Embedded SQLite or custom DB URI | `sqlite:///data/picsou.db` for single-container embedded SQLite mode, or a `postgres://` / `postgresql://` URL. Takes precedence over `SPRING_DATASOURCE_URL` |
-| `COMPOSE_PROFILES` | To enable connectors or TLS | Comma-separated connector profiles (`bourso,revolut`), optionally including `tls`, or `all-connectors`. Empty: app and database only |
-| `APP_NATIVE_SIDECARS` | Use five more native connectors | `true` runs BoursoBank, CMES, DEGIRO, Natixis and Sofidy in the app alongside CIC and Crédit Mutuel (defaults to `false` in `docker-compose.yml`, `true` in `compose.sqlite.yml`). Does not cover browser-based connectors (Chromium/Camoufox, including Trade Republic) |
+| `COMPOSE_PROFILES` | To enable connectors or TLS | Comma-separated connector profiles (`fortuneo,revolut`), optionally including `tls`, or `all-connectors`. Empty: app and database only |
+| `APP_NATIVE_SIDECARS` | Python fallback for four banks | Defaults to `true`. With `false`, BoursoBank, CMES, DEGIRO and Natixis use their Python sidecars and need the corresponding profile and `APP_SIDECAR_API_KEY`. CIC and Crédit Mutuel stay in the app |
 | `APP_SIDECAR_API_KEY` | When a separate sidecar is enabled | `openssl rand -base64 32`. Shared by the app and every enabled `*-auth` sidecar. Recreate them together after a rotation |
 | `POSTGRES_PASSWORD` | Before the first start | Strong random password, shared by the app and PostgreSQL (default `picsou`) |
 | `JWT_SECRET` | Override auto-gen | `openssl rand -base64 48` |

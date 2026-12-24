@@ -29,8 +29,10 @@ and deletion. The database already holds external keys up to 255 characters.
 
 ## Trade-offs accepted
 
-A conflicting pair of live histories or an unrecognised legacy provider on a listed number
-requires manual investigation. Previously overwritten histories cannot be reconstructed
+A conflicting pair of live histories or an unrecognised legacy provider on a bank-managed
+account requires manual investigation. If a member turned a legacy account into a peer
+loan or an SCPI and replaced the bank label, exclude the number from both banks until
+its origin can be established. Previously overwritten histories cannot be reconstructed
 from an account number alone. An old binary cannot sync upgraded keys safely.
 
 ## Consequences

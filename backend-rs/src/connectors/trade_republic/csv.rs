@@ -10,7 +10,9 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::adapter::{EXTERNAL_ID_PEA, TrAccountData};
+use super::adapter::{
+    EXTERNAL_ID_CASH, EXTERNAL_ID_CRYPTO, EXTERNAL_ID_PEA, EXTERNAL_ID_SECURITIES, TrAccountData,
+};
 use super::sync::{PROVIDER, upsert_account};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
@@ -284,48 +286,79 @@ fn leg(
     tx
 }
 
+/// The account a kind of leg belongs to.
+#[derive(Clone, Copy)]
+struct Destination {
+    account_id: i64,
+    /// Converted by the member: its legs are written nowhere, rather than on the account that
+    /// would stand in for it were it missing.
+    kept_by_hand: bool,
+}
+
+impl Destination {
+    fn synced(self) -> Option<i64> {
+        (!self.kept_by_hand).then_some(self.account_id)
+    }
+}
+
 /// The parsing and insertion shared by the manual upload and the sync, in the caller's
 /// transaction. TRADING rows: a cash leg on TR Cash and its mirror on the PEA, the securities or
 /// the crypto account, both booked under the `investissement` transfer category so trades do not
 /// count as spending or income and show as investment contributions/withdrawals. Other rows: one
-/// uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs.
+/// uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs. An account the
+/// member keeps by hand receives no leg, nor does another in its place; the others still get theirs.
 pub async fn import_transactions(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     csv: &str,
     member_id: i64,
 ) -> AppResult<ImportResult> {
-    let tr_accounts: Vec<Account> = accounts::find_all_by_member(&mut *conn, member_id)
-        .await?
-        .into_iter()
-        .filter(|a| a.provider.as_deref() == Some(PROVIDER))
-        .collect();
-    let first_of = |t: AccountType| tr_accounts.iter().find(|a| a.account_type == t);
-    let Some(tr_cash) = first_of(AccountType::Checking) else {
+    let member_accounts = accounts::find_all_by_member(&mut *conn, member_id).await?;
+    let of_provider = |a: &&Account| a.provider.as_deref() == Some(PROVIDER);
+    let first_of = |t: AccountType| {
+        member_accounts
+            .iter()
+            .filter(of_provider)
+            .find(|a| a.account_type == t)
+    };
+    let destination = |external_id: &str, synced: Option<&Account>| {
+        let has_id = |a: &&Account| a.external_account_id.as_deref() == Some(external_id);
+        // Found by its id: the conversion changed the type, and maybe the provider.
+        let kept = member_accounts
+            .iter()
+            .find(|a| has_id(a) && a.is_kept_by_hand());
+        kept.or(synced).map(|a| Destination {
+            account_id: a.id,
+            kept_by_hand: a.is_kept_by_hand(),
+        })
+    };
+    let tr_cash = destination(EXTERNAL_ID_CASH, first_of(AccountType::Checking));
+    if tr_cash.is_none() {
         tracing::warn!(
             "TR CSV Import: No CHECKING account (TR Cash) found for member {member_id}. Create TR accounts first by syncing or importing the accounts CSV."
         );
         return Ok(ImportResult::default());
-    };
-    let tr_pea = tr_accounts
-        .iter()
-        .find(|a| {
-            a.account_type == AccountType::Pea
-                && a.external_account_id.as_deref() == Some(EXTERNAL_ID_PEA)
-        })
-        .or_else(|| first_of(AccountType::Pea))
-        .map(|a| a.id);
-    let tr_titres = first_of(AccountType::CompteTitres).map(|a| a.id);
-    let tr_crypto = first_of(AccountType::Crypto).map(|a| a.id);
-    let tr_cash = tr_cash.id;
-    let account_ids: Vec<_> = [Some(tr_cash), tr_pea, tr_titres, tr_crypto]
+    }
+    let canonical_pea = member_accounts.iter().filter(of_provider).find(|a| {
+        a.account_type == AccountType::Pea
+            && a.external_account_id.as_deref() == Some(EXTERNAL_ID_PEA)
+    });
+    let tr_pea = destination(
+        EXTERNAL_ID_PEA,
+        canonical_pea.or_else(|| first_of(AccountType::Pea)),
+    );
+    let tr_titres = destination(EXTERNAL_ID_SECURITIES, first_of(AccountType::CompteTitres));
+    let tr_crypto = destination(EXTERNAL_ID_CRYPTO, first_of(AccountType::Crypto));
+    // Those kept by hand too: the legs they already hold must not be written elsewhere.
+    let account_ids: Vec<_> = [tr_cash, tr_pea, tr_titres, tr_crypto]
         .into_iter()
         .flatten()
+        .map(|d| d.account_id)
         .collect();
 
     let mut crypto_asset_names = HashSet::new();
     if let Some(crypto) = tr_crypto {
-        for holding in holdings::find_by_account(&mut *conn, crypto).await? {
+        for holding in holdings::find_by_account(&mut *conn, crypto.account_id).await? {
             if let Some(name) = holding.name.as_deref().filter(|n| !n.trim().is_empty()) {
                 crypto_asset_names.insert(java_trim(name).to_lowercase());
             }
@@ -416,10 +449,13 @@ pub async fn import_transactions(
             let is_trading = category.eq_ignore_ascii_case("TRADING");
 
             let cash_id = format!("{external_id}_cash");
-            let cash_skipped = !known.entry(tr_cash).or_default().insert(cash_id.clone());
-            if !cash_skipped {
+            let cash_target = tr_cash
+                .and_then(Destination::synced)
+                .filter(|id| known.entry(*id).or_default().insert(cash_id.clone()));
+            let cash_skipped = cash_target.is_none();
+            if let Some(cash_target) = cash_target {
                 let cash_leg = leg(
-                    tr_cash,
+                    cash_target,
                     date,
                     amount,
                     &final_description,
@@ -445,7 +481,7 @@ pub async fn import_transactions(
             } else {
                 tr_titres
             };
-            let Some(target) = target else {
+            let Some(target) = target.and_then(Destination::synced) else {
                 if cash_skipped {
                     result.skipped += 1;
                 }
@@ -453,9 +489,9 @@ pub async fn import_transactions(
             };
             let inv_id = format!("{external_id}_inv");
             // A historical crypto leg may already live on TR Titres from before TR Crypto existed.
-            let on_titres = Some(target) == tr_crypto
+            let on_titres = tr_crypto.is_some_and(|d| d.account_id == target)
                 && tr_titres
-                    .and_then(|id| known.get(&id))
+                    .and_then(|d| known.get(&d.account_id))
                     .is_some_and(|ids| ids.contains(&inv_id));
             if !on_titres && known.entry(target).or_default().insert(inv_id.clone()) {
                 // The mirror of the cash leg: a buy enters the investments as a positive DEPOSIT.

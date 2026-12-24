@@ -70,11 +70,11 @@ Ignore retired sidecars even if an upgrade reuses old values. Otherwise a stale
 entry can restore a removed image or override the native URL with loopback.
 */}}
 {{- define "picsou.sidecar.isRetired" -}}
-{{- if eq . "cic-auth" -}}true{{- end -}}
+{{- if has . (list "cic-auth" "sofidy-auth") -}}true{{- end -}}
 {{- end }}
 
 {{- define "picsou.sidecar.isNative" -}}
-{{- $native := list "bourso-auth" "cmes-auth" "degiro-auth" "natixis-auth" "sofidy-auth" -}}
+{{- $native := list "bourso-auth" "cmes-auth" "degiro-auth" "natixis-auth" -}}
 {{- if or (include "picsou.sidecar.isRetired" .name) (and .ctx.Values.nativeSidecars (has .name $native)) -}}true{{- end -}}
 {{- end }}
 
@@ -244,10 +244,8 @@ Image reference. Call with (dict "ctx" $ "image" .Values.app.image).
       name: {{ $secret }}
       key: sso-client-secret
       optional: true
-{{- if .Values.nativeSidecars }}
 - name: APP_NATIVE_SIDECARS
-  value: "true"
-{{- end }}
+  value: {{ .Values.nativeSidecars | quote }}
 {{- range $name, $sc := .Values.sidecars }}
 {{- if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name)) }}
 - name: {{ $sc.urlEnv }}

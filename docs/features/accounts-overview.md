@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (type tabs, summary card, grouped list)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23 (a balance entered for a past month keeps that day's invested amount)
 
 ## Context
 
@@ -42,7 +42,7 @@ column, it left the second one empty.
 | Name | `name`, wrapping instead of being cut, then a "Your share: 50 %" badge below 100 % and a "Closed" badge for a settled peer loan | same |
 | Subtitle | type (only in a group that mixes several), bank (left out when the name already contains it): two words at most, so the bridge behind a bank is left to the account's page | property kind and city, joined by ` · ` |
 | Amount | `listedAmount`: the member's share, a debt read positive under "Debts" | same |
-| Warning | only when the sync is `stale` or `old`, and only on a connected account | only when the valuation is `stale` or `old` |
+| Age | on a connected account, always: "Synced 3 hours ago" in muted ink, a `Warning` glyph once `stale` or `old` | only when the valuation is `stale` or `old` |
 
 A `LOAN` row adds what was borrowed under its subtitle, in whole euros, so how far along the
 loan is reads beside what is left. A `PEER_LOAN` row adds how much is repaid ("43 % repaid"),
@@ -54,9 +54,12 @@ own currency, and count nowhere in the group's total, since the parent's balance
 
 **Colour is not the signal.** The cards used to print every sync date in green, which said
 nothing until it went wrong; a group of categories told apart by hue said nothing to a
-colour-blind reader. The mark is neutral, the row shows no date while the figure is fresh, and
-a stale one gets a `Warning` glyph and a sentence ("Synced 9 days ago"). Red
-(`FRESHNESS_TEXT_CLASS.old`) is kept for that failure; a debt being repaid is never red.
+colour-blind reader. The mark is neutral. A connected account says when it last synced in muted
+ink beside an `ArrowsClockwise` glyph; a stale one swaps it for a `Warning` glyph in body ink
+("Synced 3 days ago"), red (`FRESHNESS_TEXT_CLASS.old`) past a week. 1.3.14 showed no line while
+the sync was fresh, so a healthy connected account read like a balance typed by hand and members
+could not tell which accounts sync (#1421). A manual account has no line: it has no session to
+lose. A debt being repaid is never red.
 
 The warning has no tooltip: the whole row is a link, and a tab stop inside a link is a second,
 nested control. The account's page, one click away, has the reconnect button.
@@ -67,8 +70,8 @@ cadences** — a scale that cries wolf is one users learn to ignore:
 
 | Level | `lastSyncedAt` (daily jobs) | `lastValuedAt` (monthly job) | Row |
 |---|---|---|---|
-| `fresh` | < 24 h | < 35 d | nothing |
-| `recent` | < 48 h | < 60 d | nothing |
+| `fresh` | < 24 h | < 35 d | sync: muted line; valuation: nothing |
+| `recent` | < 48 h | < 60 d | sync: muted line; valuation: nothing |
 | `stale` | < 7 d | < 90 d | warning, body ink |
 | `old` | beyond | beyond | warning, red |
 
@@ -174,6 +177,23 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative),
   "Close the loan" on an open loan to a relative (`useClosePeerLoanItem`) and "Delete", the
   owner's. The pin was a star button of its own whose fill alone said its state.
+- **A balance entered in "Monthly snapshots"** (`POST /api/accounts/{id}/history`) is stored with
+  the invested amount of its day, not today's, which would draw a gain or a loss that never
+  happened. An account without lines invests the balance entered, so its gain is 0 (on a manual
+  ledger this holds today too: its balance is computed after the write). On a past day, one with
+  lines, or a synced insurer contract that reports its cost basis (CORUM Life, Yomoni, Linxea),
+  keeps the invested amount of the point already there that day while it is known (an invested
+  amount less than a cent from its balance means unknown), else the amount its two neighbours share when the
+  points just before and just after, both written by a sync or the daily job (not typed), know the
+  same one: nothing was paid in or out between them. A day a history rebuild drew after the fact
+  counts as neither, since it leaves the cash out while the balance entered counts it. Otherwise it invests the balance entered and
+  claims no gain, as it does when a line has no cost basis (its stored amounts are
+  stand-ins), even the day before today, so the gain curve can dip to 0 on that day rather
+  than show a gain that was made up. Correcting an old balance on an account whose lines have all
+  been sold sets that day's gain to 0. A loan keeps its own cost basis. A point stored before this
+  fix with today's invested amount stays as it is: on an account without lines, entering the same
+  balance again for the same month repairs it (`valuation::upsert_statement_from_native`). On one
+  with lines it cannot: its wrong invested amount differs from its balance, so it reads as known.
 - **Summary card.** Every account opens on `AccountsSummaryCard`, the
   Accounts page's card: the figure under its name, its curve over a period from the account's own
   line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
@@ -195,7 +215,8 @@ curves of the same estimate and listed an empty ledger and monthly statements un
 - **No curve for a saw.** A current account's balance rises with each pay and falls through the
   month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
   and change out, and a current account shows instead what came in and went out this month
-  (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
+  (`monthFlows`), counted in the account's currency once its ledger holds a transaction. Rows in
+  another currency have their own line, and are never added to the account's.
 - **Sections under the summary.** A loan has no ledger; under its summary come its schedule and
   its terms (`LoanDetailSection`, see [loans.md](./loans.md)). A loan to a relative has none
   either: its capital against the plan, its terms and its repayments (`PeerLoanDetailSection`).

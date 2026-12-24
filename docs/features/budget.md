@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -34,7 +34,9 @@ aggregations over the `transaction` table sliced by the **pay cycle** and the ca
 cashflow, allocation, recurring-detection and categorisation query in `TransactionRepository`,
 like hidden accounts, and the essential-expense estimator never matches one as the other leg of
 a transfer (it reads every row of the window itself, so it skips them explicitly). They move money inside an investment wrapper (a CORUM Life coupon, fee or
-switch, see [CORUM Life](./corum-life.md#operations)), or repeat on an immediate-debit card a
+switch, see [CORUM Life](./corum-life.md#operations); an IBKR trade; a trade, fee or corporate action
+in a Fortuneo PEA or CTO, whose dividends and cash transfers still count, see
+[Fortuneo](./fortuneo.md#securities-ledger)), or repeat on an immediate-debit card a
 purchase its current account already counts (#667, see
 [Bank sync](./bank-sync.md#account-type-detection)), or are the bank's PayPal Europe debit or
 credit for a PayPal row (#1160, below), and show on their account page only. A
@@ -53,7 +55,9 @@ account whose provider is `PayPal` (an Enable Banking connection) have the same 
 signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
 those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
-is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
+is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
+older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
+a row an earlier sync left out stays out, unless pairing just took its PayPal row. Never left out:
 - a bank PayPal debit with no PayPal row (a PayPal account not linked here);
 - the bank credit for money received on PayPal and withdrawn: a PayPal credit followed within 3
   days by another debit of the same amount on its account is no refund (a debit the same day is
@@ -66,7 +70,7 @@ is gone, or whose PayPal account is hidden, counts again from the next sync. Nev
 A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
 first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
 The pass runs again after transfer pairing, in `after_import` and in recategorize, so such a purchase's bank debit
-counts from that same run. Enable Banking's PayPal feed holds no row for the bank funding of a
+counts from that same run. The two are saved together: if one fails, neither is kept. Enable Banking's PayPal feed holds no row for the bank funding of a
 purchase, only the purchase and its refund. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
 synced `CHECKING` rows.
 
@@ -82,8 +86,8 @@ Known gaps:
   amount reads as a withdrawal, so its bank credit counts as income. A refund more than 180 days
   after its purchase counts as income.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
-- A sync processes only the last 90 days: older rows stay counted twice until a recategorize, and
-  hiding or deleting the PayPal account brings back only the last 90 days of its debits.
+- A sync processes only the last 90 days and what it imports: older rows stay counted twice until a
+  recategorize, and hiding or deleting the PayPal account brings back only the last 90 days of its debits.
 - A PayPal purchase categorised by hand as a transfer gives its bank debit back at the next sync,
   or the next recategorize when it is older than 90 days; until then it counts nowhere.
 - A connection linked for the first time is processed at its next sync.
@@ -133,16 +137,19 @@ left at end = left so far + Σ signed recurring dues from today to the cycle's l
 ```
 
 `left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
-it never disagree. The parts are listed under the figure, each with its sign; a part that is zero
-(nothing saved, nothing sent out) is left out. A past cycle has no dues ahead: it shows what was left
+it never disagree. The parts are a table (`FactTable`) beside the figure from a 48rem card, under it
+below, one a line with its sign; a part that is zero (nothing saved, nothing sent out) is left out.
+Under the figure, only its date (« Au 31 décembre 2026 »): how it is reached is behind its info
+icon. A past cycle has no dues ahead: it shows what was left
 on its last day, and the envelopes and dues cards make way for a note. The home page's This month
 card reads the same `useMonthOutlook`, so both pages give one amount.
 
-- **Envelopes**: the four with the highest share spent, green while they hold, red once overspent,
-  each saying what is left or by how much it is overspent; the link opens the Envelopes tab.
+- **Envelopes**: what the cycle spent of what was planned, as one row (« Dépensé ce cycle »), then
+  the four with the highest share spent, green while they hold, red once overspent, each saying
+  what is left or by how much it is overspent; the link opens the Envelopes tab.
 - **Dues**: the recurring payments and income still due this cycle, by date, six at most. The
-  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one line
-  under them, with a help note: they are gross estimates, often paid into a brokerage account, so
+  dividends expected by the cycle's end that count in the budget (`countsInBudget`) get one row
+  under them, with an info icon: they are gross estimates, often paid into a brokerage account, so
   they stay out of the amount left.
 - The savings stock and the 60-day capital income card of 1.3 are gone from this tab: the stock is a
   balance, not money of the month, and lives on Accounts; dividends have their line under the dues.
@@ -237,9 +244,13 @@ left untouched.
 
 - **`MerchantNormalizer`** (`backend-rs/src/ledger/merchants.rs`) — a **pure, static,
   Spring-free** class, the single piece of intelligence behind clean names *and* brand matching.
-  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`)
-  before stripping the payment-processor wrapper (`PAYPAL *…`, `SUMUP *…` — keep what follows the
-  last `*`) so a masked PAN's final `*` is not mistaken for a processor separator, then removes
+  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`, `CB*1234`)
+  before reading the name around a `*`, so a masked PAN's final `*` is not mistaken for a separator.
+  Behind a payment processor, a reseller or an acquirer (`PAYPAL *…`, `SUMUP *…`, `ADEO*…`: the
+  `PROCESSOR_CODES` list, and any lone word of up to three letters, as in `WL *…`) it keeps what
+  follows the last `*`. SumUp is one of them on purpose: its name would merge thousands of small
+  shops. Behind any other name it keeps that name (`ANTHROPIC* CLAU` → `Anthropic`, #959): what
+  follows is a reference or a cut-off name. It then removes
   leading transaction-type noise (`CB`, `ACHAT`, `PRLV SEPA`, `VIREMENT`…), card/reference digit
   runs, date fragments and stray punctuation, drops known glued processor prefixes (such as
   Lemonway's `LMW` in `LMWSNCF CONNECT`) when they start the first word and are immediately
@@ -332,7 +343,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `InternalTransferPairingService` pairs the legs it can prove
+    `TRANSFER`. After each sync, `transfers::after_import` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -378,12 +389,10 @@ left untouched.
   transaction count drop under the name, and a card's title row puts its link or period choice
   under the title when both do not fit (`CardTitleRow`), rather than break the title. Grids take their columns from the tab's width, not
   the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
-  line each between dividers, amount at the end) below a 40rem card; from there each is a block of
-  its own on a muted ground, all of one height, in rows that fill the card (five parts: three then
-  two; four: two by two) and in one row from 56rem. A part is a label and an amount, nothing more:
-  the count of dues under "Upcoming" broke the blocks' symmetry, and the dues card beside lists
-  them. The envelopes and dues cards sit side by side from 48rem; a recurring row narrower than
-  28rem puts its date on a line of its own under its details instead of under its amount, and a to-categorize row puts its controls beside
+  line each between dividers, amount at the end) at every width, beside the figure from a 48rem
+  card. They were blocks side by side until 2026-12-17: five different figures on one line read as
+  one run. A part is a label and an amount, nothing more: the dues card beside lists the dues. The
+  envelopes and dues cards sit side by side from 48rem, and a to-categorize row puts its controls beside
   the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
   page is cut by its card or drawn over other text.
@@ -395,19 +404,22 @@ left untouched.
 
 ### Internal transfer pairing
 
-`InternalTransferPairingService.pairRecent(memberId, today)` finds the two legs of a transfer
-between two of a member's own accounts and categorises both `virement-interne` (#450). It runs
-through `ReceivedDividendClassifier` once an import has committed, right after dividend classification:
-after every member sync (`MemberSyncService`) and at the end of each Fortuneo and BoursoBank job.
+The pairing pass in `ledger/transfers.rs` finds the two legs of a transfer between two of a member's own accounts and
+categorises both `virement-interne` (#450). `transfers::after_import` runs it once an import has
+committed, right after dividend classification: after every member sync (`member_sync`), at the end of
+each bank sidecar job and after a Revolut import.
 
-- **Window**: the last 90 days of the member's owned, visible accounts (the bank sync lookback),
-  loaded 3 days wider on both sides. A row outside the window is never paired, but it still makes
-  its group ambiguous, so a leg at the edge is not taken for unique because its rival was not read.
-  Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
-  a repayment stays a `credit` expense.
+- **Window**: the last 90 days of the member's owned, visible accounts, or from 3 days before the
+  oldest row stored since the import began when that is earlier: Caisse d'Epargne and BNP read a
+  year at once. Past the 90 days, a pair needs a leg this import stored: two older rows are never
+  paired, but one can be when its other leg arrives. Finary stores its rows again at every sync, so with it the window is
+  the whole history each time. It is loaded 3 days wider on both sides: a row outside the window is never
+  paired, but it still makes its group ambiguous, so a leg at the edge is not taken for unique
+  because its rival was not read. Hidden accounts (often a second connector's copy) and loan and
+  peer-loan accounts are left out: a repayment stays a `credit` expense.
 - **Legs**: a debit and a credit on two different accounts, same currency, exactly opposite
-  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend or fee,
-  no Trade Republic `TRADING` row, no budget-neutral row.
+  amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
+  interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
 - **Manual wins**: a leg with `category_manual = true`, or a hand-entered row saved with a
   category, never takes part, so its partner is not paired either.
 - **Ambiguity**: a pair is taken only when each leg is the other's single candidate. Two debits
@@ -419,7 +431,12 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
   by a rule, the brand base or the AI is replaced, and a pending AI suggestion is cleared.
 - **Known limits**: it pairs within one member's owned accounts only, never across family members
   or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
-  Budget) are paired by the next sync, not at import time. A transfer whose legs differ (fees,
+  Budget) and the first import of an Enable Banking connection are paired by the next sync, over
+  its own window: older rows wait for a recategorize. A Finary import run from the Sync page
+  (`/api/finary/api-sync/execute` and `/auto`) waits for the next successful Finary sync, which an
+  account with a second factor never has: there too, older rows wait for a recategorize.
+  Finary also stores its rows again without their category, one chosen by hand included, so such a
+  row can become a transfer at the next sync. A transfer whose legs differ (fees,
   currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
 ### Period navigation
@@ -528,14 +545,46 @@ silently**, with a safety net so silent ≠ unexplained.
   `merchant_label` or `counterparty`) therefore still group across varying dates and reference
   numbers and merge with later enriched rows; blank descriptions are skipped, while opaque dated
   rows whose stripping removes everything fall back to their trimmed text and stay separate.
+  Some banks put a new reference in the text of each payment, so a transfer or direct debit without
+  a counterparty gets a new identity every month. `candidates` therefore looks again at the
+  identities that share one payee (`merchants::order_payee`: the words before the first reference).
+  They are one series when their payments in one direction, taken together, are regular. When two of
+  them are regular alone, or one at another cadence, or they already belong to two series, they are
+  contracts with one payee, and each identity stands for itself. A series that joins an identity
+  regular alone keeps the label of that one, so that it stays the same series when the contracts
+  later separate, and confirms itself when that one would. A contract that takes over from another
+  with the same payee, amount and rhythm looks like a changed reference: it takes the earlier one's
+  series, with the name the member gave it, and can stay ignored when that one was. Internal
+  transfers are left out of this second look (`internal_transfers`: a transfer category, or none yet
+  and the other leg in another account that is no loan, within `MAX_DAY_GAP` days), and nothing is
+  joined when the payee's latest payment is one: both legs bear the member's name, and the incoming
+  one would be an income.
+  When both directions are regular under one name, only one is listed: the one that already has a
+  series, else an identity regular alone, else the income.
+  The stored `merchant_label`, the rules and the brands do not change.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
-  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
-  matches existing series case-insensitively by label (`recurring::by_label` /
-  `(member_id, lower(label))`), **never resurrects an `IGNORED` series**, auto-confirms only what
-  is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
-  linking every grouped row via `transaction.recurring_series_id`.
+  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `assign`
+  gives each group its existing series: the one its payments are already linked to, else the one
+  with its label and direction, case-insensitively (`recurring::by_label` /
+  `(member_id, lower(label))`), or the one with its label in the other direction, when it was typed
+  by hand with the wrong sign and an amount within 40%, or was detected, is `STALE` and no longer
+  has regular payments in the last 400 days. A series that was renamed, or whose references start to
+  change, so keeps its id, label and status. While its payments go on, another payee that happens to
+  bear its name neither takes it over nor is listed; once they are `STALE` or no longer regular,
+  that payee gets it. One series goes to one group at most.
+  A series typed by hand under another name is left alone. When a detected one looks like it
+  (`typed_alike`: same direction, cadence and amount, no due day typed or one of the last four
+  payments due that day give or take 3, no other counterparty typed), the detected one stays
+  `SUGGESTED`, so a salary typed because it was never detected does not count twice. The member
+  confirms it and deletes the typed one, whose due date does not advance; once the typed one is
+  `STALE`, the detected one confirms itself. Each typed series holds back one at most (`held_back`):
+  the one it already does first, even if the member then ignored it, else the closest amount, else
+  the last one, as those whose references change, which had to be typed, come last.
+  `upsert` **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`,
+  and on a price step stamps `previous_amount` + `price_changed_at`, while linking every grouped row
+  via `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum
@@ -557,12 +606,13 @@ silently**, with a safety net so silent ≠ unexplained.
   `GET /api/recurring/activity`, `POST /api/recurring/{id}/undo`, plus the existing
   detect/confirm/ignore/CRUD.
 - **Frontend**: the web page no longer shows the activity feed; what it said is on the rows
-  themselves (`RecurringRow`). Its details are two words, the cadence and the category, with the
-  next date beside them under the amount (on a line of its own in a narrow row); a range, the date
-  a late one was expected or a stale one last seen, and the bank's leftover wording each take a
-  line of their own. Since the 2026-12 redesign a series the detector confirmed no longer says
-  "Added automatically" on every row. A price step reads "Went from 10.99 € to 13.49 € on 13 Dec." under them until the
-  member picks "Stop showing this price change" (`useUndoRecurring`, which acknowledges the step).
+  themselves (`RecurringRow`). Since the 2026-12-17 design pass a row says one thing under its
+  name, when it is next due: a date, "In 3 days", "Late since …" or "Inactive since …". Its amounts
+  sit in one column at the end, the cadence under the amount only when it is not monthly; the range
+  of a variable amount and the bank's leftover wording are behind an info icon beside it, and a
+  price step is an arrow beside the amount whose tooltip reads "Went from 10.99 € to 13.49 € on
+  13 Dec." until the member picks "Stop showing this price change" (`useUndoRecurring`, which
+  acknowledges the step). A series the detector confirmed no longer says "Added automatically".
   Ignoring a followed series happens at once, with Undo in the notice for 10 seconds; an ignored
   one can be followed again from its menu. The MCP tools still read `GET /api/recurring/activity`.
 - **Editing a series**: the row's menu has **Edit**, which opens `RecurringForm` (the same
@@ -583,11 +633,10 @@ silently**, with a safety net so silent ≠ unexplained.
   income, heaviest monthly weight first, each headed by its monthly total from
   `pages/budget/recurring-summary.ts`, which normalises each cadence to a month and counts only
   `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects). Under
-  them, the ignored series fold behind their count. A row gives its amount, then the next date
-  (`dueState`): "Late" with a red dot, "Inactive" for a stale series, which is greyed and left out
-  of the totals, a count of days within the week, else the date. The details name the cadence and
-  the category; the range of a variable amount, and the date a late payment was expected or a
-  stale one last seen, each take a line of their own. The last card lists the dues of the next 30 days with their total, and
+  them, the ignored series fold behind their count, what ignoring does behind an info icon. The
+  monthly totals open the card as a table whose amounts line up with the rows' (`RowAlignedAmount`
+  leaves the menu's width after them). A stale series is greyed and left out of the totals. The
+  last card lists the dues of the next 30 days, closed by their total as a row, and
   the home page's "To do" card counts the suggestions with a link here. Labels go through `lib/bank-label.ts` (`formatBankLabel`), which hides SEPA
   creditor / mandate / reference noise and rewords French transfer labels for display only; the raw
   label stays in the `title` attribute, and any synthesized wording comes from
@@ -712,14 +761,22 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
 | Safety net: a silent price step said on its row, every silent action reversible from the row and from the notice | Silent ≠ unexplained; every silent action is reversible where the series is. "Added automatically" on every row was dropped in the 2026-12 redesign: it repeated itself down the list | Trust the math with no recourse; a separate feed under the page, which repeated the rows (the MCP tools keep it) |
-| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
+| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)`, then one payee whose references change | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |
 | **DuckDuckGo** keyless icon service behind `MerchantLogoPort` | No API key or quota to manage in a self-hosted app; privacy-aligned; swappable in a single adapter | Google s2 favicons (routes every brand through Google), Clearbit / Brandfetch (API key + commercial terms) |
 
 ## Gotchas / Pitfalls
 
-- **Budgets are in euros.** A transaction in another currency (SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total.
+- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros.
+- **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
+  write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
+  through `transactions::update_synced`, which writes the category only when the sync itself changed
+  it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
+  out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected
+  meanwhile (pairing still takes it when only its label changed, say, and keeps that label);
+  pairing locks the member first, as every import that locks it does. A row a sync replaces by
+  another (an Amex pending charge once posted) hands over the category it read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
   first access. The services are `@Transactional(readOnly = true)` at class level, and the seed
@@ -760,10 +817,24 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 - The cycle is **not** the calendar month; `cycleStartDay` 28 clamps to a short month's last day.
 - Recurring detection needs **≥3 regular occurrences** with a stable amount; auto-confirm
   additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity resolves
-  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`,
-  deduped case-insensitively per member via `(member_id, lower(label))`.
+  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`, then
+  joins the identities of one payee that differ only by their references. Series are deduped
+  case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
+- **A recurring series follows its transactions out of the budget.** The list, the calendar and the
+  activity feed leave out a series whose every linked transaction is budget-neutral or in a hidden
+  or deleted account (`recurring::COUNTED`): a second connection's copy would otherwise count the
+  same salary twice. Computed on read, so showing the account again brings the series back. A series
+  no transaction is linked to counts. While both copies are visible each payment is there twice, so
+  the group is not regular; detection then only links the copies (another account, same amount,
+  within 3 days, the same label or else the same payee) to the series of the first ones
+  (`unlinked_copies`); a copy that fits several series joins none. It also runs just before and just
+  after an account is hidden or deleted. Both copies must be visible together for that: when the old
+  account is hidden or deleted before the new one is linked, the series comes back once the new one
+  holds three regular payments. MCP `get_recurring_series` still finds a series left out by its
+  id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
+  that payment again, which overrides the rejection.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes
@@ -842,4 +913,4 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   (1.1.0 redesign), [budget-cycle-and-categorization](../decisions/2026-06-02-budget-cycle-and-categorization.md)
   (original foundation)
 - Updated: [bank-sync](./bank-sync.md) (transaction ingestion now included)
-- American Express card payments appear as one-off upcoming charges when an amount and due date are available; see [amex-sidecar](./amex-sidecar.md).
+- American Express card payments appear as one-off upcoming charges when an amount and due date are available; see [amex-sidecar](./amex-sidecar.md). The amount due on a card in another currency is converted to euros with the current rate, like the calendar's other lines.

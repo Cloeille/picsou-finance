@@ -193,9 +193,12 @@ export function demoLoanRepayments(): LoanRepaymentMonth[] {
     const day = line.paidOn ?? line.dueOn
     if (!line.paid || !day) continue
     const month = day.slice(0, 7)
-    const row = byMonth.get(month) ?? { month, capitalEur: 0, gainEur: 0 }
-    row.capitalEur = round2(row.capitalEur + (line.capitalEur ?? 0))
-    row.gainEur = round2(row.gainEur + (line.interestEur ?? 0))
+    const row = byMonth.get(month) ?? { month, capitalEur: 0, gainEur: 0, capitalPartial: false, gainPartial: false }
+    // As the API: a part left out marks its month, never counts as 0.
+    if (line.capitalEur != null) row.capitalEur = round2(row.capitalEur + line.capitalEur)
+    else row.capitalPartial = true
+    if (line.interestEur != null) row.gainEur = round2(row.gainEur + line.interestEur)
+    else row.gainPartial = true
     byMonth.set(month, row)
   }
   return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))

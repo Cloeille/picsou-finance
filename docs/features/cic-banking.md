@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -13,6 +13,9 @@ Crédit Mutuel customer site. This connector imports balances only.
 `CIC_AUTH_URL` defaults to `native://cic-auth` in production and development. Docker,
 Helm and Desktop use the same Rust connector, even with `APP_NATIVE_SIDECARS=false`.
 No separate service, Compose profile or sidecar key is needed for either bank.
+Following the [native rollout in 1.3.16](../decisions/2026-12-23-native-banks-by-default.md),
+startup warns if `APP_NATIVE_SIDECARS=false` can no longer select Python for CIC
+and Crédit Mutuel. An explicit `CIC_AUTH_URL` still takes precedence.
 
 The shared sidecar client resolves the transport at construction. Native URLs accept
 mixed-case schemes. An unknown native target or the name of another bank fails locally
@@ -183,7 +186,12 @@ login says which site it is for.
   `account.provider` is `Crédit Mutuel`, which also names the connection (`connectionLabel`).
   Stored external ids use `cic_cic_<number>` and `cic_credit_mutuel_<number>`. Each site has
   its own balances, closure rules and deletion history for the same member and number.
-  Manual accounts keep their balances even when the bank lists the same number again.
+  The form shows the bank read-only when the server sends `providerLocked`. A loan's
+  separate lender field remains editable. A manual account that was never synced, or
+  an account converted to an SCPI or a peer loan, keeps its balance. If the member
+  switches a previously synced account back to a bank type, the next matching listing
+  resumes the same account unless it is paused. An old manual flag alone never causes
+  a missing account to be closed at zero.
 - **Existing history**. The first successful listing upgrades a matching legacy `cic_<number>`
   in place using its stored provider. The internal account id, transactions, ownership,
   preferences and historical snapshots stay attached. Other members, the other bank and
@@ -191,7 +199,10 @@ login says which site it is for.
   Restore checks both key formats under the same lock as sync. A live duplicate at that
   bank returns `ACCOUNT_RESTORE_DUPLICATE`. A number already in use at the other bank
   does not prevent restoration.
-  A matching legacy account with an unknown bank or two live histories for the same bank
+  Converting a legacy account to an SCPI or a peer loan can replace its bank label.
+  If the original bank is unknown, Picsou skips that number at both sites and
+  continues with the remaining accounts. It leaves the manual history untouched.
+  A matching bank-managed legacy account with an unknown bank or two live histories for the same bank
   and number stop the whole import with `INVALID_DATA`. Check the original bank and restore
   a custom provider label to `CIC` or `Crédit Mutuel` before retrying. Do not delete a row
   to resolve a conflict. See the [account identity decision](../decisions/2026-12-19-cic-account-identity.md).
@@ -230,7 +241,7 @@ The bank supplies the whole page. The choice controls what Picsou imports.
   invalidates the previous proposals. Changing sites, clearing a session or submitting
   an obsolete list cannot approve a different balance.
 
-PostgreSQL V174 and SQLite V21 add two empty tables. The policy belongs to one member
+PostgreSQL V179 and SQLite V26 add two empty tables. The policy belongs to one member
 and bank. Pauses refer to existing account ids. No account is rewritten during migration.
 See the [selection decision](../decisions/2026-12-19-cic-account-selection.md)
 and [API contract](../../backend-rs/docs/API.md#16g-cic-and-crédit-mutuel-account-selection).
@@ -252,7 +263,55 @@ including rejection during an explicit reconnect. That reconnect clears credenti
 transaction only if they still match the rejected value and the connection has not been removed
 since it started. A newer login's credentials survive an older rejection. The member must enter
 new credentials after rejection. `SESSION_EXPIRED` also makes the session inactive but keeps the
-credentials for reconnect. Other sync failures leave the session active for retry.
+credentials for reconnect, and so does an `ACTION_REQUIRED` answered to the stored password (see
+below). Other sync failures leave the session active for retry.
+
+**Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs` and the
+Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
+`blocmsg alerte`) is read, a notice above the refusal included, except a banner the login page
+already showed: a standing notice is not why this login was refused, and a "bloqué" in it must
+not make the backend forget a password. A banner that names a wrong password or a locked access
+itself (`accès est bloqué`…) counts even when the login page showed it: a remembered device can
+make the login page carry the lock. A wrong login or password, or a locked access (`bloqué`,
+`pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
+password, or locked the access": the stored password is forgotten, never replayed against an
+access the site locks. Past the first banner, `bloqué` counts only in a banner that also names the
+login (`accès`, `compte`, `identifiant`, `mot de passe`, `code`, `connexion`, `espace`): "Votre carte
+est bloquée" below another refusal says nothing of the password (#1494). Any other banner
+is `ACTION_REQUIRED`: the member logs in once on the bank's website to see why.
+
+When the login form comes back without a banner of its own, the visible text the refused page
+shows that the login page did not is read the same way, with a locked access matched only as the
+access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
+Text naming a wrong password or a locked access counts even if the login page carried it hidden,
+or shows a piece of it that a tag splits off (`<b>Mot de passe</b> est faux`). The bare
+`accès bloqué` is the exception, its pieces count only when new: a login page whose menu reads
+"Demande d'accès" then "Bloqué ?" would otherwise forget the password at each refusal.
+Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
+inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
+text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as
+`UPSTREAM_FORMAT_CHANGED` and sent "broken connector" reports (#1170) for what was the bank
+refusing. Answered to a sync that logs in again with the stored password, `ACTION_REQUIRED` ends
+the session but keeps the password (#1378): it may be a wrong password in words the connector does
+not know, and every scheduled sync replaying it would lock the access. The member reconnects once
+the bank's website lets them in. A login the member starts leaves the session as it was. A redirect back to the
+login form without a banner of its own stays `INVALID_CREDENTIALS`, the way the site answers a
+wrong password once the form is accepted. Only a page with no banner that is neither the login
+form nor the customer space is `UPSTREAM_FORMAT_CHANGED`.
+
+The banners reach the log, truncated to 200 characters, and the new text of a refused page
+without one, truncated to 300. The login and password the member typed (spaced the way page text
+is), e-mail addresses and digits (a customer number) are masked; another name is not. A message
+holding a typed value shorter than four characters is withheld whole, since masking each place
+it occurs would show it. Visible text leaves out script and style bodies and comments, an
+unclosed one included, reads a `>` inside a quoted attribute value as part of the tag, and an
+apostrophe outside one (`alt=l'aide`) as a plain character. The Rust client decodes fewer named
+HTML entities than the Python one, so a typed value with an unusual accented letter echoed as an
+entity is masked by the sidecars only.
+
+Every `UPSTREAM_FORMAT_CHANGED` of the in-process connector logs its reason ("Euro-Information
+site format changed: …"), as the Python sidecars already did: the messages name a step, a status
+or a row label, never the customer's data. Before, the desktop log only said the sync failed.
 
 Pending second factors hold plaintext credentials in memory for ten minutes. A task runs every
 minute to remove expired entries even without another login. Completing an expired attempt also
@@ -268,7 +327,8 @@ Transient upstream failures report `FAILED` without requiring another login.
 
 Terminal phone-confirmation polling failures withdraw the confirmation request. HTTP 429 and 5xx
 report `UPSTREAM_UNAVAILABLE`. Redirects and authentication errors report `AUTH_ATTEMPT_EXPIRED`.
-Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`.
+Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`; an unknown state is named in
+the log (`state=...`).
 
 **Daily sync limit**: CIC asks its customers to confirm on the phone again every 24 hours, with
 no remembered device. The daily 08:00 re-login therefore only gets through within a day of the

@@ -33,7 +33,8 @@ prerelease tags (for example, `1.3.0-rc.1` leads to `1.3.1-main.…`). This keep
 new main builds above published release candidates.
 With Argo CD, `targetRevision: "1.*"` follows releases and `">=0.0.0-0"` follows
 main. A chart published from main pins the images of its own commit rather than
-`nightly`, so a given chart version always deploys the same code.
+`nightly`, so a given chart version always deploys the same code. The `nightly` images
+move only when a maintainer publishes one, so this channel is ahead of them.
 
 A typical `values.yaml`:
 
@@ -55,7 +56,8 @@ ingress:
 ```
 
 From a checkout of the repository, the chart describes `main` and runs the
-`nightly` images:
+`nightly` images, which can be older than your checkout (set `global.imageTag` to the
+`sha-<short>` of a commit to match it):
 
 ```bash
 helm install picsou ./charts/picsou -n picsou --create-namespace \
@@ -409,18 +411,20 @@ upgrade. Remove that block and any `CIC_AUTH_URL` pointing at the former Service
 An explicit `app.env.CIC_AUTH_URL` or `app.extraEnv` entry still routes to a
 separately managed sidecar. Employee savings (`cmes-auth`) stays separate.
 
-To run `bourso-auth`, `cmes-auth`, `degiro-auth`, `natixis-auth` and `sofidy-auth`
-in the app too, enable the following option (default `false`).
+Four connectors (`bourso-auth`, `cmes-auth`, `degiro-auth` and `natixis-auth`)
+run in the app by default. To use their Python sidecars for one more release,
+set the following value. Sofidy also runs in-process in either mode and respects
+an explicit `app.env.SOFIDY_AUTH_URL`.
 
 ```yaml
-nativeSidecars: true
+nativeSidecars: false
 ```
 
-When `nativeSidecars: true`:
+With the default, `nativeSidecars: true`:
 
 - The app container receives `APP_NATIVE_SIDECARS="true"`.
 - No Deployment, Service, NetworkPolicy, or default `<BANK>_AUTH_URL` variable
-  is rendered for those five connectors.
+  is rendered for those four connectors.
 - Explicit `app.env.<BANK>_AUTH_URL` or `app.extraEnv` overrides still take
   precedence if you want to route one of them to an external sidecar.
 - Browser-based and remaining Python sidecars (`bnp-auth`, `amex-auth`,
@@ -502,11 +506,12 @@ are left out of the published chart until it supports them.
 
 Enabled by default, they mirror the Compose isolation: only the app pod may reach
 the sidecars, and only the app and the migration Job may reach the bundled
-PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth`: a
-member drives a browser in that pod, so it only gets DNS and public HTTPS (TCP 443), with
+PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth` and `revolut-auth`: a
+member drives a browser in those pods, so it only gets DNS and public HTTPS (TCP 443), with
 private (`10/8`, `172.16/12`, `192.168/16`), link-local (`169.254/16`, cloud metadata), CGNAT and
 loopback ranges blocked, which covers the usual pod and service CIDRs. Tune it with
-`networkPolicy.amexEgress` (`dnsNamespace`, `extraBlockedCidrs`, `enabled`). To also
+`networkPolicy.amexEgress` and `networkPolicy.revolutEgress` (`dnsNamespace`,
+`extraBlockedCidrs`, `enabled`). To also
 restrict who reaches the app, list the ingress controller in
 `networkPolicy.appIngressFrom`. For database backups, use `kubectl exec` into
 the PostgreSQL pod as shown under Upgrades; separate backup pods are blocked.
@@ -580,7 +585,7 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `app.enableBanking.existingSecret` | `""` | Secret holding the Enable Banking private key, mounted `0440` root:`fsGroup`; rendering fails without `app.podSecurityContext.fsGroup` |
 | `app.persistence.size` | `1Gi` | `/data` volume (generated secrets, keys) |
 | `ingress.*` / `httpRoute.*` | disabled | Exposure, TLS on the controller |
-| `nativeSidecars` | `false` | Run the five remaining HTTP-only connectors in the app and omit their Python pods. CIC and Crédit Mutuel already run in the app |
+| `nativeSidecars` | `true` | Set to `false` to deploy Python pods for BoursoBank, CMES, DEGIRO and Natixis. CIC and Crédit Mutuel stay in the app |
 | `sidecars.<name>.enabled` | `true` | Deploy this sidecar |
 | `postgresql.enabled` | `true` | Bundled single-instance PostgreSQL |
 | `postgresql.pgdata` | `/var/lib/postgresql/data/pgdata` | Data directory inside the volume; set `/var/lib/postgresql/data` for Compose root-layout imports |
@@ -590,3 +595,6 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `networkPolicy.amexEgress.enabled` | `true` | Limit `amex-auth` egress to DNS and public HTTPS |
 | `networkPolicy.amexEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
 | `networkPolicy.amexEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `amex-auth` may not reach |
+| `networkPolicy.revolutEgress.enabled` | `true` | Limit `revolut-auth` egress to DNS and public HTTPS |
+| `networkPolicy.revolutEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
+| `networkPolicy.revolutEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `revolut-auth` may not reach |

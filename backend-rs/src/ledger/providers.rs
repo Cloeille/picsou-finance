@@ -7,6 +7,7 @@ pub const BOURSE_DIRECT: &str = "Bourse Direct";
 pub const AMUNDI: &str = "Amundi Épargne Salariale";
 pub const CMES: &str = "Crédit Mutuel Épargne Salariale";
 pub const NATIXIS: &str = "Natixis Interépargne";
+pub const LINXEA: &str = "Linxea";
 pub const BOURSO: &str = "BoursoBank";
 pub const FORTUNEO: &str = "Fortuneo";
 pub const BNP: &str = "BNP Paribas";
@@ -23,8 +24,29 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 pub const PREMIERE_BRIQUE: &str = "La Première Brique";
 
+/// The affirmative allow-list of sidecar banks that get a per-job history sweep, as
+/// `external_account_id` prefixes. Source identity is the prefix (or the requisition id for
+/// Enable Banking), never the display `provider` label: `bnp_` covers both BNP Paribas and
+/// Hello bank! (one platform, two labels), and a label can be user-edited. Only feeds
+/// proven complete over their window (a feed that silently drops rows would offset every earlier
+/// day, and `ON CONFLICT DO NOTHING` would keep the wrong days). Each entry names the doc line
+/// that proves it. Trade Republic (`tr_`) is deliberately absent: trade-republic.md:159 calls
+/// its ledger "deliberately partial (TRANSFER_IN/OUT excluded)".
+pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
+    // bourso-bank.md:34,59-60 — 90 days per account from its own /mouvements page; aggregated third-party accounts are excluded entirely
+    "bourso_",
+];
+
+/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
+/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
+/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
+/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
+/// empty and nothing is drawn for them.
+pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
+
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
-/// would understate them, so their own total wins when a line cannot be priced.
+/// would understate them, so their own total wins when a line cannot be priced, moved by the
+/// quotes of the lines they valued (`value_holdings`).
 pub const PROVIDER_VALUED: &[&str] = &[
     BOURSE_DIRECT,
     AMUNDI,
@@ -39,22 +61,27 @@ pub const PROVIDER_VALUED: &[&str] = &[
 /// Accounts never priced from market quotes: Natixis and CMES employer funds (provider-valued)
 /// are quoted nowhere, so a quote found for one of their tickers belongs to another instrument,
 /// and asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. La Première Brique's
-/// lines are loans, each carrying its own value (the capital still owed).
+/// lines are loans, each carrying its own value (the capital still owed). Synced Linxea
+/// contracts are checked separately via [`Account::is_synced_linxea`] so manual accounts labelled
+/// `"Linxea"` keep live market pricing.
 pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, PREMIERE_BRIQUE];
 
 /// The fund codes the Natixis and CMES syncs store as tickers (their `fund_code_prefix`).
 pub const NATIXIS_FUND_CODE_PREFIX: &str = "NATIXIS-";
 pub const CMES_FUND_CODE_PREFIX: &str = "CMES-";
+/// The ticker of a Linxea support without an ISIN (the euro fund).
+pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
 pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 
-/// A Natixis or CMES fund code, or a La Première Brique loan: no market quotes it, so neither
-/// Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
+/// A Natixis, CMES, or Linxea fund code, or a La Première Brique loan: no market quotes it, so
+/// neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     [
         NATIXIS_FUND_CODE_PREFIX,
         CMES_FUND_CODE_PREFIX,
+        LINXEA_FUND_CODE_PREFIX,
         PREMIERE_BRIQUE_LINE_PREFIX,
     ]
     .iter()
@@ -71,10 +98,12 @@ pub fn has_security_profile(ticker: &str) -> bool {
         .starts_with(PREMIERE_BRIQUE_LINE_PREFIX)
 }
 
-/// AccountService.isProviderValued: a synced CORUM Life contract, or a provider-valued provider.
+/// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
+/// provider-valued provider.
 pub fn is_provider_valued(account: &Account) -> bool {
     account.is_synced_corum_life()
         || account.is_synced_yomoni_life()
+        || account.is_synced_linxea()
         || account
             .provider
             .as_deref()
@@ -82,10 +111,11 @@ pub fn is_provider_valued(account: &Account) -> bool {
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
-    account
-        .provider
-        .as_deref()
-        .is_some_and(|p| NEVER_MARKET_PRICED.contains(&p))
+    account.is_synced_linxea()
+        || account
+            .provider
+            .as_deref()
+            .is_some_and(|p| NEVER_MARKET_PRICED.contains(&p))
 }
 
 /// CaisseEpargneSyncService.isInsurerContract: a synced PER or assurance vie of Caisse d'Epargne
@@ -285,6 +315,27 @@ mod tests {
                 expected,
                 "case=({kind:?}, manual={is_manual}, ext={ext_id:?}, provider={provider:?})"
             );
+        }
+    }
+
+    #[test]
+    fn manual_linxea_accounts_keep_market_pricing_while_synced_contracts_follow_external_id() {
+        for kind in [AccountType::AssuranceVie, AccountType::Per] {
+            let manual = account(kind, true, None, Some(LINXEA));
+            assert!(!is_provider_valued(&manual));
+            assert!(!is_never_market_priced(&manual));
+            assert!(!manual.is_synced_insurer_contract_with_cost_basis());
+
+            let synced = account(kind, false, Some("linxea_1"), Some(LINXEA));
+            assert!(is_provider_valued(&synced));
+            assert!(is_never_market_priced(&synced));
+            assert!(synced.is_synced_insurer_contract_with_cost_basis());
+
+            // Editing the provider label on a synced Linxea contract preserves its classification.
+            let renamed = account(kind, false, Some("linxea_1"), Some("My insurer"));
+            assert!(is_provider_valued(&renamed));
+            assert!(is_never_market_priced(&renamed));
+            assert!(renamed.is_synced_insurer_contract_with_cost_basis());
         }
     }
 

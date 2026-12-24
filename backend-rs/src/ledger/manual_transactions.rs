@@ -12,6 +12,7 @@ use super::holding_compute;
 use super::holdings;
 use super::instrument::{self, TickerResult};
 use super::manual_ledger;
+use super::merchants::KnowledgeBase;
 use super::model::{Account, AccountType, Category, NewTransaction, Transaction, TransactionType};
 use super::prices::PriceRead;
 use super::sync_values::{java_is_blank, java_trim};
@@ -238,6 +239,20 @@ async fn instrument_fields(
     Ok(instrument::resolve(ticker.as_deref(), req.name.as_deref(), lookup).await)
 }
 
+/// The account of an entry, locked and read again when the entry recomputes it: a manual one. An
+/// entry rewrites nothing of a synced account, whose sync may hold it and be about to record the
+/// ISIN this entry has just recorded.
+async fn lock_if_manual(
+    conn: &mut DbHandle<'_>,
+    account: Account,
+    member_id: i64,
+) -> AppResult<Account> {
+    if !account.is_manual {
+        return Ok(account);
+    }
+    accounts::lock_or_throw(&mut *conn, account.id, member_id).await
+}
+
 /// A trade entered by ISIN keeps that ISIN as its instrument's identity (#703): the ticker it
 /// resolved to is recorded against it, and the line built from it is priced by ISIN.
 async fn remember_isin(
@@ -283,13 +298,13 @@ async fn resolve_category<'e>(
         .ok_or_else(|| AppError::NotFound("Category not found".to_owned()))
 }
 
-async fn find_manual_transaction<'e>(
+async fn lock_manual_transaction<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
     tx_id: i64,
     refusal: &str,
 ) -> AppResult<Transaction> {
-    let tx = transactions::find_by_id_and_account(db, tx_id, account_id)
+    let tx = transactions::lock_by_id_and_account(db, tx_id, account_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Transaction not found".to_owned()))?;
     if !tx.is_manual {
@@ -332,6 +347,11 @@ pub async fn add_transaction(
     let required = validated(req)?;
     let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
     validate_fees(req.fees)?;
+    let resolved = instrument_fields(account.account_type, req, lookup).await?;
+    if let Some(resolved) = &resolved {
+        remember_isin(&mut *conn, &account, resolved, ctx.now).await?;
+    }
+    let account = lock_if_manual(&mut *conn, account, member_id).await?;
 
     let mut tx = NewTransaction::new(
         account.id,
@@ -346,8 +366,7 @@ pub async fn add_transaction(
     tx.is_manual = true;
     tx.external_id = req.external_id.clone();
     tx.native_currency = resolved_currency(req.currency.as_deref(), &account.currency);
-    if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
-        remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
+    if let Some(resolved) = resolved {
         tx.ticker = Some(resolved.ticker);
         tx.name = resolved.name;
         tx.description = resolved.description;
@@ -383,15 +402,15 @@ pub async fn add_transaction(
 pub async fn update_transaction(
     conn: &mut DbHandle<'_>,
     ctx: ManualEntryContext<'_>,
-    account_id: i64,
-    tx_id: i64,
+    knowledge_base: &KnowledgeBase,
+    (account_id, tx_id): (i64, i64),
     member_id: i64,
     req: &TransactionRequest,
     lookup: impl AsyncFnOnce(&str) -> TickerResult,
 ) -> AppResult<TransactionResponse> {
     let required = validated(req)?;
     let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
-    let mut tx = find_manual_transaction(
+    let mut tx = lock_manual_transaction(
         &mut *conn,
         account.id,
         tx_id,
@@ -399,9 +418,14 @@ pub async fn update_transaction(
     )
     .await?;
     validate_fees(req.fees)?;
+    let resolved = instrument_fields(account.account_type, req, lookup).await?;
+    if let Some(resolved) = &resolved {
+        remember_isin(&mut *conn, &account, resolved, ctx.now).await?;
+    }
+    let account = lock_if_manual(&mut *conn, account, member_id).await?;
 
     tx.date = required.date;
-    tx.description = required.description;
+    let previous_description = std::mem::replace(&mut tx.description, required.description);
     tx.amount = required.amount;
     if req.tx_type.is_some() {
         tx.tx_type = req.tx_type;
@@ -418,11 +442,17 @@ pub async fn update_transaction(
     if let Some(currency) = req.currency.as_deref().filter(|c| !java_is_blank(c)) {
         tx.native_currency = java_trim(currency).to_uppercase();
     }
-    if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
-        remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
+    if let Some(resolved) = resolved {
         tx.ticker = Some(resolved.ticker);
         tx.name = resolved.name;
         tx.description = resolved.description;
+    }
+    if tx.description != previous_description {
+        // The list displays the normalized label first. Enrichment keeps an existing brand
+        // on a miss, so discard the previous merchant before matching the final description.
+        tx.merchant_label = None;
+        tx.merchant_brand_id = None;
+        categorize::enrich(&mut tx, knowledge_base);
     }
     if let Some(category_id) = req.category_id {
         let category = resolve_category(&mut *conn, category_id, member_id).await?;
@@ -445,13 +475,22 @@ pub async fn delete_transaction(
     member_id: i64,
 ) -> AppResult<()> {
     let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
-    let tx = find_manual_transaction(
+    let tx = lock_manual_transaction(
         &mut *conn,
         account.id,
         tx_id,
         "Cannot delete a synced transaction",
     )
     .await?;
+    // Deleting the outflow of a peer loan clears its link in the loan's terms, and the loan's
+    // repayments lock those terms before this account: same order here.
+    crate::db::query(
+        "SELECT id FROM peer_loan_terms WHERE lending_transaction_id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(tx.id)
+    .execute(&mut *conn)
+    .await?;
+    let account = lock_if_manual(&mut *conn, account, member_id).await?;
     transactions::delete(&mut *conn, tx.id).await?;
     recompute_derived_state(&mut *conn, ctx, &account).await
 }

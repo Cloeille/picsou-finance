@@ -1,0 +1,1 @@
+- **The scheduled sync now asks a connected Revolut member on Picsou Desktop to sign in again.** It used to report Revolut as not connected ("No remembered credentials"); it now reports that the member needs to sign in, like on Docker and server installs, and it never reaches Revolut by itself.

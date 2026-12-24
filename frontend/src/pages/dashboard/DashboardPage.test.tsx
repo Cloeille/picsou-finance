@@ -1,11 +1,15 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { dashboardApi } from '@/features/dashboard/api'
+import { createQueryClient } from '@/lib/query-client'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardData, GoalProgress } from '@/types/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
 import { escapeRegExp } from '@/test/escape-regexp'
+import { useAppStore } from '@/stores/app-store'
 
 const allocationSpy = vi.hoisted(() => vi.fn())
 const wealthChartSpy = vi.hoisted(() => vi.fn())
@@ -56,7 +60,11 @@ vi.mock('./AllocationCard', () => ({
 vi.mock('@/components/shared/AddAccountModal', () => ({
   AddAccountModal: (props: { open: boolean }) => {
     addAccountModalSpy(props)
-    return <div data-testid="add-account-modal" data-open={String(props.open)} />
+    return (
+      <div data-testid="add-account-modal" data-open={String(props.open)}>
+        <input aria-label="Account name" />
+      </div>
+    )
   },
 }))
 vi.mock('@/components/sync/SyncAllModal', () => ({
@@ -288,9 +296,9 @@ describe('DashboardPage balance sheet', () => {
     serve({ ...EMPTY, totalNetWorth: 100000, totalLiabilities: 50000, totalMonthlyPayment: 900 })
     renderDashboard()
 
-    expect(screen.getByText('dashboard.owned').nextSibling).toHaveTextContent(amount(eur(150000, 0)))
-    expect(screen.getByText('dashboard.owed').nextSibling).toHaveTextContent(amount(eur(50000, 0)))
-    expect(screen.getByText('dashboard.repayments').nextSibling).toHaveTextContent(amount(`dashboard.perMonth ${eur(900, 0)}`))
+    expect(screen.getByText('dashboard.owned').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(150000, 0)))
+    expect(screen.getByText('dashboard.owed').closest('dt')?.nextElementSibling).toHaveTextContent(amount(eur(50000, 0)))
+    expect(screen.getByText('dashboard.repayments').closest('dt')?.nextElementSibling).toHaveTextContent(amount(`dashboard.perMonth ${eur(900, 0)}`))
   })
 
   it('leaves the repayments out when no loan has a monthly payment', () => {
@@ -415,6 +423,35 @@ describe('DashboardPage loading and errors', () => {
     expect(screen.getByRole('radiogroup', { name: 'dashboard.period' })).toBeInTheDocument()
   })
 
+  it('keeps the first-account draft through a failed foreground refresh and retry', async () => {
+    const { useDashboard } = await vi.importActual<typeof import('@/features/dashboard/hooks')>('@/features/dashboard/hooks')
+    hooks.useDashboard.mockImplementation(useDashboard)
+    const client = createQueryClient()
+    client.setQueryDefaults(['dashboard'], { retry: false })
+    const data = { ...EMPTY, totalNetWorth: 0 }
+    client.setQueryData(['dashboard'], data)
+    const get = vi.spyOn(dashboardApi, 'get').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(data)
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter><DashboardPage /></MemoryRouter>
+        </QueryClientProvider>,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'desktop.emptyDashboard.cta' }))
+      fireEvent.change(await screen.findByLabelText('Account name'), { target: { value: 'Savings' } })
+      vi.setSystemTime(new Date(NOW.getTime() + 10 * 60_000))
+      act(() => { window.dispatchEvent(new Event('visibilitychange')) })
+      const retry = await screen.findByRole('button', { name: 'common.retry' })
+      expect(screen.getByLabelText('Account name')).toHaveValue('Savings')
+      fireEvent.click(retry)
+      await waitFor(() => expect(retry).not.toBeInTheDocument())
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(screen.getByLabelText('Account name')).toHaveValue('Savings')
+    } finally {
+      get.mockRestore()
+    }
+  })
+
   it('offers to retry when the figures fail to load', () => {
     const refetch = vi.fn()
     hooks.useDashboard.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch })
@@ -450,5 +487,94 @@ describe('DashboardPage lazy modals', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'desktop.emptyDashboard.cta' }))
     expect(await screen.findByTestId('add-account-modal')).toHaveAttribute('data-open', 'true')
+  })
+})
+
+describe('DashboardPage Christmas mode', () => {
+  const decor = () => ['snowfall', 'snow-cap', 'christmas-gifts'].filter((id) => screen.queryByTestId(id))
+  const flake = () => screen.queryByRole('button', { name: 'christmas.snowfall' })
+
+  beforeEach(() => {
+    useAppStore.setState({ christmasMode: useAppStore.getInitialState().christmasMode })
+  })
+
+  it('snows by default in season, over the settled snow and the presents', () => {
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
+    // In the page's root, the snow would take its `space-y` margin and stop short of the window.
+    expect(screen.getByTestId('snowfall').parentElement).not.toHaveClass('space-y-6')
+    // Tab reaches the presents, drawn above the card, before what the card holds.
+    const present = screen.getByRole('button', { name: 'christmas.smallGift' })
+    expect(present.compareDocumentPosition(radio('dashboard.modes.net')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leaves the presents out of an empty space, where they would cover the first-account card', () => {
+    serve({ ...EMPTY, totalNetWorth: 0 })
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap'])
+  })
+
+  it('stops the falling snow in one click, keeps the decor, and starts it again', () => {
+    renderDashboard()
+    expect(flake()).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(flake()!)
+    expect(decor()).toEqual(['snow-cap', 'christmas-gifts'])
+    expect(flake()).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(flake()!)
+    expect(decor()).toContain('snowfall')
+  })
+
+  it('leaves nothing of it once the mode is off, the button included', () => {
+    useAppStore.setState({ christmasMode: 'off' })
+    renderDashboard()
+    expect(decor()).toEqual([])
+    expect(flake()).not.toBeInTheDocument()
+  })
+
+  it('takes everything down out of season', () => {
+    vi.setSystemTime(new Date(2027, 1, 10, 10))
+    renderDashboard()
+    expect(decor()).toEqual([])
+    expect(flake()).not.toBeInTheDocument()
+  })
+
+  it('drops nothing for a member who asked the system for less motion', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+    renderDashboard()
+    expect(decor()).toEqual(['snow-cap', 'christmas-gifts'])
+    expect(flake()).not.toBeInTheDocument()
+
+    // The present still opens, without its confetti.
+    fireEvent.click(screen.getByRole('button', { name: 'christmas.bigGift' }))
+    expect(screen.getByRole('button', { name: 'christmas.bigGift' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
+  })
+
+  it('opens a present with a burst of confetti, taken off the page once it has flown', () => {
+    renderDashboard()
+    const present = screen.getByRole('button', { name: 'christmas.bigGift' })
+
+    fireEvent.click(present)
+    expect(present).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'christmas.smallGift' })).toHaveAttribute('aria-pressed', 'false')
+
+    // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+    const animationEnds = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+    // A piece that lands is not the end of the burst.
+    animationEnds(screen.getByTestId('confetti').firstElementChild!)
+    expect(screen.getByTestId('confetti')).toBeInTheDocument()
+    animationEnds(screen.getByTestId('confetti'))
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
+
+    fireEvent.click(present)
+    expect(present).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
   })
 })

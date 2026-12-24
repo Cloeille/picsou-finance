@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { useProfileStore } from '@/stores/profile-store'
 import { familyApi } from './api'
+import { readAsNewProfile } from './profile-switch'
 
 /**
  * Lists family members. The underlying `/family/members` endpoint is admin-only
@@ -64,7 +65,7 @@ export function useDeleteMember() {
     onSuccess: (_, id) => {
       if (useProfileStore.getState().activeMemberId === id) {
         useProfileStore.getState().reset()
-        void queryClient.invalidateQueries()
+        readAsNewProfile(queryClient)
       }
     },
     invalidates: [['family', 'members'], ['family', 'dashboard']],

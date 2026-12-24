@@ -1,5 +1,5 @@
-//! Native in-process Rust implementations of Picsou's 6 pure-HTTP bank sidecars
-//! (DEGIRO, CMES, Sofidy, CIC, Natixis Interépargne, and BoursoBank).
+//! Native in-process Rust bank connectors. DEGIRO, CMES, Natixis Interépargne
+//! and BoursoBank still ship with a Python fallback.
 //!
 //! Each sidecar implements [`NativeSidecar`], matching the exact HTTP routes, JSON payloads,
 //! status codes, and `{"detail": "..."}` error contract of its Python FastAPI counterpart.
@@ -7,7 +7,8 @@
 //! [`crate::connectors::sidecar::SidecarHttp`] dispatches directly in-process with zero
 //! network hop.
 //!
-//! Linxea (`linxea-auth`) is native only: it has no Python counterpart and is always registered.
+//! CIC and Crédit Mutuel (`cic-auth`), Sofidy (`sofidy-auth`) and Linxea (`linxea-auth`)
+//! run in-process by default even when the other connectors use Python.
 
 pub mod bourso;
 pub mod cic;

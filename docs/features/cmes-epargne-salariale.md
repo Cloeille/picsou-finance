@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -25,7 +25,13 @@ speaks HTTPS with `httpx`, on the shared `sidecar-python` base.
 
 1. **Login**: `POST /fr/identification/authentification.html`, form `bloc_ident` (`_cm_user`,
    `_cm_pwd`, `flag`, `_charset_`). The landing page tells a wrong password, a notice that only
-   the saver can clear (`ACTION_REQUIRED`) and a second factor apart.
+   the saver can clear (`ACTION_REQUIRED`) and a second factor apart. A locked access reads as a
+   wrong password (`INVALID_CREDENTIALS`), and so does "Votre code d'accès est inconnu ou votre
+   mot de passe est faux.", which the site shows outside any error banner. A refusal the
+   connector cannot name -- an unknown banner, the login form shown again with no text it knows
+   -- is `ACTION_REQUIRED` too; it no longer reads as `UPSTREAM_FORMAT_CHANGED`. The banner or
+   the new text is logged, personal details masked. The rules are shared with CIC: see "Refused
+   logins" in [cic-banking.md](cic-banking.md).
 2. **Mobile confirmation**: on `premiers-pas/authentification-forte` (or `validation.aspx`), the
    page script carries a `transactionId` and the URL of `SOSD_OTP_GetTransactionState.htm`.
    `/complete` polls it until `VALIDATED`, then submits the page form. This is the choreography the
@@ -93,8 +99,9 @@ never values.
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a
 sync whose session expired logs in again with them, passing the previous session for its
 remembered-device cookie. The site's sessions last minutes, so this is the normal path of the
-daily 08:00 sync (`MemberSyncService`, source `cmes`). Only when the site asks for a new
-confirmation does the session turn inactive and the UI ask the saver to reconnect; the credentials
+daily 08:00 sync (`MemberSyncService`, source `cmes`). The session turns inactive and the UI asks the saver to reconnect when the site asks for a new
+confirmation, or refuses the stored login for a reason the connector cannot name (`ACTION_REQUIRED`,
+#1378): replaying the password every day could lock the access. The credentials
 are kept for that reconnection. A rejected password clears them, so it is not replayed daily, and
 turns the session inactive too.
 
@@ -144,11 +151,12 @@ The session table allows one CMES login per member, so this only happens on a ch
 Imported accounts are found by their `cmes_` external id, since the member can edit the provider.
 A plan that a complete fetch no longer lists (closed or transferred) is closed at zero, unless the
 member converted its account to a manual one: balance 0, holdings removed, a zero snapshot for the
-day. That exception holds only while CMES no longer lists the plan: a listed plan is synced again and
-its account stops being manual. It is not soft-deleted, since a soft-deleted
-account reads as removed by the user and is never imported again; a plan that reappears is
-updated normally. Only complete fetches get there: an empty list or a plan flagged incomplete
-fails the sync first.
+day. One converted to an SCPI or a peer loan is left alone while CMES still lists its plan too (of
+another type, it is synced again and stops being manual), and a plan listed under a new identifier
+does not inherit it: it gets an account of its own. A closed account is not soft-deleted,
+since a soft-deleted account reads as removed by the user and is never imported again; a plan that
+reappears is updated normally. Only complete fetches get there: an empty list or a plan flagged
+incomplete fails the sync first.
 
 Fund tickers are the ISIN when there is one, else `CMES-<fund code>`, else the label slug. They are
 never priced from market quotes: the provider is in `providers::NEVER_MARKET_PRICED` (as Natixis),
@@ -209,8 +217,9 @@ modal lists no CMES row there.
 ## Deployment
 
 The `cmes-auth` image is built on `services/base` (target `python`) like the other browserless
-sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. Compose starts it with no
-published port; the backend reaches it at `CMES_AUTH_URL` (default `http://cmes-auth:8001`) with
+sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. It serves only with
+`APP_NATIVE_SIDECARS=false`: by default the app runs the connector itself. Compose starts it with no
+published port; the backend then reaches it at `http://cmes-auth:8001` with
 the shared `APP_SIDECAR_API_KEY`. See `docs/features/docker-deployment.md`.
 
 ## Not covered yet

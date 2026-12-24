@@ -8,9 +8,9 @@ use crate::db::DbHandle;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
-use crate::ledger::model::{NewTransaction, Transaction, TransactionType};
+use crate::ledger::model::{AccountType, NewTransaction, Transaction, TransactionType};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::transactions;
+use crate::ledger::transactions::{self, SeriesLinks};
 
 /// DividendReceiptService.CATEGORY_SLUG: the automatic category of a recognised dividend.
 const DIVIDEND_CATEGORY_SLUG: &str = "revenus-capital";
@@ -29,6 +29,7 @@ pub trait RecognisedRow {
     fn category_id(&self) -> Option<i64>;
     fn set_category(&mut self, id: Option<i64>, manual: bool);
     fn category_manual(&self) -> bool;
+    fn quantity(&self) -> Option<Decimal>;
 }
 
 macro_rules! recognised_row {
@@ -71,6 +72,9 @@ macro_rules! recognised_row {
             fn category_manual(&self) -> bool {
                 self.category_manual
             }
+            fn quantity(&self) -> Option<Decimal> {
+                self.quantity
+            }
         }
     };
 }
@@ -80,6 +84,24 @@ recognised_row!(NewTransaction);
 
 fn blank(value: Option<&str>) -> bool {
     value.is_none_or(java_is_blank)
+}
+
+/// Whether a row of a securities account only moves money or shares inside it: a trade, a tax or
+/// fee, a corporate action. Income (dividends, interest) and cash coming in or going out stay in
+/// the budget. An untyped row naming no instrument may be such a cash leg: it stays too, so
+/// transfer pairing can still match it with the current account. Cash accounts have no such row.
+pub fn is_internal(account_type: AccountType, row: &impl RecognisedRow) -> bool {
+    use TransactionType::*;
+    account_type.is_investment()
+        && match row.tx_type() {
+            Some(Buy | Sell | Fee) => true,
+            Some(Dividend | Interest | Deposit | Withdrawal) => false,
+            None => {
+                !blank(row.ticker())
+                    || row.quantity().is_some_and(|q| !q.is_zero())
+                    || row.amount().is_zero()
+            }
+        }
 }
 
 /// The member's categories carrying the dividend slug.
@@ -207,22 +229,29 @@ impl Recognitions {
 
 /// One row of a full-history reconciliation: a stored row updated in place, or a new one.
 pub enum Upsert {
-    Update(Box<Transaction>),
+    Update {
+        row: Box<Transaction>,
+        /// The category the row had when it was read.
+        read_category: Option<i64>,
+    },
     Insert(Box<NewTransaction>),
 }
 
-/// replaceRecentTransactions: deletes the synced rows from `cutoff` on, then inserts their
-/// replacements, inside the caller's transaction.
+/// replaceRecentTransactions: deletes the synced rows from `cutoff` on (`replaced`), then inserts
+/// their replacements, inside the caller's transaction.
 pub async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     cutoff: NaiveDate,
+    replaced: &[Transaction],
     replacements: &[NewTransaction],
     now: chrono::DateTime<chrono::Utc>,
 ) -> sqlx::Result<()> {
     transactions::delete_synced_by_account(&mut *conn, account_id, Some(cutoff)).await?;
+    let mut links = SeriesLinks::of(replaced);
     for row in replacements {
-        transactions::insert(&mut *conn, row, now).await?;
+        let inserted = transactions::insert(&mut *conn, row, now).await?;
+        links.restore(&mut *conn, inserted).await?;
     }
     Ok(())
 }
@@ -239,13 +268,15 @@ pub async fn reconcile_history(
     for row in obsolete {
         transactions::delete(&mut *conn, row.id).await?;
     }
+    let mut links = SeriesLinks::of(obsolete);
     for upsert in upserts {
         match upsert {
-            Upsert::Update(row) => {
-                transactions::update(&mut *conn, row).await?;
+            Upsert::Update { row, read_category } => {
+                transactions::update_synced(&mut *conn, row, *read_category).await?;
             }
             Upsert::Insert(row) => {
-                transactions::insert(&mut *conn, row, now).await?;
+                let inserted = transactions::insert(&mut *conn, row, now).await?;
+                links.restore(&mut *conn, inserted).await?;
             }
         }
     }

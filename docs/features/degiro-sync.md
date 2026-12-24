@@ -1,11 +1,12 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-23
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
 > (`AddAccountModal` → `DegiroPanel`, mirroring `BourseDirectPanel`).
-> `degiro-auth` runs as a service of `docker/docker-compose.yml`.
+> The app runs the connector itself; the `degiro-auth` service of `docker/docker-compose.yml`
+> serves only with `APP_NATIVE_SIDECARS=false`.
 > See "Known limitations" below for the couple of things still worth
 > double-checking, and "Fixed during live testing" for what a first real
 > account run actually caught.

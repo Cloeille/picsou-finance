@@ -58,21 +58,18 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
     ariaSort,
     row: {
       // A press anywhere on a loan's row opens its sheet, except on a button of its own (the name).
-      transformBodyRow: (props, row) => {
-        const loanId = row.loan.id
-        return loanId == null ? props : {
-          ...props,
-          htmlProps: {
-            ...props.htmlProps,
-            className: 'cursor-pointer',
-            onClick: (event) => {
-              const target = event.target as HTMLElement
-              if (!event.currentTarget.contains(target) || target.closest('button')) return
-              onSelect(loanId)
-            },
-          } satisfies HTMLAttributes<HTMLTableRowElement>,
-        }
-      },
+      transformBodyRow: (props, row) => ({
+        ...props,
+        htmlProps: {
+          ...props.htmlProps,
+          className: 'cursor-pointer',
+          onClick: (event) => {
+            const target = event.target as HTMLElement
+            if (!event.currentTarget.contains(target) || target.closest('button')) return
+            onSelect(row.loan.id)
+          },
+        } satisfies HTMLAttributes<HTMLTableRowElement>,
+      }),
     } satisfies TablePlugin<Row>,
   }), [ariaSort, onSelect])
 
@@ -81,7 +78,10 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
   // A loan the platform gave no realized amount for is unknown, not 0: then so is the total, never
   // a partial sum shown as what the loans made.
   const results = loans.map(realized)
-  const total = results.every(value => value != null) ? results.reduce<number>((sum, value) => sum + value!, 0) : null
+  // To the cent before its sign: a float residue of a sum that is 0 (0.3 − 0.1 − 0.2) is never a loss.
+  const total = results.every(value => value != null)
+    ? Math.round(results.reduce<number>((sum, value) => sum + value!, 0) * 100) / 100 || 0
+    : null
   const header = (key: FinishedSortKey, label: string) => <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
   const amount = (value: number) => <span className="whitespace-nowrap"><CurrencyDisplay value={value} /></span>
 
@@ -93,17 +93,13 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
       header: header('name', t('crowdfunding.project')),
       renderCell: ({ loan }) => (
         <>
-{onSelect ? (
-                <button
-                  type="button"
-                  onClick={() => onSelect(loan.id)}
-                  className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
-                >
-                  {loan.name}
-                </button>
-              ) : (
-                <Text weight="medium" className="block break-words">{loan.name}</Text>
-              )}
+          <button
+            type="button"
+            onClick={() => onSelect(loan.id)}
+            className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
+          >
+            {loan.name}
+          </button>
           {narrow && <Text type="supporting" color="secondary" className="block tabular-nums">{loanRate(loan)}</Text>}
         </>
       ),
@@ -157,7 +153,8 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
           <span className="sr-only">{t('crowdfunding.finished.total')}</span>
           {total == null ? '\u2014' : (
             <>
-              {total >= 0 ? <TrendUp className="size-4" aria-hidden /> : <TrendDown className="size-4" aria-hidden />}
+              {total > 0 && <TrendUp className="size-4" aria-hidden />}
+              {total < 0 && <TrendDown className="size-4" aria-hidden />}
               <CurrencyDisplay value={total} showSign />
             </>
           )}

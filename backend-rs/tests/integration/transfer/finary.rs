@@ -443,6 +443,19 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
     .execute(&app.state.db)
     .await
     .unwrap();
+    picsou::db::query(
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Dividende', 59.50, 'MONTHLY')",
+    )
+    .bind(member)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET recurring_series_id = (SELECT id FROM recurring_series) WHERE description = 'DIVIDENDE'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
 
     let bytes = xlsx(&[
         (
@@ -498,6 +511,13 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         ]
     );
     assert_eq!(rows[1].3.as_deref(), Some("TTE.PA"));
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 1);
 }
 
 #[tokio::test]
@@ -651,5 +671,57 @@ async fn reimporting_finary_handles_transactions_and_statements_dated_before_200
             (pre_2000_after, Decimal::from(500), "DERIVED".to_owned()),
             (pre_2000_manual, Decimal::from(100), "MANUAL".to_owned()),
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_loan_mapped_from_finary_keeps_its_schedule_before_the_imported_days() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member = admin_member(&app).await;
+    let loan = manual_account(&app, member, "Prêt", AccountType::Loan).await;
+    let saved = client
+        .put(&format!("/api/accounts/{loan}/debt"))
+        .json(&json!({"borrowedAmount": 12000, "interestRate": 0, "startDate": "2024-01-15", "endDate": "2025-01-15"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let bytes = xlsx(&[
+        ("Credits", vec![header(), account_row("Prêt", 500.0, "EUR")]),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row("2024-06-01".into(), "Remboursement", 100.0, "Prêt"),
+            ],
+        ),
+    ]);
+    let body = preview(&client, &bytes).await.json();
+    let mut onto = mapping(&body["accounts"][0], "MAP_EXISTING");
+    onto["targetAccountId"] = json!(loan);
+    let response = import(
+        &client,
+        json!({"fileToken": body["fileToken"], "mappings": [onto]}),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+
+    let dates: Vec<String> = snapshots(&app, loan)
+        .await
+        .into_iter()
+        .rev()
+        .map(|(date, _, _)| date.to_string())
+        .collect();
+    assert_eq!(
+        dates[..6],
+        [
+            "2024-01-15",
+            "2024-02-15",
+            "2024-03-15",
+            "2024-04-15",
+            "2024-05-15",
+            "2024-06-01"
+        ],
+        "{dates:?}"
     );
 }

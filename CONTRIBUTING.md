@@ -29,7 +29,7 @@ the help does not carry:
 - After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
   (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
-- `make changelog` and `make release` are for maintainers (see [Releases](#releases)).
+- `make changelog`, `make prepare-release` and `make release` are for maintainers (see [Releases](#releases)).
 
 To run a bank connector's sidecar against `make dev`, see `backend-rs/src/sidecars.tsv` for its port and
 start it from `services/<name>/` with `APP_SIDECAR_API_KEY=<same key as the backend> uvicorn main:app --port <port>`
@@ -57,150 +57,18 @@ accept the browser warning once.
   `feat(scope):`, `fix(scope):`, `refactor(scope):`, `docs:`, `test:`, `chore:`.
 - **Code style**: read [`docs/conventions/`](docs/conventions/) and
   [`backend-rs/README.md`](backend-rs/README.md) before coding. The mechanical
-  rules are tests (`frontend/src/conventions.test.ts`,
+  rules are tests (`frontend/src/*-guardrails.test.ts`,
   `.github/tests/test_repo_conventions.py`, `backend-rs/tests/integration/foundation/`).
 - **Database**: schema changes go through migrations
   (`backend-rs/migrations/`); add a new versioned file (numbering: see
   [Before you open a pull request](#before-you-open-a-pull-request)).
 - **i18n**: user-visible strings go through `useTranslation()`; add every new
   key to all four locale files (`fr`, `en`, `de`, `es`).
-- **UI & design guardrails**: read [UI, design & copy standards](#ui-design--copy-standards-blocking-in-ci-and-review)
-  and [`DESIGN.md`](DESIGN.md) before touching any screen. Core rules are enforced
-  automatically by `frontend/src/design-guardrails.test.ts` during `make test-frontend`.
-
-## UI, design & copy standards (blocking in CI and review)
-
-Pull requests that change the frontend **must** follow the rules below. Violating them breaks
-visual consistency across Picsou and **blocks merge** (both in automated CI via
-`frontend/src/design-guardrails.test.ts` and in maintainer review). When a rule is violated, the PR
-is rejected with the matching rule and expected pattern.
-
-### 1. Typography & readable text sizes
-- **Two bundled font families (`Libre Franklin` + `Hubot Sans`)**: Picsou uses
-  `'Libre Franklin Variable', sans-serif` (`--font-heading`, `@fontsource-variable/libre-franklin`)
-  for the logo and all headings (`h1`–`h3`, `PageHeader`, `CardTitle`, `DialogTitle`, `SheetTitle`,
-  and section titles), and `'Picsou Text', 'Hubot Sans Variable', sans-serif` (`--font-sans` and
-  `--font-mono`) for all body text, tabular amounts, buttons, inputs, tables, and charts. Picsou
-  Text is Hubot Sans (`@fontsource-variable/hubot-sans`) with Libre Franklin's figures, because
-  Hubot Sans slashes its zeros (`frontend/src/index.css`, DESIGN.md §3). Hierarchy comes from
-  weight and size: never introduce a third font family and never load external CDN fonts.
-  *(Enforced in CI.)*
-- **Body & description paragraphs**: always use `text-sm` (`0.875rem`), never `text-xs`, for
-  descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
-  metadata (dates, counters, badges, table column headers).
-- **Placeholders**: keep placeholders muted (`placeholder:text-muted-foreground/45`, configured
-  globally in `Input`); the unit goes in the label (`Montant (€)`), not an example number in the
-  field (`layout-guardrails.test.ts`).
-
-### 2. Palette & restraint
-- **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
-  `bg-yellow-*`, `text-yellow-*`, `border-yellow-*`, or `blue-*`/`indigo-*`/`sky-*`/`cyan-*` classes for
-  banners, cards, badges, warnings, or buttons. Use neutral muted surfaces, Emerald (`primary`,
-  `#0B6B4F` light / `#49C89B` dark) for primary interactive state, or `destructive` red for real
-  errors and destructive actions. *(Enforced in CI; only the 3 tiny semantic status dots in
-  `PriceFreshnessDot`, `LoanMonthlyBreakdownCard`, and `SetupStepAdmin` are exempt from the
-  amber rule, and categorical `--slice-N` chart tokens are exempt from the blue rule.)*
-- **No saturated-on-saturated icon boxes**: icons inside neutral containers use `bg-muted text-foreground` or
-  `text-muted-foreground`, never saturated boxes inside saturated cards.
-- **No bare `variant="link"` buttons**: use `variant="outline"` or `variant="ghost"` buttons for
-  actions, never unstyled text link-buttons. *(Enforced in CI.)*
-
-### 3. Layout widths, spacing & grids
-- **Main workspace width**: pages sit inside the `AppLayout` container
-  (`frontend/src/components/layout/AppLayout.tsx`). Do not break out of it with arbitrary
-  full-bleed wrappers or cramped `px-1` padding.
-- **Sidebar**: Picsou uses one single full-height desktop sidebar (`w-64`, `AppSidebar.tsx`) with
-  the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one
-  unified account dropdown menu at the bottom (Settings, Sync, Privacy toggle, Admin, Logout). Do
-  not add floating corner buttons or extra sidebars.
-- **Custom CSS grids**: `fr` tracks are wrapped in `minmax(0, ...)` (`layout-guardrails.test.ts`); put
-  `min-w-0` on flexing text containers so long strings (IBANs, URLs, rule patterns) truncate cleanly
-  instead of blowing out column widths.
-- **Tables**: every data `<table>` must sit inside an `overflow-x-auto` (or `overflow-auto`) wrapper
-  so narrow viewports scroll the table internally without causing page-level horizontal overflow.
-- **Settings & management rows**: prefer clean full-width cards with horizontal rows (label on the
-  left, compact control on the right) over mismatched uneven two-column card grids. For single-field
-  preferences (such as cycle start day or toggles), save immediately on selection instead of adding
-  a floating "Save" button.
-
-### 4. Tab bars & category filters
-- **Unified segmented tab bar**: all page-level tab bars (`BudgetLayout`, `AccountsPage`,
-  `AnalysisPage`, `SettingsPage`, `SyncPage`, `AccountDetailPage`, `TabsList`) use
-  the same full-width bordered container (`rounded-lg border border-border/60 bg-background/80 p-1`)
-  with `bg-primary text-primary-foreground` on the active tab and `text-muted-foreground
-  hover:text-foreground` on inactive tabs.
-- **Avoid overcrowded tab bars**: never cram 8–10 tabs onto one bar when most are empty. Follow the
-  `AccountsPage` pattern: display "All" plus up to 5 populated categories in the primary bar, and
-  tuck empty or overflow categories into a discreet custom `DropdownMenu` ("Plus" / "More") on the
-  right (showing the active overflow label on the trigger when selected).
-- **Time-range selectors**: charts use `TimeRangeSelector` (compact labels, full hover tooltips
-  from `dashboard.rangeTitles.*`).
-
-### 5. Modals, popovers, z-index & scrolling
-- **Tall modals & horizontal safety**: `DialogContent` (`components/ui/dialog.tsx`) must always
-  retain `grid-cols-1 *:min-w-0 max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3rem)]
-  overflow-x-hidden overflow-y-auto overscroll-contain`. Never remove these classes: without
-  `grid-cols-1 *:min-w-0 overflow-x-hidden`, long unbroken tokens (such as IBANs) expand the grid
-  track past `max-w-*` and push amounts and Save/Cancel buttons off-screen. *(Enforced in CI.)*
-- **Strict z-index stacking order** *(enforced in CI)*:
-  - `MobileBottomNav`: `z-40`
-  - `Dialog` / `Sheet`: `z-50`
-  - `DropdownMenu` / `Select` / autocomplete popovers (`[data-radix-popper-content-wrapper]`): `z-[60]`
-  - `Tooltip`: `z-[70]`
-- **Popover collision padding & surface**: all Radix popovers (`DropdownMenuContent`,
-  `SelectContent`, `TooltipContent`) keep `collisionPadding={16}` (`12` for tooltips); menus use
-  opaque `bg-popover border border-border/60 shadow-lg` surfaces and tooltips an inverted `bg-foreground` one, so menus never clip off viewport
-  edges or bleed text through behind them.
-
-### 6. Standard components (no native OS widgets)
-- **Selects**: never use raw `<select>` tags; always use Radix `Select` (`@/components/ui/select`)
-  or `NativeSelect` (`@/components/shared/NativeSelect`, which renders Radix Select under the hood).
-  *(Enforced in CI.)*
-- **Collapsible / advanced sections**: never use raw HTML `<details>`/`<summary>` or raw Unicode
-  triangle glyphs (`▶`, `▼`). Build collapsible blocks with a button (`aria-expanded`), Phosphor
-  `CaretDown` with `rotate-180`, and a clean bordered container. *(Enforced in CI.)*
-- **Icons**: always use icons from `@phosphor-icons/react` (regular weight and hidden from screen
-  readers by default, set in `lib/icon-defaults.ts`; `lucide-react` is refused in CI), sized consistently (`size-4` in buttons and
-  headers, `size-3.5` in compact controls, `size-5` in nav items, `size-10` in empty states).
-
-### 7. Empty states & card actions
-- **Framed, compact empty states**: wrap page-level empty states in
-  `<Card><CardContent><EmptyState className="py-8" icon={<Icon className="size-10" />} ... /></CardContent></Card>`
-  (matching `FamilyDashboardPage`). Never render naked `min-h-[calc(100vh-14rem)]` floating empty
-  states. *(Enforced in CI.)*
-- **No duplicate primary CTAs**: when a page header or toolbar already shows a primary create button
-  (e.g. `+ Ajouter un bien`, `+ Nouvel objectif`, `+ Nouvelle enveloppe`), do not repeat the same
-  button inside the `EmptyState` below it.
-- **Clean overview cards**: keep edit and delete actions inside the detail page header (e.g.
-  `AccountDetailPage`), not as floating hover icon overlays on summary cards.
-- **Collapsible configuration panels**: when a feature holds an optional single provider or external
-  configuration (e.g. Admin AI provider), show an empty state with an explicit "Add" button when
-  unconfigured, and a compact summary card ("Active", model, Test / Edit / Delete) with a closable
-  form when configured.
-
-### 8. Privacy mode (`hideAmounts`)
-- **Every monetary amount on screen** must go through `CurrencyDisplay` or `useMoney()` (`money.amount`
-  / `money.compact`), never raw `Intl.NumberFormat` or literal `€` suffixes in locale strings, so
-  enabling "Masquer les montants" masks 100% of values consistently.
-
-### 9. Copy, UI text & French localization rules
-- **No useless clutter text**: do not add obvious subtitles that repeat the card/dialog title,
-  permanent validation reminders when the form is already valid (show validation errors only when
-  invalid, e.g. allocation sum != 100%), or filler disclaimers at the bottom of cards.
-- **French copy standards (`fr.json`, enforced in CI)**:
-  - **No em dashes (`—`)**: use a colon (`:`), comma, or natural phrasing.
-  - **No navigation arrows (`→`)** in prose.
-  - **Never abbreviate to "IA"**: always write **intelligence artificielle** in full across every
-    French surface (Budget, Admin, Settings, onboarding, What's new).
-  - **Proper French sentence case**: capitalize only sentence/label starts and proper nouns; write
-    `et` instead of `&`; keep labels natural and complete (no telegraphic keyword chains).
-  - **GitHub stars**: keep the word **star** across all locales (`Laisser une star sur GitHub`,
-    `Star on GitHub`, `Star auf GitHub geben`, `Dar una star en GitHub`).
-- **Release highlights (`frontend/src/lib/whats-new-latest.ts` & `whats-new-archive.ts`)**: when
-  cutting a new release, move the previous `LATEST_WHATS_NEW` entry to the top of
-  `WHATS_NEW_ARCHIVE` in `whats-new-archive.ts` and replace `LATEST_WHATS_NEW` in
-  `whats-new-latest.ts` in all 4 locales (`fr`, `en`, `de`, `es`) alongside `CHANGELOG.md` so the
-  sidebar "Nouveautés" card updates automatically while archived notes stay out of the entry bundle.
+- **UI, design & copy**: read [`DESIGN.md`](DESIGN.md) before touching any screen: it holds the
+  design system and the judgment rules. The mechanical ones (fonts, palette, z-index, French
+  copy, What's New, amounts through `CurrencyDisplay`/`useMoney()`) are enforced by
+  `frontend/src/design-guardrails.test.ts`, `layout-guardrails.test.ts` and
+  `lib/money-guard.test.ts` in `make test-frontend`. A violation blocks the merge.
 
 ## Documentation
 
@@ -224,24 +92,33 @@ Documentation lives in `docs/` and is written in **English**:
   your diff against `origin/main`.
 - **Keep `main` releasable.** Only complete slices merge, with no feature-flag framework. A change
   that needs several pull requests keeps its later parts in draft until they are ready to ship.
+- **One release every week or two**, unless a security or data-loss fix cannot wait.
 - **Version numbers.** Every release bumps the patch number (`1.3.2`, `1.3.3`, …). A minor bump
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
   your unmerged file.
 - **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
+- **Dependencies.** Dependabot's minor and patch groups for `bun`, `cargo` and Docker merge by themselves
+  once their CI run is green. A maintainer handles the rest: major and security updates, workflow
+  actions, and `pip`, which holds the browsers that sign in to the banks.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
-  2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
-     still under `[Unreleased]` into a new `## [x.y.z]` section (leaving an empty
-     `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
-     (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
-     `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
-     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
+  2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)
+     (or `make prepare-release` locally; the version defaults to the next patch). It moves the
+     `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, refreshes
+     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its
+     summary links the next two actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
+     `frontend/src/lib/whats-new-latest.ts`), then open the pull request. Merge it.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
      notes. Publishing the GitHub Release starts the desktop installers workflow.
+- **Channels.** A release is the stable channel (`latest` and `stable`), about one every week or two. Between
+  releases, publish a nightly when `main` has something worth trying: Actions > **Publish nightly** >
+  **Run workflow** points `nightly` at the newest green commit of `main`, then builds the desktop app from it
+  (about 30 minutes) into the `nightly` prerelease. Stable installs are never offered it
+  ([why](docs/decisions/2026-12-23-stable-and-nightly-channels.md)).
 - **Maintenance branches (`release/x.y`).** Cut from a release tag only for a security or
   data-loss fix to an already published version. A maintenance branch never contains a migration
   (a fix that needs one ships forward from `main`), and its GitHub Release is not marked latest
@@ -270,7 +147,10 @@ the checklist below.
    feature-flag framework). If it cannot be split, say why in the description.
 3. **Discuss first** what is not a bug fix: open an issue for a feature, a new bank connector or a
    schema change, and agree on the approach before writing it. Check
-   [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated.
+   [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated. Proposals from
+   contributors get the `awaiting-go` label automatically, and a maintainer removes it when the
+   approach is agreed, which is the go. A ready `feat` pull request that links no agreed issue goes
+   back to draft, with a comment that says how to continue.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
@@ -278,9 +158,8 @@ the checklist below.
    a light CI selection (no image builds, browsers, macOS or Windows runners); marking it ready for
    review starts the full run, and a pull request merges only on that full run.
 5. **Test every behaviour change**, including the failure case (a fix starts with a test that
-   fails without it). Tests must not depend on the date or the time of day: inject a `Clock` or
-   use dates relative to a fixed one, never `Utc::now()` or `new Date()` against a literal date. A test that
-   is green today and red next month blocks every other pull request.
+   fails without it). Tests must not depend on the date or the time of day: `clippy.toml` and
+   `layer-guardrails.test.ts` refuse the real clock, see [testing](docs/conventions/testing.md).
 6. **Migrations.** Take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=<slug>`
    computes it for PostgreSQL and SQLite). Another open pull request may take the same number:
    whichever merges second renumbers its own **unmerged** files (and anything that names them)
@@ -295,7 +174,8 @@ the checklist below.
 7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
    fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
    only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
-   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+   the other types the reviewer checks it. Do not edit the tables of
+   [`docs/INDEX.md`](docs/INDEX.md): each release rewrites them from the header of each note.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and
@@ -305,8 +185,17 @@ the checklist below.
 9. **Bank connectors** (`services/*-auth`, adapters, importers): use synthetic fixtures only.
    Never commit or paste a real account number, IBAN, balance, name, session, cookie, token,
    screenshot, HAR or log from a real account, in the code, the tests, the description or the
-   comments. A connector cannot be merged on tests alone: the maintainer runs it once against a
-   real account, so open the issue first to agree on who can do that.
+   comments. Then check it on a real account:
+   - **You, or any customer of the bank who agrees, run the branch** and fill in the "Live check"
+     block of the pull request template. No maintainer needs an account at the bank. The block
+     takes "yes", "no" or "not tried", never an amount, a date, a name, a log or a screenshot.
+   - **A fix to how Picsou reads data that the bank already sends** needs no live check: a
+     synthetic fixture of the same shape, failing without the fix, is enough.
+   - **When nobody can run it**, a maintainer may merge on the tests, and the pull request says so.
+     A new connector then ships marked as unverified: pass `unverified` to its panel and say it at
+     the top of its feature note. The first successful live check removes both. A change to an
+     existing sign-in must not retry a refused password or code by itself, since that can lock
+     the customer out, and its issue stays open until a customer confirms it.
 10. **Docs and i18n travel with the code** (see [Documentation](#documentation) and
     [Conventions](#conventions)): feature note, ADR, all four locale files.
 
@@ -350,6 +239,23 @@ If you used them, list them in the pull request description.
   and open the pull request against `main`.
 - Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md): *what* and *why*, the issue it
   closes, what you tested, and what a self-review found.
+
+### After you open it
+
+Every hour, `pr_triage.py` puts one label on each pull request from outside the maintainers, so that
+everybody sees whose turn it is:
+
+| Label | Who acts | When |
+|---|---|---|
+| `waiting: author` | you | CI or `rules` is red, the branch conflicts with `main`, or a maintainer spoke last |
+| `waiting: live check` | you, or any customer of the bank | the "Live check" block has empty answers (rule 9) |
+| `waiting: maintainer` | a maintainer | nothing is missing |
+| `waiting: queue` | nobody yet | you already have three older pull requests waiting for a maintainer |
+| `ready to merge` | a maintainer | the current commit is approved and CI is green |
+
+A push or a comment from you gives the turn back to the maintainers. Maintainers work from
+[the oldest `waiting: maintainer`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22waiting%3A+maintainer%22+sort%3Acreated-asc)
+and [`ready to merge`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22ready+to+merge%22).
 
 ## Security issues
 

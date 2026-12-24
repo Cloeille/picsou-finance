@@ -1,6 +1,6 @@
 # Feature: Admin instance-status alert
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -46,17 +46,19 @@ the check starts no counts and reports no sidecar issue.
   base images set `PICSOU_SIDECAR_BASE` (`services/base/Dockerfile`) and every base-built
   sidecar echoes it in `/health`. An image from before the base images answers
   `{"status":"ok"}` only, so it is caught.
-- amex-auth and revolut-auth report `sidecar-camoufox`; this detects an image from
-  before their Camoufox dependencies and Firefox browser were consolidated.
+- amex-auth and revolut-auth report `sidecar-python`: both run a plain Firefox over VNC, with no
+  Camoufox. An image from before that switch reports `sidecar-camoufox` and is caught.
 
-**Update check.** `ReleaseCheckService` reads `tag_name` and `html_url` from
+**Update check.** `ReleaseCheckService` reads `tag_name` from
 `GET https://api.github.com/repos/Cloeille/picsou-finance/releases/latest` (5 s timeout) and
 keeps the answer, success or failure, in memory for 6 hours. The fetch runs on its own
 virtual thread and concurrent callers share it. It shares the endpoint's 3 s deadline with the
 sidecar probes: on a cold cache the first response may carry `update: null` while the fetch
-finishes and fills the cache for the next call. `html_url` must start with
-`https://github.com/Cloeille/picsou-finance/releases/`, so the link the admin clicks can only
-point at this project's releases. `update` is `null` when the
+finishes and fills the cache for the next call. The link is built from the tag
+(`https://github.com/Cloeille/picsou-finance/releases/tag/<tag>`), and the tag must be a plain
+version, so the link the admin clicks can only point at this project's releases. `html_url` is
+not read: if the repository is renamed or transferred it names the new address, while the old one
+keeps redirecting, both for the API and for the link. `update` is `null` when the
 check is off, failed, finds nothing newer, or when `APP_VERSION` is not plain `X.Y.Z`
 (`dev`, `nightly-…`, branch builds). Versions compare numerically (`1.0.10` > `1.0.9`).
 

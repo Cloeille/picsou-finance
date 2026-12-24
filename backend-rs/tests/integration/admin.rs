@@ -78,7 +78,7 @@ async fn reads_and_writes_the_settings() {
         .unwrap()
         .unwrap();
     assert_eq!(config.api_key.as_deref(), Some("sk-ant-secret"));
-    assert_eq!(config.effective_model(), "claude-haiku-4-5");
+    assert_eq!(config.effective_model(), "claude-haiku-5-5");
     let settings = admin.get("/api/admin/settings").send().await.json();
     assert_eq!(
         settings["security"],
@@ -1109,8 +1109,8 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    // A native CIC session needs no HTTP health probe.
-    for bank in ["BOURSO", "TRADE_REPUBLIC", "CIC"] {
+    // SOFIDY and CIC run in-process. Neither needs a container probe.
+    for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY", "CIC"] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)
             .bind(member)

@@ -1,13 +1,15 @@
 """The Firefox policy file and the Dockerfile lines that make it binding for the `amex` user."""
 
 import json
+import os
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlparse
 
-from display import LOGIN_URL
-from firefox_profile import DASHBOARD_HOST
+from relogin import LOGIN_URL, LOGIN_URL_ENV, login_url
+from remote import DASHBOARD_HOST
 
 HERE = Path(__file__).parent
 TARGET = "/etc/firefox/policies/policies.json"
@@ -55,6 +57,13 @@ class FirefoxPolicyTest(unittest.TestCase):
         ):
             with self.subTest(url=url):
                 self.assertFalse(any(_matches(pattern, url) for pattern in exceptions), url)
+
+    def test_the_file_url_override_of_the_login_page_is_blocked_by_the_filter(self):
+        exceptions = self.policies["WebsiteFilter"]["Exceptions"]
+        with patch.dict(os.environ, {LOGIN_URL_ENV: "file:///spike/page.html"}):
+            url = login_url()
+        self.assertEqual(url, "file:///spike/page.html")
+        self.assertFalse(any(_matches(pattern, url) for pattern in exceptions), url)
 
     def test_the_password_manager_and_the_profile_import_are_disabled(self):
         self.assertIs(self.policies["PasswordManagerEnabled"], False)
