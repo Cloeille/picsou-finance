@@ -50,10 +50,11 @@ def _label_key(label: str) -> str:
     """A product label without case, accents, punctuation or linking words.
 
     The bank does not spell a product the same way everywhere ("Plan Épargne Logement",
-    "Plan d'Épargne Logement"). Only the spelling is loosened: the words must still be a known product's.
+    "Plan d'Épargne Logement"). Only the spelling is loosened: the words must still be a known product's,
+    so letters of any alphabet and a "+" stay in the key instead of being dropped.
     """
     plain = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
-    words = re.findall(r"[a-z0-9]+", plain.casefold())
+    words = re.findall(r"[\w+]+", plain.casefold())
     return " ".join(word for word in words if word not in ("d", "de", "et"))
 
 
@@ -379,6 +380,9 @@ def parse_account_cards(source: str) -> list[dict]:
     if saw_linkless_card:
         raise FormatError()
     if saw_insurance_card:
+        # A page cut after the insurance card may have lost a savings card.
+        if not _COMPLETE_DOCUMENT_END.search(source) or _UNAVAILABLE_PAGE.search(visible_text):
+            raise FormatError()
         return []
     if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
         if (

@@ -97,7 +97,7 @@ class AccountCardsTest(unittest.TestCase):
                 self.assertEqual([a["kind"] for a in accounts], [kind, "LEP"])
 
     def test_a_label_with_another_word_is_not_guessed(self):
-        for label in ("Livret A Exemple", "Plan d'Epargne Populaire", "Livret"):
+        for label in ("Livret A Exemple", "Plan d'Epargne Populaire", "Livret", "Livret A\u0153", "Livret A \u0416", "Livret A+"):
             with self.subTest(label=label), self.assertRaises(parsers.FormatError):
                 parsers.parse_account_cards(fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label))
 
@@ -110,9 +110,16 @@ class AccountCardsTest(unittest.TestCase):
         self.assertEqual(parsers.parse_unsupported_contracts(fixtures.SYNTHESE_EP_HTML), [])
 
     def test_a_savings_page_with_only_a_life_insurance_has_no_account(self):
-        page = "<ul>" + fixtures.INSURANCE_CARD_HTML + "</ul>"
+        page = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML + "</ul></body></html>"
         self.assertEqual(parsers.parse_account_cards(page), [])
         self.assertEqual(len(parsers.parse_unsupported_contracts(page)), 1)
+
+    def test_an_incomplete_page_with_only_a_life_insurance_is_a_format_error(self):
+        cut = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML
+        unavailable = cut + "</ul><p>Service momentanement indisponible</p></body></html>"
+        for page in (cut, unavailable):
+            with self.subTest(page=page[-40:]), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards(page)
 
     def test_a_card_without_statement_link_still_fails_next_to_a_life_insurance(self):
         page = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML
