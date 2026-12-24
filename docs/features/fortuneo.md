@@ -172,7 +172,9 @@ When stable IDs are present, reconciliation removes only provider-owned rows in
 the response's observed date span before inserting the new response. Manual
 rows and other providers' rows are preserved. If a future response omits IDs,
 the compatibility path remains bounded to the same recent window for both
-deletion and insertion.
+deletion and insertion. There, and when an entry comes back with an ID it lacked,
+the stored row is found again by date, amount and label and updated in place, so
+its category and its recurring series stay (`transactions::StoredByContent`).
 
 An empty response does not clear existing history because the endpoint exposes
 no trustworthy completeness marker. Invalid dates or amounts reject the full
@@ -222,8 +224,9 @@ Rows imported before this rule are corrected by the next sync that returns them 
 stable ids; no migration is needed. That correction never takes a row filed by hand out of the
 budget and never clears a flag the rule itself did not set; filing an operation already left out does not
 bring it back. Manual rows are never read. A row
-imported again (the id-less 90-day fallback, or a new provider id) is a new row: it gets the rule
-afresh and, as before, keeps only a dividend's category.
+found again by its content (the id-less 90-day fallback, or an id it lacked) follows the same rule as
+one found by its id. An operation the provider renamed, moved to another day or corrected under a new id
+is a new row: it gets the rule afresh and is categorised again.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use futures::FutureExt;
 
 use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
@@ -86,21 +87,28 @@ pub async fn resync_for_user(
     member_id: i64,
     sources: Option<&HashSet<String>>,
 ) -> Vec<SourceSyncResult> {
+    let started = state.clock.now();
     let mut results = Vec::new();
     for &source in CANONICAL_ORDER {
         if sources.is_none_or(|s| s.contains(source)) {
             results.push(execute_source(state, source, member_id).await);
         }
     }
-    after_import(state, member_id, &results).await;
+    after_import(state, member_id, started, &results).await;
     results
 }
 
-async fn after_import(state: &AppState, member_id: i64, results: &[SourceSyncResult]) {
+async fn after_import(
+    state: &AppState,
+    member_id: i64,
+    started: DateTime<Utc>,
+    results: &[SourceSyncResult],
+) {
     transfers::after_import(
         &state.db,
         &*state.ledger.dividends,
         member_id,
+        started,
         state.clock.today(),
         state.clock.now(),
     )

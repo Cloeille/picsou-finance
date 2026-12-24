@@ -2275,6 +2275,27 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
             .await["id"],
         rec_id
     );
+    // Seen only in the hidden account, the series leaves the list but is still found by its id.
+    let link = async |series: Option<i64>| {
+        picsou::db::query("UPDATE transaction SET recurring_series_id = $1 WHERE account_id = $2")
+            .bind(series)
+            .bind(copy_id)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    };
+    link(Some(rec_id)).await;
+    assert_eq!(
+        mcp.call_tool_json(230, "list_recurring_series", json!({}))
+            .await,
+        json!([])
+    );
+    assert_eq!(
+        mcp.call_tool_json(231, "get_recurring_series", json!({ "seriesId": rec_id }))
+            .await["id"],
+        rec_id
+    );
+    link(None).await;
     let cal_no_card = mcp
         .call_tool_json(24, "get_recurring_calendar", json!({ "horizonDays": 30 }))
         .await;

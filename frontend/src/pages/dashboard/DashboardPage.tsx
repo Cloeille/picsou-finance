@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState } from 'react'
+import { Suspense, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button as AstryxButton } from '@astryxdesign/core/Button'
 import { Card as AstryxCard } from '@astryxdesign/core/Card'
@@ -9,8 +9,14 @@ import { Text } from '@astryxdesign/core/Text'
 import { useDashboard } from '@/features/dashboard/hooks'
 import { useBankSyncStatus } from '@/features/sync/hooks'
 import { useRecurring, useUncategorized } from '@/features/budget/hooks'
+import { ChristmasGifts } from '@/components/christmas/ChristmasGifts'
+import { SnowCap } from '@/components/christmas/SnowCap'
+import { Snowfall } from '@/components/christmas/Snowfall'
+import { SnowfallToggle } from '@/components/christmas/SnowfallToggle'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { useReducedMotion } from '@/hooks/use-reduced-motion'
+import { isChristmasSeason } from '@/lib/christmas'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
 import { AllocationCard } from './AllocationCard'
@@ -24,6 +30,7 @@ import { TodoCard } from './TodoCard'
 import { WealthCard } from './WealthCard'
 import { EXCLUDED_FINANCIAL, type WealthMode } from './wealth-mode'
 import { toLocalIsoDate } from '@/lib/utils'
+import { useAppStore } from '@/stores/app-store'
 
 const AddAccountModal = lazyWithRetry(() =>
   import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
@@ -53,6 +60,19 @@ export function DashboardPage() {
   const [range, setRange] = useState<Period>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const mountSyncModal = showSyncModal || hasActiveSync
+  const christmasMode = useAppStore((s) => s.christmasMode)
+  const christmas = christmasMode !== 'off' && isChristmasSeason(now)
+  // Under "reduce motion" nothing falls, so there is nothing to stop either: no button.
+  const canSnow = !useReducedMotion() && christmas
+  // The snow goes beside the page's root, never in it: `space-y` would give it a margin that cuts
+  // it 24 px above the window's bottom, and in browsers from before 2025 a container
+  // (`@container`) holds its `fixed` children, so the snow would cover the column alone.
+  const withSnow = (page: ReactElement) => (
+    <>
+      {canSnow && christmasMode === 'snowing' && <Snowfall />}
+      {page}
+    </>
+  )
 
   const { data, isLoading, isError, refetch } = useDashboard()
   const { data: bankConnections } = useBankSyncStatus()
@@ -82,7 +102,15 @@ export function DashboardPage() {
       title={t('dashboard.title')}
       actions={
         <div className="flex w-full items-center gap-2 @[40rem]:w-auto">
-          <div className="min-w-0 flex-1 @[40rem]:w-[272px] @[40rem]:flex-none">
+          {/* On a narrow header the period takes the whole row: the flake sits on the title's.
+              Astryx's controls are translucent: the page's own colour behind each of them keeps
+              the falling flakes out of their labels. */}
+          {canSnow && (
+            <span className="absolute top-0 right-0 flex rounded-lg bg-background @[40rem]:static">
+              <SnowfallToggle />
+            </span>
+          )}
+          <div className="min-w-0 flex-1 rounded-lg bg-background @[40rem]:w-[272px] @[40rem]:flex-none">
             <SegmentedControl
               label={t('dashboard.period')}
               value={range}
@@ -95,10 +123,10 @@ export function DashboardPage() {
               ))}
             </SegmentedControl>
           </div>
-          <span className="hidden @[40rem]:block">
+          <span className="hidden rounded-lg bg-background @[40rem]:flex">
             <AstryxButton label={syncLabel} icon={<Icon icon={ArrowsClockwise} />} variant="secondary" onClick={() => setShowSyncModal(true)} />
           </span>
-          <span className="@[40rem]:hidden">
+          <span className="flex rounded-lg bg-background @[40rem]:hidden">
             <AstryxButton label={syncLabel} icon={<Icon icon={ArrowsClockwise} />} variant="secondary" isIconOnly onClick={() => setShowSyncModal(true)} />
           </span>
         </div>
@@ -119,8 +147,8 @@ export function DashboardPage() {
   if (isLoading || !data) {
     // The header does not wait for the figures, and the placeholders take the grid and about
     // the height of the cards they stand for, so little moves when the figures arrive.
-    return (
-      <div className="@container space-y-6" aria-busy="true">
+    return withSnow(
+      <div className="@container relative space-y-6" aria-busy="true">
         {header}
         <div className={TOP_GRID}>
           <div className={HERO_CELL}><Skeleton height={420} /></div>
@@ -152,8 +180,8 @@ export function DashboardPage() {
   const hasDebts = data.liabilities.length > 0
   const bottomCell = hasDebts ? '@min-[65rem]:col-span-4' : '@min-[65rem]:col-span-6'
 
-  return (
-    <div className="@container space-y-6">
+  return withSnow(
+    <div className="@container relative space-y-6">
       {header}
 
       {isError && <ErrorState title={t('common.error')} onRetry={() => void refetch()} />}
@@ -181,7 +209,16 @@ export function DashboardPage() {
 
       {/* The figure and its curve, and beside them what needs a decision and the month so far. */}
       <div className={TOP_GRID}>
-        <div className={HERO_CELL}>
+        <div className={`relative ${HERO_CELL}`}>
+          {/* Before the card, so Tab meets the presents in the order the eye does; positioned,
+              they still paint over it. An empty space has its first-account card right above:
+              the presents would cover its text. */}
+          {christmas && (
+            <>
+              <SnowCap />
+              {!hasNoAccounts && <ChristmasGifts />}
+            </>
+          )}
           <WealthCard data={data} mode={wealthMode} onModeChange={setWealthMode} range={range} now={now} />
         </div>
         <div className={SIDE_CELL}>

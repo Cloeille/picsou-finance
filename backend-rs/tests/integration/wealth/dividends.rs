@@ -394,10 +394,10 @@ async fn the_history_refresh_stores_yahoo_events_in_eur_with_nasdaqs_declared_di
     );
 }
 
-/// The member's request is written and not committed when the pass reads the credit, so the pass
-/// sees no category, then waits for the row.
+/// A sync's correction, then the member's request, is written and not committed when the pass reads
+/// the credit, so the pass sees the old row, then waits for it.
 #[tokio::test]
-async fn a_credit_filed_by_hand_while_the_dividends_are_classified_keeps_its_category() {
+async fn a_credit_corrected_or_filed_while_the_dividends_are_classified_is_left_alone() {
     let f = Fixture::new().await;
     let cto = f.cto("CTO", Some("Fortuneo")).await;
     f.holding(cto, "TTE.PA", "TotalEnergies", "10").await;
@@ -427,38 +427,53 @@ async fn a_credit_filed_by_hand_while_the_dividends_are_classified_keeps_its_cat
     .await
     .unwrap();
 
-    let mut by_hand = f.app.state.db.begin().await.unwrap();
-    picsou::db::query(
-        "UPDATE \"transaction\" SET category_id = $2, category_manual = true WHERE id = $1",
-    )
-    .bind(credit)
-    .bind(gifts)
-    .execute(&mut by_hand)
-    .await
-    .unwrap();
-    let classifier = f.app.state.ledger.dividends.clone();
-    let (classified, ()) = tokio::join!(
-        classifier.classify_recent(
-            &f.app.state.db,
-            f.member,
-            f.app.state.clock.today(),
-            f.app.state.clock.now(),
+    for (change, amount, filed) in [
+        ("amount = 70".to_owned(), "70", None),
+        (
+            format!("category_id = {gifts}, category_manual = true"),
+            "7.90",
+            Some(gifts),
         ),
-        async {
-            f.app.wait_for_blocked(1).await;
-            by_hand.commit().await.unwrap();
-        },
-    );
+    ] {
+        picsou::db::query("UPDATE \"transaction\" SET amount = 7.90 WHERE id = $1")
+            .bind(credit)
+            .execute(&f.app.state.db)
+            .await
+            .unwrap();
+        let mut other = f.app.state.db.begin().await.unwrap();
+        picsou::db::query(&format!(
+            "UPDATE \"transaction\" SET {change} WHERE id = $1"
+        ))
+        .bind(credit)
+        .execute(&mut other)
+        .await
+        .unwrap();
+        let classifier = f.app.state.ledger.dividends.clone();
+        let (classified, ()) = tokio::join!(
+            classifier.classify_recent(
+                &f.app.state.db,
+                f.member,
+                f.app.state.clock.today(),
+                f.app.state.clock.now(),
+            ),
+            async {
+                f.app.wait_for_blocked(1).await;
+                other.commit().await.unwrap();
+            },
+        );
 
-    assert_eq!(classified.unwrap(), 0);
-    let (category, manual): (Option<i64>, bool) = picsou::db::query_as(
-        "SELECT category_id, category_manual FROM \"transaction\" WHERE id = $1",
-    )
-    .bind(credit)
-    .fetch_one(&f.app.state.db)
-    .await
-    .unwrap();
-    assert_eq!((category, manual), (Some(gifts), true));
+        assert_eq!(classified.unwrap(), 0, "{change}");
+        let row =
+            picsou::ledger::transactions::find_by_id_and_member(&f.app.state.db, credit, f.member)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(row.amount, amount.parse().unwrap(), "{change}");
+        assert_eq!(
+            (row.category_id, row.category_manual),
+            (filed, filed.is_some())
+        );
+    }
     let received = f
         .admin
         .get("/api/dividends/received?days=30")

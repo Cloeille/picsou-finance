@@ -2171,6 +2171,283 @@ async fn a_typed_sign_is_put_right_only_by_payments_of_a_near_amount() {
     assert_eq!(num(&series[0]["expectedAmount"]), "-200.00", "{series}");
 }
 
+/// Two connections to one bank import the same salary under two labels; one copy leaves the budget.
+#[tokio::test]
+async fn a_series_seen_only_in_an_uncounted_copy_leaves_the_recurring_totals() {
+    let c = ctx().await;
+    let copy = c.account("Copy", AccountType::Checking).await;
+    let kept = c.account("Kept", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        c.tx(&copy, date, "3000", "ACME", None).await;
+        c.tx(&copy, date, "-30", "GYM", None).await;
+        c.tx(&kept, date, "3000", "ACME SALARY", None).await;
+    }
+    let manual = c
+        .client
+        .post("/api/recurring")
+        .json(&json!({"label": "Rent", "expectedAmount": -700, "cadence": "MONTHLY", "nextDueDate": "2026-02-01"}))
+        .send()
+        .await;
+    assert_eq!(manual.status, 201, "{}", manual.text());
+    let rent = manual.json()["id"].as_i64().unwrap();
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 3}));
+
+    let labels = async |path: &str| -> Vec<String> {
+        let mut labels: Vec<String> = c
+            .get(path)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["label"].as_str().unwrap().to_owned())
+            .collect();
+        labels.sort();
+        labels
+    };
+    let set = async |sql: &str| {
+        picsou::db::query(sql)
+            .bind(copy.id)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+    };
+
+    for (out, back) in [
+        (
+            "UPDATE account SET hidden = true WHERE id = $1",
+            "UPDATE account SET hidden = false WHERE id = $1",
+        ),
+        (
+            "UPDATE account SET deleted_at = '2026-01-10 00:00:00' WHERE id = $1",
+            "UPDATE account SET deleted_at = NULL WHERE id = $1",
+        ),
+        (
+            "UPDATE \"transaction\" SET budget_neutral = true WHERE account_id = $1",
+            "UPDATE \"transaction\" SET budget_neutral = false WHERE account_id = $1",
+        ),
+    ] {
+        set(out).await;
+        for path in ["/api/recurring", "/api/recurring/calendar?horizonDays=30"] {
+            assert_eq!(
+                labels(path).await,
+                ["ACME SALARY", "Rent"],
+                "{path} after {out}"
+            );
+        }
+        assert_eq!(labels("/api/recurring/activity").await, ["ACME SALARY"]);
+        set(back).await;
+        assert_eq!(
+            labels("/api/recurring").await,
+            ["ACME", "ACME SALARY", "GYM", "Rent"],
+            "{back}"
+        );
+    }
+
+    // The label of a series left out is free again, even ignored, for a new series and for a renamed one.
+    set(
+        "UPDATE recurring_series SET status = 'IGNORED' WHERE id IN \
+         (SELECT recurring_series_id FROM \"transaction\" WHERE account_id = $1)",
+    )
+    .await;
+    set("UPDATE account SET hidden = true WHERE id = $1").await;
+    let typed = |label: &str| json!({"label": label, "expectedAmount": 10, "cadence": "MONTHLY", "nextDueDate": "2026-02-01"});
+    let added = c.client.post("/api/recurring").json(&typed("Acme"));
+    assert_eq!(added.send().await.status, 201);
+    let renamed = c
+        .client
+        .put(&format!("/api/recurring/{rent}"))
+        .json(&typed("Gym"));
+    assert_eq!(renamed.send().await.status, 200);
+    assert_eq!(
+        labels("/api/recurring").await,
+        ["ACME SALARY", "Acme", "Gym"]
+    );
+}
+
+impl Ctx {
+    async fn detect(&self) -> Value {
+        let r = self.client.post("/api/recurring/detect").send().await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.json()
+    }
+
+    async fn assert_recurring(&self, expected: &[&str]) {
+        for path in ["/api/recurring", "/api/recurring/calendar?horizonDays=30"] {
+            let list = self.get(path).await;
+            let mut labels: Vec<&str> = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["label"].as_str().unwrap())
+                .collect();
+            labels.sort_unstable();
+            assert_eq!(labels, expected, "{path}");
+        }
+    }
+
+    async fn hide(&self, account: &Account) {
+        let path = format!("/api/accounts/{}/visibility", account.id);
+        let r = self.client.put(&path).json(&json!({"hidden": true}));
+        assert_eq!(r.send().await.status, 200);
+    }
+
+    /// Two connections import the same payments under the same labels; returns the older copy.
+    async fn same_label_copies(&self) -> Account {
+        let dates = ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"];
+        let old = self.account("Old link", AccountType::Checking).await;
+        let new = self.account("New link", AccountType::Checking).await;
+        for copy in [&old, &new] {
+            for date in dates {
+                self.tx(copy, date, "3000", "ACME", None).await;
+                self.tx(copy, date, "-30", "GYM", None).await;
+            }
+            if copy.id == old.id {
+                assert_eq!(self.detect().await, json!({"detected": 2}));
+            }
+        }
+        old
+    }
+}
+
+#[tokio::test]
+async fn hiding_or_deleting_the_older_copy_keeps_what_the_visible_copy_still_pays() {
+    for detected_since in [true, false] {
+        for deleted in [true, false] {
+            let c = ctx().await;
+            let old = c.same_label_copies().await;
+            if detected_since {
+                assert_eq!(c.detect().await, json!({"detected": 0}));
+            }
+            if deleted {
+                let r = c.client.delete(&format!("/api/accounts/{}", old.id));
+                assert_eq!(r.send().await.status, 204);
+            } else {
+                c.hide(&old).await;
+            }
+            c.assert_recurring(&["ACME", "GYM"]).await;
+        }
+    }
+}
+
+/// While both copies are visible no series can be found; the one left forms it on its own.
+#[tokio::test]
+async fn hiding_or_deleting_a_copy_before_any_detection_finds_the_series_of_the_other() {
+    for deleted in [true, false] {
+        let c = ctx().await;
+        let old = c.account("Old link", AccountType::Checking).await;
+        let new = c.account("New link", AccountType::Checking).await;
+        for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+            for copy in [&old, &new] {
+                c.tx(copy, date, "-30", "GYM", None).await;
+            }
+        }
+        assert_eq!(c.detect().await, json!({"detected": 0}));
+        if deleted {
+            let r = c.client.delete(&format!("/api/accounts/{}", old.id));
+            assert_eq!(r.send().await.status, 204);
+        } else {
+            c.hide(&old).await;
+        }
+        c.assert_recurring(&["GYM"]).await;
+    }
+}
+
+/// The newer copy holds too few payments to form the series again on its own.
+#[tokio::test]
+async fn a_quarterly_payment_survives_hiding_the_older_copy() {
+    for detected_since in [true, false] {
+        let c = ctx().await;
+        let old = c.account("Old link", AccountType::Checking).await;
+        for date in ["2025-04-20", "2025-07-20", "2025-10-20"] {
+            c.tx(&old, date, "-90", "WATER", None).await;
+        }
+        assert_eq!(c.detect().await, json!({"detected": 1}));
+        let new = c.account("New link", AccountType::Checking).await;
+        c.tx(&new, "2025-10-22", "-90", "WATER", None).await;
+        // Other payments under that name are no copies: another amount, another day.
+        let other = c.account("Other", AccountType::Checking).await;
+        c.tx(&other, "2025-10-20", "-15", "WATER", None).await;
+        c.tx(&other, "2025-11-20", "-90", "WATER", None).await;
+        if detected_since {
+            assert_eq!(c.detect().await, json!({"detected": 0}));
+        }
+        c.hide(&old).await;
+        c.assert_recurring(&["WATER"]).await;
+        c.hide(&new).await;
+        c.assert_recurring(&[]).await;
+    }
+}
+
+/// Each payment has its own reference, so its copy is found by the payee.
+#[tokio::test]
+async fn a_payment_whose_reference_changes_survives_hiding_or_deleting_the_older_copy() {
+    for deleted in [false, true] {
+        let c = ctx().await;
+        let old = c.account("Old link", AccountType::Checking).await;
+        let dates = ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"];
+        c.changing(&old, "3000", "ACME", &dates).await;
+        assert_eq!(c.detect().await, json!({"detected": 1}));
+        let new = c.account("New link", AccountType::Checking).await;
+        c.changing(&new, "3000", "ACME", &["2025-12-06", "2026-01-05"])
+            .await;
+        // Same amount and day, but another payee.
+        c.changing(&new, "3000", "OTHER", &["2026-01-05"]).await;
+        if deleted {
+            let r = c.client.delete(&format!("/api/accounts/{}", old.id));
+            assert_eq!(r.send().await.status, 204);
+        } else {
+            c.hide(&old).await;
+        }
+        c.assert_recurring(&["Acme"]).await;
+        let series = c.get("/api/recurring").await[0]["id"].as_i64().unwrap();
+        assert_eq!(c.linked(series, "ACME").await, 6);
+        assert_eq!(c.linked(series, "OTHER").await, 0);
+    }
+}
+
+/// Two contracts with one payee, at the same price and on the same day: the reference tells whose
+/// copy is whose, and a third one is nobody's.
+#[tokio::test]
+async fn copies_of_two_contracts_with_one_payee_keep_to_their_own_series() {
+    let c = ctx().await;
+    let old = c.account("Old link", AccountType::Checking).await;
+    let new = c.account("New link", AccountType::Checking).await;
+    let lines = [
+        "PRLV SEPA TELECOM RUM AB1001",
+        "PRLV SEPA TELECOM RUM AB2002",
+    ];
+    for line in lines {
+        let rows = ["2025-10-05", "2025-11-05", "2025-12-05"].map(|date| (date, line));
+        c.described(&old, "-20", &rows).await;
+    }
+    assert_eq!(c.detect().await, json!({"detected": 2}));
+    for line in lines {
+        c.described(&new, "-20", &[("2025-12-05", line)]).await;
+    }
+    c.described(
+        &new,
+        "-20",
+        &[("2025-12-05", "PRLV SEPA TELECOM RUM AB3003")],
+    )
+    .await;
+    c.hide(&old).await;
+    let series = c.get("/api/recurring").await;
+    let ids: Vec<i64> = series
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    for id in ids {
+        let first = c.linked(id, "AB1001").await;
+        let second = c.linked(id, "AB2002").await;
+        assert_eq!(c.linked(id, "AB3003").await, 0);
+        assert_eq!((first.min(second), first.max(second)), (0, 4));
+    }
+}
+
 #[tokio::test]
 async fn recurring_label_matching_is_unicode_case_insensitive() {
     let c = ctx().await;
