@@ -117,6 +117,11 @@ Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
 BNP Paribas uses `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
+Camoufox ships the fonts of Linux, macOS and Windows. The build keeps the Linux ones only,
+since every sidecar launches with `os="linux"`; `.github/tests/test_sidecar_workflows.py` checks each launch.
+A page still finds the same font families. At a normal weight they measure the same; five of them
+(Armenian, Kannada, Myanmar twice, Oriya) differ in light and bold weights, which used to come from the
+macOS file of the same name. A sidecar that must imitate another system needs that system's fonts back in the base.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
 The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
