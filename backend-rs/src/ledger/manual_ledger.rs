@@ -95,7 +95,7 @@ pub async fn to_native_or_fail(
 /// Sums currency-grouped transaction amounts into the account's native currency.
 /// Rows already in the account's currency are summed directly without touching FX rates;
 /// foreign-currency rows convert through EUR, failing with 422 if a required rate is missing.
-async fn sum_in_account_currency(
+pub async fn sum_in_account_currency(
     totals: &[(String, Decimal)],
     account_currency: &str,
     prices: &dyn PriceRead,

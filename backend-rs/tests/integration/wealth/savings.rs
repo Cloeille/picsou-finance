@@ -223,3 +223,85 @@ async fn non_eur_savings_projection_uses_native_balance_without_mixing_eur_snaps
         "286.00"
     );
 }
+
+/// A euro book holding 10,000 receives 100,000 yen, 600 EUR at 0.006: it holds 10,600.
+#[tokio::test]
+async fn a_foreign_deposit_earns_the_interest_of_its_euros() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/JPYEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.006},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.006]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = picsou::testing::TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let member: i64 =
+        picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let f = Fixture { app, admin, member };
+    let id = f.account(f.member, AccountType::Savings, "10000").await;
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, native_balance, \
+         created_at, statement_entered_at, source) \
+         VALUES ($1, '2026-01-02', 10000, 10000, 10000, $2, $3, 'MANUAL')",
+    )
+    .bind(id)
+    .bind(picsou::testing::epoch())
+    .bind(picsou::testing::epoch())
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    let configured = f
+        .admin
+        .put(&format!("/api/accounts/{id}/savings-config"))
+        .json(&json!({"product": "COMMERCIAL", "annualRate": 2.4, "rateBasis": "NET"}))
+        .send()
+        .await;
+    assert_eq!(configured.status, 200, "{}", configured.text());
+
+    let deposit = f
+        .admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(
+            &json!({"date": "2026-01-10", "description": "Virement", "amount": 100_000,
+                      "txType": "DEPOSIT", "currency": "JPY"}),
+        )
+        .send()
+        .await;
+    assert!(deposit.status.is_success(), "{}", deposit.text());
+    let account = f
+        .admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(d(&account["currentBalance"].to_string()), d("10600"));
+
+    // 10,000 over 24 fortnights at 0.1% each, then 600 from 16 January, over 23.
+    let estimate = f
+        .admin
+        .get(&format!("/api/accounts/{id}/savings-interest"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        d(&estimate["projectedInterestFullYear"].to_string()),
+        d("253.80"),
+        "{estimate}"
+    );
+}

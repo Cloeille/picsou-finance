@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -763,7 +763,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 
 ## Gotchas / Pitfalls
 
-- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros.
+- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros. A recurring series is stored in euros, so the detection leaves out a payment without a rate (`repo::known_in_eur`) and takes it on a later run, without taking back what that payment had already moved in its own series: stored unconverted, it would weigh its foreign figure in the calendar, then read as a price change once the rate is back.
 - **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
   write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed

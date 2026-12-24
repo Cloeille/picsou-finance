@@ -47,6 +47,26 @@ pub(super) async fn amount_in_eur(
     }
 }
 
+/// The rows whose amount is known in euros, converted. For what gets stored: without a rate the
+/// amount would stay unconverted there after the rate is back.
+pub async fn known_in_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    rows: Vec<Transaction>,
+) -> Vec<Transaction> {
+    let mut known = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        if !is_eur(&row.native_currency) {
+            let currency = row.native_currency.trim();
+            let eur = prices.to_eur_if_known(row.amount, currency, None, today);
+            let Some(eur) = eur.await else { continue };
+            row.amount = eur.round_dp(2);
+        }
+        known.push(row);
+    }
+    known
+}
+
 /// Converts the amount of every non-EUR row to euros in place.
 pub async fn amounts_in_eur(prices: &dyn PriceRead, today: NaiveDate, rows: &mut [Transaction]) {
     for row in rows {
