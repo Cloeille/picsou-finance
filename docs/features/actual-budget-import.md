@@ -39,7 +39,8 @@ Two phases, the same shape as the Finary XLSX and CSV importers:
    rows per the re-import rules, and adds the new rows. Every account an Actual import created
    (`externalAccountId` starting `actual_`) that this import maps, or that a moved row left,
    then gets its balance from its full ledger and rebuilt snapshots, whether it is mapped as
-   `CREATE_NEW` or `MAP_EXISTING`. Accounts the user created keep their balance.
+   `CREATE_NEW` or `MAP_EXISTING`. Accounts the user created keep their balance, which counts the
+   rows of the day it was typed (`manual_ledger::counted_days`).
 
 ### Re-import rules
 

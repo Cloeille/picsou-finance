@@ -288,15 +288,16 @@ describe('AppSidebar Christmas tree', () => {
   beforeEach(() => {
     resetStores()
     useAppStore.setState({ christmasMode: 'snowing', dismissedWhatsNewVersion: null })
+    // Well after the holidays: no date takes the tree down.
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2026, 11, 16, 10))
+    vi.setSystemTime(new Date(2027, 1, 10, 10))
   })
 
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('stands in the menu in season, and stays once the release card is closed', () => {
+  it('stands in the menu, and stays once the release card is closed', () => {
     renderSidebar()
     expect(screen.getByTestId('christmas-tree')).toBeInTheDocument()
 
@@ -304,16 +305,11 @@ describe('AppSidebar Christmas tree', () => {
     expect(screen.getByTestId('christmas-tree')).toBeInTheDocument()
   })
 
-  it('goes with the mode, which a reload keeps, and with the season', () => {
+  it('goes with the mode, which a reload keeps', () => {
     useAppStore.getState().setChristmasMode('off')
     renderSidebar()
     expect(screen.queryByTestId('christmas-tree')).not.toBeInTheDocument()
     // `partialize` again: left out of it, the mode would come back with every reload.
     expect(JSON.parse(localStorage.getItem('picsou-app') ?? '{}').state.christmasMode).toBe('off')
-
-    useAppStore.setState({ christmasMode: 'snowing' })
-    vi.setSystemTime(new Date(2027, 1, 10, 10))
-    renderSidebar()
-    expect(screen.queryByTestId('christmas-tree')).not.toBeInTheDocument()
   })
 })

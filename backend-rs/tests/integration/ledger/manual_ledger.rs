@@ -72,6 +72,7 @@ fn row(id: i64, date: NaiveDate, balance: &str, source: SnapshotSource) -> Balan
         source,
         native_balance: None,
         statement_entered_at: None,
+        opening: None,
     }
 }
 
@@ -85,6 +86,7 @@ fn reconstruct_snapshots_from_db_records_the_end_of_day_balance_under_each_day()
         d("1000"),
         &[(days_ago(1), d("-50")), (days_ago(2), d("200"))],
         &[],
+        None,
         today(),
     );
     let saved = by_date(&plan.inserts);
@@ -102,7 +104,7 @@ fn reconstruct_snapshots_from_db_preserves_hand_entered_statements() {
         row(1, days_ago(40), "1000", SnapshotSource::Manual),
         row(2, days_ago(10), "1200", SnapshotSource::Manual),
     ];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(3), d("50"))], &stored, today());
+    let plan = plan_reconstruction(d("1250"), &[(days_ago(3), d("50"))], &stored, None, today());
     assert!(plan.delete_ids.is_empty());
     let saved = by_date(&plan.inserts);
     // Only today's anchor and the transaction date are rebuilt; the statements stand.
@@ -118,6 +120,7 @@ fn reconstruct_snapshots_from_db_no_derived_row_before_the_oldest_manual_stateme
         d("1250"),
         &[(days_ago(3), d("50")), (days_ago(60), d("200"))],
         &stored,
+        None,
         today(),
     );
     let dates: Vec<NaiveDate> = plan.inserts.iter().map(|(date, _)| *date).collect();
@@ -127,7 +130,7 @@ fn reconstruct_snapshots_from_db_no_derived_row_before_the_oldest_manual_stateme
 #[test]
 fn reconstruct_snapshots_from_db_manual_today_wins_over_the_anchor() {
     let stored = [row(1, today(), "1300", SnapshotSource::Manual)];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(1), d("50"))], &stored, today());
+    let plan = plan_reconstruction(d("1250"), &[(days_ago(1), d("50"))], &stored, None, today());
     // No anchor, and every transaction date falls before the oldest statement.
     assert!(plan.inserts.is_empty());
 }
@@ -139,7 +142,7 @@ fn reconstruct_snapshots_from_db_no_transaction_left_drops_stale_derived_rows_an
         row(1, days_ago(7), "999", SnapshotSource::Derived),
         row(2, days_ago(10), "1200", SnapshotSource::Manual),
     ];
-    let plan = plan_reconstruction(d("1200"), &[], &stored, today());
+    let plan = plan_reconstruction(d("1200"), &[], &stored, None, today());
     assert_eq!(plan.delete_ids, [1]);
     assert_eq!(plan.inserts, [(today(), d("1200"))]);
 }
@@ -151,10 +154,55 @@ fn reconstruct_snapshots_from_db_future_statement_keeps_past_derived_history() {
         row(1, future, "2000", SnapshotSource::Manual),
         row(2, days_ago(20), "1100", SnapshotSource::Derived),
     ];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(7), d("50"))], &stored, today());
+    let plan = plan_reconstruction(d("1250"), &[(days_ago(7), d("50"))], &stored, None, today());
     assert_eq!(plan.delete_ids, [2]);
     let dates: Vec<NaiveDate> = plan.inserts.iter().map(|(date, _)| *date).collect();
     assert_eq!(dates, [today(), days_ago(7)]);
+}
+
+#[test]
+fn the_balance_typed_with_the_account_does_not_cut_the_days_before_it() {
+    let opening = row(1, days_ago(3), "1000", SnapshotSource::Manual);
+    let later = row(2, today(), "1500", SnapshotSource::Manual);
+    let ledger = [
+        (days_ago(2), d("-20")),
+        (days_ago(5), d("400")),
+        (days_ago(9), d("600")),
+    ];
+    let plan = plan_reconstruction(
+        d("1500"),
+        &ledger,
+        &[opening, later],
+        Some((days_ago(3), d("1000"))),
+        today(),
+    );
+    assert_eq!(
+        plan.inserts,
+        [
+            (days_ago(2), d("1500")),
+            (days_ago(5), d("1000")),
+            (days_ago(9), d("600")),
+        ]
+    );
+}
+
+#[test]
+fn a_statement_older_than_the_balance_typed_with_the_account_still_cuts() {
+    let stored = [
+        row(1, days_ago(3), "1000", SnapshotSource::Manual),
+        row(2, days_ago(7), "700", SnapshotSource::Manual),
+    ];
+    let plan = plan_reconstruction(
+        d("1000"),
+        &[(days_ago(5), d("300")), (days_ago(9), d("600"))],
+        &stored,
+        Some((days_ago(3), d("1000"))),
+        today(),
+    );
+    assert_eq!(
+        plan.inserts,
+        [(today(), d("1000")), (days_ago(5), d("1000"))]
+    );
 }
 
 async fn ledger_account_for(app: &TestApp, member: i64, currency: &str, balance: &str) -> Account {

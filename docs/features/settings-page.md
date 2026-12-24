@@ -166,4 +166,4 @@ Sections:
 
 - [admin-page.md](./admin-page.md), [budget.md](./budget.md), [member-profile.md](./member-profile.md),
   [privacy-mode.md](./privacy-mode.md), [sidebar-navigation.md](./sidebar-navigation.md),
-  [christmas-mode.md](./christmas-mode.md) (its switch, in Appearance, shows in season only)
+  [christmas-mode.md](./christmas-mode.md) (its switch, in Appearance)

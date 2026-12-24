@@ -421,6 +421,7 @@ fn add_account(accounts: &mut Vec<SourceAccount>, node: &Node) -> Result<(), Fai
         source_type,
         currency,
         initial_balance,
+        states_initial_balance: true,
         closed,
     });
     Ok(())

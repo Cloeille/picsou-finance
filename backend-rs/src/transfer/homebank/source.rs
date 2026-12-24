@@ -13,6 +13,8 @@ pub struct SourceAccount {
     pub source_type: String,
     pub currency: String,
     pub initial_balance: Decimal,
+    /// Whether the file says what the account held at its start: a QIF never does.
+    pub states_initial_balance: bool,
     pub closed: bool,
 }
 

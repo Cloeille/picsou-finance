@@ -780,3 +780,44 @@ async fn a_category_chosen_by_hand_survives_a_second_file_import() {
             .unwrap();
     assert_eq!(after, vec![(Some(chosen), true)]);
 }
+
+/// Added at 1,000, then mapped the same day onto a file that says 1,500: today's point is the
+/// file's, as the account's balance is.
+#[tokio::test]
+async fn a_file_mapped_the_day_the_account_is_added_draws_its_own_balance() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let created = client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "Compte courant", "type": "CHECKING", "currency": "EUR",
+                      "isManual": true, "currentBalance": 1000}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let bytes = xlsx(&[(
+        "Checkings",
+        vec![header(), account_row("Compte courant", 1500.0, "EUR")],
+    )]);
+    let body = preview(&client, &bytes).await.json();
+    let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+    mapped["targetAccountId"] = json!(id);
+    let response = import(
+        &client,
+        json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+
+    assert_eq!(balance_of(&app, id).await.0, Decimal::from(1500));
+    let points = snapshots(&app, id).await;
+    assert_eq!(
+        (points[0].0, points[0].1),
+        (day(&app, 0), Decimal::from(1500)),
+        "{points:?}"
+    );
+}
