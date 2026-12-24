@@ -92,8 +92,15 @@ export default defineConfig(({ command }) => {
           changeOrigin: true,
           // Dev only: the IdP post-logout URL names the Vite origin, as /oauth2 does below.
           xfwd: true,
-          // The AMEX remote browser relays VNC over /api/amex/webview/view/{id}.
+          // The remote browsers (AMEX, E*TRADE) relay VNC over /api/<bank>/webview/view/{id}.
           ws: true,
+          // http-proxy sets x-forwarded-host for REST but not on the WebSocket upgrade, so
+          // the remote-view same-origin check sees the backend host instead of Vite's.
+          configure: (proxy) => {
+            proxy.on('proxyReqWs', (proxyReq, req) => {
+              if (req.headers.host) proxyReq.setHeader('x-forwarded-host', req.headers.host)
+            })
+          },
         },
         '/actuator': {
           target: process.env.VITE_API_TARGET || 'http://localhost:8080',
