@@ -584,6 +584,23 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         }
     }
 
+    async fn owns_session(
+        &self,
+        conn: &mut DbHandle<'_>,
+        connection: &ConnectionRef,
+        member_id: i64,
+    ) -> AppResult<bool> {
+        if connection.kind != ConnectionKind::GroupamaEs {
+            return Ok(true);
+        }
+        let state = self
+            .0
+            .get()
+            .ok_or_else(|| AppError::internal("AppState unavailable during connection lookup"))?;
+        connectors::groupama_es::owns_session(&state, conn, member_id, &connection.discriminator)
+            .await
+    }
+
     async fn lock_connection(
         &self,
         conn: &mut DbHandle<'_>,

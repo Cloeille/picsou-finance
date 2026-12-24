@@ -1,6 +1,13 @@
 //! Groupama Épargne Salariale. A challenge belongs to the member who started
 //! it. Only a completed browser session can be saved or used for a later sync.
 
+mod identity;
+mod sync;
+
+pub(crate) use identity::owns_session;
+use identity::{Binding, Choice, LegacyAccount, legacy_accounts};
+use sync::GroupamaImport;
+
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -46,8 +53,8 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/groupama-es/session", clear);
 }
 
-pub(crate) fn template() -> SyncTemplate<SavingsImport> {
-    SavingsImport {
+pub(crate) fn template() -> SyncTemplate<GroupamaImport> {
+    let savings = SavingsImport {
         bank: BANK,
         provider: GROUPAMA_ES,
         color: "#3d7665",
@@ -63,14 +70,16 @@ pub(crate) fn template() -> SyncTemplate<SavingsImport> {
             allows_no_plan: false,
             hashes_label_fallback: true,
         },
-    }
-    .template()
+    };
+    SyncTemplate::new(BANK, GroupamaImport(savings), false)
 }
 
 #[derive(Deserialize, Serialize)]
 struct Login {
     login: Option<String>,
     password: Option<String>,
+    #[serde(rename = "legacyAccounts", default, skip_serializing)]
+    choices: Vec<Choice>,
 }
 
 impl Validate for Login {
@@ -139,11 +148,19 @@ async fn initiate(
     State(state): State<AppState>,
     auth: Auth,
     ip: ClientIp,
-    Json(login): Json<Login>,
+    Json(mut login): Json<Login>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::GROUPAMA_ES_AUTH, &ip, AUTH_LIMIT)?;
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
+    login.login = login.login.map(|raw| raw.trim().to_owned());
+    let binding = Binding::for_login(
+        &state,
+        member_id,
+        login.login.as_deref().unwrap_or_default(),
+        &login.choices,
+    )
+    .await?;
     // Free this member's slot first. Another member may be using the second one.
     let (generation, sign_in, replaced) = {
         let _write = attempts.write_lock().await;
@@ -193,7 +210,8 @@ async fn initiate(
         attempts.put(
             id.clone(),
             Pending {
-                login: String::new(),
+                // Never retain either credential while waiting for the SMS.
+                login: binding.pending()?,
                 password: String::new(),
                 site: None,
                 expires_at: state.clock.now() + chrono::Duration::minutes(10),
@@ -204,7 +222,7 @@ async fn initiate(
         template().wait_for_code(&state, member_id, Some(&id), sign_in);
         Some(id)
     } else {
-        let session = non_blank(response.session_state, NO_SESSION)?;
+        let session = binding.with_browser(non_blank(response.session_state, NO_SESSION)?)?;
         template()
             .replace_and_queue(&state, member_id, sign_in, session, false, |_| Ok(()))
             .await?;
@@ -261,12 +279,13 @@ async fn complete(
         cancel_attempts(&state, vec![id.to_owned()]).await;
         return Err(expired().into());
     }
+    let binding = Binding::resume(&pending.login)?;
     let response = result.inspect_err(|e| {
         if e.code() == Some(SidecarErrorCode::InvalidOtp.as_str()) {
             attempts.put(id.to_owned(), pending);
         }
     })?;
-    let session = non_blank(response.session_state, NO_SESSION)?;
+    let session = binding.with_browser(non_blank(response.session_state, NO_SESSION)?)?;
     let stored = template()
         .replace_and_queue(&state, member_id, sign_in, session, false, |_| Ok(()))
         .await?;
@@ -287,15 +306,29 @@ async fn sync_now(
     ))
 }
 
-async fn status(
-    State(state): State<AppState>,
-    auth: Auth,
-) -> AppResult<AxumJson<SessionStatusResponse>> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    #[serde(flatten)]
+    session: SessionStatusResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    legacy_accounts: Vec<LegacyAccount>,
+}
+
+async fn status(State(state): State<AppState>, auth: Auth) -> AppResult<AxumJson<Status>> {
     let session = template().find(&state, auth.member_id).await?;
-    Ok(AxumJson(session.as_ref().map_or_else(
-        SessionStatusResponse::inactive,
-        SessionStatusResponse::of,
-    )))
+    let session = session
+        .as_ref()
+        .map_or_else(SessionStatusResponse::inactive, SessionStatusResponse::of);
+    let legacy_accounts = if session.is_active {
+        Vec::new()
+    } else {
+        legacy_accounts(&state, auth.member_id).await?
+    };
+    Ok(AxumJson(Status {
+        session,
+        legacy_accounts,
+    }))
 }
 
 async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCode> {

@@ -80,10 +80,9 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 18] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
-    (providers::GROUPAMA_ES_ID_PREFIX, ConnectionKind::GroupamaEs),
     ("cic_", ConnectionKind::Cic),
     ("natixis_", ConnectionKind::Natixis),
     ("linxea_", ConnectionKind::Linxea),
@@ -129,6 +128,12 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
             return Some(ConnectionRef {
                 kind: ConnectionKind::Exchange,
                 discriminator: exchange.to_uppercase(),
+            });
+        }
+        if let Some(owner) = providers::groupama_login(external) {
+            return Some(ConnectionRef {
+                kind: ConnectionKind::GroupamaEs,
+                discriminator: owner.to_owned(),
             });
         }
         if let Some((_, kind)) = SINGLETON_PREFIXES
@@ -268,7 +273,13 @@ pub async fn deletion_impact(
     let Some(connection) = resolve(&account, &links) else {
         return Ok(axum::Json(DeletionImpact::none()));
     };
-    if has_other_live_account(&mut conn, &connection, id, auth.member_id, &links).await? {
+    if has_other_live_account(&mut conn, &connection, id, auth.member_id, &links).await?
+        || !state
+            .accounts
+            .connections
+            .owns_session(&mut conn, &connection, auth.member_id)
+            .await?
+    {
         return Ok(axum::Json(DeletionImpact::none()));
     }
     Ok(axum::Json(DeletionImpact {
@@ -371,11 +382,15 @@ pub async fn delete_account_with_impact(
     let mut after_commit: Option<Box<dyn FnOnce() + Send>> = None;
     if let Some(connection) = connection
         && !has_other_live_account(&mut tx.as_handle(), &connection, id, member_id, &links).await?
+        && state
+            .accounts
+            .connections
+            .owns_session(&mut tx.as_handle(), &connection, member_id)
+            .await?
     {
         tracing::info!(
-            "Removing {:?} connection {} -- its last account was deleted",
-            connection.kind,
-            connection.discriminator
+            "Removing {:?} connection -- its last account was deleted",
+            connection.kind
         );
         let connection_label = label(&mut tx, &connection, &account, member_id).await?;
         let removed = if connection.kind == ConnectionKind::EnableBanking {

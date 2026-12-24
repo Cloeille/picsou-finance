@@ -304,8 +304,11 @@ impl SidecarBank {
             | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
-            | SidecarBank::GroupamaEs
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
+            // A stale link to a prototype account needs a fresh choice, never an automatic retry.
+            SidecarBank::GroupamaEs => {
+                matches!(error, SessionExpired | InvalidSessionState | ActionRequired)
+            }
             SidecarBank::Natixis | SidecarBank::Corum | SidecarBank::Linxea => {
                 matches!(error, SessionExpired | InvalidCredentials)
             }
@@ -929,7 +932,7 @@ impl SidecarBank {
                 (CaptchaBlocked, "Groupama requires a CAPTCHA on its website"),
                 (
                     ActionRequired,
-                    "An action is required on the Groupama website",
+                    "Review earlier plans or complete the requested action on the Groupama website",
                 ),
                 (
                     MfaTypeUnsupported,

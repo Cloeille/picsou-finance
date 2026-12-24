@@ -8,6 +8,24 @@ pub const AMUNDI: &str = "Amundi Épargne Salariale";
 pub const CMES: &str = "Crédit Mutuel Épargne Salariale";
 pub const GROUPAMA_ES: &str = "Groupama Épargne Salariale";
 pub const GROUPAMA_ES_ID_PREFIX: &str = "groupama_es_";
+
+/// Groupama originally keyed plans only by label. The empty owner represents those
+/// accounts and cannot match a new login. A portal plan id must not supply its own owner.
+pub(crate) fn groupama_login(external: &str) -> Option<&str> {
+    let tail = external.strip_prefix(GROUPAMA_ES_ID_PREFIX)?;
+    let (owner, plan) = match tail.split_once('_') {
+        Some((owner, plan))
+            if owner.len() == 32 && owner.bytes().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            (owner, plan)
+        }
+        Some(_) => return None,
+        None => ("", tail),
+    };
+    (!plan.is_empty() && plan.len() <= 54 && plan.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .then_some(owner)
+}
+
 pub const NATIXIS: &str = "Natixis Interépargne";
 pub const LINXEA: &str = "Linxea";
 pub const BOURSO: &str = "BoursoBank";

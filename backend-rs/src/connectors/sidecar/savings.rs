@@ -33,15 +33,15 @@ impl SavingsImport {
         SyncTemplate::new(self.bank, self, false)
     }
 
-    async fn positions(
+    pub(in crate::connectors) async fn positions(
         &self,
         state: &AppState,
-        job: &SyncJob,
+        plain_state: &str,
     ) -> Result<Vec<Option<PlanData>>, super::SyncError> {
         SidecarClient::new(state, self.bank, SidecarErrorCode::AuthAttemptExpired)
             .post_for_list(
                 "/positions",
-                &json!({ "sessionState": job.plain_state }),
+                &json!({ "sessionState": plain_state }),
                 self.timeout,
                 &format!("Could not fetch {} savings plans", self.rules.label),
                 SidecarErrorCode::PortfolioIncomplete,
@@ -57,10 +57,10 @@ impl SyncStrategy for SavingsImport {
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedPlan>> {
         let fetched = if self.repeatable {
-            job.read_snapshot(state, || self.positions(state, job))
+            job.read_snapshot(state, || self.positions(state, &job.plain_state))
                 .await?
         } else {
-            self.positions(state, job).await?
+            self.positions(state, &job.plain_state).await?
         };
         Ok(self.rules.prepare(fetched)?)
     }

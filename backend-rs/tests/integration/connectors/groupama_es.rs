@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use picsou::ledger::{providers, sidecar::SidecarBank};
-use picsou::testing::Client;
+use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -172,10 +172,12 @@ async fn only_the_owner_can_retry_and_complete_a_challenge_once() {
     let session = session_of(&app, BANK, owner).await.unwrap();
     assert!(session.encrypted_credentials.is_none());
     assert_ne!(session.session_state, "opaque");
+    let stored = app.state.crypto.decrypt(&session.session_state).unwrap();
     assert_eq!(
-        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        serde_json::from_str::<Value>(&stored).unwrap()["browser"],
         "opaque"
     );
+    assert!(!stored.contains("saver") && !stored.contains("synthetic"));
     let calls = sidecar.received_requests().await.unwrap();
     assert_eq!(calls.len(), 2);
     assert_eq!(
@@ -243,14 +245,17 @@ async fn a_login_without_a_challenge_imports_the_pee_and_removing_it_disconnects
         client.get(STATUS).send().await.json()["syncStatus"],
         "SUCCESS"
     );
-    let (id, provider, kind, balance): (i64, String, String, Decimal) = picsou::db::query_as(
-        "SELECT id, provider, type::text, current_balance FROM account \
-         WHERE external_account_id = 'groupama_es_p1' AND member_id = $1",
-    )
-    .bind(owner)
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
+    let (id, provider, kind, balance, external): (i64, String, String, Decimal, String) =
+        picsou::db::query_as(
+            "SELECT id, provider, type::text, current_balance, external_account_id FROM account \
+         WHERE member_id = $1",
+        )
+        .bind(owner)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert!(external.starts_with(providers::GROUPAMA_ES_ID_PREFIX));
+    assert!(external.ends_with("_p1"));
     assert_eq!(provider, providers::GROUPAMA_ES);
     assert_eq!(kind, "EMPLOYEE_SAVINGS");
     assert_eq!(balance, d("30"));
@@ -408,4 +413,375 @@ async fn a_captcha_or_unsupported_challenge_never_replaces_a_good_session() {
     let session = session_of(&app, BANK, owner).await.unwrap();
     assert_eq!(session.id, previous);
     assert!(session.active);
+}
+
+async fn account_rows(app: &TestApp) -> Vec<(i64, String, Decimal)> {
+    picsou::db::query_as(
+        "SELECT id, external_account_id, current_balance FROM account WHERE deleted_at IS NULL ORDER BY id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn history(app: &TestApp, account_id: i64) -> Vec<Decimal> {
+    picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn direct_login(
+    app: &TestApp,
+    client: &Client,
+    server: &MockServer,
+    login: &str,
+    value: &str,
+) {
+    server.reset().await;
+    answer(
+        server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"browser"}),
+    )
+    .await;
+    let mut plans = portfolio();
+    plans[0]["balanceEur"] = json!(value);
+    plans[0]["positions"][0]["valueEur"] = json!(value);
+    answer(server, "/positions", plans).await;
+    let response = client
+        .post(INIT)
+        .json(&json!({"login":login,"password":"example"}))
+        .send()
+        .await;
+    assert_eq!(response.status, 200);
+    settle(app).await;
+    assert_eq!(
+        client.get(STATUS).send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+async fn delete_with_impact(client: &Client, id: i64, disconnects: bool) {
+    let path = format!("/api/accounts/{id}");
+    let impact = client
+        .get(&format!("{path}/deletion-impact"))
+        .send()
+        .await
+        .json();
+    assert_eq!(impact["removesConnection"], disconnects);
+    assert_eq!(client.delete(&path).send().await.status, 204);
+}
+
+#[tokio::test]
+async fn identical_plan_labels_do_not_mix_logins_or_their_balance_history() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    direct_login(&app, &client, &server, "holder-one", "30").await;
+    let original = account_rows(&app).await.remove(0);
+    assert!(!original.1.contains("holder-one"));
+    app.clock.advance(Duration::from_secs(86_400));
+    let client = app.login_admin().await;
+    direct_login(&app, &client, &server, "holder-two", "50").await;
+    let rows = account_rows(&app).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], original);
+    assert_ne!(rows[1].1, original.1);
+    // Removing the last account of the current login must stop its daily sync.
+    delete_with_impact(&client, rows[1].0, true).await;
+    assert!(session_of(&app, BANK, owner).await.is_none());
+    direct_login(&app, &client, &server, "  holder-one  ", "40").await;
+    assert_eq!(
+        account_rows(&app).await,
+        [(original.0, original.1, d("40"))]
+    );
+    assert_eq!(history(&app, original.0).await, [d("30"), d("40")]);
+}
+
+#[tokio::test]
+async fn a_deleted_plan_only_suppresses_that_same_login() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &server, "first", "30").await;
+    let deleted = account_rows(&app).await[0].0;
+    delete_with_impact(&client, deleted, true).await;
+    direct_login(&app, &client, &server, "second", "50").await;
+    let active = account_rows(&app).await;
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0].0, deleted);
+    assert_eq!(active[0].2, d("50"));
+    direct_login(&app, &client, &server, "first", "70").await;
+    assert_eq!(account_rows(&app).await, active);
+    assert_eq!(history(&app, deleted).await, [d("30")]);
+}
+
+#[tokio::test]
+async fn deleting_an_old_plan_during_the_next_logins_first_import_keeps_the_new_session() {
+    use wiremock::{
+        Mock,
+        matchers::{method, path},
+    };
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    direct_login(&app, &client, &server, "previous", "10").await;
+    let old = account_rows(&app).await[0].0;
+    server.reset().await;
+    answer(
+        &server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"new"}),
+    )
+    .await;
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(super::support::DelayedNotify {
+            in_flight: reached.clone(),
+            delay: Duration::from_secs(2),
+            body: portfolio(),
+        })
+        .mount(&server)
+        .await;
+    assert_eq!(initiate(&client).await["mfaRequired"], false);
+    tokio::time::timeout(Duration::from_secs(5), reached.notified())
+        .await
+        .unwrap();
+    delete_with_impact(&client, old, false).await;
+    settle(&app).await;
+    assert!(session_of(&app, BANK, owner).await.unwrap().active);
+    let active = account_rows(&app).await;
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0].0, old);
+    assert_eq!(active[0].2, d("30"));
+}
+
+#[tokio::test]
+async fn only_an_explicit_member_choice_can_link_an_older_plan_through_sms() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    let (other, _) = member(&app, "another").await;
+    answer(&server, "/positions", portfolio()).await;
+    let first = sync_stored(&app, &client, BANK, owner, BASE).await;
+    assert_eq!(first["syncStatus"], "SUCCESS");
+    let (id, legacy, _) = account_rows(&app).await.remove(0);
+    assert_eq!(legacy, "groupama_es_p1");
+    assert_eq!(
+        client
+            .delete("/api/groupama-es/session")
+            .send()
+            .await
+            .status,
+        204
+    );
+    assert!(
+        other
+            .get(STATUS)
+            .send()
+            .await
+            .json()
+            .get("legacyAccounts")
+            .is_none()
+    );
+    let older = client.get(STATUS).send().await.json();
+    assert_eq!(older["legacyAccounts"][0]["id"], id);
+    assert_eq!(older["legacyAccounts"][0]["deleted"], false);
+    app.clock.advance(Duration::from_secs(86_400));
+    let client = app.login_admin().await;
+    let other = app.login("another", "password-1234").await;
+    server.reset().await;
+    challenge(&server, "challenge").await;
+    assert_eq!(initiate(&client).await["code"], "ACTION_REQUIRED");
+    let request = json!({"login":"saver","password":"synthetic","legacyAccounts":[{"id":id,"sameLogin":true}]});
+    assert_eq!(
+        other.post(INIT).json(&request).send().await.json()["code"],
+        "ACTION_REQUIRED"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(
+        client.post(INIT).json(&request).send().await.json()["mfaRequired"],
+        true
+    );
+    assert_eq!(
+        server.received_requests().await.unwrap()[0]
+            .body_json::<Value>()
+            .unwrap(),
+        json!({"login":"saver","password":"synthetic"})
+    );
+    answer(&server, "/complete", json!({"sessionState":"browser"})).await;
+    answer(&server, "/positions", portfolio()).await;
+    assert_eq!(complete(&client, "012345").await["syncStatus"], "QUEUED");
+    settle(&app).await;
+    let rows = account_rows(&app).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, id);
+    assert_ne!(rows[0].1, legacy);
+    assert_eq!(history(&app, id).await, [d("30"), d("30")]);
+    assert!(
+        client
+            .get(STATUS)
+            .send()
+            .await
+            .json()
+            .get("legacyAccounts")
+            .is_none()
+    );
+    app.clock.advance(Duration::from_secs(86_400));
+    let client = app.login_admin().await;
+    direct_login(&app, &client, &server, "saver", "60").await;
+    assert_eq!(history(&app, id).await, [d("30"), d("30"), d("60")]);
+}
+
+#[tokio::test]
+async fn a_stale_choice_rolls_back_all_links_and_offers_a_new_login() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    let mut plans = portfolio();
+    let mut second = plans[0].clone();
+    second["externalId"] = json!("p2");
+    second["name"] = json!("Another PEE");
+    plans.as_array_mut().unwrap().push(second);
+    answer(&server, "/positions", plans).await;
+    sync_stored(&app, &client, BANK, owner, BASE).await;
+    let before = account_rows(&app).await;
+    assert_eq!(before.len(), 2);
+    server.reset().await;
+    answer(
+        &server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"browser"}),
+    )
+    .await;
+    // The second confirmed plan is missing from this reading.
+    answer(&server, "/positions", portfolio()).await;
+    let choices: Vec<_> = before
+        .iter()
+        .map(|(id, _, _)| json!({"id":id,"sameLogin":true}))
+        .collect();
+    let request = json!({"login":"saver","password":"example","legacyAccounts":choices});
+    assert_eq!(client.post(INIT).json(&request).send().await.status, 200);
+    settle(&app).await;
+    assert_eq!(account_rows(&app).await, before);
+    assert_eq!(
+        count(&app, "SELECT count(*) FROM balance_snapshot").await,
+        2
+    );
+    let status = client.get(STATUS).send().await.json();
+    assert_eq!(status["lastSyncError"], "ACTION_REQUIRED");
+    assert_eq!(status["isActive"], false);
+    assert_eq!(status["legacyAccounts"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_deleted_legacy_plan_can_only_exclude_its_confirmed_owner() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    answer(&server, "/positions", portfolio()).await;
+    sync_stored(&app, &client, BANK, owner, BASE).await;
+    let old = account_rows(&app).await[0].0;
+    delete_with_impact(&client, old, true).await;
+    assert_eq!(
+        client.get(STATUS).send().await.json()["legacyAccounts"][0]["deleted"],
+        true
+    );
+    answer(
+        &server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"browser"}),
+    )
+    .await;
+    for (login, same) in [("other", false), ("original", true)] {
+        let request = json!({"login":login,"password":"example","legacyAccounts":[{"id":old,"sameLogin":same}]});
+        assert_eq!(client.post(INIT).json(&request).send().await.status, 200);
+        settle(&app).await;
+        assert_eq!(
+            client.get(STATUS).send().await.json()["syncStatus"],
+            "SUCCESS"
+        );
+        let active = account_rows(&app).await;
+        assert_eq!(active.len(), 1);
+        assert_ne!(active[0].0, old);
+        assert_eq!(history(&app, old).await, [d("30")]);
+    }
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 2);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE external_account_id = 'groupama_es_p1'"
+        )
+        .await,
+        0
+    );
+    direct_login(&app, &client, &server, "original", "90").await;
+    assert_eq!(account_rows(&app).await[0].2, d("30"));
+}
+
+#[tokio::test]
+async fn one_customer_number_on_two_members_has_two_independent_namespaces() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    let (other, second) = member(&app, "another").await;
+    direct_login(&app, &client, &server, "saver", "30").await;
+    direct_login(&app, &other, &server, "saver", "50").await;
+    let rows = account_rows(&app).await;
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].1, rows[1].1);
+    delete_with_impact(&client, rows[0].0, true).await;
+    assert!(session_of(&app, BANK, second).await.unwrap().active);
+    assert_eq!(history(&app, rows[1].0).await, [d("50")]);
+}
+
+#[tokio::test]
+async fn an_invalid_code_returning_after_disconnect_cannot_park_the_browser_again() {
+    use wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path},
+    };
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    challenge(&server, "challenge").await;
+    assert_eq!(initiate(&client).await["processId"], "challenge");
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = reached.clone();
+    Mock::given(method("POST"))
+        .and(path("/complete"))
+        .respond_with(move |_: &Request| {
+            signal.notify_one();
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"detail":"INVALID_OTP"}))
+                .set_delay(Duration::from_secs(2))
+        })
+        .mount(&server)
+        .await;
+    answer(&server, "/cancel", json!({})).await;
+    let disconnect = async {
+        tokio::time::timeout(Duration::from_secs(5), reached.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            client
+                .delete("/api/groupama-es/session")
+                .send()
+                .await
+                .status,
+            204
+        );
+    };
+    let (result, ()) = tokio::join!(complete(&client, "0000"), disconnect);
+    assert_eq!(result["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert_eq!(cancellation_ids(&server).await, ["challenge"]);
+    assert_eq!(
+        complete(&client, "1234").await["code"],
+        "AUTH_ATTEMPT_EXPIRED"
+    );
 }
