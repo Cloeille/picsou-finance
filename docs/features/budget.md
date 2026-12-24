@@ -822,6 +822,19 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
+- **A recurring series follows its transactions out of the budget.** The list, the calendar and the
+  activity feed leave out a series whose every linked transaction is budget-neutral or in a hidden
+  or deleted account (`recurring::COUNTED`): a second connection's copy would otherwise count the
+  same salary twice. Computed on read, so showing the account again brings the series back. A series
+  no transaction is linked to counts. While both copies are visible each payment is there twice, so
+  the group is not regular; detection then only links the copies (another account, same amount,
+  within 3 days, the same label or else the same payee) to the series of the first ones
+  (`unlinked_copies`); a copy that fits several series joins none. It also runs just before and just
+  after an account is hidden or deleted. Both copies must be visible together for that: when the old
+  account is hidden or deleted before the new one is linked, the series comes back once the new one
+  holds three regular payments. MCP `get_recurring_series` still finds a series left out by its
+  id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
+  that payment again, which overrides the rejection.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes

@@ -7,7 +7,7 @@
 //! agrees except where a value lands within rounding noise of a threshold.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -26,6 +26,8 @@ const LOOKBACK_DAYS: u64 = 400;
 const RECENT_WINDOW: usize = 4;
 /// How far apart the due day typed by hand and the detected one may be.
 const TYPED_DUE_DAYS: i64 = 3;
+/// How far apart two connections may date the same payment.
+const COPY_DAYS: i64 = 3;
 const AUTO_CONFIRM_MIN_OCCURRENCES: usize = 3;
 
 fn dec(text: &str) -> Decimal {
@@ -458,8 +460,12 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let transfers = internal_transfers(&transactions, &categories, &loans);
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
+    let mut copies = unlinked_copies(&transactions);
     let candidates = candidates(transactions, &transfers);
-    if candidates.is_empty() {
+    for t in candidates.iter().flat_map(|(_, group)| group) {
+        copies.remove(&t.id);
+    }
+    if candidates.is_empty() && copies.is_empty() {
         return Ok(0);
     }
     let mut upserted = 0;
@@ -496,8 +502,63 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
             upserted += 1;
         }
     }
+    for (row, series) in copies {
+        link(&mut conn.as_handle(), series, &[row]).await?;
+    }
     conn.commit().await?;
     Ok(upserted)
+}
+
+/// Detects again around an account leaving the budget: before, so that the payments of another copy
+/// join their series, and after, since what is left may be regular on its own now. A failure is
+/// logged: it must not keep the member from hiding or deleting the account.
+pub async fn refresh(state: &AppState, member_id: i64) {
+    if let Err(e) = detect(state, member_id, state.clock.today()).await {
+        tracing::warn!("Recurring detection skipped for member {member_id}: {e}");
+    }
+}
+
+/// A second connection doubles each payment, so the payee is no longer regular. The copies of the
+/// payments of a series belong to it too, and keep it when the first account is hidden: the series of
+/// each copy, by row. A copy is in another account, with the same amount within [`COPY_DAYS`], under
+/// the same identity, or else for the same payee, since a reference may change with each payment.
+/// When the payments it may copy belong to several series, it joins none.
+fn unlinked_copies(transactions: &[Transaction]) -> BTreeMap<i64, i64> {
+    let mut linked: HashMap<Decimal, Vec<(&Transaction, i64)>> = HashMap::new();
+    for t in transactions {
+        if let Some(series) = t.recurring_series_id {
+            linked.entry(t.amount).or_default().push((t, series));
+        }
+    }
+    let copied = |t: &Transaction, name: &dyn Fn(&Transaction) -> String| {
+        let key = name(t);
+        linked
+            .get(&t.amount)
+            .into_iter()
+            .flatten()
+            .filter(|(l, _)| {
+                !key.is_empty()
+                    && l.account_id != t.account_id
+                    && (l.date - t.date).num_days().abs() <= COPY_DAYS
+                    && name(l) == key
+            })
+            .map(|(_, series)| *series)
+            .collect::<HashSet<i64>>()
+    };
+    transactions
+        .iter()
+        .filter(|t| t.recurring_series_id.is_none())
+        .filter_map(|t| {
+            let mut series = copied(t, &identity_key);
+            if series.is_empty() {
+                series = copied(t, &|t| normalise(payee_label(t).as_deref()));
+            }
+            match Vec::from_iter(series)[..] {
+                [one] => Some((t.id, one)),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// The series each candidate continues; one series goes to one candidate at most. In order: the one
@@ -672,7 +733,7 @@ async fn upsert(
         .as_ref()
         .filter(|s| s.status == RecurringStatus::Ignored)
     {
-        link(conn, ignored.id, group).await?;
+        link(conn, ignored.id, &unlinked(group, ignored.id)).await?;
         return Ok(false);
     }
     let mut series = match existing {
@@ -720,20 +781,24 @@ async fn upsert(
         series.auto_confirmed = true;
     }
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
-    link(conn, id, group).await?;
+    link(conn, id, &unlinked(group, id)).await?;
     Ok(true)
 }
 
-async fn link(conn: &mut DbHandle<'_>, id: i64, group: &[Transaction]) -> AppResult<()> {
-    let to_link: Vec<i64> = group
+/// The rows of the group that are not linked to the series yet.
+fn unlinked(group: &[Transaction], series: i64) -> Vec<i64> {
+    group
         .iter()
-        .filter(|t| t.recurring_series_id != Some(id))
+        .filter(|t| t.recurring_series_id != Some(series))
         .map(|t| t.id)
-        .collect();
-    if !to_link.is_empty() {
+        .collect()
+}
+
+async fn link(conn: &mut DbHandle<'_>, series: i64, rows: &[i64]) -> AppResult<()> {
+    if !rows.is_empty() {
         crate::db::query("UPDATE \"transaction\" SET recurring_series_id = $1 WHERE id = ANY($2)")
-            .bind(id)
-            .bind(&to_link)
+            .bind(series)
+            .bind(rows)
             .execute(&mut *conn)
             .await?;
     }

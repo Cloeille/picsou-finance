@@ -255,7 +255,7 @@ pub fn specs() -> Vec<ToolSpec> {
         // ── Recurring (11) ──────────────────────────────────────────────────
         ToolSpec {
             name: "list_recurring_series",
-            description: "List the authenticated member's recurring series (subscriptions/direct debits/salaries), optionally filtered by status (SUGGESTED, CONFIRMED, IGNORED).",
+            description: "List the authenticated member's recurring series (subscriptions/direct debits/salaries), optionally filtered by status (SUGGESTED, CONFIRMED, IGNORED). A series whose transactions are all out of the budget (hidden or deleted account, budget-neutral) is left out.",
             scope: "budget:recurring-read",
             input_schema: schema_obj(vec![(
                 "status",
@@ -294,7 +294,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "confirm_recurring_series",
-            description: "Mark one of the authenticated member's recurring series as CONFIRMED, so it appears in the calendar and upcoming subscriptions. Idempotent. Returns the updated series.",
+            description: "Mark one of the authenticated member's recurring series as CONFIRMED, so it appears in the calendar and upcoming subscriptions, unless all its transactions are out of the budget (hidden or deleted account, budget-neutral). Idempotent. Returns the updated series.",
             scope: "budget:recurring-write",
             input_schema: schema_obj(vec![(
                 "seriesId",
@@ -696,12 +696,7 @@ pub async fn call(
         }
         "get_recurring_series" => {
             let series_id = req_i64(args, "seriesId")?;
-            let list = recurring::list_for(state, auth.member_id, None).await?;
-            let found = list
-                .into_iter()
-                .find(|s| s.id == series_id)
-                .ok_or_else(|| AppError::NotFound("Recurring series not found".to_owned()))?;
-            to_json_text(&found)
+            to_json_text(&recurring::get_for(state, auth.member_id, series_id).await?)
         }
         "get_recurring_activity" => {
             let axum::Json(feed) = recurring::activity(State(state.clone()), auth.clone()).await?;

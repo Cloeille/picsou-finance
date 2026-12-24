@@ -1095,6 +1095,11 @@ async fn transactions_keep_their_currency_and_rebuild_the_history() {
     let target = f.account("Courant", AccountType::Checking, |_| {}).await;
     picsou::db::query("INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) VALUES ($1, '2026-01-01', 'manual', 7, 'EUR', true, now()), ($1, '2026-01-02', 'synced', 9, 'EUR', false, now())")
         .bind(target.id).execute(&f.app.state.db).await.unwrap();
+    // A row the import brings back keeps its recurring series.
+    picsou::db::query("INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Rent', -1000.5, 'MONTHLY')")
+        .bind(f.member_id).execute(&f.app.state.db).await.unwrap();
+    picsou::db::query("INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, recurring_series_id) SELECT $1, '2026-01-14', 'Rent', -1000.5, 'EUR', false, id FROM recurring_series")
+        .bind(target.id).execute(&f.app.state.db).await.unwrap();
     let preview = f.preview().await;
     assert_eq!(preview["totalTransactionCount"], 3);
     assert_eq!(row(&preview, "chk-1")["transactionCount"], 2);
@@ -1129,6 +1134,8 @@ async fn transactions_keep_their_currency_and_rebuild_the_history() {
         "the UTC date of the instant"
     );
     assert_eq!(rows[2].3.as_deref(), Some(""));
+    let linked = "SELECT COUNT(*) FROM \"transaction\" t JOIN recurring_series s ON s.id = t.recurring_series_id WHERE t.description = 'Rent'";
+    assert_eq!(f.count(linked).await, 1);
     let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
         "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
     )

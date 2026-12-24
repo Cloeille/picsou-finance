@@ -1,5 +1,6 @@
 //! FinaryPersistenceHelper.importTransactions: the account's synced rows are replaced, manual
-//! ones kept, and a dividend recognised on a deleted row comes back on its re-imported copy.
+//! ones kept, and what a deleted row carried, a recognised dividend or its recurring series, comes
+//! back on its re-imported copy.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -9,7 +10,7 @@ use rust_decimal::Decimal;
 
 use crate::ledger::model::{NewTransaction, Transaction, TransactionType};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::transactions;
+use crate::ledger::transactions::{self, SeriesLinks};
 
 type RowKey = (NaiveDate, Decimal, String);
 
@@ -57,6 +58,7 @@ pub async fn import_transactions(
 ) -> sqlx::Result<usize> {
     let existing = transactions::find_synced_by_account(&mut *conn, account_id, None).await?;
     let mut recognised = recognitions(&existing);
+    let mut links = SeriesLinks::of(&existing);
     transactions::delete_synced_by_account(&mut *conn, account_id, None).await?;
     let count = rows.len();
     for mut row in rows {
@@ -70,7 +72,8 @@ pub async fn import_transactions(
             row.category_id = recognition.category_id;
             row.category_manual = recognition.category_manual;
         }
-        transactions::insert(&mut *conn, &row, now).await?;
+        let inserted = transactions::insert(&mut *conn, &row, now).await?;
+        links.restore(&mut *conn, inserted).await?;
     }
     Ok(count)
 }
