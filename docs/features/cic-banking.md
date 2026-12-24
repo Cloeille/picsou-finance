@@ -364,6 +364,6 @@ selection to avoid tracking the same balance twice.
   and site isolation, pause and resume, nightly snapshots and a pre-existing history.
   `frontend/src/components/sync/CicPanel.test.tsx` checks the saved choices, privacy mode
   and stale submissions.
-- `backend-rs/tests/integration/admin.rs` checks that a native CIC session causes
-  no missing-container alert. A custom HTTP sidecar still needs a `/health` endpoint
-  reporting the `sidecar-python` base.
+- `backend-rs/tests/integration/admin.rs` checks that instance status skips the
+  retired CIC image even with an explicit HTTP `CIC_AUTH_URL`. The employee savings
+  connector (`cmes-auth`) remains in the registry.

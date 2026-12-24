@@ -1101,6 +1101,7 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .await;
     let app = TestApp::builder()
         .env("BOURSO_AUTH_URL", sidecar.uri())
+        .env("CIC_AUTH_URL", sidecar.uri())
         .env("TR_AUTH_URL", "http://127.0.0.1:9")
         .with_admin()
         .spawn()
@@ -1109,7 +1110,7 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    // SOFIDY and CIC run in-process. Neither needs a container probe.
+    // Both images are retired. Even an explicit CIC URL is outside the inventory.
     for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY", "CIC"] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)

@@ -28,12 +28,12 @@ pop-up for both.
 }
 ```
 
-**Sidecar check.** The registry distinguishes CIC and Crédit Mutuel online banking
-(`cic-auth`) from employee savings (`cmes-auth`). It checks only connectors that have a
-stored session, including expired sessions. For a native URL, the backend checks that
-the in-process handler is registered. This is the default for CIC and Crédit Mutuel.
-For HTTP URLs, it calls `GET /health` in parallel (2 s per probe, 3 s overall).
-An explicit HTTP `CIC_AUTH_URL` still expects the `sidecar-python` base.
+**Sidecar check.** The registry covers images that Picsou still ships, including
+employee savings (`cmes-auth`). It excludes the retired CIC and Crédit Mutuel
+banking service (`cic-auth`), even when an operator sets an HTTP `CIC_AUTH_URL`.
+The backend checks only registered connectors with a stored session, including
+expired sessions. For native URLs it checks that the in-process handler exists.
+For HTTP URLs it calls `GET /health` in parallel (2 s per probe, 3 s overall).
 The session counts run one after another in the background under the same 3 s deadline (one
 DB connection at a time): a sidecar whose count is not known by the deadline reports nothing,
 since it is unknown whether the household uses it. Only one count run is in flight at a time
@@ -118,8 +118,8 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 
 ## Tests
 
-- `backend-rs/tests/integration/admin.rs` checks native CIC and HTTP sidecars in use,
-  including an outdated image and an unreachable service
+- `backend-rs/tests/integration/admin.rs` checks an outdated image, an unreachable
+  service and the exclusion of retired services, including a custom CIC URL.
 - `ReleaseCheckServiceTest` — semver ordering, disabled/non-semver make no call, 6 h cache,
   GitHub errors
 - `AdminControllerTest` — endpoint returns the service result
