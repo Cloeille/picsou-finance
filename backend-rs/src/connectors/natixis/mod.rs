@@ -461,10 +461,10 @@ impl SyncStrategy for Strategy {
         prepared: &Prepared,
         synced_at: DateTime<Utc>,
     ) -> JobResult<()> {
-        let imported = accounts::find_all_by_member_and_provider_for_update(
+        let imported = accounts::find_all_by_member_and_external_id_prefix_for_update(
             &mut *conn,
             job.member_id,
-            PROVIDER,
+            EXTERNAL_ID_PREFIX,
         )
         .await?;
         if members::find_by_id(&mut *conn, job.member_id)
@@ -503,8 +503,8 @@ impl SyncStrategy for Strategy {
             let Some(external_id) = account.external_account_id.as_deref() else {
                 continue;
             };
-            if !external_id.starts_with(EXTERNAL_ID_PREFIX)
-                || listed.contains(external_id)
+            if listed.contains(external_id)
+                || account.is_manual
                 || account.current_balance.is_zero()
             {
                 continue;
@@ -657,13 +657,19 @@ async fn reconcile_operations(
     member_id: i64,
 ) -> JobResult<()> {
     let mut by_account: BTreeMap<String, (i64, Vec<&PreparedOperation>)> = BTreeMap::new();
-    for account in
-        accounts::find_all_by_member_and_provider(&mut *conn, member_id, PROVIDER).await?
+    // By external id, as for closing: the member can edit the provider label.
+    for account in accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?
     {
-        if let Some(id) = account
-            .external_account_id
-            .filter(|id| id.starts_with(EXTERNAL_ID_PREFIX))
-        {
+        // The operations of a plan the member keeps by hand are theirs too: neither added nor removed.
+        if account.is_kept_by_hand() {
+            continue;
+        }
+        if let Some(id) = account.external_account_id {
             by_account.insert(id, (account.id, Vec::new()));
         }
     }
@@ -713,7 +719,7 @@ async fn reconcile_operations(
                     row.amount = operation.amount;
                     row.native_currency = "EUR".to_owned();
                     row.budget_neutral = true;
-                    transactions::update(&mut *conn, &row).await?;
+                    transactions::update_synced(&mut *conn, &row, row.category_id).await?;
                 }
                 None => {
                     let mut row = NewTransaction::new(

@@ -1,338 +1,326 @@
-import { useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@astryxdesign/core/Button'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { Icon } from '@astryxdesign/core/Icon'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { Tag } from '@phosphor-icons/react'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMoney } from '@/hooks/use-money'
-import { usePriceHistory, type PortfolioLine } from '@/features/accounts/hooks'
-import { NetWorthChart } from '@/components/shared/NetWorthChart'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { usePriceHistory, useSecurityInsight, type PortfolioLine } from '@/features/accounts/hooks'
+import { DetailPanel } from '@/components/shared/DetailPanel'
 import { HoldingInsightSection } from '@/components/shared/HoldingInsightSection'
 import { HoldingPriceAliasField } from '@/components/shared/HoldingPriceAliasField'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
-import { Badge } from '@/components/ui/badge'
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import { TrendUp, TrendDown, CircleNotch, Tag } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
+import { PeriodChange } from '@/components/shared/PeriodChange'
+import { ValueChart, type ValuePoint } from '@/components/shared/ValueChart'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
-import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { buildBackState } from '@/lib/back-navigation'
-import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
+import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
 
-type ChartMode = 'holding' | 'price'
+type ChartMode = 'price' | 'holding'
+
+/**
+ * A security's periods. Shorter than an account's (24 hours, 7 days) since a quote moves within
+ * the day; the year to date is labelled with the year itself ("2026"), which fits a phone's row
+ * where "since 1 January" would not.
+ */
+export type HoldingRange = '24H' | '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'ALL'
+const RANGES: readonly HoldingRange[] = ['24H', '7D', '1M', '3M', 'YTD', '1Y', 'ALL']
 
 /** The account types whose reconstructed history follows a price alias (#1034). */
 const PRICE_ALIAS_ACCOUNT_TYPES: ReadonlySet<PortfolioLine['accountType']> = new Set(['PEA', 'COMPTE_TITRES'])
 
+/** Months of daily quotes to ask for: a month covers the week, a year the year to date. */
+function monthsFor(range: HoldingRange, now: Date): number {
+  if (range === 'ALL') return 1200
+  if (range === '3M') return 3
+  if (range === '1M' || range === '7D') return 1
+  if (range === 'YTD') return now.getMonth() + 1
+  return 12
+}
+
+/** First instant the period covers; null for everything, and for a day, whose series is its own. */
+function rangeStart(range: HoldingRange, now: Date): Date | null {
+  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()]
+  switch (range) {
+    case '7D': return new Date(y, m, d - 7)
+    case '1M': return new Date(y, m - 1, d)
+    case '3M': return new Date(y, m - 3, d)
+    case 'YTD': return new Date(y, 0, 1)
+    case '1Y': return new Date(y - 1, m, d)
+    default: return null
+  }
+}
+
 interface HoldingDetailSheetProps {
   line: PortfolioLine | null
   onClose: () => void
+  /** Today, injected so the periods and their tests agree on where a year starts. */
+  now?: Date
 }
 
-export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
-  const isMobile = useIsMobile()
+/**
+ * A position's details, in the same panel as an operation's: what one share is worth or what the
+ * whole line is, its curve over a period with the change in words, the facts of the line (the
+ * quantity, what went in, the unrealised gain, its account), what the security is made of, and
+ * behind "Advanced" the two corrections a member rarely needs (the price a line follows, and how
+ * the security is classified).
+ */
+export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetailSheetProps) {
   const location = useLocation()
   const money = useMoney()
   const { t } = useTranslation()
-  const [range, setRange] = useState<TimeRange>('1Y')
+  const isPhone = useIsMobile()
+  const [now] = useState(() => nowProp ?? new Date())
+  const [range, setRange] = useState<HoldingRange>('1Y')
   const [mode, setMode] = useState<ChartMode>('price')
   const [classifying, setClassifying] = useState(false)
+  // Kept while the panel slides out, so its content does not blank during the exit.
+  const [kept, setKept] = useState(line)
+  if (line && line !== kept) setKept(line)
+  const shown = line ?? kept
+
   const lineId = line?.id ?? null
   const [prevLineId, setPrevLineId] = useState(lineId)
   if (lineId !== prevLineId) {
     setPrevLineId(lineId)
-    setRange('1Y')
-    setMode('price')
-    setClassifying(false)
+    if (lineId != null) {
+      // Each line opens on its price over a year, whatever the last one showed.
+      setRange('1Y')
+      setMode('price')
+      setClassifying(false)
+    }
   }
 
-  const months = range === 'ALL' ? 1200 : range === '3M' ? 3 : range === '1M' || range === '7D' ? 1 : range === 'YTD' ? new Date().getMonth() + 1 : 12
-  const { data: rawHistory, isLoading } = usePriceHistory(line?.isin ?? line?.ticker ?? null, months, range)
+  // The line drawn, so the price it follows is its own alias, not another line's sharing its ISIN.
+  const priceLine = useMemo(
+    () => (shown ? { accountId: shown.accountId, ticker: shown.ticker ?? null } : null),
+    [shown],
+  )
+  // The security's kind, one of its facts; the same query feeds the composition below.
+  const { data: insight } = useSecurityInsight(shown?.ticker ?? null, shown?.name ?? null, line != null, priceLine)
 
   const is24H = range === '24H'
+  const { data: rawHistory, isLoading } = usePriceHistory(
+    shown?.isin ?? shown?.ticker ?? null,
+    monthsFor(range, now),
+    range,
+    priceLine,
+  )
 
-  // In "holding" mode we draw a horizontal dashed line at the current cost
-  // basis -- per-ticker history isn't derivable cheaply (no dated lots) so a
-  // static horizontal reference is the honest representation.
-  // In "price" mode "invested" is meaningless (unit price has no cost basis)
-  // and must be omitted so NetWorthChart hides the line + legend.
-  const investedRef = mode === 'holding' && line?.costBasisEur != null ? line.costBasisEur : undefined
+  const quantity = shown?.quantity ?? 0
+  const unitPrice = shown && shown.quantity > 0 ? shown.valueEur / shown.quantity : 0
+  const headline = mode === 'holding' ? (shown?.valueEur ?? 0) : unitPrice
+  // What went in, drawn dashed beside the position's value: one figure, so a level line, since
+  // the dated purchases are not known here.
+  const invested = mode === 'holding' ? (shown?.costBasisEur ?? null) : null
 
-  const history = useMemo(() => {
-    if (!rawHistory) return []
-    return rawHistory.map(p => {
-      const total = mode === 'holding' && line ? p.priceEur * line.quantity : p.priceEur
-      return {
-        date: p.date,
-        total,
-        // For a pure holding, value − cost basis IS its debt-free investment
-        // pnl — emit it so the chart tooltip keeps its gain/loss row (the
-        // tooltip reads `pnl` and never recomputes total − invested).
-        ...(investedRef !== undefined ? { invested: investedRef, pnl: total - investedRef } : {}),
-      }
-    })
-  }, [rawHistory, mode, line, investedRef])
+  const shownHistory = useMemo(() => {
+    if (!rawHistory) return null
+    const start = is24H ? null : rangeStart(range, now)?.getTime() ?? null
+    return rawHistory
+      .map((p) => ({ t: toDate(p.date).getTime(), price: p.priceEur, followed: p.followed }))
+      .filter((p) => start == null || p.t >= start)
+  }, [rawHistory, is24H, range, now])
 
-  const intraday = useMemo(() => {
-    if (!is24H || !rawHistory) return []
-    return rawHistory.map(p => {
-      const total = mode === 'holding' && line ? p.priceEur * line.quantity : p.priceEur
-      return {
-        timestamp: p.date,
-        total,
-        // Same as the history mapping above: value − cost basis is the holding's
-        // debt-free pnl; the tooltip reads `pnl` and never recomputes it.
-        ...(investedRef !== undefined ? { invested: investedRef, pnl: total - investedRef } : {}),
-      }
-    })
-  }, [rawHistory, mode, line, is24H, investedRef])
+  // The instrument whose price the curve borrows, when the line follows one (#1034): said under
+  // the curve, so a quote that is not the line's own is not taken for it.
+  const followed = shownHistory?.find((p) => p.followed)?.followed ?? null
 
-  const visibleHistory = useMemo(() => {
-    if (!rawHistory) return []
-    if (range === '24H' || range === 'ALL') return rawHistory
-    const now = new Date()
-    let from: Date
-    switch (range) {
-      case '7D': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7); break
-      case '1M': from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break
-      case '3M': from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break
-      case 'YTD': from = new Date(now.getFullYear(), 0, 1); break
-      case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
-    }
-    return rawHistory.filter(p => toDate(p.date) >= from)
-  }, [rawHistory, range])
+  const points = useMemo((): ValuePoint[] | null => {
+    if (!shownHistory) return null
+    return shownHistory
+      .map((p) => ({
+        t: p.t,
+        total: mode === 'holding' ? p.price * quantity : p.price,
+        ...(invested != null ? { plan: invested } : {}),
+      }))
+  }, [shownHistory, mode, quantity, invested])
 
-  const priceChange = useMemo(() => {
-    if (visibleHistory.length < 2) return null
-    const first = visibleHistory[0].priceEur
-    const last = visibleHistory[visibleHistory.length - 1].priceEur
-    if (first === 0) return null
-    const diff = last - first
-    const pct = (diff / first) * 100
-    return { diff, pct, positive: diff >= 0 }
-  }, [visibleHistory])
+  // The headline can come from sync, and even the curve can switch from a followed
+  // instrument to the line's own quote. Comparing different sources invents a return.
+  const comparable = shownHistory && shownHistory.length >= 2 &&
+    shownHistory[0].followed === shownHistory[shownHistory.length - 1].followed
+  const first = comparable && points ? points[0].total : null
+  const last = comparable && points ? points[points.length - 1].total : null
+  const delta = first != null && last != null ? last - first : null
+  const share = first && last != null ? (last - first) / Math.abs(first) : null
 
-  const open = line != null
-  const accountPath = line?.accountId != null ? `/accounts/${line.accountId}` : null
+  const accountPath = shown ? `/accounts/${shown.accountId}` : null
   const normalizedPathname = location.pathname.replace(/\/+$/, '') || '/'
   const canNavigateToAccount = accountPath != null && normalizedPathname !== accountPath
-  const unitPrice = line && line.quantity > 0 ? line.valueEur / line.quantity : 0
+  const valueLabel = mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')
+  // Seven periods in words do not fit a phone's row: there, the short marks of a stock app
+  // ("1M", "1A"), each segment as wide as its mark.
+  const rangeLabel = (r: HoldingRange) =>
+    r === 'YTD' ? String(now.getFullYear()) : t(isPhone ? `holdings.rangesShort.${r}` : `holdings.ranges.${r}`)
 
   return (
     <>
-      {/* Close the sheet while the classification dialog is open so two Radix modal overlays never fight over focus trap / Escape. */}
-      <Sheet open={open && !classifying} onOpenChange={(isOpen) => { if (!isOpen && !classifying) onClose() }}>
-        <SheetContent
-          side={isMobile ? 'bottom' : 'right'}
-          size="lg"
-          aria-describedby={undefined}
-          className="p-0"
-        >
-          {line ? (
-            <div className="space-y-6 p-6">
-              <SheetHeader className="p-0 pr-8">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Only with a mark: the header has never carried an empty disc, unlike a table row. */}
-                  {line.ticker && line.logoUrl && (
-                    <HoldingLogo logoUrl={line.logoUrl} logoUrlDark={line.logoUrlDark} ticker={line.ticker} className="size-8" />
-                  )}
-                  <SheetTitle className="text-lg">{line.name}</SheetTitle>
-                  {line.ticker && line.accountId !== null && (
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {line.ticker}
-                    </Badge>
-                  )}
-                  {line.pnlPercent != null && (
-                    <Badge
-                      className={cn(
-                        'gap-1',
-                        line.pnlPercent > 0
-                          ? cn('bg-emerald-500/10', POSITIVE_AMOUNT_CLASS)
-                          : line.pnlPercent < 0
-                            ? cn('bg-destructive/10', NEGATIVE_AMOUNT_CLASS)
-                            : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      {line.pnlPercent >= 0 ? <TrendUp className="size-3" /> : <TrendDown className="size-3" />}
-                      {formatPercent(line.pnlPercent, { signed: true })}
-                    </Badge>
-                  )}
-                </div>
-              </SheetHeader>
+      <DetailPanel
+        isOpen={line != null}
+        onClose={onClose}
+        title={shown?.name ?? ''}
+        subtitle={shown
+          ? [shown.ticker, t(accountTypeLabelKey(shown.accountType))].filter(Boolean).join(' · ')
+          : undefined}
+        width={560}
+      >
+        {shown && (
+          <div className="flex min-w-0 flex-col gap-6">
+            <SegmentedControl
+              label={t('holdings.chartShows')}
+              value={mode}
+              onChange={(v) => setMode(v as ChartMode)}
+              layout="fill"
+            >
+              <SegmentedControlItem value="price" label={t('holdings.assetPrice')} />
+              <SegmentedControlItem value="holding" label={t('holdings.myPosition')} />
+            </SegmentedControl>
 
-              {/* Price summary */}
-              <div className="flex items-end justify-between gap-4">
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1">
-                    {mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')}
-                  </p>
-                  <CurrencyDisplay
-                    value={mode === 'holding' ? line.valueEur : unitPrice}
-                    className="text-3xl sm:text-4xl font-semibold tabular-nums"
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                {shown.ticker && (
+                  <HoldingLogo
+                    logoUrl={shown.logoUrl}
+                    logoUrlDark={shown.logoUrlDark}
+                    ticker={shown.ticker}
+                    name={shown.name}
+                    className="size-11 [&_[data-slot=avatar-fallback]]:text-sm"
                   />
-                </div>
-                {mode === 'holding' && line.pnlEur != null ? (
-                  <div className="text-right">
-                    <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
-                    <CurrencyDisplay
-                      value={line.pnlEur}
-                      showSign
-                      colorBySign
-                      className="text-xl font-medium tabular-nums"
-                    />
-                  </div>
-                ) : mode === 'price' && priceChange && (is24H ? intraday.length > 0 : history.length > 0) ? (
-                  <div className="text-right">
-                    <p className="text-xs text-muted-foreground mb-1">{t('holdings.evolution')}</p>
-                    <span className={cn('text-xl font-medium tabular-nums', signedAmountClass(priceChange.diff))}>
-                      {formatPercent(priceChange.pct, { signed: true })}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Chart with mode toggle */}
-              <div className="space-y-3">
-                <div
-                  role="group"
-                  aria-label={t('holdings.assetPrice')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
-                >
-                  {([
-                    { value: 'price' as ChartMode, label: t('holdings.assetPrice') },
-                    { value: 'holding' as ChartMode, label: t('holdings.myPosition') },
-                  ]).map(opt => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      aria-pressed={mode === opt.value}
-                      onClick={() => setMode(opt.value)}
-                      className={cn(
-                        'inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[background-color,color]',
-                        mode === opt.value
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {isLoading ? (
-                  <div className="flex items-center justify-center py-12">
-                    <CircleNotch className="size-6 animate-spin text-muted-foreground" />
-                  </div>
-                ) : (history.length > 0 || intraday.length > 0 || is24H) ? (
-                  <NetWorthChart
-                    data={history}
-                    intraday={intraday}
-                    range={range}
-                    onRangeChange={setRange}
-                    showInvested={mode === 'holding'}
-                    totalLabel={mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')}
-                  />
-                ) : null}
-              </div>
-
-              {/* Stats grid — 2 cols mobile, 3 cols desktop so the 672px drawer never crushes columns */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t">
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.quantity')}</p>
-                  <p className="text-sm font-semibold tabular-nums">{money.quantity(formatQuantity(line.quantity))}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.capitalInvested')}</p>
-                  {line.costBasisEur != null ? (
-                    <>
-                      <CurrencyDisplay value={line.costBasisEur} className="text-sm font-semibold tabular-nums" />
-                      {line.averageBuyIn != null && (
-                        <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
-                          <span className="text-foreground">{money.amount(line.averageBuyIn)}</span> {t('holdings.perShare')}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <p className="text-sm font-semibold">{'\u2013'}</p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.account')}</p>
-                  {canNavigateToAccount && accountPath ? (
-                    <Link
-                      to={accountPath}
-                      state={buildBackState(location)}
-                      onClick={onClose}
-                      className="block truncate text-sm font-semibold text-primary hover:underline"
-                    >
-                      {line.accountName}
-                    </Link>
-                  ) : (
-                    <p className="text-sm font-semibold truncate">{line.accountName}</p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.lastUpdated')}</p>
-                  <p className="text-sm font-semibold">
-                    {formatDate(line.priceUpdatedAt)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.type')}</p>
-                  <Badge variant="outline">
-                    {t(accountTypeLabelKey(line.accountType))}
-                  </Badge>
+                )}
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Text type="label" color="secondary">{valueLabel}</Text>
+                  <Text type="display-3" weight="semibold" hasTabularNumbers>{money.amount(headline)}</Text>
                 </div>
               </div>
-
-              {/* Asset-type & ETF composition insight */}
-              <HoldingInsightSection ticker={line.ticker} name={line.name} open={open} />
-
-              {/* Only the history of synced PEA and securities accounts reads a price alias yet. */}
-              {line.ticker && line.accountId != null && PRICE_ALIAS_ACCOUNT_TYPES.has(line.accountType) && (
-                <div className="border-t border-border/60 pt-4">
-                  <HoldingPriceAliasField
-                    // A new line starts from its own alias, not the previous line's draft or error.
-                    key={`${line.accountId}:${line.ticker}`}
-                    accountId={line.accountId}
-                    ticker={line.ticker}
-                    open={open}
-                  />
-                </div>
+              {delta != null && (
+                <PeriodChange delta={delta} share={share} period={t(`holdings.periodChange.${range}`)} />
               )}
-
-              {/* The second way into the editor: correct a security where you are already
-                  looking at it, rather than only from the coverage list on the Analysis page. */}
-              {line.ticker && line.accountId != null && (
-                <div className="flex justify-end border-t border-border/60 pt-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setClassifying(true)}
-                  >
-                    <Tag className="size-4" aria-hidden="true" />
-                    {t('analysis.classification.action')}
-                  </Button>
+              <SegmentedControl
+                label={t('dashboard.period')}
+                value={range}
+                onChange={(v) => setRange(v as HoldingRange)}
+                size="sm"
+                layout="fill"
+              >
+                {RANGES.map((r) => (
+                  <SegmentedControlItem key={r} value={r} label={rangeLabel(r)} className={isPhone ? 'flex-auto' : undefined} />
+                ))}
+              </SegmentedControl>
+              {isLoading || points == null ? (
+                <Skeleton height={220} />
+              ) : points.length < 2 ? (
+                <div className="flex h-[220px] items-center justify-center">
+                  <Text color="secondary">{t(is24H ? 'dashboard.marketsClosed' : 'dashboard.noHistoryForRange')}</Text>
                 </div>
+              ) : (
+                <ValueChart
+                  points={points}
+                  label={valueLabel}
+                  planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
+                />
+              )}
+              {followed && points != null && points.length >= 2 && (
+                <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
               )}
             </div>
-          ) : null}
-        </SheetContent>
-      </Sheet>
 
-      {/* Sibling, not nested: two overlays in one subtree fight over the focus trap. */}
+            <FactTable>
+              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span></>} />
+              <FactRow label={t('holdings.capitalInvested')} value={shown.costBasisEur != null ? (
+                  <span className="flex flex-col">
+                    <span className="tabular-nums">{money.amount(shown.costBasisEur)}</span>
+                    {shown.averageBuyIn != null && (
+                      <Text type="supporting" color="secondary" hasTabularNumbers>
+                        {money.amount(shown.averageBuyIn)} {t('holdings.perShare')}
+                      </Text>
+                    )}
+                  </span>
+                ) : '–'} />
+              {/* Since the money went in, not over the period: named, and apart from the change
+                  under the figure. Its share goes under it, as the price per share goes under
+                  what went in. */}
+              {shown.pnlEur != null && (
+                <FactRow label={t('accounts.unrealisedGain')} value={<><span className={cn('flex flex-col tabular-nums', signedAmountClass(shown.pnlEur))}>
+                    <span>{shown.pnlEur > 0 ? '+' : ''}{money.amount(shown.pnlEur)}</span>
+                    {shown.pnlPercent != null && (
+                      <span className="text-sm">{formatPercent(shown.pnlPercent, { signed: true })}</span>
+                    )}
+                  </span></>} />
+              )}
+              <FactRow label={t('holdings.account')} value={canNavigateToAccount && accountPath ? (
+                  <Link
+                    to={accountPath}
+                    state={buildBackState(location)}
+                    onClick={onClose}
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    {shown.accountName}
+                  </Link>
+                ) : shown.accountName} />
+              {insight?.assetType && insight.assetType !== 'UNKNOWN' && (
+                <FactRow
+                  label={t('holdings.kind')}
+                  value={insight.followed
+                    ? t('holdings.kindFollowed', {
+                        kind: t(`holdings.insight.assetTypes.${insight.assetType}`),
+                        target: insight.followed,
+                      })
+                    : t(`holdings.insight.assetTypes.${insight.assetType}`)}
+                />
+              )}
+              <FactRow label={t('holdings.lastUpdated')} value={shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'} />
+            </FactTable>
+
+            <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} line={priceLine} />
+
+            {/* Two corrections a member rarely needs, folded away: the price a line without a
+                quote of its own follows, and how the security is classified. */}
+            {shown.ticker && (
+              <div className="border-t border-border pt-2">
+                <Collapsible trigger={<Text weight="semibold">{t('holdings.advanced')}</Text>} defaultIsOpen={false}>
+                  <div className="flex flex-col gap-5 pt-2">
+                    {/* Only the history of synced PEA and securities accounts reads a price alias yet. */}
+                    {PRICE_ALIAS_ACCOUNT_TYPES.has(shown.accountType) && (
+                      <HoldingPriceAliasField
+                        // A new line starts from its own alias, not the previous line's draft or error.
+                        key={`${shown.accountId}:${shown.ticker}`}
+                        accountId={shown.accountId}
+                        ticker={shown.ticker}
+                        open={line != null}
+                      />
+                    )}
+                    <div>
+                      <Button
+                        label={t('analysis.classification.action')}
+                        variant="secondary"
+                        icon={<Icon icon={Tag} />}
+                        onClick={() => setClassifying(true)}
+                        className="picsou-touch-hit"
+                      />
+                    </div>
+                  </div>
+                </Collapsible>
+              </div>
+            )}
+          </div>
+        )}
+      </DetailPanel>
+
+      {/* Over the panel, which stays open beneath: both are Astryx layers, stacked in order. */}
       <HoldingClassificationModal
-        open={open && classifying}
-        accountId={line?.accountId ?? null}
-        ticker={line?.ticker ?? null}
-        name={line?.name}
+        open={line != null && classifying}
+        accountId={shown?.accountId ?? null}
+        ticker={shown?.ticker ?? null}
+        name={shown?.name}
         onClose={() => setClassifying(false)}
       />
     </>

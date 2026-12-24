@@ -235,3 +235,158 @@ pub async fn next_daily_sync(app: &TestApp) {
         settle(app).await;
     }
 }
+
+/// An account of `kind` at 50 EUR an earlier sync wrote. `is_manual` stands for one the member
+/// converted to a type kept by hand since.
+pub async fn seed_account(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    name: &str,
+    kind: &str,
+    provider: &str,
+    is_manual: bool,
+) {
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+         external_account_id, is_manual, color) \
+         VALUES ($1, $2, $3::account_type, $4, 'EUR', 50, $5, $6, '#000000')",
+    )
+    .bind(member_id)
+    .bind(name)
+    .bind(kind)
+    .bind(provider)
+    .bind(external_id)
+    .bind(is_manual)
+    .execute(&app.state.db)
+    .await
+    .expect("seeded account");
+}
+
+/// `seed_account`, its provider edited by the member since.
+pub async fn seed_relabelled(
+    app: &TestApp,
+    member_id: i64,
+    external_id: &str,
+    name: &str,
+    kind: &str,
+    is_manual: bool,
+) {
+    seed_account(
+        app,
+        member_id,
+        external_id,
+        name,
+        kind,
+        "My label",
+        is_manual,
+    )
+    .await;
+}
+
+/// The member edits an account's type and provider, as the account form does; the provider it now has.
+pub async fn edit_account(
+    app: &TestApp,
+    client: &Client,
+    external_id: &str,
+    kind: &str,
+    provider: Option<&str>,
+) -> serde_json::Value {
+    let (id, name): (i64, String) =
+        picsou::db::query_as("SELECT id, name FROM account WHERE external_account_id = $1")
+            .bind(external_id)
+            .fetch_one(&app.state.db)
+            .await
+            .expect("account to edit");
+    let updated = client
+        .put(&format!("/api/accounts/{id}"))
+        .json(&serde_json::json!({
+            "name": name, "type": kind, "provider": provider, "currency": "EUR", "isManual": false
+        }))
+        .send()
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text());
+    updated.json()["provider"].clone()
+}
+
+/// Every account's external id and balance, in external id order.
+pub async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
+    picsou::db::query_as(
+        "SELECT external_account_id, current_balance FROM account ORDER BY external_account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .expect("balances")
+}
+
+/// After a sync wrote `external_id`, the member converts it to an account they keep by hand: a
+/// peer loan worth 7 EUR. What that sync wrote on it is cleared, so anything a later one writes shows.
+pub async fn keep_by_hand(app: &TestApp, client: &Client, external_id: &str) {
+    edit_account(app, client, external_id, "PEER_LOAN", Some("Jane Doe")).await;
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        picsou::db::query(&format!(
+            "DELETE FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("cleared");
+    }
+    picsou::db::query("UPDATE account SET current_balance = 7 WHERE external_account_id = $1")
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("valued by hand");
+}
+
+/// A sync wrote nothing on the account `keep_by_hand` converted, though its bank still lists it.
+pub async fn assert_left_alone(app: &TestApp, external_id: &str) {
+    let account: (String, bool, Decimal) = picsou::db::query_as(
+        "SELECT type::text, is_manual, current_balance FROM account WHERE external_account_id = $1",
+    )
+    .bind(external_id)
+    .fetch_one(&app.state.db)
+    .await
+    .expect("the one account of this external id");
+    assert_eq!(
+        account,
+        ("PEER_LOAN".to_owned(), true, d("7")),
+        "{external_id}"
+    );
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        let written: i64 = picsou::db::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .fetch_one(&app.state.db)
+        .await
+        .expect("rows");
+        assert_eq!(written, 0, "{table} of {external_id}");
+    }
+}
+
+/// Two imports of the same answer around a conversion: the second succeeds and leaves the
+/// converted account alone.
+pub async fn check_kept_by_hand(
+    bank: SidecarBank,
+    url: &str,
+    base: &str,
+    sidecar: &MockServer,
+    external_id: &str,
+) {
+    let app = app_with_sidecar(url, sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let first = sync_stored(&app, &client, bank, member_id, base).await;
+    assert_eq!(first["syncStatus"], "SUCCESS", "{first}");
+    keep_by_hand(&app, &client, external_id).await;
+
+    let queued = client.post(&format!("{base}/sync")).send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+
+    let second = client.get(&format!("{base}/status")).send().await.json();
+    assert_eq!(second["syncStatus"], "SUCCESS", "{second}");
+    assert_left_alone(&app, external_id).await;
+}

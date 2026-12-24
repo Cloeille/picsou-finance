@@ -106,7 +106,7 @@ describe('NatixisPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'sync.natixis.sync' }))
 
     const running = await screen.findByRole('button', { name: 'sync.natixis.syncing' })
-    expect(running).toBeDisabled()
+    expect(running).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('drops the attempt on any other second-factor error', async () => {
@@ -138,8 +138,9 @@ describe('NatixisPanel', () => {
 
     fireEvent.change(await screen.findByLabelText('sync.natixis.login'), { target: { value: 'saver' } })
     fireEvent.change(screen.getByLabelText('sync.natixis.password'), { target: { value: 'pw' } })
-    fireEvent.change(screen.getByLabelText('sync.natixis.companyNumber'), { target: { value: '42 0001abc' } })
-    expect(screen.getByLabelText('sync.natixis.companyNumber')).toHaveValue('420001')
+    // An optional field says so after its label, hence the pattern.
+    fireEvent.change(screen.getByLabelText(/^sync\.natixis\.companyNumber/), { target: { value: '42 0001abc' } })
+    expect(screen.getByLabelText(/^sync\.natixis\.companyNumber/)).toHaveValue('420001')
     fireEvent.click(screen.getByRole('button', { name: 'sync.natixis.connect' }))
 
     await screen.findByLabelText('sync.natixis.otpCode')

@@ -39,6 +39,8 @@ const MAX_UNSUPPORTED: usize = 100;
 /// How long the user has to approve on the phone once the keypad was submitted.
 const APPROVAL_WINDOW: chrono::Duration = chrono::Duration::seconds(180);
 const INITIATE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Columns of the shuffled keypad this bank shows.
+const KEYPAD_COLUMNS: i32 = 5;
 /// The sidecar gives /keypad 60 s (clicks, Valider, the mobile-approval page): stay above it.
 const KEYPAD_TIMEOUT: Duration = Duration::from_secs(70);
 /// The sidecar waits up to 150 s for the human to approve on the phone: stay above it.
@@ -79,7 +81,7 @@ struct LoginMaps {
 pub struct Logins {
     maps: Mutex<LoginMaps>,
     /// sessionWriteLock: a session write and a disconnect never interleave.
-    write: tokio::sync::Mutex<()>,
+    write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Logins {
@@ -412,7 +414,7 @@ pub async fn initiate_auth(
         )
         .into());
     };
-    let keypad = safe_keypad(&raw_keypad).ok_or_else(|| {
+    let keypad = safe_keypad(&raw_keypad, KEYPAD_COLUMNS).ok_or_else(|| {
         error(
             SidecarErrorCode::KeypadChanged,
             "La Banque Postale changed its login page. Nothing was sent.",
@@ -700,9 +702,14 @@ async fn execute(state: &AppState, job: SyncJob) {
     })
     .await;
     match outcome {
-        Ok(Some(accounts)) => tracing::info!(
-            "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
-        ),
+        Ok(Some(accounts)) => {
+            tracing::info!(
+                "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
+            );
+            // No post-commit history sweep for La Banque Postale yet: its feed is not on the
+            // proven-complete allow-list (COMPLETE_LEDGER_PREFIXES), so the member-wide cycle
+            // sweep leaves `lbp_` accounts out too until its doc proves a complete window.
+        }
         Ok(None) => {
             tracing::info!("Discarded stale La Banque Postale sync result (member={member_id})");
         }
@@ -946,8 +953,12 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
     }
     let synced_at = state.clock.now();
     // Read before the upserts: only what a previous sync imported can be closed.
-    let imported =
-        accounts::find_all_by_member_and_provider(&mut tx, job.member_id, PROVIDER).await?;
+    let imported = accounts::find_all_by_member_and_external_id_prefix(
+        &mut tx,
+        job.member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?;
     let mut saved = Vec::new();
     for data in &prepared.accounts {
         if let Some(account) =
@@ -1006,6 +1017,7 @@ async fn upsert_account(
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(account) => account,
         None => {
             if accounts::exists_soft_deleted_by_external_id(
@@ -1074,7 +1086,7 @@ async fn close_unlisted_accounts(
             .external_account_id
             .as_deref()
             .is_some_and(|id| id.starts_with(EXTERNAL_ID_PREFIX) && !listed.contains(id));
-        if !in_scope || account.current_balance.is_zero() {
+        if !in_scope || account.is_manual || account.current_balance.is_zero() {
             continue;
         }
         tracing::info!(
@@ -1118,7 +1130,7 @@ async fn upsert_transactions(
                 row.date = line.date;
                 row.description = line.label.clone();
                 row.amount = line.amount;
-                transactions::update(&mut *conn, &row).await?;
+                transactions::update_synced(&mut *conn, &row, row.category_id).await?;
             }
             None => {
                 let mut row =
@@ -1209,13 +1221,8 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionSt
 /// Forgets the stored session in Picsou only (the bank session is not revoked); cancels any login
 /// in flight. Whether a stored session was there to delete.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    let logins = logins(state);
-    let _write = logins.write.lock().await;
-    {
-        let mut maps = logins.maps();
-        *maps.generations.entry(member_id).or_insert(0) += 1;
-        maps.pending.retain(|_, p| p.member_id != member_id);
-    }
+    let _write = write_lock_owned(state).await;
+    forget_member(state, member_id);
     let mut tx = state.db.begin().await?;
     let existing = session::find_by_member_for_update(&mut tx, member_id).await?;
     if let Some(existing) = &existing {
@@ -1223,6 +1230,25 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     }
     tx.commit().await?;
     Ok(existing.is_some())
+}
+
+/// Held while a removal runs, so no login stores its session in between.
+pub async fn write_lock_owned(state: &AppState) -> tokio::sync::OwnedMutexGuard<()> {
+    Arc::clone(&logins(state).write).lock_owned().await
+}
+
+/// Voids the member's logins in flight; the caller holds the write lock.
+pub fn forget_member(state: &AppState, member_id: i64) {
+    let logins = logins(state);
+    let mut maps = logins.maps();
+    *maps.generations.entry(member_id).or_insert(0) += 1;
+    maps.pending.retain(|_, p| p.member_id != member_id);
+}
+
+/// The member's session row, locked until the caller's transaction ends.
+pub async fn lock_session(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<()> {
+    session::find_by_member_for_update(conn, member_id).await?;
+    Ok(())
 }
 
 /// LbpSyncRecovery: queued jobs live in a process-local executor and cannot survive a restart.

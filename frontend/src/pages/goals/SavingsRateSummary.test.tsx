@@ -43,7 +43,7 @@ function plan(partial: Partial<GoalProgress> & { id: number }): GoalProgress {
 const noop = () => {}
 
 describe('SavingsRateSummary', () => {
-  it('reports contributions over income as a percentage', () => {
+  it('says in one sentence what the running plans put aside and what share of income that is', () => {
     render(
       <SavingsRateSummary
         plans={[plan({ id: 1, monthlyAmount: 400 }), plan({ id: 2, monthlyAmount: 200 })]}
@@ -53,19 +53,20 @@ describe('SavingsRateSummary', () => {
       />,
     )
 
-    expect(screen.getByText('20.0%')).toBeInTheDocument()
+    // 600 a month out of 3 000: the amount, rounded to the euro, then the share.
+    expect(screen.getByText(/^goals\.savingsRate\.sentence 600\s\u20ac 20\.0\s?%/)).toBeInTheDocument()
   })
 
-  // The comparison lives in the tooltip beside the title, not as a verdict on the card: the
-  // reader can place their own number against the benchmark, and a coloured "above average"
-  // chip overstated how comparable the two figures are.
+  // The comparison lives in the tip at the end of the sentence, not as a verdict: the reader can
+  // place their own number against the benchmark, and a coloured "above average" chip overstated
+  // how comparable the two figures are.
   it('states the benchmark once, in the tooltip, and passes no verdict', () => {
     render(
       <SavingsRateSummary plans={[plan({ id: 1, monthlyAmount: 600 })]} monthlyNetIncome={3000} today={TODAY} onOpenSettings={noop} />,
     )
 
-    // The benchmark text itself is portalled by Radix on hover, so what is assertable here is
-    // that the affordance exists and that the card states no verdict of its own.
+    // The benchmark text itself is portalled on hover, so what is assertable here is that the
+    // affordance exists and that the sentence states no verdict of its own.
     expect(screen.getByLabelText('goals.savingsRate.benchmarkLabel')).toBeInTheDocument()
     expect(screen.queryByText(/savingsRate\.(above|below)/)).not.toBeInTheDocument()
   })
@@ -86,7 +87,7 @@ describe('SavingsRateSummary', () => {
       />,
     )
 
-    expect(screen.getByText('10.0%')).toBeInTheDocument()
+    expect(screen.getByText(/^goals\.savingsRate\.sentence 300\s\u20ac 10\.0\s?%/)).toBeInTheDocument()
   })
 
   // Inventing a denominator would be worse than saying nothing: the figure would look like a
@@ -97,6 +98,7 @@ describe('SavingsRateSummary', () => {
       <SavingsRateSummary plans={[plan({ id: 1 })]} monthlyNetIncome={null} today={TODAY} onOpenSettings={onOpenSettings} />,
     )
 
+    expect(screen.getByText(/^goals\.savingsRate\.sentenceNoIncome 400\s\u20ac$/)).toBeInTheDocument()
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'goals.savingsRate.setIncome' }))

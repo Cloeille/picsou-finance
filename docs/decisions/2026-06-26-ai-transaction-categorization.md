@@ -1,8 +1,7 @@
 # ADR: Optional AI transaction categorization via `TransactionCategorizerPort`
 
 > Date: 2026-06-26
-> Status: ✅ Active
-
+> Status: ✅ Active (member switch superseded by [a decision without it](./2026-12-01-ai-categorization-without-member-switch.md))
 ## Context
 
 Budget categorization is a deterministic, zero-cost pipeline (`CategorizationService`): manual

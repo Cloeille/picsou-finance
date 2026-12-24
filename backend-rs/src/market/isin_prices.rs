@@ -41,6 +41,9 @@ pub const RATE_LIMIT_PAUSE: chrono::Duration = chrono::Duration::minutes(5);
 pub const MAX_PROBED: usize = 3;
 pub const QUOTE_TTL: chrono::Duration = chrono::Duration::minutes(15);
 pub const MISS_TTL: chrono::Duration = chrono::Duration::minutes(5);
+/// The least a miss is kept, however short the pause: the sources that did answer are not asked
+/// again on every render.
+pub const MIN_MISS_TTL: chrono::Duration = chrono::Duration::seconds(10);
 
 const EURO_AREA: [&str; 20] = [
     "AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV", "MT",
@@ -73,6 +76,12 @@ pub trait IsinPriceSource: Send + Sync {
     fn name(&self) -> &'static str;
 
     async fn quote(&self, isin: &str) -> Option<IsinQuote>;
+
+    /// When the pause this source is in ends, if it is in one: until then a None for `isin` may
+    /// only mean that it was not asked.
+    fn paused_until(&self, _isin: &str) -> Option<DateTime<Utc>> {
+        None
+    }
 
     /// Daily closes in EUR between `from` and `to` inclusive, empty when unknown.
     async fn daily_history(
@@ -163,6 +172,11 @@ impl IsinPriceSource for JustEtfIsinPriceSource {
         JUSTETF
     }
 
+    fn paused_until(&self, _isin: &str) -> Option<DateTime<Utc>> {
+        let until = *self.paused_until.lock().unwrap_or_else(|e| e.into_inner());
+        (self.clock.now() < until).then_some(until)
+    }
+
     async fn quote(&self, isin: &str) -> Option<IsinQuote> {
         let isin = normalize(isin)?;
         let body = self
@@ -187,9 +201,10 @@ impl IsinPriceSource for JustEtfIsinPriceSource {
         let Some(isin) = normalize(isin) else {
             return BTreeMap::new();
         };
+        let start = super::history_request_start(from);
         let endpoint = format!(
             "performance-chart?locale=en&currency=EUR&valuesType=MARKET_VALUE\
-             &reduceData=false&includeDividends=false&dateFrom={from}&dateTo={to}"
+             &reduceData=false&includeDividends=false&dateFrom={start}&dateTo={to}"
         );
         let Some(body) = self.get(&isin, &endpoint).await else {
             return BTreeMap::new();
@@ -235,6 +250,15 @@ pub fn trades_in(listing: Option<&str>, reference: &str) -> bool {
     reference.eq_ignore_ascii_case(listing)
 }
 
+/// What a Yahoo listing says of an ISIN's price.
+enum ListingAnswer {
+    Priced(IsinQuote),
+    /// Yahoo answered, and this listing does not price the ISIN: no price, or another currency.
+    Rejected,
+    /// The listing or the exchange rate was not answered: no verdict on the listing.
+    Unanswered,
+}
+
 /// Yahoo, asked by ISIN: its own search maps the ISIN to the symbols it lists, and the price is
 /// read from the ISIN's reference listing, the one trading in the currency of the ISIN's market
 /// (`US` in USD, a euro-area ISIN including `LU` and `IE` in EUR). A listing in another currency
@@ -274,20 +298,23 @@ impl YahooIsinPriceSource {
         };
     }
 
-    async fn quote_of(&self, symbol: &str, reference: &str) -> Option<IsinQuote> {
-        let listing = self.yahoo.listing_quote(symbol).await?;
-        if !trades_in(listing.currency.as_deref(), reference) {
-            return None;
+    async fn quote_of(&self, symbol: &str, reference: &str) -> ListingAnswer {
+        let listing = match self.yahoo.listing_quote(symbol).await {
+            Ok(Some(listing)) if trades_in(listing.currency.as_deref(), reference) => listing,
+            Ok(_) => return ListingAnswer::Rejected,
+            Err(_) => return ListingAnswer::Unanswered,
+        };
+        let Some(fx) = self.yahoo.fx_rate_to_eur(listing.currency.as_deref()).await else {
+            return ListingAnswer::Unanswered;
+        };
+        match listing.price.checked_mul(fx) {
+            Some(price_eur) => ListingAnswer::Priced(IsinQuote {
+                price_eur,
+                as_of: listing.as_of,
+                source: YAHOO,
+            }),
+            None => ListingAnswer::Rejected,
         }
-        let fx = self
-            .yahoo
-            .fx_rate_to_eur(listing.currency.as_deref())
-            .await?;
-        Some(IsinQuote {
-            price_eur: listing.price.checked_mul(fx)?,
-            as_of: listing.as_of,
-            source: YAHOO,
-        })
     }
 }
 
@@ -297,14 +324,24 @@ impl IsinPriceSource for YahooIsinPriceSource {
         YAHOO
     }
 
+    /// The shared Yahoo cooldown: the ISIN search sends nothing while it is armed. An ISIN
+    /// without a reference currency is never asked, pause or not.
+    fn paused_until(&self, isin: &str) -> Option<DateTime<Utc>> {
+        reference_currency(isin)?;
+        let cooldown = self.yahoo.cooldown();
+        cooldown.active().then(|| cooldown.until())
+    }
+
     async fn quote(&self, isin: &str) -> Option<IsinQuote> {
         let isin = normalize(isin)?;
         let reference = reference_currency(&isin)?;
         if let Some(known) = self.known_symbol(&isin) {
-            if let Some(quote) = self.quote_of(&known, reference).await {
-                return Some(quote);
+            match self.quote_of(&known, reference).await {
+                ListingAnswer::Priced(quote) => return Some(quote),
+                ListingAnswer::Rejected => self.remember(&isin, None),
+                // Kept: it can be asked again without the search, which a pause blocks.
+                ListingAnswer::Unanswered => {}
             }
-            self.remember(&isin, None);
         }
         for found in self
             .yahoo
@@ -313,7 +350,7 @@ impl IsinPriceSource for YahooIsinPriceSource {
             .iter()
             .take(MAX_PROBED)
         {
-            if let Some(quote) = self.quote_of(&found.symbol, reference).await {
+            if let ListingAnswer::Priced(quote) = self.quote_of(&found.symbol, reference).await {
                 self.remember(&isin, Some(found.symbol.clone()));
                 tracing::debug!(
                     "ISIN {} priced on Yahoo through its {reference} listing {}",
@@ -335,17 +372,29 @@ impl IsinPriceSource for YahooIsinPriceSource {
         let Some(isin) = normalize(isin) else {
             return BTreeMap::new();
         };
-        if self.known_symbol(&isin).is_none() && self.quote(&isin).await.is_none() {
-            return BTreeMap::new();
-        }
-        let Some(symbol) = self.known_symbol(&isin) else {
+        let Some(reference) = reference_currency(&isin) else {
             return BTreeMap::new();
         };
-        self.yahoo
-            .historical_prices_eur(&symbol, from, to)
-            .await
-            .into_iter()
-            .collect()
+        // Twice at most: a remembered listing that left the reference currency is searched again.
+        for _ in 0..2 {
+            if self.known_symbol(&isin).is_none() && self.quote(&isin).await.is_none() {
+                break;
+            }
+            let Some(symbol) = self.known_symbol(&isin) else {
+                break;
+            };
+            // The closes are stored for the ISIN: the currency is read on this very answer, since
+            // the listing may have changed since its last quote.
+            if let Some(closes) = self
+                .yahoo
+                .listing_history_eur(&symbol, reference, from, to)
+                .await
+            {
+                return closes.into_iter().collect();
+            }
+            self.remember(&isin, None);
+        }
+        BTreeMap::new()
     }
 }
 
@@ -525,6 +574,11 @@ impl IsinPriceSource for BoursoramaIsinPriceSource {
         BOURSORAMA
     }
 
+    fn paused_until(&self, _isin: &str) -> Option<DateTime<Utc>> {
+        let until = *self.paused_until.lock().unwrap_or_else(|e| e.into_inner());
+        (self.clock.now() < until).then_some(until)
+    }
+
     async fn quote(&self, isin: &str) -> Option<IsinQuote> {
         let isin = normalize(isin)?;
         let symbol = self.symbol(&isin).await?;
@@ -562,6 +616,7 @@ impl IsinPriceSource for BoursoramaIsinPriceSource {
     }
 }
 
+/// An answer and when it expires.
 type CachedQuote = (Option<IsinQuote>, DateTime<Utc>);
 
 #[derive(Clone)]
@@ -610,7 +665,9 @@ impl Drop for IsinFlightGuard<'_> {
 /// EUR prices by ISIN from the sources in order, the first answer winning. Nothing here falls
 /// back to a ticker. Quotes are cached for `QUOTE_TTL`, misses for `MISS_TTL`, so a portfolio
 /// page does not cost one request per line per render and an unlisted fund is not asked every
-/// time. Concurrent lookups for the same uncached ISIN coalesce onto a single upstream request.
+/// time. A miss while a source is paused is no verdict: it is kept until the pause ends, within
+/// `MIN_MISS_TTL` and `MISS_TTL`. Concurrent lookups for the same uncached ISIN coalesce onto a
+/// single upstream request.
 pub struct IsinPriceService {
     sources: Vec<Arc<dyn IsinPriceSource>>,
     clock: AppClock,
@@ -661,9 +718,8 @@ impl IsinPriceService {
 
     fn cached_at(&self, key: &str, now: DateTime<Utc>) -> Option<Option<IsinQuote>> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        let (quote, at) = cache.get(key)?;
-        let ttl = if quote.is_some() { QUOTE_TTL } else { MISS_TTL };
-        (now < *at + ttl).then(|| quote.clone())
+        let (quote, expires_at) = cache.get(key)?;
+        (now < *expires_at).then(|| quote.clone())
     }
 
     /// The EUR quote for `isin`, None when no source has one (an unlisted fund, say).
@@ -715,17 +771,31 @@ impl IsinPriceService {
                 tx: Some(tx),
             };
             let mut found = None;
+            // The earliest end of a pause met on the way. It is read after each source's own
+            // answer: one that ends while a later source answers still made this one skip.
+            let mut pause_end: Option<DateTime<Utc>> = None;
             for source in &self.sources {
                 found = source.quote(&key).await;
                 if found.is_some() {
                     break;
                 }
+                if let Some(end) = source.paused_until(&key) {
+                    pause_end = Some(pause_end.map_or(end, |earliest| earliest.min(end)));
+                }
             }
+            let now = self.clock.now();
+            let expires_at = if found.is_some() {
+                now + QUOTE_TTL
+            } else {
+                pause_end.map_or(now + MISS_TTL, |end| {
+                    end.clamp(now + MIN_MISS_TTL, now + MISS_TTL)
+                })
+            };
             // Write cache before releasing `in_flight` so subsequent callers immediately hit cache.
             self.cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(key, (found.clone(), self.clock.now()));
+                .insert(key, (found.clone(), expires_at));
             guard.complete(found.clone());
             return found;
         }

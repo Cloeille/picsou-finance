@@ -7,11 +7,13 @@ import { useToggleAccountVisibility } from './accounts/hooks'
 import {
   useArchiveCategory,
   useCategorize,
+  useUnarchiveCategory,
   useDeleteRecurring,
   useRecategorize,
   useUpdateCategory,
   useUpdateRecurring,
 } from './budget/hooks'
+import { useSetPriceAlias } from './analysis/hooks'
 import { useCreateMember, useUpdateSharingSettings } from './family/hooks'
 import { useDeleteManualContribution, useSetMonthOverride } from './goals/hooks'
 import { useImportHomeBank } from './homebank/hooks'
@@ -23,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   recategorize: vi.fn().mockResolvedValue(undefined),
   updateCategory: vi.fn().mockResolvedValue(undefined),
   archiveCategory: vi.fn().mockResolvedValue(undefined),
+  unarchiveCategory: vi.fn().mockResolvedValue(undefined),
   updateRecurring: vi.fn().mockResolvedValue(undefined),
   deleteRecurring: vi.fn().mockResolvedValue(undefined),
   setMonthOverride: vi.fn().mockResolvedValue(undefined),
@@ -32,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   createFromTransaction: vi.fn().mockResolvedValue(undefined),
   createMember: vi.fn().mockResolvedValue({ id: 1 }),
   updateSharingSettings: vi.fn().mockResolvedValue(undefined),
+  setPriceAlias: vi.fn().mockResolvedValue({ ticker: 'L', target: 'T', editable: true }),
 }))
 
 vi.mock('./accounts/api', () => ({
@@ -43,6 +47,7 @@ vi.mock('./budget/api', () => ({
     recategorize: mocks.recategorize,
     updateCategory: mocks.updateCategory,
     archiveCategory: mocks.archiveCategory,
+    unarchiveCategory: mocks.unarchiveCategory,
     updateRecurring: mocks.updateRecurring,
     deleteRecurring: mocks.deleteRecurring,
   },
@@ -61,6 +66,9 @@ vi.mock('./peer-loans/api', () => ({
     addRepayment: mocks.addRepayment,
     createFromTransaction: mocks.createFromTransaction,
   },
+}))
+vi.mock('./analysis/api', () => ({
+  analysisApi: { setPriceAlias: mocks.setPriceAlias },
 }))
 vi.mock('./family/api', () => ({
   familyApi: {
@@ -125,16 +133,19 @@ describe('cache invalidations across feature mutations', () => {
     expect(keys).toContainEqual(['sync'])
   })
 
-  it('recurring series mutations refresh the activity feed built from those series', async () => {
+  it('recurring series mutations refresh the list and the calendar projected from it', async () => {
     const { spy, wrapper } = createHarness()
     const { result: update } = renderHook(() => useUpdateRecurring(), { wrapper })
     await update.current.mutateAsync({ id: 3, data: { label: 'Gym', expectedAmount: -30, cadence: 'MONTHLY' } })
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    // The list key also feeds the home page's "to confirm" line.
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
 
     spy.mockClear()
     const { result: remove } = renderHook(() => useDeleteRecurring(), { wrapper })
     await remove.current.mutateAsync(3)
-    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'recurring'])
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'calendar'])
   })
 
   it('goal month overrides and manual contributions refresh goal summary, list, and dashboard', async () => {
@@ -184,6 +195,10 @@ describe('cache invalidations across feature mutations', () => {
 
     const { result: archiveCat } = renderHook(() => useArchiveCategory(), { wrapper })
     await checkInvalidatesTxOnly(() => archiveCat.current.mutateAsync(2))
+
+    // Undo after archiving: the ledgers showed the category archived and must show it back.
+    const { result: unarchiveCat } = renderHook(() => useUnarchiveCategory(), { wrapper })
+    await checkInvalidatesTxOnly(() => unarchiveCat.current.mutateAsync(2))
   })
 
   it('peer-loan mutations invalidate analysis, goals, and pnl', async () => {
@@ -208,5 +223,14 @@ describe('cache invalidations across feature mutations', () => {
     const { result: sharing } = renderHook(() => useUpdateSharingSettings(), { wrapper })
     await sharing.current.mutateAsync({ resourceType: 'ACCOUNTS', sharingLevel: 'ALL' })
     expect(invalidatedKeys(spy)).toContainEqual(['family', 'dashboard'])
+  })
+
+  it('a price alias refreshes what the line borrows from the followed instrument', async () => {
+    const { spy, wrapper } = createHarness()
+    const { result } = renderHook(() => useSetPriceAlias(), { wrapper })
+    await result.current.mutateAsync({ accountId: 1, ticker: 'L', target: 'T' })
+    expect(invalidatedKeys(spy)).toEqual(
+      expect.arrayContaining([['price-history'], ['security-insight'], ['dividends'], ['analysis']]),
+    )
   })
 })

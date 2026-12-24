@@ -57,6 +57,44 @@ async fn every_request_carries_the_trimmed_shared_key() {
 }
 
 #[tokio::test]
+async fn sidecar_calls_stop_at_redirects() {
+    // A 3xx reply cannot establish that the bank rejected credentials or a session.
+    for (status, same_origin, detail) in [
+        (302, false, Some("INVALID_CREDENTIALS")),
+        (307, false, Some("SESSION_EXPIRED")),
+        (307, true, None),
+    ] {
+        let sidecar = MockServer::start().await;
+        let other = MockServer::start().await;
+        let target = if same_origin { &sidecar } else { &other };
+        let mut reply = ResponseTemplate::new(status)
+            .insert_header("Location", format!("{}/next", target.uri()));
+        if let Some(detail) = detail {
+            reply = reply.set_body_json(json!({ "detail": detail }));
+        }
+        Mock::given(method("POST"))
+            .and(path("/initiate"))
+            .and(header("X-Picsou-Sidecar-Key", "the-key"))
+            .respond_with(reply)
+            .expect(1)
+            .mount(&sidecar)
+            .await;
+        let app = picsou::testing::TestApp::builder()
+            .with_admin()
+            .env(URL, sidecar.uri())
+            .env("APP_SIDECAR_API_KEY", "the-key")
+            .spawn()
+            .await;
+
+        let response = initiate(&sidecar, &app).await;
+        assert!(other.received_requests().await.unwrap().is_empty());
+        assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+        assert_eq!(response.status, 422);
+        assert_eq!(response.json()["code"], "UPSTREAM_UNAVAILABLE");
+    }
+}
+
+#[tokio::test]
 async fn no_key_header_is_sent_when_none_is_configured() {
     let sidecar = answering(200, json!({ "processId": "p", "mfaRequired": true })).await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -151,12 +189,9 @@ async fn a_410_maps_to_the_code_the_client_was_built_with() {
 
 #[tokio::test]
 async fn an_unreachable_sidecar_is_unavailable() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let uri = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
     let app = picsou::testing::TestApp::builder()
         .with_admin()
-        .env(URL, uri)
+        .env(URL, picsou::testing::UNREACHABLE)
         .spawn()
         .await;
     let (client, _) = admin(&app).await;
@@ -320,6 +355,7 @@ async fn scheduled_read_budget_is_per_bank_and_excludes_session_renewal() {
         (Bank::Fortuneo, "FORTUNEO_AUTH_URL", "/accounts", 2),
         (Bank::Sofidy, "SOFIDY_AUTH_URL", "/positions", 2),
         (Bank::Bnp, "BNP_AUTH_URL", "/accounts", 1),
+        (Bank::Bricks, "BRICKS_AUTH_URL", "/portfolio", 1),
         (Bank::Natixis, "NATIXIS_AUTH_URL", "/positions", 1),
         (
             Bank::PremiereBrique,

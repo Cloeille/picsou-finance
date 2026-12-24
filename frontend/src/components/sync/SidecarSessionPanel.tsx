@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { NativeSelect } from '@/components/shared/NativeSelect'
-import { Dialog as DialogPrimitive } from 'radix-ui'
-import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
-import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
+import { Button } from "@astryxdesign/core/Button"
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
+import { Field } from "@astryxdesign/core/Field"
+import { Icon } from "@astryxdesign/core/Icon"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { Text } from "@astryxdesign/core/Text"
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -12,12 +15,10 @@ import {
   type Icon as LucideIcon,
 } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
-import { Label } from "@/components/ui/label"
+import {
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { useProviderSession } from "@/features/sync/hooks"
 import { panelFields, sidecarProviders } from "@/features/sync/providers"
@@ -105,6 +106,8 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
+  /** Says that nobody has run this connector on a real account yet (CONTRIBUTING.md, rule 9). */
+  unverified?: boolean
   /** An extra login-form choice merged into the initiate payload. */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
@@ -158,6 +161,7 @@ export function SidecarSessionPanel({
   loginIcon: LoginIcon,
   appPush = false,
   otpRetryable = false,
+  unverified = false,
   extraField,
   extraInput,
   rememberCredentials = false,
@@ -434,8 +438,7 @@ export function SidecarSessionPanel({
     autoReconnectHandled.current = true
     onAutoReconnectStarted?.()
     if (!connected && canReconnect && authState === "IDLE") startReconnect()
-    // startReconnect is a fresh closure every render; the ref makes this run once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startReconnect is a fresh closure every render; the ref makes this run once
   }, [autoReconnect, status.isLoading, connected, canReconnect, authState, onAutoReconnectStarted])
 
   useEffect(() => {
@@ -444,47 +447,26 @@ export function SidecarSessionPanel({
     onConnected?.()
   }, [onConnected, syncStatus])
 
-  if (status.isLoading)
-    return (
-      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-    )
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={
-              connected
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                : undefined
-            }
-            variant={connected ? "default" : "outline"}
-          >
-            {connected ? t(key("sessionActive")) : t(key("noSession"))}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t(key("scope"))}
-          </p>
-          {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {t(key("credentialsRemembered"))}
-            </p>
-          )}
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED" ? t(key("queued")) : t(key("syncing"))}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            successSummary ?? (
-              <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-                {t(key("syncSuccess"))}
-              </p>
-            )
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t(key("sessionActive"))}
+        scope={t(key("scope"))}
+        unverified={unverified}
+      >
+        {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
+          <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>
+        )}
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t(key("queued")) : t(key("syncing"))}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          successSummary ?? <ConnectorNote tone="success">{t(key("syncSuccess"))}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -500,14 +482,20 @@ export function SidecarSessionPanel({
       )}
 
       {connected && recoveryAction && (
-        <Card size="sm" className="border-border/60">
-          <CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <p className="flex-1 text-sm text-muted-foreground">{recoveryAction.description}</p>
-            <Button variant="outline" size="sm" disabled={recoveryAction.busy || requestingSync} onClick={recoveryAction.onRun}>
-              {recoveryAction.busy ? recoveryAction.busyLabel : recoveryAction.label}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Text type="supporting" color="secondary">{recoveryAction.description}</Text>
+          <div className="flex shrink-0">
+            <Button
+              type="button"
+              label={recoveryAction.busy ? recoveryAction.busyLabel : recoveryAction.label}
+              variant="secondary"
+              size="sm"
+              isLoading={recoveryAction.busy}
+              isDisabled={requestingSync}
+              onClick={recoveryAction.onRun}
+            />
+          </div>
+        </div>
       )}
 
       {connected && (
@@ -552,92 +540,67 @@ export function SidecarSessionPanel({
       />
 
       {!connected && webviewSupported && !webviewInProgress && (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t(key("webview.hint"))}</p>
-            <Button type="button" disabled={webviewPending} onClick={() => void startWebviewLogin()}>
-              {webviewPending ? <ArrowsClockwise className="animate-spin" /> : <LoginIcon />}
-              {webviewPending
+        <ConnectorSection>
+          <Text type="supporting" color="secondary">{t(key("webview.hint"))}</Text>
+          <div className="flex">
+            <Button
+              type="button"
+              label={webviewPending
                 ? t(key("connecting"))
                 : sessionExpired
                   ? t(key("webview.reconnect"))
                   : t(key("webview.connect"))}
-            </Button>
-          </CardContent>
-        </Card>
+              icon={<Icon icon={LoginIcon} />}
+              variant="primary"
+              isLoading={webviewPending}
+              onClick={() => void startWebviewLogin()}
+            />
+          </div>
+        </ConnectorSection>
       )}
 
       {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
-        // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
-        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
-        <DialogPrimitive.Root open>
-          <DialogPrimitive.Portal>
-            <DialogPrimitive.Content
-              aria-describedby={undefined}
-              onEscapeKeyDown={(event) => event.preventDefault()}
-              className="fixed inset-0 z-50 flex flex-col bg-background"
-            >
-              <div
-                className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
-                style={{ height: HEADER_PX }}
-              >
-                <DialogPrimitive.Title className="truncate font-heading text-sm font-medium">
-                  {t(key("webview.remoteWaiting"))}
-                </DialogPrimitive.Title>
-                <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                  {t("common.cancel")}
-                </Button>
-              </div>
-              <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
-            </DialogPrimitive.Content>
-          </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
+        <RemoteLoginDialog
+          processId={webviewProcessId}
+          wsPath={remoteViewPath}
+          title={t(key("webview.remoteWaiting"))}
+          onCancel={cancelWebviewLogin}
+        />
       )}
 
       {!connected && webviewInProgress && !showRemoteView && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">
-                {authState === "WEBVIEW_FETCHING"
-                  ? t(key("webview.fetching"))
-                  : t(key("webview.waiting"))}
-              </p>
-              {authState === "WEBVIEW_WAITING" && (
-                <p className="text-sm text-muted-foreground">{t(key("webview.waitingHint"))}</p>
-              )}
-            </div>
-            {authState === "WEBVIEW_WAITING" && (
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                {t("common.cancel")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorWaiting
+          title={authState === "WEBVIEW_FETCHING" ? t(key("webview.fetching")) : t(key("webview.waiting"))}
+          hint={authState === "WEBVIEW_WAITING" ? t(key("webview.waitingHint")) : undefined}
+          action={authState === "WEBVIEW_WAITING" && (
+            <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+          )}
+        />
       )}
 
       {!connected && !webviewSupported && authState === "IDLE" && canReconnect && (
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <p className="flex-1 text-sm text-muted-foreground">{t(key("reconnectHint"))}</p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Text type="supporting" color="secondary">{t(key("reconnectHint"))}</Text>
+          <div className="flex shrink-0">
+            {/* Secondary: the sign-in form below keeps the screen's one primary action. */}
             <Button
-              disabled={reconnect.isPending}
+              type="button"
+              label={reconnect.isPending ? t(key("connecting")) : t(key("reconnect"))}
+              icon={<Icon icon={ArrowsClockwise} />}
+              variant="secondary"
+              isLoading={reconnect.isPending}
               onClick={() => {
                 setError(null)
                 startReconnect()
               }}
-            >
-              <ArrowsClockwise className={reconnect.isPending ? "animate-spin" : undefined} />
-              {reconnect.isPending ? t(key("connecting")) : t(key("reconnect"))}
-            </Button>
-          </CardContent>
-        </Card>
+            />
+          </div>
+        </div>
       )}
 
       {!connected && !webviewSupported && authState === "IDLE" && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             setError(null)
@@ -655,101 +618,81 @@ export function SidecarSessionPanel({
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <ConnectorField
-                id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
-                format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
-                value={login} onChange={setLogin}
-              />
-              <ConnectorField
-                id={`${fieldIdPrefix}-password`} kind="password" label={t(key("password"))}
-                value={password} onChange={setPassword}
-              />
-              {extraField && (
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldIdPrefix}-${extraField.id}`}>
-                    {extraField.label}
-                  </Label>
-                  <NativeSelect
-                    id={`${fieldIdPrefix}-${extraField.id}`}
-                    className="border-input flex h-10 w-full rounded-lg border bg-input/20 px-3.5 py-2 text-sm"
-                    value={extraValue}
-                    onChange={(event) => setExtraValue(event.target.value)}
-                  >
-                    {extraField.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-              )}
-              {extraInput && (
-                <ConnectorField
-                  id={`${fieldIdPrefix}-${extraInput.id}`} kind="text" label={extraInput.label}
-                  format={extraInput.digitsOnly ? "digits" : undefined} maxLength={extraInput.maxLength}
-                  value={extraInputValue} onChange={setExtraInputValue}
-                  required={extraInput.required === true} hint={extraInput.hint}
-                />
-              )}
-              {rememberCredentials && (
-                <label className="flex cursor-pointer items-center gap-2">
-                  <Checkbox
-                    id={`${fieldIdPrefix}-remember`}
-                    checked={remember}
-                    onCheckedChange={(checked) => setRemember(checked === true)}
-                    disabled={initiate.isPending}
-                  />
-                  <span className="text-sm text-muted-foreground">{t(key("remember"))}</span>
-                </label>
-              )}
-              <ConnectorSubmit
-                busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
-              />
-            </CardContent>
-          </Card>
+          {extraField && (
+            // A brand to pick, as the BNP panel's: two or three named banks side by side.
+            <Field
+              label={extraField.label}
+              inputID={`${fieldIdPrefix}-${extraField.id}`}
+              labelID={`${fieldIdPrefix}-${extraField.id}-label`}
+              isGroupLabel
+            >
+              <SegmentedControl
+                id={`${fieldIdPrefix}-${extraField.id}`}
+                label={extraField.label}
+                value={extraValue}
+                onChange={setExtraValue}
+                layout="fill"
+              >
+                {extraField.options.map((option) => (
+                  <SegmentedControlItem key={option.value} value={option.value} label={option.label} />
+                ))}
+              </SegmentedControl>
+            </Field>
+          )}
+          <ConnectorField
+            id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
+            format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
+            value={login} onChange={setLogin}
+          />
+          <ConnectorField
+            id={`${fieldIdPrefix}-password`} kind="password" label={t(key("password"))}
+            value={password} onChange={setPassword}
+          />
+          {extraInput && (
+            <ConnectorField
+              id={`${fieldIdPrefix}-${extraInput.id}`} kind="text" label={extraInput.label}
+              format={extraInput.digitsOnly ? "digits" : undefined} maxLength={extraInput.maxLength}
+              value={extraInputValue} onChange={setExtraInputValue}
+              required={extraInput.required === true} hint={extraInput.hint}
+            />
+          )}
+          {rememberCredentials && (
+            <CheckboxInput
+              id={`${fieldIdPrefix}-remember`}
+              label={t(key("remember"))}
+              value={remember}
+              onChange={setRemember}
+              isDisabled={initiate.isPending}
+            />
+          )}
+          <ConnectorSubmit
+            busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+          />
         </form>
       )}
 
       {!connected && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t(key("appValidationPrompt"))}</p>
-              <p className="text-sm text-muted-foreground">
-                {t(key("appValidationHint"))}
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+        <ConnectorWaiting icon={DeviceMobile} title={t(key("appValidationPrompt"))} hint={t(key("appValidationHint"))} />
       )}
 
       {!connected && authState === "AWAITING_OTP" && (
         <form
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             if (!processId) return
             submitSecondFactor(processId, code)
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                {t(key("otpPrompt"))}
-              </p>
-              <ConnectorField
-                id={`${fieldIdPrefix}-otp`} kind="otp" label={t(key("otpCode"))}
-                minLength={minCode} maxLength={maxCode} value={code} onChange={setCode}
-              />
-              <ConnectorSubmit
-                busy={complete.isPending} disabled={code.length < minCode || code.length > maxCode}
-                label={t(key("validate"))} busyLabel={t(key("validating"))}
-              />
-            </CardContent>
-          </Card>
+          <Text type="supporting" color="secondary">{t(key("otpPrompt"))}</Text>
+          <ConnectorField
+            id={`${fieldIdPrefix}-otp`} kind="otp" label={t(key("otpCode"))}
+            minLength={minCode} maxLength={maxCode} value={code} onChange={setCode}
+          />
+          <ConnectorSubmit
+            busy={complete.isPending}
+            label={t(key("validate"))} busyLabel={t(key("validating"))}
+          />
         </form>
       )}
     </div>

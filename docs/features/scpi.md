@@ -1,6 +1,6 @@
 # Feature: SCPI shares
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -66,6 +66,17 @@ indicator, so financing a SCPI does not change a house's LTV.
 - `backend-rs/src/accounts/service.rs` — `PUT /api/accounts/{id}/scpi`
 - `backend-rs/src/accounts/analysis/property.rs` — paper line, not DVF gross
 - `frontend/src/components/scpi/AddScpiModal.tsx` — no address, no floor area
+- `frontend/src/components/scpi/ScpiPositionFields.tsx` and `scpi-position-draft.ts` — the
+  position's fields, shared by the add dialog and the "Edit position" dialog of the account page,
+  so both ask the same things in the same order. Figures are shown with the member's decimal
+  separator. Saving checks each field and marks the ones it cannot take: a share count of zero or
+  more, prices of zero or more, the annual distribution and its frequency together or neither, a
+  12-character ISIN, fund codes of 40 characters at most. The provider fund codes sit behind
+  « Avancé », which opens on its own when picking a fund a sync saw fills one in, or when one of
+  them is refused. A refused save is said inside the dialog; after a refused position, the add
+  dialog completes the account it already created instead of creating a second one. An emptied
+  fund code is sent as an empty string on an existing account, which detaches the fund, and as
+  `null` on a new one.
 
 ### CORUM sync
 
@@ -185,7 +196,9 @@ Since [#232](https://github.com/Cloeille/picsou-finance/issues/232), a sync does
 pre-made account. `ScpiFundReconciler` takes each fund of a complete snapshot:
 
 1. ignored by the member → nothing written, `IGNORED`;
-2. already linked → updated, `UPDATED` (or `PRICE_INCOMPLETE` without a withdrawal price);
+2. already linked → updated, `UPDATED` (or `PRICE_INCOMPLETE` without a withdrawal price). An
+   account the member turned into another type is kept by hand: nothing written, `IGNORED`, and
+   the other funds still sync. Turning it back into a SCPI resumes its sync;
 3. one manual SCPI account, linked to no fund, named like the fund label after
    normalization (case, accents, punctuation) → linked, `LINKED`; two or more → `AMBIGUOUS`,
    nothing linked or created. For a distributor (Louve Invest only), a name made of the
@@ -240,11 +253,12 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
   cash-ledger recomputation and snapshot rebuild, and the Actual Budget and HomeBank imports
   refuse it as a target. Summing the transactions would replace the withdrawal value with the
   dividends.
-- `CORUM_AUTH_URL` and `SOFIDY_AUTH_URL` are bound in both backend configurations.
-  Development defaults use loopback ports 8006 and 8007, avoiding BoursoBank's
-  8004 and Fortuneo's 8005. Compose uses the internal service names on port 8001;
-  no new sidecar port is published to the host.
-- The backend, CORUM and Sofidy share the `APP_SIDECAR_API_KEY` every
+- `CORUM_AUTH_URL` is bound in both backend configurations. The development default
+  uses loopback port 8006, avoiding BoursoBank's 8004 and Fortuneo's 8005. Compose uses
+  the internal service name on port 8001; no new sidecar port is published to the host.
+  `SOFIDY_AUTH_URL` defaults to `native://sofidy-auth` everywhere: the app serves Sofidy
+  in-process. An explicit `http://` value still routes to an external container.
+- The backend and CORUM share the `APP_SIDECAR_API_KEY` every
   `*-auth` sidecar requires. See
   [docker-deployment.md](./docker-deployment.md#sidecar-shared-secret--app_sidecar_api_key)
   for the contract: startup refusal, the `/health` exemption, and the 401
@@ -291,13 +305,22 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
 - `ScpiSyncSessionPostgresTest#corumSyncCreatesTheAccountOnceAndDoesNotRecreateADeletedOne`
   — the same rules on the real schema
 - `ScpiSyncSummary.test.tsx` — per-fund counts, a run with nothing applied is a warning
+- `ScpiDetailSection.test.tsx` — the position without the value the page already states, a
+  fund code only once a sync set one, the distribution label without its input's unit, the date
+  of entitlement formatted; editing, linking and ignoring a fund; the distribution pair marked
+  when half set; a refused save said in the dialog; an account with no position asked for one
+- `AddScpiModal.test.tsx` — the two prices and no address; the funds a sync saw, the name and
+  code filled from one; missing name, share count and frequency marked; a 12-character ISIN; a
+  decimal comma sent as a number; a refused position said in the dialog, the retry completing
+  the same account
 - `ScpiPositionServiceSyncTest` — a synced share is valued at the withdrawal price, not
   CORUM's displayed figure
 - `RealEstateSummaryServiceTest` — a share stays out of the open-data gross
 - `SofidyAdapterTest` — the two-step login, a rejected verification code, a fund
   without a withdrawal price, a complete empty portfolio, an untrusted flag
-- `services/sofidy-auth/test_positions_parser.py` — the real page shape, a row with
-  no product code refused, a missing unit value, a total that does not reconcile,
+- `backend-rs/tests/integration/native_sidecars_a.rs`
+  (`sofidy_positions_parser_covers_all_validation_rules`) — the real page shape, a row
+  with no product code refused, a missing unit value, a total that does not reconcile,
   a truncated row refused rather than read as an empty portfolio
 - `services/corum-auth/test_positions_parser.py` — a missing displayed value, a
   negative envelope, and a positive total with no lines are refused
@@ -306,16 +329,14 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
 - `ImpersonationControllerTest` — an activated member cannot be impersonated, a
   managed-member override is the id passed downstream, a co-owner can read ownership
   but cannot replace it
-- `services/sofidy-auth/test_live_contract.py` — the routes, the 2FA handshake, and
-  the codes the Java adapter depends on
-- `services/corum-auth/test_sidecar_auth.py` and
-  `services/sofidy-auth/test_sidecar_auth.py` — missing, empty and wrong keys,
+- `backend-rs/tests/integration/native_sidecars_a.rs`
+  (`sofidy_contract_outcomes_retry_and_redirect_security`) — the routes, the 2FA
+  handshake, the codes the connector depends on, and redirects off the portal refused
+- `services/corum-auth/test_sidecar_auth.py` — missing, empty and wrong keys,
   authenticated dispatch, public health and fail-closed configuration
 
-Sofidy request logs omit method and status. Refused shared-key requests log only a
-fixed refusal message and duration, without the caller's path. Authenticated
-requests log a control-sanitized path capped at 200 characters plus an ellipsis.
-Health checks produce no request log line.
+Sofidy runs in-process (`native://sofidy-auth`), so it has no shared-key boundary and
+no request log of its own.
 
 ## Links
 

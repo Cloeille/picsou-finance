@@ -8,17 +8,21 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
+use super::bank_import::fits_ledger_amount;
 use super::decimal::{HALF_UP, divide, jmul, set_scale};
 use super::liabilities;
 use super::model::{
     Account, AccountHolding, AccountType, BalanceSnapshot, Debt, PeerLoanRepayment, PeerLoanTerms,
     SnapshotSource,
 };
-use super::prices::{PriceNeeds, PriceRead, Quote};
+use super::prices::{PriceNeeds, PriceRead, Quote, log_unconverted};
 use super::sync_values::java_is_blank;
-use super::{accounts, holdings, loans, peer_loans, providers, snapshots, transactions};
+use super::{
+    accounts, holdings, loans, peer_loans, providers, reconstruct, snapshots, transactions,
+};
 
 /// How far a quoted line value may stray from the provider's own before the quote is taken for
 /// another instrument's. Two, not the 20 % a day's move would suggest: the provider value dates
@@ -35,8 +39,8 @@ pub struct Valuation {
     pub invested_eur: Decimal,
     /// False when at least one held asset had no price of any age.
     pub all_priced: bool,
-    /// False only when the account holds assets and none could be valued: callers that persist
-    /// a valuation must then refuse rather than record a blank.
+    /// False when the account holds assets and none could be valued, or when its balance has no
+    /// EUR rate and stands here unconverted: callers that persist a valuation must then refuse.
     pub any_priced: bool,
     /// True when at least one price or line value is a recorded fallback.
     pub any_stale: bool,
@@ -50,6 +54,27 @@ impl Valuation {
             all_priced: true,
             any_priced: true,
             any_stale: false,
+        }
+    }
+
+    /// The account's own balance as value and cost, converted to EUR; see `any_priced` without a
+    /// rate.
+    async fn of_balance(prices: &dyn PriceRead, account: &Account, today: NaiveDate) -> Self {
+        let currency = account.currency.as_str();
+        let ticker = account.ticker.as_deref();
+        let balance = account.current_balance;
+        match prices
+            .to_eur_if_known(balance, currency, ticker, today)
+            .await
+        {
+            Some(eur) => Self::plain(eur, eur),
+            None => {
+                log_unconverted(currency, ticker);
+                Self {
+                    any_priced: false,
+                    ..Self::plain(balance, balance)
+                }
+            }
         }
     }
 }
@@ -112,23 +137,19 @@ async fn loan_valuation(
     debt: Option<&Debt>,
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
-    let scheduled = debt
-        .filter(|d| loans::has_schedule(d))
-        .map(|d| loans::compute_remaining_balance(d, today));
-    let invested = prices
-        .to_eur(Some(account.current_balance), currency, ticker, today)
-        .await;
-    let outstanding = match scheduled {
-        Some(remaining) => {
-            prices
-                .to_eur(Some(remaining), currency, ticker, today)
-                .await
-        }
-        None => invested,
-    };
-    Valuation::plain(outstanding, invested)
+    let mut valuation = Valuation::of_balance(prices, account, today).await;
+    if let Some(debt) = debt.filter(|d| loans::has_schedule(d)) {
+        let remaining = loans::compute_remaining_balance(debt, today);
+        valuation.live_eur = prices
+            .to_eur(
+                Some(remaining),
+                &account.currency,
+                account.ticker.as_deref(),
+                today,
+            )
+            .await;
+    }
+    valuation
 }
 
 /// Collects the read-path price needs across a preloaded [`ValuationBatch`] and warms `prices`
@@ -169,7 +190,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
             .unwrap_or(&[]);
         if lines.is_empty() {
             if account.provider_invested_eur.is_some()
-                && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+                && account.is_synced_insurer_contract_with_cost_basis()
             {
                 continue;
             }
@@ -226,8 +247,6 @@ pub async fn valuation_from_batch(
     batch: &ValuationBatch,
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
             return loan_valuation(prices, account, batch.debts.get(&account.id), today).await;
@@ -241,15 +260,10 @@ pub async fn valuation_from_batch(
                     .unwrap_or(&[]);
                 peer_loans::principal_remaining(terms, repayments)
             });
-            let value = match remaining {
-                Some(remaining) => remaining,
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
+            return match remaining {
+                Some(remaining) => Valuation::plain(remaining, remaining),
+                None => Valuation::of_balance(prices, account, today).await,
             };
-            return Valuation::plain(value, value);
         }
         _ => {}
     }
@@ -269,8 +283,6 @@ pub async fn valuation(
     account: &Account,
     today: NaiveDate,
 ) -> sqlx::Result<Valuation> {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
             let debt = liabilities::debt_of_account(&mut *conn, account.id).await?;
@@ -287,16 +299,11 @@ pub async fn valuation(
                     }
                     None => None,
                 };
-            let value = match remaining {
-                Some(remaining) => remaining,
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
             // Invested equals live so the receivable contributes nothing to the P&L series.
-            return Ok(Valuation::plain(value, value));
+            return Ok(match remaining {
+                Some(remaining) => Valuation::plain(remaining, remaining),
+                None => Valuation::of_balance(prices, account, today).await,
+            });
         }
         _ => {}
     }
@@ -311,21 +318,17 @@ async fn valuation_with_holdings(
     holdings: &[AccountHolding],
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     if holdings.is_empty() {
-        // A CORUM Life contract keeps its own cost basis without lines too; both figures are
-        // the EUR amounts CORUM reported, so an edited account currency must not convert one.
+        // A CORUM Life, Yomoni or Linxea contract keeps its own cost basis without lines too; both
+        // figures are the EUR amounts the insurer reported, so an edited account currency must not
+        // convert one.
         if let Some(invested) = account.provider_invested_eur
-            && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
+            && account.is_synced_insurer_contract_with_cost_basis()
         {
             return Valuation::plain(account.current_balance, invested);
         }
-        let cash = prices
-            .to_eur(Some(account.current_balance), currency, ticker, today)
-            .await;
         // Cash costs what it is worth, in the same currency on both sides.
-        return Valuation::plain(cash, cash);
+        return Valuation::of_balance(prices, account, today).await;
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
@@ -388,6 +391,8 @@ fn value_holdings(
     let mut any_priced = false;
     let mut any_stale = false;
     let mut any_cost_basis_unknown = false;
+    // How far the quotes have moved the held lines the provider valued, from that value.
+    let mut quoted_move = Decimal::ZERO;
     let insurer = providers::is_insurer_contract(account);
 
     for h in holdings {
@@ -422,6 +427,16 @@ fn value_holdings(
                 any_stale = true;
             }
             live += h.quantity * q.price;
+            // A line of quantity 0 the provider still values is held all the same (plan syncs
+            // keep one only while it has a value): no quote moves it. Nor one the provider
+            // values at nothing (a suspended share): a quote would add what the bank says it
+            // is not worth.
+            if let Some(v) = h.provider_value_eur
+                && !h.quantity.is_zero()
+                && !v.is_zero()
+            {
+                quoted_move += h.quantity * q.price - v;
+            }
         } else if has_lookup_key && let Some(v) = usable_provider_value {
             // Unpriceable at any age, or its quote overruled by the provider (another listing's
             // price, #683), but the connector reported the line's own EUR value: the lookup
@@ -479,8 +494,12 @@ fn value_holdings(
         };
     }
 
-    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved);
-    // the cost side then covers every position too.
+    // A provider's authoritative EUR total beats a partial one (cash plus whatever resolved),
+    // moved by the quotes of the lines it valued: with no quote, it is the total to the cent
+    // (rounding gap and a typed statement included); with some, it follows the market between
+    // syncs instead of freezing at the last one. A manual account's imported line values are not
+    // refreshed with the position, so its total stays. A fully quoted account follows its quotes.
+    // The cost side then covers every position too.
     if !all_priced && providers::is_provider_valued(account) {
         if account.cash_balance.is_none() && all_provider_valued && !any_cost_basis_unknown {
             // The total folds in an idle cash pocket; with every line provider-valued, the
@@ -490,7 +509,11 @@ fn value_holdings(
                 invested_over_all += cash_pocket;
             }
         }
-        live = account.current_balance;
+        live = if account.is_manual {
+            account.current_balance
+        } else {
+            account.current_balance + quoted_move
+        };
         invested = invested_over_all;
         any_priced = true;
     }
@@ -950,6 +973,164 @@ pub async fn upsert_snapshot(
     snapshots::upsert(conn, account.id, balance_eur, invested, date, ctx.now).await
 }
 
+/// Warms the prices [`refresh_today_point`] reads, before the transaction it runs in opens.
+pub async fn prefetch_for(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let needs = needs_of(conn, account).await?;
+    prices.prefetch(&needs, today).await;
+    Ok(())
+}
+
+/// Brings today's DERIVED point, written before the account's value changed, to what the daily job
+/// would record now; it would stay on the curve as a one-day spike. A day without a point is left
+/// to that job, a MANUAL one to the member. Without a EUR rate the point stays too: `to_eur` would
+/// put an unconverted amount over a converted one.
+pub async fn refresh_today_point(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account: &Account,
+    today: NaiveDate,
+) -> sqlx::Result<()> {
+    let ticker = account.ticker.as_deref();
+    let rate = prices.to_eur_if_known(Decimal::ONE, &account.currency, ticker, today);
+    if rate.await.is_none() {
+        return Ok(());
+    }
+    let v = valuation(&mut *conn, prices, account, today).await?;
+    if !v.any_priced {
+        return Ok(());
+    }
+    // Loan terms that never repay can grow past the column: the form still saves, the point stays.
+    if !fits_ledger_amount(v.live_eur) || !fits_ledger_amount(v.invested_eur) {
+        tracing::warn!(
+            "Account {} is worth more than a balance can hold -- today's point is left as it was",
+            account.id
+        );
+        return Ok(());
+    }
+    snapshots::update_derived_amounts(conn, account.id, today, v.live_eur, v.invested_eur).await
+}
+
+/// Whether an account's cost basis is the balance it holds, so a balance the member enters on
+/// any day is also its invested amount: an account without lines.
+fn invests_its_balance(has_lines: bool) -> bool {
+    !has_lines
+}
+
+/// The invested amount of a balance the member enters, or `None` for today's cost basis
+/// ([`upsert_snapshot`]). Today's cost basis would claim, on a past day, a gain or a loss that
+/// day never had; and on a manual ledger, whose balance is computed after the write, it is the
+/// balance before this one even today.
+/// - An account that [`invests_its_balance`] invests the balance entered, even over a point
+///   already there: entering the same balance again repairs a point stored with today's basis.
+/// - One with lines, or a synced insurer contract that reports its cost basis, on a past day keeps
+///   the invested amount of the point already there that day while it is known: an invested
+///   amount equal to its balance means "unknown, no gain claimed" (a real cost basis equal to the
+///   balance to the cent reads the same, so the gain stays 0, never wrong). Without one, it keeps
+///   the amount its neighbours share: when the points just before and just after, both written
+///   by a sync or the daily job, know the same amount, nothing was paid in or out between them.
+///   A day a history rebuild drew after the fact serves as neither: it leaves the cash out.
+///   Otherwise it invests the balance entered and claims no gain: an older point's amount would
+///   miss the deposits made since, and today's cost basis the purchases made after that day. So
+///   does one with a line without a cost basis, whose stored amounts are stand-ins. Today, it
+///   keeps today's cost basis.
+/// - A loan and a peer loan keep their own (the history counts neither's gain).
+///
+/// Known limits: lines are those held today, so an account that has sold them all invests the
+/// balance entered over a known amount; the balance is converted at today's rate while a kept
+/// amount was converted at its day's; a point written before this rule with today's cost basis
+/// reads as known and stays; and a manual ledger holding lines still takes today's cost basis
+/// for today's entry, computed before its balance is.
+async fn statement_invested(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    zone: Tz,
+    account: &Account,
+    balance_eur: Decimal,
+    date: NaiveDate,
+) -> sqlx::Result<Option<Decimal>> {
+    if matches!(
+        account.account_type,
+        AccountType::Loan | AccountType::PeerLoan
+    ) {
+        return Ok(None);
+    }
+    let insurer_basis = account.provider_invested_eur.is_some()
+        && account.is_synced_insurer_contract_with_cost_basis();
+    let lines = holdings::find_by_account(&mut *conn, account.id).await?;
+    if !insurer_basis && invests_its_balance(!lines.is_empty()) {
+        return Ok(Some(balance_eur));
+    }
+    if date >= ctx.today {
+        return Ok(None);
+    }
+    // A line without a cost basis makes every stored invested amount a stand-in (the balance of
+    // the day it was written), not a cost: keeping one would claim the correction as a gain. An
+    // insurer's reported amount is a cost whatever its lines carry.
+    let basis_unknown = !insurer_basis
+        && lines
+            .iter()
+            .any(|h| provider_cost_basis_eur(h).is_none() && h.average_buy_in.is_none());
+    if basis_unknown {
+        return Ok(Some(balance_eur));
+    }
+    let rows = snapshots::find_by_account(&mut *conn, account.id).await?;
+    let known = |s: &BalanceSnapshot| {
+        ((s.invested_amount - s.balance).abs() >= Decimal::new(1, 2)).then_some(s.invested_amount)
+    };
+    // A day a history rebuild drew after the fact leaves the cash out of its value and its invested
+    // amount (IBKR aside), while the balance entered counts it: keeping that amount would claim the
+    // cash as a gain.
+    let drawn = |s: &BalanceSnapshot| reconstruct::is_drawn(s, zone);
+    let at = rows.partition_point(|s| s.date < date);
+    let same_day = rows.get(at).filter(|s| s.date == date);
+    let after = rows.get(at + usize::from(same_day.is_some()));
+    // Only points a sync or the daily job wrote on their day: statements typed in one sitting
+    // before this rule all share that day's cost basis, which says nothing about what was paid in
+    // between them.
+    let written = |s: &&BalanceSnapshot| s.source != SnapshotSource::Manual && !drawn(s);
+    let shared = || {
+        let before = known(rows.get(at.checked_sub(1)?).filter(written)?)?;
+        (known(after.filter(written)?)? == before).then_some(before)
+    };
+    let kept = same_day
+        .filter(|s| !drawn(s))
+        .and_then(known)
+        .or_else(shared);
+    Ok(Some(kept.unwrap_or(balance_eur)))
+}
+
+/// [`upsert_snapshot_from_native`] for a balance a sync read. Without a EUR rate no point is
+/// stored: the amount would stand unconverted on the curve, and no history rebuild would agree with
+/// it, so the past would never be drawn. The next sync, or the daily job, writes the point.
+pub async fn upsert_synced_snapshot(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    native_balance: Decimal,
+    date: NaiveDate,
+) -> sqlx::Result<()> {
+    let ticker = account.ticker.as_deref();
+    let eur = ctx
+        .prices
+        .to_eur_if_known(native_balance, &account.currency, ticker, ctx.today)
+        .await;
+    match eur {
+        Some(eur) => {
+            store_from_native(conn, ctx, account, native_balance, eur, date, None).await?;
+        }
+        None => tracing::warn!(
+            "No EUR rate for account {} -- its balance is saved, without a point on its history",
+            account.id
+        ),
+    }
+    Ok(())
+}
+
 /// AccountService.upsertSnapshotFromNative: converts a balance in the account's currency to EUR
 /// (at today's rate, even back-dated) before storing it; a MANUAL row keeps its native figure
 /// and entry instant current.
@@ -960,6 +1141,31 @@ pub async fn upsert_snapshot_from_native(
     native_balance: Decimal,
     date: NaiveDate,
 ) -> sqlx::Result<BalanceSnapshot> {
+    write_from_native(conn, ctx, account, native_balance, date, None).await
+}
+
+/// [`upsert_snapshot_from_native`] for a balance the member entered, stored with
+/// [`statement_invested`].
+/// `zone` tells the days a history rebuild drew after the fact.
+pub async fn upsert_statement_from_native(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    zone: Tz,
+    account: &Account,
+    native_balance: Decimal,
+    date: NaiveDate,
+) -> sqlx::Result<BalanceSnapshot> {
+    write_from_native(conn, ctx, account, native_balance, date, Some(zone)).await
+}
+
+async fn write_from_native(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    native_balance: Decimal,
+    date: NaiveDate,
+    statement_zone: Option<Tz>,
+) -> sqlx::Result<BalanceSnapshot> {
     let eur = ctx
         .prices
         .to_eur(
@@ -969,7 +1175,37 @@ pub async fn upsert_snapshot_from_native(
             ctx.today,
         )
         .await;
-    let snapshot = upsert_snapshot(&mut *conn, ctx, account, eur, date).await?;
+    store_from_native(
+        conn,
+        ctx,
+        account,
+        native_balance,
+        eur,
+        date,
+        statement_zone,
+    )
+    .await
+}
+
+async fn store_from_native(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    native_balance: Decimal,
+    eur: Decimal,
+    date: NaiveDate,
+    statement_zone: Option<Tz>,
+) -> sqlx::Result<BalanceSnapshot> {
+    let invested = match statement_zone {
+        Some(zone) => statement_invested(&mut *conn, ctx, zone, account, eur, date).await?,
+        None => None,
+    };
+    let snapshot = match invested {
+        Some(invested) => {
+            snapshots::upsert(&mut *conn, account.id, eur, invested, date, ctx.now).await?
+        }
+        None => upsert_snapshot(&mut *conn, ctx, account, eur, date).await?,
+    };
     if snapshot.source == SnapshotSource::Manual {
         return snapshots::set_native_balance(conn, snapshot.id, native_balance, ctx.now).await;
     }

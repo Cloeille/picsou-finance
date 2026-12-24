@@ -46,6 +46,13 @@ export const CASH_ACCOUNT_TYPES: AccountType[] = [
   'CHECKING', 'SAVINGS', 'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
 ]
 
+/**
+ * A peer loan is kept in euros, so only a row in euros can fund or repay one: a bank can send a
+ * euro account a row in another currency, which the backend refuses.
+ */
+export const isEuroTransaction = (tx: { nativeCurrency?: string | null }): boolean =>
+  !tx.nativeCurrency || tx.nativeCurrency.toUpperCase() === 'EUR'
+
 /** Mirrors `AccountType::is_investment()` on the backend: accounts that accept manual BUY/SELL lines. */
 export const INVESTMENT_ACCOUNT_TYPES: AccountType[] = [
   'PEA', 'COMPTE_TITRES', 'CRYPTO', 'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE',
@@ -54,24 +61,19 @@ export const INVESTMENT_ACCOUNT_TYPES: AccountType[] = [
 /**
  * Account types whose value comes from `account_holding` lines rather than a stored
  * balance — `INVESTMENT_ACCOUNT_TYPES` plus `EMPLOYEE_SAVINGS`, whose FCPE lines arrive
- * from the Amundi sync rather than from manual BUY/SELL entry.
+ * from the Amundi sync rather than from manual BUY/SELL entry, and `CROWDFUNDING`, whose
+ * loan lines arrive from the La Première Brique sync. A crowdfunding account without lines
+ * still shows its balance.
  *
  * Lives here because three pages used to keep their own copy, so adding a type meant
  * three chances to forget one.
  */
 export const HOLDING_ACCOUNT_TYPES: AccountType[] = [
-  ...INVESTMENT_ACCOUNT_TYPES, 'EMPLOYEE_SAVINGS',
+  ...INVESTMENT_ACCOUNT_TYPES, 'EMPLOYEE_SAVINGS', 'CROWDFUNDING',
 ]
 
 /** Mirrors the backend's `AccountType.isLiability()`: debts, never part of the user's assets. */
 export const LIABILITY_ACCOUNT_TYPES: AccountType[] = ['LOAN', 'CREDIT_CARD']
-
-/**
- * Bank and savings accounts: the dashboard holdings card's "Cash" tab and the types its
- * aggregated "Euros" line adds up. Property, SCPI and debts are not cash; holdings accounts
- * show their own lines.
- */
-export const HOLDINGS_CASH_ACCOUNT_TYPES: AccountType[] = [...CASH_ACCOUNT_TYPES, 'OTHER']
 
 /** Translation key for an account type's display label. */
 export function accountTypeLabelKey(type: AccountType | string): string {

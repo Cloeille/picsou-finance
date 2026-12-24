@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use tokio::sync::mpsc;
 
 use crate::routes::Routes;
@@ -77,12 +77,21 @@ impl ProtocolMode {
     }
 }
 
+/// The last sync an assistant started for a member. It can outlive its tool call, which then has no
+/// answer to put the result in.
+struct TriggeredSync {
+    run: u64,
+    started_at: DateTime<Utc>,
+    outcome: Option<String>,
+}
+
 /// Active MCP transport sessions held on AppState.
 pub struct Runtime {
     sse: Mutex<HashMap<String, SseSession>>,
     streamable: Mutex<HashMap<String, StreamableSession>>,
     next_sse_id: AtomicU64,
     tool_call_timeout_ms: AtomicU64,
+    triggered_syncs: Mutex<HashMap<i64, TriggeredSync>>,
 }
 
 impl Default for Runtime {
@@ -94,6 +103,7 @@ impl Default for Runtime {
             tool_call_timeout_ms: AtomicU64::new(
                 u64::try_from(DEFAULT_TOOL_CALL_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
             ),
+            triggered_syncs: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -128,6 +138,67 @@ impl Runtime {
             u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
+    }
+
+    /// The number to give back to `sync_finished`.
+    pub(crate) fn sync_started(&self, member_id: i64, started_at: DateTime<Utc>) -> u64 {
+        let mut syncs = self
+            .triggered_syncs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let run = syncs.get(&member_id).map_or(0, |last| last.run + 1);
+        syncs.insert(
+            member_id,
+            TriggeredSync {
+                run,
+                started_at,
+                outcome: None,
+            },
+        );
+        run
+    }
+
+    /// Ignored when a later sync has started since.
+    pub(crate) fn sync_finished(&self, member_id: i64, run: u64, outcome: &str) {
+        let mut syncs = self
+            .triggered_syncs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = syncs.get_mut(&member_id).filter(|last| last.run == run) {
+            last.outcome = Some(outcome.to_owned());
+        }
+    }
+
+    pub(crate) fn last_triggered_at(&self, member_id: i64) -> Option<DateTime<Utc>> {
+        let syncs = self
+            .triggered_syncs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        syncs.get(&member_id).map(|last| last.started_at)
+    }
+
+    /// `None` when no assistant started one since the server did.
+    pub(crate) fn last_triggered_sync(&self, member_id: i64) -> Option<String> {
+        let syncs = self
+            .triggered_syncs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let last = syncs.get(&member_id)?;
+        let started_at = last.started_at.to_rfc3339_opts(SecondsFormat::Secs, true);
+        Some(match &last.outcome {
+            None => format!("Last sync started through MCP ({started_at}): still running."),
+            Some(outcome) => {
+                // Such a source only got its job here, which nothing reports back.
+                let queued = if outcome.contains(": QUEUED") {
+                    " A QUEUED source goes on by itself: its result is in the status of its connection."
+                } else {
+                    ""
+                };
+                format!(
+                    "Last sync started through MCP ({started_at}): finished.{queued}\n{outcome}"
+                )
+            }
+        })
     }
 
     pub(crate) fn insert_sse(&self, session_id: String, user_id: i64, tx: mpsc::Sender<String>) {
@@ -370,6 +441,33 @@ mod tests {
             1
         );
         assert!(!rt.has_streamable("s1", 1, t0 + chrono::Duration::minutes(31)));
+    }
+
+    #[test]
+    fn a_finished_sync_says_which_sources_still_go_on() {
+        let rt = Runtime::default();
+        let t0 = DateTime::parse_from_rfc3339("2026-01-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let first = rt.sync_started(1, t0);
+        let second = rt.sync_started(1, t0);
+        rt.sync_finished(1, first, "wise: FAILED");
+        assert!(
+            rt.last_triggered_sync(1)
+                .unwrap()
+                .ends_with("still running."),
+            "an earlier run says nothing of the last one"
+        );
+        rt.sync_finished(1, second, "wise: SYNCED\nbourso: QUEUED");
+        let answer = rt.last_triggered_sync(1).unwrap();
+        assert!(
+            answer.contains("finished. A QUEUED source goes on by itself"),
+            "{answer}"
+        );
+        rt.sync_finished(1, second, "wise: SYNCED");
+        let answer = rt.last_triggered_sync(1).unwrap();
+        assert!(answer.ends_with("finished.\nwise: SYNCED"), "{answer}");
+        assert_eq!(rt.last_triggered_sync(2), None);
     }
 
     #[test]

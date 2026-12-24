@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  Bank,
-  ArrowsClockwise,
-  DeviceMobile,
-} from '@phosphor-icons/react'
+import { Bank, DeviceMobile } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
+import { Button } from "@astryxdesign/core/Button"
+import { Field } from "@astryxdesign/core/Field"
+import { Icon } from "@astryxdesign/core/Icon"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { Text } from "@astryxdesign/core/Text"
+import { Token } from "@astryxdesign/core/Token"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
+import { ConnectorKeypad } from "./ConnectorKeypad"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import { bnpApi } from "@/features/sync/api"
@@ -34,7 +29,7 @@ import type { BnpBrand } from "@/types/api"
  * BNP Paribas and Hello bank! share one connector (one session per member, the brand picks
  * the bank's site).
  *
- * `KEYPAD` is a pop-up showing the bank's virtual keypad (ten keys in the bank's shuffled
+ * `KEYPAD` shows the bank's virtual keypad in place of the form (ten keys in the bank's shuffled
  * order): the member clicks the keys showing their own digits. Picsou never stores the
  * password, and keeps only the clicked positions (password-equivalent) in component state until
  * Validate. The second factor then depends on the member's bank settings and the bank decides:
@@ -493,7 +488,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     }
   }
 
-  if (status.isLoading) return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
   const webviewInProgress =
     authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
@@ -502,7 +497,8 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     authState === "AWAITING_CODE" ||
     authState === "SENDING_CODE" ||
     webviewInProgress
-  const showForm = !connected && !waiting
+  const keypadUp = authState === "KEYPAD" && pad !== null
+  const showForm = !connected && !waiting && !keypadUp
   const pending =
     authState === "SUBMITTING" ||
     authState === "KEYPAD" ||
@@ -511,29 +507,40 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   const selectedBrandLabel = t(`sync.bnp.brands.${brand}`)
   const sessionExpired = status.data?.lastSyncError === "SESSION_EXPIRED"
 
+  // BNP Paribas and Hello bank! side by side: one bank's site or the other's.
+  const brandChoice = (
+    <Field label={t("sync.bnp.brand")} inputID="bnp-brand" labelID="bnp-brand-label" isGroupLabel>
+      <SegmentedControl
+        id="bnp-brand"
+        label={t("sync.bnp.brand")}
+        value={brand}
+        onChange={(value) => setBrand(value as BnpBrand)}
+        layout="fill"
+      >
+        {BRANDS.map((value) => (
+          <SegmentedControlItem key={value} value={value} label={t(`sync.bnp.brands.${value}`)} />
+        ))}
+      </SegmentedControl>
+    </Field>
+  )
+
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined}
-            variant={connected ? "default" : "outline"}
-          >
-            {connected ? t("sync.bnp.sessionActive") : t("sync.bnp.noSession")}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">{t("sync.bnp.scope")}</p>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED" ? t("sync.bnp.queued") : t("sync.bnp.syncing")}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              {t("sync.bnp.syncSuccess")}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t("sync.bnp.sessionActive")}
+        scope={t("sync.bnp.scope")}
+        // Real accounts were read at BNP Paribas only. The status does not name the brand of an open
+        // session, so the note stays with the sign-in form.
+        unverified={showForm && brand === "hellobank"}
+      >
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t("sync.bnp.queued") : t("sync.bnp.syncing")}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">{t("sync.bnp.syncSuccess")}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -560,245 +567,136 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
           />
 
           {(status.data?.unsupported.length ?? 0) > 0 && (
-            <Card size="sm">
-              <CardContent className="space-y-2">
-                <p className="text-sm font-medium">{t("sync.bnp.unsupportedTitle")}</p>
-                <p className="text-sm text-muted-foreground">{t("sync.bnp.unsupportedHint")}</p>
-                {/* Family code only: the contract id is never shown. */}
-                <ul className="flex flex-wrap gap-2">
-                  {status.data?.unsupported.map((product, index) => (
-                    <li key={`${product.familyCode}-${index}`}>
-                      <Badge variant="outline">
-                        <span>{product.familyCode}</span>
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
+            <ConnectorSection className="gap-2">
+              <Text weight="medium">{t("sync.bnp.unsupportedTitle")}</Text>
+              <Text type="supporting" color="secondary">{t("sync.bnp.unsupportedHint")}</Text>
+              {/* Family code only: the contract id is never shown. */}
+              <ul className="flex flex-wrap gap-2">
+                {status.data?.unsupported.map((product, index) => (
+                  <li key={`${product.familyCode}-${index}`}>
+                    <Token label={product.familyCode} />
+                  </li>
+                ))}
+              </ul>
+            </ConnectorSection>
           )}
         </>
       )}
 
       {showForm && webviewSupported && (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">{t("sync.bnp.brand")}</legend>
-              <div className="flex flex-wrap gap-4">
-                {BRANDS.map((value) => (
-                  <label key={value} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="radio"
-                      name="bnp-brand"
-                      value={value}
-                      checked={brand === value}
-                      onChange={() => setBrand(value)}
-                      className="size-4 accent-primary"
-                    />
-                    {t(`sync.bnp.brands.${value}`)}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <p className="text-sm text-muted-foreground">{t("sync.bnp.webview.hint")}</p>
-            <Button type="button" disabled={pending} onClick={() => void startWebviewLogin()}>
-              {pending ? <ArrowsClockwise className="animate-spin" /> : <Bank />}
-              {pending
+        <ConnectorSection>
+          {brandChoice}
+          <Text type="supporting" color="secondary">{t("sync.bnp.webview.hint")}</Text>
+          <div className="flex">
+            <Button
+              type="button"
+              label={pending
                 ? t("sync.bnp.connecting")
                 : sessionExpired
                   ? t("sync.bnp.webview.reconnect", { brand: selectedBrandLabel })
                   : t("sync.bnp.webview.connect", { brand: selectedBrandLabel })}
-            </Button>
-          </CardContent>
-        </Card>
+              icon={<Icon icon={Bank} />}
+              variant="primary"
+              isLoading={pending}
+              onClick={() => void startWebviewLogin()}
+            />
+          </div>
+        </ConnectorSection>
       )}
 
       {!connected && webviewInProgress && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">
-                {authState === "WEBVIEW_FETCHING"
-                  ? t("sync.bnp.webview.fetching")
-                  : t("sync.bnp.webview.waiting", { brand: selectedBrandLabel })}
-              </p>
-              {authState === "WEBVIEW_WAITING" && (
-                <p className="text-sm text-muted-foreground">{t("sync.bnp.webview.waitingHint")}</p>
-              )}
-            </div>
-            {authState === "WEBVIEW_WAITING" && (
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                {t("common.cancel")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorWaiting
+          title={authState === "WEBVIEW_FETCHING"
+            ? t("sync.bnp.webview.fetching")
+            : t("sync.bnp.webview.waiting", { brand: selectedBrandLabel })}
+          hint={authState === "WEBVIEW_WAITING" ? t("sync.bnp.webview.waitingHint") : undefined}
+          action={authState === "WEBVIEW_WAITING" && (
+            <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+          )}
+        />
       )}
 
       {showForm && !webviewSupported && (
         <form
           // submit() checks the identifier and shows the bank's translated length limits.
           noValidate
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             void submit()
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-medium">{t("sync.bnp.brand")}</legend>
-                <div className="flex flex-wrap gap-4">
-                  {BRANDS.map((value) => (
-                    <label key={value} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="radio"
-                        name="bnp-brand"
-                        value={value}
-                        checked={brand === value}
-                        onChange={() => setBrand(value)}
-                        className="size-4 accent-primary"
-                      />
-                      {t(`sync.bnp.brands.${value}`)}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <ConnectorField
-                id="bnp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.bnp.customerId")}
-                minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerId} onChange={setCustomerId}
-              />
-              <ConnectorSubmit
-                busy={pending} label={t("sync.bnp.connect")} busyLabel={t("sync.bnp.connecting")}
-              />
-            </CardContent>
-          </Card>
+          {brandChoice}
+          <ConnectorField
+            id="bnp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.bnp.customerId")}
+            minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerId} onChange={setCustomerId}
+          />
+          <ConnectorSubmit
+            busy={pending} label={t("sync.bnp.connect")} busyLabel={t("sync.bnp.connecting")}
+          />
         </form>
       )}
 
+      {keypadUp && pad && (
+        <ConnectorKeypad
+          testIdPrefix="bnp"
+          title={t("sync.bnp.keypad.title")}
+          description={t("sync.bnp.keypad.description")}
+          columns={pad.columns}
+          // The ten shuffled keys: the member clicks the keys showing their own digits. Only the
+          // clicked positions leave this component; a key is named by its rank, never its digit.
+          keys={pad.keys.map((face) => <span aria-hidden="true">{face}</span>)}
+          keyLabel={(index) => t("sync.bnp.keypad.key", { position: index + 1 })}
+          enteredCount={positions.length}
+          enteredLabel={t("sync.bnp.keypad.entered", { count: positions.length })}
+          countdownLabel={t("sync.bnp.keypad.countdownLabel")}
+          secondsLeft={keypadSecondsLeft}
+          canValidate={positions.length === POSITIONS}
+          onPress={pressTile}
+          onClear={() => setPositions([])}
+          onCancel={cancelKeypad}
+          onValidate={() => void validateKeypad()}
+          labels={{
+            cancel: t("sync.bnp.keypad.cancel"),
+            clear: t("sync.bnp.keypad.clear"),
+            validate: t("sync.bnp.keypad.validate"),
+          }}
+        />
+      )}
+
       {!connected && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t("sync.bnp.approvalPrompt")}</p>
-              <p className="text-sm text-muted-foreground">{t("sync.bnp.approvalHint")}</p>
-              <p className="text-sm text-muted-foreground">
-                {t("sync.bnp.countdownLabel")}{" "}
-                <span data-testid="bnp-countdown" className="tabular-nums font-medium">
-                  {formatCountdown(secondsLeft)}
-                </span>
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+        <ConnectorWaiting icon={DeviceMobile} title={t("sync.bnp.approvalPrompt")} hint={t("sync.bnp.approvalHint")}>
+          <Text type="supporting" color="secondary">
+            {t("sync.bnp.countdownLabel")}{" "}
+            <span data-testid="bnp-countdown" className="font-medium tabular-nums">
+              {formatCountdown(secondsLeft)}
+            </span>
+          </Text>
+        </ConnectorWaiting>
       )}
 
       {!connected && (authState === "AWAITING_CODE" || authState === "SENDING_CODE") && (
         <form
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             submitCode()
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-3">
-              <p className="text-sm">{t("sync.bnp.codePrompt")}</p>
-              <p className="text-sm text-muted-foreground">{t("sync.bnp.codeHint")}</p>
-              <ConnectorField
-                id="bnp-code" kind="otp" label={t("sync.bnp.code")} minLength={4} maxLength={10}
-                value={code} onChange={setCode} disabled={authState === "SENDING_CODE"}
-              />
-              <ConnectorSubmit
-                busy={authState === "SENDING_CODE"} disabled={!CODE_PATTERN.test(code)}
-                label={t("sync.bnp.sendCode")} busyLabel={t("sync.bnp.sendingCode")}
-              />
-            </CardContent>
-          </Card>
+          <div className="flex flex-col gap-1">
+            <Text>{t("sync.bnp.codePrompt")}</Text>
+            <Text type="supporting" color="secondary">{t("sync.bnp.codeHint")}</Text>
+          </div>
+          <ConnectorField
+            id="bnp-code" kind="otp" label={t("sync.bnp.code")} minLength={4} maxLength={10}
+            value={code} onChange={setCode} disabled={authState === "SENDING_CODE"}
+          />
+          <ConnectorSubmit
+            busy={authState === "SENDING_CODE"}
+            label={t("sync.bnp.sendCode")} busyLabel={t("sync.bnp.sendingCode")}
+          />
         </form>
       )}
-
-      <Dialog
-        open={authState === "KEYPAD"}
-        onOpenChange={(open) => {
-          if (!open) cancelKeypad()
-        }}
-      >
-        <DialogContent
-          showCloseButton={false}
-          className="sm:max-w-md"
-          onInteractOutside={(event) => event.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle>{t("sync.bnp.keypad.title")}</DialogTitle>
-            <DialogDescription>{t("sync.bnp.keypad.description")}</DialogDescription>
-          </DialogHeader>
-          {pad && (
-            <>
-              {/* The ten shuffled keys: the member clicks the keys showing their own digits. Only the clicked positions leave this component. */}
-              <div
-                data-testid="bnp-keypad-grid"
-                className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(${pad.columns}, minmax(0, 1fr))` }}
-              >
-                {pad.keys.map((key, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    aria-label={t("sync.bnp.keypad.key", { position: index + 1 })}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-lg font-semibold hover:bg-muted"
-                    onClick={() => pressTile(index)}
-                  >
-                    <span aria-hidden="true">{key}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <div
-                  data-testid="bnp-keypad-dots"
-                  role="img"
-                  aria-label={t("sync.bnp.keypad.entered", { count: positions.length })}
-                  className="flex min-h-4 flex-wrap items-center gap-1.5"
-                >
-                  {positions.map((_, index) => (
-                    <span key={index} data-dot className="size-2.5 rounded-full bg-foreground" />
-                  ))}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {t("sync.bnp.keypad.countdownLabel")}{" "}
-                  <span data-testid="bnp-keypad-countdown" className="tabular-nums font-medium">
-                    {formatCountdown(keypadSecondsLeft)}
-                  </span>
-                </p>
-              </div>
-              <DialogFooter className="gap-2">
-                <Button type="button" variant="outline" onClick={cancelKeypad}>
-                  {t("sync.bnp.keypad.cancel")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={positions.length === 0}
-                  onClick={() => setPositions([])}
-                >
-                  {t("sync.bnp.keypad.clear")}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={positions.length !== POSITIONS}
-                  onClick={() => void validateKeypad()}
-                >
-                  {t("sync.bnp.keypad.validate")}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
 
       <ConfirmDialog
         open={confirmingDisconnect}

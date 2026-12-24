@@ -1,6 +1,6 @@
 # Feature: Recurring investment plans and the wealth projection
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -208,7 +208,8 @@ projection**:
      by the member with a strictly positive ownership share** (`member_id == member_id` and
      `share > 0`, never the broker's `CHECKING` account and never a co-owned account owned by
      another member, which `POST /api/goals` would refuse) by observed investment activity (direct
-     inflows, broker-cash transfers, and buy legs), then by broker-cash provider inflow, then by
+     inflows, broker-cash transfers, and buy legs, including the
+     budget-neutral purchases of a PEA or CTO, such as Fortuneo's and IBKR's), then by broker-cash provider inflow, then by
      pyramid value. `detectedMonthlyInflowEur` stays member-weighted for display and comparison;
      `detectedInflowPrefillAmountEur` unweights the median by the suggested account's ownership
      share (rounded to 10 €) so creating the recurring goal lets `projection::plans_for` apply the
@@ -251,8 +252,10 @@ price, a currency and a name from nowhere.
 
 **A partial split is legal.** The remainder reads as *unallocated*, on the card and in the form.
 Requiring the lines to sum exactly would mean nobody details a plan they have not finished
-thinking about. Over-allocating is not legal, and the form disables Save before the 422 has to
-say it.
+thinking about. Over-allocating is not legal: the form says by how much in one sentence and
+disables Save before the 422 has to say it. A ticked position with no amount says so under its
+own field once Save is pressed, not as soon as it is ticked, when the empty field is simply the
+next thing to fill. Whole euros are written without cents; a split of 100 in three keeps them.
 
 The sum rule is **not** a CHECK: it spans several rows and the parent table, which a row-level
 constraint cannot see. It is `GoalRequest.isAllocationWithinMonthlyAmount`, beside the existing
@@ -295,9 +298,10 @@ Three things the figure is careful about:
   inventing a denominator — the same principle as the allocation-targets form, which never guesses
   an expense on the member's behalf.
 
-The rate is one line beside the section heading, total per month then rate, not a card: as a card
-in the list of plans it read as one more plan. It states the benchmark **in the tooltip only** and
-passes no verdict of its own. A
+The rate is one sentence under the section heading, *"You pay in 300 € a month, 11.0 % of your net
+income."*, not a card: as a card in the list of plans it read as one more plan. The tip ends the
+sentence, after a no-break space so a phone never leaves the icon alone on a line. It states the
+benchmark **in the tip only** and passes no verdict of its own. A
 coloured "above average" chip overstated how comparable the two figures are; the reader can place
 their own number against the one the tooltip quotes.
 
@@ -328,19 +332,51 @@ of them went through a formatter at all.
 
 ### Reading the chart
 
-Every legend entry is a toggle for its curve, contributions included: five series is more than a
-320 px chart separates, and comparing two of them means removing the other three.
+The tab opens on **one sentence**: what the invested savings would reach at the horizon on the
+reference scenario, then its rate, what will have been paid in, and the range from the lowest
+scenario to the highest. The starting point follows in words, with what it counts and what it
+leaves out (property, loans, alternatives), because the member compares it with the net worth on
+the dashboard and finds a different figure. How the four scenarios are built, and each one's
+amount and blended rate, sit in a collapsed "How the projection is worked out".
 
-**The Y axis is pinned to the full set of series, not to the visible ones.** Letting it breathe
-when a curve is hidden rescales every remaining curve, so hiding the optimistic line appears to
-move the pessimistic one — the opposite of what the reader clicked for. The maximum is rounded up
-to a 1 / 2 / 2.5 / 5 × 10ⁿ figure so the ticks stay readable.
+Projected amounts are rounded to what an assumed rate can claim: the thousand from 100 000 €, the
+hundred from 10 000 €, the ten below (`projection-rounding.ts`). "About 475 633 €" read as a
+promise. Amounts already placed or paid in are known and keep every euro.
+
+**One curve and one range instead of four lines.** The reference scenario is the chart's line,
+in its deepest green; the other three become a band from the lowest scenario to the highest. Four
+greens a few points apart read as one thick stroke, and the question is "how much, roughly?",
+which has one answer and a spread. The per-series toggles went with them: they existed so that
+comparing two curves did not mean reading through the other three, and a range has nothing to
+hide. The band is a wash of a lighter green fading downwards, with a fine edge on each side, and
+the reference line has no dot at rest (DESIGN.md "Charts"). What will have been paid in is a grey area under the curves, so
+the gap above it reads as growth; a rate the member types is a dashed ink line, applied as it is
+typed, its result written beside the field. The legend sits above the plot and names the band by
+its lowest and highest rates; the reference's rate is in the sentence, said once.
+
+The chart is drawn like the home page's (`ValueChart`): the amounts on a right-hand axis, a solid
+grid, and a tooltip that gives the date, then the age on its own line, then one line per series.
+The first version had a heavy flat band cut off square at the horizon, its axis on the left, and a
+legend under the plot.
+
+**The Y axis is zero-anchored on a round step** (1, 2, 2.5 or 5 × 10ⁿ, `projectionMoneyAxis` in
+`projection-axis.ts`) that fits the highest curve in at most five intervals, the top 6 % above
+it. The previous ceiling rounded 641 k up to 800 k and left the top fifth of the chart empty.
+Years are labelled every two up to ten years, every five beyond (`projectionYearTicks`).
+
+The mix view stacks the tiers in steps of the same green ramp as the diversification slices,
+spread over its length so neighbours stay apart, with a card-coloured edge between bands. On a
+phone, today's share moves under each tier's name so the horizon and the target stay on screen
+without a sideways scroll; a tier with no share target says so in words.
 
 ### Plan cards and ended plans
 
-A plan card leads with its monthly amount at the size of a savings goal's balance. With both dates
-set it shows a time gauge, month *n* of the plan's total (both end months count, as in the
-projection): that is the only progress a plan without a target has. A plan whose end month is
+A plan card leads with its monthly amount at the size of a savings goal's balance, then the account
+it goes into and what that account holds today. With both dates set it shows a time gauge labelled
+*"Month 7 of 12, until May 2027."* (both end months count, as in the projection): that is the only
+progress a plan without a target has, and the sentence is the bar's visible label, so a screen
+reader hears it once. The section and the type are called **Scheduled investment** (*Versement
+programmé*): the acronym "DCA" meant nothing to most members. A plan whose end month is
 over is marked **Ended**, listed after the running ones, and says it no longer counts.
 
 That state used to be invisible: a plan saved with an end date the day after its start stopped
@@ -360,12 +396,16 @@ the form warns when the end date it holds has already passed.
 - `GoalAllocation.java`
 - `backend-rs/migrations/V85__goal_recurring_investment.sql`,
   `V89__goal_allocation.sql`
-- `frontend/src/pages/goals/GoalsPage.tsx` — two sections, two form shapes, `RecurringPlanCard`
+- `frontend/src/pages/goals/GoalsPage.tsx`, `GoalCards.tsx`, `GoalForm.tsx` — two sections, two
+  form shapes, `RecurringPlanCard`
 - `frontend/src/pages/goals/AllocationPicker.tsx` — the split editor
 - `frontend/src/pages/goals/SavingsRateSummary.tsx`, `plan-math.ts` — the savings rate, plan status
   and schedule, and their pure helpers
+- `frontend/src/pages/analysis/projection-axis.ts` — the amount axis's round steps and the year
+  labels; `ProjectionTooltipFrame.tsx` — the tooltip both views share
 - `frontend/src/pages/analysis/ProjectionSection.tsx`,
-  `AllocationTrajectory.tsx` — the two tabs, both labelled by `useProjectionDateLabel`
+  `AllocationTrajectory.tsx` — the two views, both labelled by `useProjectionDateLabel`;
+  `projection-rounding.ts` — the precision a projected amount is shown to
 
 ## The bug this fixes
 
@@ -417,8 +457,9 @@ after.
   rendering either.
 - **`GoalProgressBar` returns null for a recurring plan.** A progress bar towards no target would
   be inventing a completion percentage.
-- **The monthly calendar refuses a recurring plan with a 400.** The frontend never links to it
-  from a recurring card, but the guard is the backend's.
+- **The monthly calendar refuses a recurring plan with a 400.** The frontend never asks for it: a
+  plan's page has no months, only its summary and its account's curve from its first payment. The
+  guard is the backend's.
 - **`Goal.builder()` in a test now needs `.type(...)`** only when it should be recurring; the
   `@Builder.Default` covers everything else, which is what keeps the 20 pre-existing
   `GoalServiceTest` cases untouched.
@@ -469,18 +510,25 @@ after.
   ticker is a 400 with nothing saved, an edit replaces the lines **without swapping the list**,
   clearing the split leaves the holdings table untouched
 - `AllocationPicker.test.tsx` — the account's own holdings are what is offered, ticking adds and
-  removes a line, the remainder and the over-allocation messages, the two empty states
-- `SavingsRateSummary.test.tsx` — the percentage, the benchmark stated once in the tooltip with no
-  verdict on the card, only the plans running
+  removes a line, the remainder and the over-allocation sentences, no "all split" without an
+  amount, cents only when needed, a missing line amount flagged only after Save, the two empty
+  states
+- `GoalCards.test.tsx` — each card's sentences with their figures: what is left by which month,
+  the pace, a passed deadline, a reached target, a plan's account, schedule and split
+- `SavingsRateSummary.test.tsx` — the sentence with the amount and the percentage, the benchmark
+  stated once in the tip with no verdict, only the plans running
   this month counted, the ask-for-income state instead of a computed-from-nothing rate, and
   nothing rendered when no plan is paying in
 - `features/analysis/hooks.test.tsx` — the projected date follows the format setting, carries the
   age on that date, and falls back to the date alone with no birth date or before the profile
   loads; `lib/utils.test.ts` covers `ageAt` itself (completed years, the birthday turning over,
   timezone independence, malformed input, a negative age)
-- `ProjectionSection.test.tsx` — rates from the payload, legend in payload order, base stated,
-  empty state, the legend toggles hide and restore a series, and **the mix renders when the API
-  omits a null `targetPercent`** rather than sending it; `e2e/goals.spec.ts` — the two sections
+- `ProjectionSection.test.tsx` — the sentence on the reference to the thousand, the range from
+  the lowest to the highest scenario, the starting point and what it leaves out, the scenarios'
+  rates from the payload, one curve and one range in the legend, the horizon switch, a custom
+  rate applied as typed and refused out of range, the detected suggestion without a second empty
+  link, an ended plan named instead of a new one offered, and **the mix renders when the API
+  omits a null `targetPercent`** rather than sending it; `projection-rounding.test.ts`; `e2e/goals.spec.ts` — the two sections
   and the form switch
 - `PyramidSection.test.tsx` — the same omission on `coverage`, `global` and `allocation` reads as
   "not rated" instead of `NaN` and `undefined / 100`

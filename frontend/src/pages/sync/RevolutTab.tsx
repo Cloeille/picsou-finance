@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { ArrowsClockwise, Bank, CircleNotch, CheckCircle } from '@phosphor-icons/react'
+import { Bank } from '@phosphor-icons/react'
 import {
   useRevolutStatus,
   useForgetRevolut,
@@ -12,20 +12,19 @@ import {
 } from '@/features/sync/hooks'
 import { isRevolutReady, revolutPhaseLabel } from '@/features/sync/revolut-phase'
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
-import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sync/RevolutCredentialsForm'
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
-import { ConnectorSessionActions } from '@/components/sync/ConnectorControls'
+import {
+  ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorWaiting,
+} from '@/components/sync/ConnectorControls'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
 
-const EMPTY_CREDENTIALS: RevolutCredentials = { phoneNumber: '', passcode: '', remember: false }
-
 export function RevolutTab() {
   const { t } = useTranslation()
-  const [credentials, setCredentials] = useState<RevolutCredentials>(EMPTY_CREDENTIALS)
-  // Brief success card once the auto-confirm below has persisted the discovery;
-  // cleared as soon as the next sync starts.
+  // A success line once the auto-confirm below has saved the discovery; gone as soon as the
+  // next sync starts.
   const [justSynced, setJustSynced] = useState(false)
   const [confirmingForget, setConfirmingForget] = useState(false)
 
@@ -35,7 +34,10 @@ export function RevolutTab() {
 
   const webviewSupported = status?.webviewLoginSupported === true
   const revolutReady = isRevolutReady(status)
-  if (confirmingForget && !revolutReady && !forgetMutation.isPending) {
+  // Remote-browser installs never quick-sync, but a connected member must still be able to forget
+  // the session and its browser profile.
+  const canForget = revolutReady || status?.connected === true
+  if (confirmingForget && !canForget && !forgetMutation.isPending) {
     setConfirmingForget(false)
   }
 
@@ -48,12 +50,9 @@ export function RevolutTab() {
       onFinished: (data) => {
         if (data && data.discovered.length > 0) {
           confirmSync.mutate(
-            { selectedExternalIds: data.discovered.map((d) => d.externalId), remember: credentials.remember, voluntary: false },
+            { selectedExternalIds: data.discovered.map((d) => d.externalId), voluntary: false },
             {
-              onSuccess: () => {
-                setCredentials((c) => ({ ...c, phoneNumber: '', passcode: '' }))
-                setJustSynced(true)
-              },
+              onSuccess: () => setJustSynced(true),
               onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
             },
           )
@@ -63,7 +62,15 @@ export function RevolutTab() {
       },
     })
 
-  const { webviewState, webviewInProgress, webviewStarting, startWebview, cancelWebview } =
+  const {
+    webviewState,
+    webviewInProgress,
+    webviewStarting,
+    webviewProcessId,
+    webviewRemoteView,
+    startWebview,
+    cancelWebview,
+  } =
     useRevolutWebview({
       onStart: () => {
         setErrorMsg(null)
@@ -73,17 +80,17 @@ export function RevolutTab() {
       onError: (msg, code) => setErrorMsg(msg, code),
     })
 
+  // Once signed in (FETCHING) the accounts are read in the background: the member has nothing
+  // left to do in the browser, so the fetching state replaces the remote view.
+  const showRemoteView =
+    webviewInProgress && webviewState !== 'FETCHING' && webviewRemoteView && webviewProcessId !== null
+
   // Covers the brief round-trip before the 202 response flips isSyncing to true, plus
   // the auto-confirm that follows discovery.
   const busy = isSyncing || startPending || confirmSync.isPending || webviewStarting || webviewInProgress
 
   function handleQuickSync() {
-    startDiscovery({})
-  }
-
-  function handleFormSync(e: React.FormEvent) {
-    e.preventDefault()
-    startDiscovery({ phoneNumber: credentials.phoneNumber, passcode: credentials.passcode })
+    startDiscovery()
   }
 
   function handleForget() {
@@ -99,90 +106,50 @@ export function RevolutTab() {
   }
 
   if (statusLoading) {
-    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+    return <Text type="supporting" color="secondary">{t('common.loading')}</Text>
   }
 
   return (
-    <div className="space-y-6">
-      {/* Session status card */}
-      <Card size="sm">
-        <CardContent>
-          <div className="flex flex-wrap items-center gap-3">
-            {revolutReady ? (
-              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                {t('sync.revolut.connected')}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t('sync.revolut.notConnected')}</Badge>
-            )}
-            {status?.lastSyncedAt && (
-              <span className="text-sm text-muted-foreground">
-                {t('common.labelColon', { label: t('sync.revolut.lastSync') })} {formatDateTime(status.lastSyncedAt)}
-              </span>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={revolutReady} activeLabel={t('sync.revolut.connected')}>
+        {status?.lastSyncedAt && (
+          <ConnectorNote>
+            {t('common.labelColon', { label: t('sync.revolut.lastSync') })} {formatDateTime(status.lastSyncedAt)}
+          </ConnectorNote>
+        )}
+        {justSynced && !busy && !errorMsg && <ConnectorNote tone="success">{t('sync.revolut.syncSuccess')}</ConnectorNote>}
+      </ConnectorStatus>
 
-      {/* Error state */}
       {errorMsg && (
         <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
       )}
 
-      {/* Desktop WebView interactive login waiting / fetching state */}
-      {webviewInProgress && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">
-                {webviewState === 'FETCHING'
-                  ? t('sync.revolut.webview.fetching')
-                  : t('sync.revolut.webview.waiting')}
-              </p>
-              {webviewState === 'WAITING' && (
-                <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.waitingHint')}</p>
-              )}
-            </div>
-            {webviewState === 'WAITING' && (
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebview}>
-                {t('common.cancel')}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+      {showRemoteView && (
+        <RemoteLoginDialog
+          processId={webviewProcessId}
+          wsPath="/api/revolut/webview/view"
+          title={t('sync.revolut.webview.remoteWaiting')}
+          onCancel={cancelWebview}
+        />
       )}
 
-      {/* Live phase — the discovery job runs in the background; poll and render its
-          current phase (checking session → logging in → mobile approval countdown →
-          harvesting accounts) instead of a single static spinner. */}
-      {isSyncing && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <CircleNotch className="size-5 animate-spin text-muted-foreground shrink-0" />
-            <p className="text-sm text-muted-foreground">{revolutPhaseLabel(t, progress.data)}</p>
-          </CardContent>
-        </Card>
+      {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}
+      {webviewInProgress && !showRemoteView && (
+        <ConnectorWaiting
+          title={webviewState === 'FETCHING' ? t('sync.revolut.webview.fetching') : t('sync.revolut.webview.waiting')}
+          hint={webviewState === 'WAITING' ? t('sync.revolut.webview.waitingHint') : undefined}
+          action={webviewState === 'WAITING' && (
+            <Button label={t('common.cancel')} variant="secondary" size="sm" onClick={cancelWebview} />
+          )}
+        />
       )}
 
-      {/* Discovery done: auto-persisting the refresh + any new pocket, no selection step here. */}
-      {confirmSync.isPending && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <CircleNotch className="size-5 animate-spin text-muted-foreground shrink-0" />
-            <p className="text-sm text-muted-foreground">{t('sync.revolut.selection.importing')}</p>
-          </CardContent>
-        </Card>
-      )}
+      {/* The discovery runs in the background: its phase (checking the session, signing in, the
+          approval countdown, reading the accounts) rather than one spinner for all of it. */}
+      {isSyncing && <ConnectorWaiting title={revolutPhaseLabel(t, progress.data)} />}
 
-      {justSynced && !busy && !errorMsg && (
-        <Card size="sm" className="border-emerald-500/30">
-          <CardContent className="flex items-center gap-3">
-            <CheckCircle className="size-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-            <p className="text-sm text-muted-foreground">{t('sync.revolut.syncSuccess')}</p>
-          </CardContent>
-        </Card>
-      )}
+      {/* Discovery done: the refresh and any new pocket are saved, there is nothing to pick here. */}
+      {confirmSync.isPending && <ConnectorWaiting title={t('sync.revolut.selection.importing')} />}
 
       {revolutReady && !webviewInProgress ? (
         <ConnectorSessionActions
@@ -190,30 +157,39 @@ export function RevolutTab() {
           disconnectLabel={t('sync.revolut.forget')} onSync={handleQuickSync} onDisconnect={() => setConfirmingForget(true)}
         >
           {webviewSupported && (
-            <Button type="button" variant="outline" onClick={() => void startWebview()} disabled={busy}>
-              <Bank />
-              {t('sync.revolut.webview.reconnect')}
-            </Button>
+            <Button
+              label={t('sync.revolut.webview.reconnect')}
+              icon={<Icon icon={Bank} />}
+              variant="secondary"
+              isDisabled={busy}
+              onClick={() => void startWebview()}
+            />
           )}
         </ConnectorSessionActions>
       ) : webviewSupported && !webviewInProgress ? (
-        <Card size="sm">
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.hint')}</p>
-            <Button type="button" disabled={busy} onClick={() => void startWebview()}>
-              {webviewStarting ? <ArrowsClockwise className="animate-spin" /> : <Bank />}
-              {webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
-            </Button>
-          </CardContent>
-        </Card>
+        <ConnectorSection>
+          <Text color="secondary">{t('sync.revolut.webview.hint')}</Text>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              label={webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
+              icon={<Icon icon={Bank} />}
+              variant="primary"
+              isLoading={webviewStarting}
+              isDisabled={busy}
+              onClick={() => void startWebview()}
+            />
+            {canForget && (
+              <Button
+                label={t('sync.revolut.forget')}
+                variant="secondary"
+                isDisabled={busy || forgetMutation.isPending}
+                onClick={() => setConfirmingForget(true)}
+              />
+            )}
+          </div>
+        </ConnectorSection>
       ) : !webviewSupported ? (
-        <RevolutCredentialsForm
-          variant="page"
-          value={credentials}
-          onChange={setCredentials}
-          onSubmit={handleFormSync}
-          busy={busy}
-        />
+        <ConnectorNote>{t('sync.revolut.unavailable')}</ConnectorNote>
       ) : null}
 
       <ConfirmDialog

@@ -50,6 +50,21 @@ export async function installDesktopUpdate(): Promise<void> {
   await invoke<void>('install_desktop_update')
 }
 
+/** Whether nightly builds are offered; null outside the desktop app and in a build without them. */
+export async function getDesktopNightly(): Promise<boolean | null> {
+  const invoke = getTauriGlobal()?.core?.invoke
+  if (!invoke) return null
+  return (await invoke<boolean | null>('get_desktop_nightly')) ?? null
+}
+
+export async function setDesktopNightly(enabled: boolean): Promise<void> {
+  const invoke = getTauriGlobal()?.core?.invoke
+  if (!invoke) {
+    throw new Error('Desktop updater bridge is unavailable.')
+  }
+  await invoke<void>('set_desktop_nightly', { enabled })
+}
+
 export async function listenDesktopUpdateStatus(
   handler: (status: DesktopUpdateStatus) => void,
 ): Promise<() => void> {

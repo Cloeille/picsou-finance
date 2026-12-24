@@ -9,9 +9,11 @@ use chrono::{DateTime, NaiveDate, Utc};
 use http::StatusCode;
 use rust_decimal::Decimal;
 
+use super::accounts;
 use super::decimal::{HALF_UP, divide};
 use super::model::{Account, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
+use super::purchase_history;
 use super::snapshots;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -93,7 +95,7 @@ pub async fn to_native_or_fail(
 /// Sums currency-grouped transaction amounts into the account's native currency.
 /// Rows already in the account's currency are summed directly without touching FX rates;
 /// foreign-currency rows convert through EUR, failing with 422 if a required rate is missing.
-async fn sum_in_account_currency(
+pub async fn sum_in_account_currency(
     totals: &[(String, Decimal)],
     account_currency: &str,
     prices: &dyn PriceRead,
@@ -233,6 +235,7 @@ pub async fn reconstruct_snapshots_from_db(
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> AppResult<usize> {
+    accounts::lock(&mut *conn, account.id).await?;
     let ledger = crate::db::query_as::<(NaiveDate, Decimal, String)>(
         "SELECT date, amount, native_currency FROM \"transaction\" \
          WHERE account_id = $1 ORDER BY date DESC, id DESC",
@@ -274,5 +277,8 @@ pub async fn reconstruct_snapshots_from_db(
         }
         query.execute(&mut *conn).await?;
     }
+    // The rebuild replaced every DERIVED row, the schedule's included: a loan's days before its
+    // rebuilt history come from its schedule again (#1490).
+    purchase_history::refresh(conn, prices, account, today, now).await?;
     Ok(plan.inserts.len())
 }

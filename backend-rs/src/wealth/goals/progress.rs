@@ -224,11 +224,14 @@ impl<'g> MonthActuals<'g> {
         let current = ctx.current_month();
         let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
         let ids: Vec<i64> = goal.accounts.iter().map(|a| a.id).collect();
+        // Not the days carried back before a property or a loan was added (#1490): the step to its
+        // first real value is no month's saving.
         let mut balances: HashMap<i64, Vec<(NaiveDate, Decimal)>> = HashMap::new();
         if !ids.is_empty() {
             let rows: Vec<(i64, NaiveDate, Decimal)> = crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date <= $2 ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND date <= $2 AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&ids)
             .bind(current.at_end_of_month())
@@ -546,7 +549,8 @@ pub async fn to_responses_batch(
         let rows: Vec<(i64, NaiveDate, Decimal)> = if needs_full_history {
             crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&savings_account_ids)
             .fetch_all(&mut *conn)
@@ -559,7 +563,8 @@ pub async fn to_responses_batch(
                 .expect("a representable date");
             crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date >= $2 ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND date >= $2 AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&savings_account_ids)
             .bind(since)

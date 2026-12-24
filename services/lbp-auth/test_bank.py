@@ -281,6 +281,27 @@ class BankTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(all(a["transactions"] == [] for a in snapshot["accounts"]))
 
+    async def test_a_current_account_with_an_empty_savings_page_succeeds(self):
+        state = await self.login()
+        empty_savings = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+
+        def respond(request):
+            if request.url.path == bank.SYNTHESE_EP:
+                return httpx.Response(
+                    200,
+                    text=empty_savings,
+                    headers={"set-cookie": "XO1_SESSIONID=after-savings; Path=/; Secure"},
+                )
+            return self.fake(request)
+
+        result = await bank.HttpxBankClient(transport=httpx.MockTransport(respond)).accounts(state)
+        self.assertEqual([a["kind"] for a in result["accounts"]], ["CURRENT_ACCOUNT"])
+        self.assertTrue(result["accounts"][0]["snapshotComplete"])
+        self.assertEqual(json.loads(result["sessionState"])["cookies"][0]["value"], "after-savings")
+
     async def test_a_cardless_ep_page_never_reads_as_a_partial_snapshot(self):
         self.fake.synthese_ep_html = (
             "<html><body><p>Service momentanement indisponible</p></body></html>"

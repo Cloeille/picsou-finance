@@ -1,12 +1,35 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 
-// The source list of the "Add account" dialog: every row is icon, title, description, arrow.
-// A long description (Caisse d'Epargne, Banque Populaire, German or Spanish copy) must wrap
-// inside the row instead of pushing the arrow out of the dialog.
+// The "Add account" dialog: a fixed-height panel whose source list scrolls under its search.
+// Every row is a logo, a name (and, for the ways that are not a connection, a line saying what
+// they add) and an arrow. Long copy (German, Spanish) must wrap inside the row, never push the
+// arrow out of the dialog or make it scroll sideways.
 
 const LOCALES = ['fr', 'en', 'de', 'es'] as const
 const WIDTHS = [375, 768, 1280] as const
-const ADD_BUTTON = /^(Ajouter un compte|Add account|Konto hinzufügen|Añadir cuenta)/i
+const ADD_BUTTON = /^(Ajouter un compte|Add account|Konto hinzufügen|Añadir cuenta)$/i
+
+async function measureRows(dialog: Locator) {
+  return dialog.evaluate((dlg) => {
+    const dialogBox = dlg.getBoundingClientRect()
+    return [...dlg.querySelectorAll<HTMLElement>('li')]
+      .filter((row) => row.querySelector('svg[data-slot="source-arrow"]'))
+      .map((row) => {
+        const box = row.getBoundingClientRect()
+        const arrow = row.querySelector('svg[data-slot="source-arrow"]')!.getBoundingClientRect()
+        const texts = [...row.querySelectorAll('span')].filter((span) => span.childElementCount === 0 && span.textContent?.trim())
+        return {
+          label: row.innerText.replace(/\s+/g, ' ').trim(),
+          rowInsideDialog: box.left >= dialogBox.left - 1 && box.right <= dialogBox.right + 1,
+          arrowGap: Math.round(dialogBox.right - arrow.right),
+          arrowCentreOffset: Math.round(arrow.top + arrow.height / 2 - (box.top + box.height / 2)),
+          arrowWidth: Math.round(arrow.width),
+          textClear: texts.every((span) => span.getBoundingClientRect().right <= arrow.left),
+          textCut: texts.some((span) => span.scrollWidth > span.clientWidth + 1),
+        }
+      })
+  })
+}
 
 for (const locale of LOCALES) {
   for (const width of WIDTHS) {
@@ -24,37 +47,26 @@ for (const locale of LOCALES) {
       await page.getByRole('button', { name: ADD_BUTTON }).first().click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
+      // The dialog scales in: measured mid-animation its box is a few percent short, and the
+      // height check below would compare a transformed box with a settled one.
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const height = (await dialog.boundingBox())!.height
 
-      const rows = await dialog.evaluate((dlg) => {
-        const dialogBox = dlg.getBoundingClientRect()
-        return [...dlg.querySelectorAll<HTMLElement>('button')]
-          .filter((row) => row.querySelector('svg[data-slot="source-arrow"]'))
-          .map((row) => {
-            const box = row.getBoundingClientRect()
-            const arrow = row.querySelector('svg[data-slot="source-arrow"]')!.getBoundingClientRect()
-            const description = [...row.querySelectorAll('p')].at(-1)!
-            const text = description.getBoundingClientRect()
-            return {
-              label: row.innerText.replace(/\s+/g, ' ').trim().slice(0, 40),
-              rowInsideDialog: box.right <= dialogBox.right + 1,
-              arrowGap: Math.round(box.right - arrow.right),
-              arrowCentreOffset: Math.round(arrow.top + arrow.height / 2 - (box.top + box.height / 2)),
-              arrowWidth: Math.round(arrow.width),
-              textClear: text.right <= arrow.left,
-              descriptionLines: Math.round(text.height / parseFloat(getComputedStyle(description).lineHeight)),
-              dialogScrollsSideways: dlg.scrollWidth > dlg.clientWidth + 1,
-            }
-          })
-      })
-
+      const rows = await measureRows(dialog)
       expect(rows.length).toBeGreaterThan(10)
-      expect(rows.filter((r) => !r.rowInsideDialog || r.dialogScrollsSideways || !r.textClear)).toEqual([])
+      expect(rows.filter((r) => !r.rowInsideDialog || !r.textClear || r.textCut)).toEqual([])
       // Same arrow position, size and vertical centring on every row, whatever the copy length.
       expect(new Set(rows.map((r) => r.arrowGap)).size).toBe(1)
       expect(new Set(rows.map((r) => r.arrowWidth)).size).toBe(1)
       expect(rows.every((r) => Math.abs(r.arrowCentreOffset) <= 1)).toBe(true)
-      // A description is clamped to two lines, never more.
-      expect(Math.max(...rows.map((r) => r.descriptionLines))).toBeLessThanOrEqual(2)
+      expect(await dialog.evaluate((dlg) => dlg.scrollWidth > dlg.clientWidth + 1)).toBe(false)
+
+      // A name the list lacks offers the European bank search, and the dialog keeps its height.
+      await dialog.getByRole('searchbox').fill('Crédit Agricole')
+      const searchRows = await measureRows(dialog)
+      expect(searchRows).toHaveLength(1)
+      expect(searchRows[0].label).toContain('Crédit Agricole')
+      expect((await dialog.boundingBox())!.height).toBe(height)
     })
   }
 }

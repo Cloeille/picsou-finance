@@ -385,6 +385,44 @@ async fn interest_accrues_at_actual_365_and_caps_an_interest_repayment() {
 }
 
 #[tokio::test]
+async fn an_interest_repayment_leg_is_typed_interest_so_pairing_leaves_it_in_income() {
+    let f = Fixture::new().await;
+    // 10 days at 36.5 % on 1000: 10.00 of interest accrued by 2026-01-15.
+    let (loan, cash) = f.loan(0.365).await;
+    for body in [
+        json!({"paidOn": "2026-01-15", "amount": 5, "kind": "INTEREST"}),
+        json!({"paidOn": "2026-01-15", "amount": 100}),
+    ] {
+        let response = f.repay(loan, body).await;
+        assert_eq!(response.status, 201, "{}", response.text());
+    }
+
+    let rows: Vec<(String, Option<String>, Option<String>)> = picsou::db::query_as(
+        "SELECT t.description, t.tx_type, c.slug FROM \"transaction\" t \
+         LEFT JOIN category c ON c.id = t.category_id WHERE t.account_id = $1 ORDER BY t.id",
+    )
+    .bind(cash)
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows[1..],
+        [
+            (
+                "Intérêts — Alice".to_owned(),
+                Some("INTEREST".to_owned()),
+                None
+            ),
+            (
+                "Remboursement — Alice".to_owned(),
+                Some("DEPOSIT".to_owned()),
+                Some("virement-interne".to_owned())
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_repayment_that_clears_the_capital_closes_the_loan_and_deleting_it_reopens() {
     let f = Fixture::new().await;
     let (loan, _) = f.loan(0.0).await;
@@ -778,4 +816,111 @@ async fn counterparty_lookup_matches_accented_unicode_case_insensitively() {
     .await
     .unwrap();
     assert_eq!(linked_ids, vec![counterparties[0].0, counterparties[0].0]);
+}
+
+/// A bank row on a euro account, in another currency than the account.
+async fn forint_row(f: &Fixture, account_id: i64, amount: &str) -> i64 {
+    let id = bank_row(f, account_id, amount, "VIR Carol").await;
+    picsou::db::query("UPDATE \"transaction\" SET native_currency = 'HUF' WHERE id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    id
+}
+
+/// A loan is kept in euros: a row in another currency on a euro account would lend, or pay back,
+/// as many euros as it has forints.
+#[tokio::test]
+async fn a_row_in_another_currency_neither_funds_nor_repays_a_loan() {
+    let f = Fixture::new().await;
+    let (loan, _) = f.loan(0.0).await;
+    let bank = f
+        .account("Banque", AccountType::Checking, false, "EUR")
+        .await;
+    let out = forint_row(&f, bank, "-5000").await;
+    let incoming = forint_row(&f, bank, "500").await;
+
+    let lent = f
+        .admin
+        .post("/api/peer-loans/from-transaction")
+        .json(&json!({"transactionId": out, "beneficiary": "Carol"}))
+        .send()
+        .await;
+    assert_eq!(lent.status, 400, "{}", lent.text());
+    let repaid = f
+        .admin
+        .post(&format!(
+            "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
+        ))
+        .json(&json!({"transactionId": incoming}))
+        .send()
+        .await;
+    assert_eq!(repaid.status, 400, "{}", repaid.text());
+    let owed = d(&num(&f.detail(loan).await["principalRemaining"]));
+    assert_eq!(owed, d("1000"));
+}
+
+/// Linking a bank row as a loan's interest leaves it without a category and flagged by hand
+/// (`add_repayment_from_transaction`). It is in the "to categorize" list, and the preview counts
+/// it: the rule must file it.
+#[tokio::test]
+async fn a_rule_still_files_a_row_linked_as_loan_interest() {
+    let f = Fixture::new().await;
+    // 3 days at 36.5 % on 1000: 3.00 of interest accrued by 2026-01-08.
+    let (loan, _) = f.loan(0.365).await;
+    let bank = f
+        .account("Banque", AccountType::Checking, false, "EUR")
+        .await;
+    let interest = bank_row(&f, bank, "2", "SYNTHETIC INTEREST").await;
+    let linked = f
+        .admin
+        .post(&format!(
+            "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
+        ))
+        .json(&json!({"transactionId": interest, "kind": "INTEREST"}))
+        .send()
+        .await;
+    assert_eq!(linked.status, 200, "{}", linked.text());
+
+    let category = f
+        .admin
+        .post("/api/categories")
+        .json(&json!({"name": "Interest received", "kind": "INCOME"}))
+        .send()
+        .await;
+    assert_eq!(category.status, 201, "{}", category.text());
+    let category = category.json()["id"].as_i64().unwrap();
+    let rule = json!({
+        "matchType": "KEYWORD", "pattern": "synthetic interest", "categoryId": category
+    });
+    let preview = f
+        .admin
+        .post("/api/categorization-rules/preview")
+        .json(&rule)
+        .send()
+        .await
+        .json();
+    assert_eq!(preview["matchCount"], 1, "{preview}");
+    let created = f
+        .admin
+        .post("/api/categorization-rules")
+        .json(&rule)
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let run = f
+        .admin
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(run.status, 200, "{}", run.text());
+
+    let filed: Option<i64> =
+        picsou::db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
+            .bind(interest)
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(filed, Some(category), "the preview announced this row");
 }

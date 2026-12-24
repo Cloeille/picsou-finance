@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createDemoAdapter } from './index'
 import { mockAccounts, mockBanquePopulaireAccounts } from './data/accounts'
 import { mockCategories } from './data/budget'
+import { DEMO_CROWDFUNDING_LOAN_IDS } from './data/crowdfunding'
 import { mockGoals } from './data/goals'
 
 const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}', '!./**'], {
@@ -28,6 +29,7 @@ const SAMPLE_IDS: Record<string, (string | number)[]> = {
   'real-estate': demoAccountIds,
   goals: mockGoals.map((g) => g.id),
   category: mockCategories.map((c) => c.id),
+  loans: DEMO_CROWDFUNDING_LOAN_IDS,
 }
 
 function concreteUrls(template: string): string[] {

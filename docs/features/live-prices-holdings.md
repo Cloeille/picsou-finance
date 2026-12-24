@@ -1,6 +1,6 @@
 # Feature: Live Prices in Holdings
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -38,7 +38,7 @@ even when Yahoo cannot resolve the native quote.
 
 The two failure modes are deliberately not symmetric. `usePortfolio` fetches
 holdings per account in a `Promise.all`, and a rejected holdings call fails the
-whole query: `HoldingsCard` renders `ErrorState` with
+whole query: the Accounts page's `PositionsCard` renders `ErrorState` with
 `formatApiError` and a retry. Swallowing it per account (the previous
 `catch { return [] }`) silently dropped that account from the portfolio total,
 allocation and P&L, with a "no holdings" empty state as the only hint.
@@ -92,9 +92,16 @@ AccountService.liveBalanceEur(account)
 Return live portfolio value in EUR
 ```
 
-For Bourse Direct, if any position lacks a live EUR price, the method returns
-the last complete broker account total instead of a partial
-`cash + priced symbols` sum. `HoldingResponse` follows the same rule per
+For a provider-valued account (`providers::PROVIDER_VALUED`: Bourse Direct,
+BoursoBank, BNP Paribas, Hello bank!, Fortuneo and the employee savings plans;
+synced CORUM and Yomoni life contracts that state their own cost keep their total),
+if any position lacks a live EUR price, the method starts from the last complete
+broker account total instead of a partial `cash + priced symbols` sum, and moves
+it by how far each quoted position has gone from the broker's EUR value for it
+(`quantity x quote - provider_value_eur`). The account follows the market between
+syncs, and keeps everything the total holds that no line reports: the sync's
+rounding gap, an idle cash pocket, a typed statement. With no quote it is the
+total to the cent; a manual account keeps the total. `HoldingResponse` follows the same rule per
 position: Yahoo EUR value when available, otherwise the broker's reconciled EUR
 value. `currentPrice` remains tagged with its explicit `quoteCurrency`.
 
@@ -128,15 +135,15 @@ For each past date, both `total` and `invested` are read from `balance_snapshot`
 ## Gotchas / Pitfalls
 
 - **A CRYPTO account never takes a `/api/prices` quote**: `GET /api/prices` is keyed by bare ticker and sends a symbol CoinGecko does not map to Yahoo Finance, so a Finary wallet's 10 REG (RealToken, 10 EUR) came back at Regency Centers' share price and showed as 600 EUR. The holdings endpoint already prices a CRYPTO account crypto-only (`AccountService.quotesFor`), so both `useHoldingsWithLivePrices` and `usePortfolio` keep that value. A stock with the same ticker in another account still takes the live quote.
-- **The "Euros" line in `usePortfolio` adds up bank and savings accounts only** (`CASH_ACCOUNT_TYPES`, the same set as the holdings card's Cash tab). Debts, property and SCPI are not cash, and a Revolut pocket whose wallet is in the same cash list is left out because the wallet's balance already carries it. Summing every account that is neither holdings nor debt put a flat's value and each pocket a second time into that line.
+- **`usePortfolio` has no cash line**: it lists holdings and euro funds only. Its "Euros" line added up the current and savings accounts the Accounts page lists right above the positions, so the same money appeared twice on one screen; it also had no single account, so a sync of any of them had to be traced back through a list of ids to refresh the history. The euro fund of a PER or a synced assurance vie stays a line of its own: it is part of an investment account's value, not a bank balance.
 - **Prices are not persisted**: Live prices are only used for display. The DB `current_price` in `account_holding` is not updated — that still happens during sync.
 - **`useAccountHoldings` still exists**: The old hook is kept for the `usePortfolio` hook which fetches holdings for all accounts (portfolio view). Switching it to live prices would trigger many price API calls at once.
-- **No polling**: Prices refresh only on navigation (TanStack Query stale time of 2 min). There is no auto-refresh or polling interval.
+- **Refresh cadence**: Prices refresh on navigation, every 2 minutes while a holdings or portfolio screen stays mounted (`refetchInterval`), and when the app comes back to the foreground if their 2 min `staleTime` has elapsed. The dashboard summary and P&L (5 min), account lists (1 min), and account detail/positions (2 min) queries also refetch on that foreground return, gated by their stale times; fresh data is not fetched again. Focus refetching stays opt-in per query because the global default is off, so unrelated queries and form drafts are not refetched by focus. If a dashboard refresh fails, the page keeps the last figures and open forms mounted and offers a retry.
 - **Yahoo Finance is unofficial**: See [price-service.md](./price-service.md) gotchas. A stored quote is displayed only with its explicit `quoteCurrency`; it is never multiplied as EUR when that currency is unknown.
-- **Bourse Direct, Trade Republic and Finary write an EUR fallback**: `provider_value_eur` is accepted from a broker/aggregator that quotes in EUR — Bourse Direct as part of a fully reconciled snapshot, Trade Republic because its portfolio stream is EUR-denominated, Finary from `display_current_value` once its display currency is proven EUR. Connectors that expose native-currency values without an explicit `quoteCurrency` still return `null`.
+- **Brokers and aggregators write an EUR fallback**: `provider_value_eur` is accepted from a broker/aggregator that quotes in EUR — Bourse Direct, Fortuneo, BoursoBank and BNP Paribas as part of a fully reconciled snapshot, Trade Republic because its portfolio stream is EUR-denominated, Finary from `display_current_value` once its display currency is proven EUR. Connectors that expose native-currency values without an explicit `quoteCurrency` still return `null`.
 - **`liveBalanceEur()` falls back per holding**: when Yahoo has no live price, the holding is valued at `provider_value_eur` before being dropped. Dropping it is the last resort, and it is what makes the dashboard P&L wrong (see the asymmetry gotcha below).
-- **Value and invested must cover the same holdings**: `liveBalanceEur` may drop an unpriced holding, but `DashboardService` and `AccountService.calculateInvestedAmount` still count its full cost basis. Any holding dropped from the value side while its cost basis remains understates P&L by exactly that cost basis (GH issue #76). The `provider_value_eur` fallback closes this for Bourse Direct, Trade Republic and Finary; a connector that populates neither can still hit it.
-- **`AccountService.toResponse()` computes a live balance**: for Bourse Direct it falls back to the complete stored broker total if even one Yahoo price is unavailable.
+- **Value and invested must cover the same holdings**: `liveBalanceEur` may drop an unpriced holding, but `DashboardService` and `AccountService.calculateInvestedAmount` still count its full cost basis. Any holding dropped from the value side while its cost basis remains understates P&L by exactly that cost basis (GH issue #76). The `provider_value_eur` fallback closes this for the connectors that report it; a connector that populates neither can still hit it.
+- **`AccountService.toResponse()` computes a live balance**: for a provider-valued broker it starts from the complete stored broker total if even one Yahoo price is unavailable, moved by the quoted positions' change from the broker's line values; the bare total would freeze the account at its last sync.
 - **`liveBalanceEur()` triggers price lookups**: Each call fetches holdings then queries `PriceService` per ticker. Don't call in tight loops. The Dashboard pre-loads holdings into a map to avoid N+1; Goals calls it per-account in the goal's account list (typically small).
 - **The account detail page does not re-sum holdings**: it displays the backend's `currentBalanceEur`, avoiding disagreement with cash and broker fallback rules.
 
@@ -144,7 +151,9 @@ For each past date, both `total` and `invested` are read from `balance_snapshot`
 
 - `AccountServiceTest.liveBalanceEur_usesBrokerPositionValue_whenLivePriceIsUnavailable`
 - `hooks.test.tsx` covers a crypto token and a stock sharing the `REG` symbol, in both `useHoldingsWithLivePrices` and `usePortfolio`
-- `hooks.test.tsx` keeps debts, property and SCPI out of the `usePortfolio` Euros line and counts a listed pocket once
+- `hooks.test.tsx` checks that `usePortfolio` adds no line for current or savings accounts, and that a PER's lines add up to its own total
+- `frontend/src/features/foreground-refresh.test.tsx` covers the `visibilitychange` refetch of the dashboard, account and holdings queries, the fresh-data no-op, and an unrelated form draft left untouched
+- `DashboardPage.test.tsx` checks that an open account draft survives a failed refresh and a manual retry.
 - Manual: navigate to a PEA/CT account, verify `/api/prices` call in network tab and live prices in table
 - Manual: navigate to a Crypto account, verify no `/api/prices` call
 - Manual: navigate to a checking/savings account, verify no `/api/prices` call

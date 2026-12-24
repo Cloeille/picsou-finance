@@ -1,11 +1,17 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { ChristmasMode } from '@/lib/christmas'
 
 export type DateFormat = 'locale' | 'iso'
 
 interface AppState {
   sidebarCollapsed: boolean
   demoMode: boolean
+  /**
+   * The demo answers as an instance with every option on and a few things failing
+   * (`VITE_DEMO_EVERYTHING`, see `demo/everything.ts`), for a design review. Runtime only.
+   */
+  demoEverything: boolean
   /** True when the backend runs inside the local Desktop app (APP_DESKTOP_MODE=true). Runtime only. */
   desktopMode: boolean
   /** True when Desktop password lock is enabled on the backend. Runtime only. */
@@ -32,8 +38,13 @@ interface AppState {
   hideAmounts: boolean
   /** Local custom profile photos keyed by memberId (or "self"), stored as compact 192px data URLs. */
   profilePhotos: Record<string, string>
-  /** Latest What's New release version already opened by the user. */
-  lastSeenWhatsNewVersion: string | null
+  /**
+   * Release whose card the user closed. The card stays hidden for that version only and comes
+   * back with the next release.
+   */
+  dismissedWhatsNewVersion: string | null
+  /** The Christmas decor, on by default. It only shows in season (`lib/christmas`). */
+  christmasMode: ChristmasMode
   toggleSidebar: () => void
   setDemoMode: (enabled: boolean) => void
   setDesktopStatus: (desktopMode: boolean, desktopLockEnabled: boolean, legacyPostgresDetected?: boolean) => void
@@ -47,7 +58,16 @@ interface AppState {
   toggleHideAmounts: () => void
   setHideAmounts: (hidden: boolean) => void
   setProfilePhoto: (key: string, dataUrl: string | null) => void
-  markWhatsNewSeen: (version: string) => void
+  dismissWhatsNew: (version: string) => void
+  setChristmasMode: (mode: ChristmasMode) => void
+}
+
+/**
+ * The published demo: it serves no administrator alert, update or connector report, so the
+ * screens that show them stay closed. The everything-on demo serves them, and shows them.
+ */
+export function selectQuietDemo(state: Pick<AppState, 'demoMode' | 'demoEverything'>): boolean {
+  return state.demoMode && !state.demoEverything
 }
 
 /**
@@ -65,6 +85,7 @@ export const useAppStore = create<AppState>()(
     (set) => ({
       sidebarCollapsed: false,
       demoMode: import.meta.env.VITE_DEMO_MODE === 'true',
+      demoEverything: import.meta.env.VITE_DEMO_MODE === 'true' && import.meta.env.VITE_DEMO_EVERYTHING === 'true',
       desktopMode: false,
       desktopLockEnabled: false,
       legacyPostgresDetected: false,
@@ -76,7 +97,8 @@ export const useAppStore = create<AppState>()(
       telemetryConsentDismissed: false,
       hideAmounts: false,
       profilePhotos: {},
-      lastSeenWhatsNewVersion: null,
+      dismissedWhatsNewVersion: null,
+      christmasMode: 'snowing',
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setDemoMode: (enabled) => set({ demoMode: enabled }),
       setDesktopStatus: (desktopMode, desktopLockEnabled, legacyPostgresDetected) =>
@@ -103,7 +125,8 @@ export const useAppStore = create<AppState>()(
           else delete next[key]
           return { profilePhotos: next }
         }),
-      markWhatsNewSeen: (version) => set({ lastSeenWhatsNewVersion: version }),
+      dismissWhatsNew: (version) => set({ dismissedWhatsNewVersion: version }),
+      setChristmasMode: (christmasMode) => set({ christmasMode }),
     }),
     {
       name: 'picsou-app',
@@ -118,7 +141,8 @@ export const useAppStore = create<AppState>()(
         // a refresh away from showing everything.
         hideAmounts: s.hideAmounts,
         profilePhotos: s.profilePhotos,
-        lastSeenWhatsNewVersion: s.lastSeenWhatsNewVersion,
+        dismissedWhatsNewVersion: s.dismissedWhatsNewVersion,
+        christmasMode: s.christmasMode,
       }),
     }
   )

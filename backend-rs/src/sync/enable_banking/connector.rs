@@ -8,6 +8,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::balances::{self, AccountData, AccountDetails, AccountFetch, BalancesResponse, Scope};
 use super::entries::{self, TransactionsResponse};
@@ -499,11 +500,13 @@ pub async fn fetch_balances(
 }
 
 /// GET /accounts/{id}/transactions since date_from, following continuation_key for at most
-/// MAX_TRANSACTION_PAGES pages; hitting the cap keeps what was collected.
+/// MAX_TRANSACTION_PAGES pages; hitting the cap keeps what was collected. `account_currency` is
+/// the fallback for an entry the bank sends without a currency.
 pub async fn fetch_transactions(
     state: &AppState,
     external_account_id: &str,
     date_from: Option<NaiveDate>,
+    account_currency: Option<&str>,
 ) -> Result<entries::Fetched, EbError> {
     let mut collected = Vec::new();
     let mut continuation_key: Option<String> = None;
@@ -533,7 +536,7 @@ pub async fn fetch_transactions(
             .as_deref()
             .is_none_or(crate::ledger::sync_values::java_is_blank)
         {
-            let fetched = entries::fetched(collected);
+            let fetched = entries::fetched(collected, account_currency);
             // Never log amounts, descriptions or counterparties (financial PII).
             tracing::info!(
                 "Fetched {} transactions for account {} since {}",
@@ -544,7 +547,7 @@ pub async fn fetch_transactions(
             return Ok(fetched);
         }
     }
-    let mut fetched = entries::fetched(collected);
+    let mut fetched = entries::fetched(collected, account_currency);
     // A statement may go on in the pages left: none is read from a cut answer.
     fetched.statements.clear();
     tracing::warn!(
@@ -571,12 +574,30 @@ pub struct AspspResponse {
     pub maximum_consent_validity: Option<i64>,
 }
 
+// Only the picker folds accents. Broader matches could otherwise crowd the selected
+// bank out of the first 30 results when looking up its logo or consent duration.
+pub enum InstitutionQuery<'a> {
+    Search(&'a str),
+    Catalog(Option<&'a str>),
+}
+
+fn search_key(text: &str) -> String {
+    text.to_lowercase()
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
+}
+
 /// GET /aspsps, unfiltered by PSU type so business-only banks (Swan, Qonto) are listed too.
 pub async fn search_institutions(
     state: &AppState,
-    query: Option<&str>,
+    query: InstitutionQuery<'_>,
     country: Option<&str>,
 ) -> Result<Vec<InstitutionData>, EbError> {
+    let (query, key): (_, fn(&str) -> String) = match query {
+        InstitutionQuery::Search(text) => (Some(text), search_key),
+        InstitutionQuery::Catalog(name) => (name, str::to_lowercase),
+    };
     tracing::info!(
         "Searching institutions: query='{}' country='{}'",
         safe(query.unwrap_or("null")),
@@ -603,7 +624,7 @@ pub async fn search_institutions(
         .flatten()
         .collect();
     tracing::info!("Enable Banking returned {} ASPSPs", aspsps.len());
-    Ok(to_institutions(&aspsps, query, country))
+    Ok(to_institutions(&aspsps, query, country, key))
 }
 
 /// Personal whenever the bank offers it, then business, else the bank's own first value.
@@ -618,19 +639,20 @@ pub fn resolve_psu_type(psu_types: Option<&[String]>) -> String {
 
 /// Name filter (case-insensitive), PSU type resolution, then de-duplication by composite id:
 /// the same bank can be listed twice with different auth methods.
-pub fn to_institutions(
+fn to_institutions(
     aspsps: &[AspspResponse],
     query: Option<&str>,
     fallback_country: Option<&str>,
+    key: fn(&str) -> String,
 ) -> Vec<InstitutionData> {
-    let q = query.map(str::to_lowercase).unwrap_or_default();
+    let q = query.map(key).unwrap_or_default();
+    if q.is_empty() && query.is_some_and(|text| !text.is_empty()) {
+        // Combining marks alone have no searchable letters.
+        return Vec::new();
+    }
     let mut by_id: Vec<InstitutionData> = Vec::new();
     for a in aspsps {
-        if !q.is_empty()
-            && a.name
-                .as_deref()
-                .is_none_or(|n| !n.to_lowercase().contains(&q))
-        {
+        if !q.is_empty() && a.name.as_deref().is_none_or(|n| !key(n).contains(&q)) {
             continue;
         }
         let country = a.country.as_deref().or(fallback_country);

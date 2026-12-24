@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  Bank,
-  ArrowsClockwise,
-  DeviceMobile,
-} from '@phosphor-icons/react'
+import { Bank, DeviceMobile } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
-import { Label } from "@/components/ui/label"
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
+import { Text } from "@astryxdesign/core/Text"
+import { Token } from "@astryxdesign/core/Token"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
+import { ConnectorKeypad } from "./ConnectorKeypad"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import { lbpApi } from "@/features/sync/api"
@@ -32,8 +23,8 @@ import { useSidecarErrors, formatCountdown, isLostRequest } from "@/features/syn
 import { useAppStore } from "@/stores/app-store"
 
 /**
- * `KEYPAD` is a pop-up showing the bank's virtual keypad: the user reads the
- * pad and clicks their own digits. Picsou never stores the password; it only
+ * `KEYPAD` shows the bank's virtual keypad in place of the form: the user reads
+ * the pad and clicks their own digits. Picsou never stores the password; it only
  * holds the shuffled labels and the clicked positions in transit (together
  * password-equivalent), and keeps the positions in component state until Validate.
  * `AWAITING_APP` has no form: the bank pushes a Sécur'Pass notification and the
@@ -226,7 +217,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   }, [authState])
 
   // The pad is stable for a short time only: once it is out of date nothing may
-  // be sent, so the pop-up closes and everything the user clicked is dropped.
+  // be sent, so the keypad goes away and everything the user clicked is dropped.
   // The countdown is recomputed from an absolute deadline, so a suspended or
   // backgrounded tab shows the true remaining time when it resumes.
   useEffect(() => {
@@ -371,42 +362,23 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     }
   }
 
-  if (status.isLoading)
-    return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
-  const showForm = !connected && authState !== "AWAITING_APP"
+  const keypadUp = authState === "KEYPAD" && pad !== null
+  const showForm = !connected && authState !== "AWAITING_APP" && !keypadUp
   const pending =
     authState === "SUBMITTING" || authState === "KEYPAD" || authState === "SENDING_KEYPAD"
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={
-              connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined
-            }
-            variant={connected ? "default" : "outline"}
-          >
-            {connected
-              ? t("sync.lbp.sessionActive")
-              : t("sync.lbp.noSession")}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">{t("sync.lbp.scope")}</p>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED"
-                ? t("sync.lbp.queued")
-                : t("sync.lbp.syncing")}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              {t("sync.lbp.syncSuccess")}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={connected} activeLabel={t("sync.lbp.sessionActive")} scope={t("sync.lbp.scope")}>
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t("sync.lbp.queued") : t("sync.lbp.syncing")}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">{t("sync.lbp.syncSuccess")}</ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -433,24 +405,18 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
           />
 
           {connected && (status.data?.unsupported.length ?? 0) > 0 && (
-            <Card size="sm">
-              <CardContent className="space-y-2">
-                <p className="text-sm font-medium">{t("sync.lbp.unsupportedTitle")}</p>
-                <p className="text-sm text-muted-foreground">
-                  {t("sync.lbp.unsupportedHint")}
-                </p>
-                {/* Family code only: the contract id is never shown. */}
-                <ul className="flex flex-wrap gap-2">
-                  {status.data?.unsupported.map((contract, index) => (
-                    <li key={`${contract.familyCode}-${index}`}>
-                      <Badge variant="outline">
-                        <span>{contract.familyCode}</span>
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
+            <ConnectorSection className="gap-2">
+              <Text weight="medium">{t("sync.lbp.unsupportedTitle")}</Text>
+              <Text type="supporting" color="secondary">{t("sync.lbp.unsupportedHint")}</Text>
+              {/* Family code only: the contract id is never shown. */}
+              <ul className="flex flex-wrap gap-2">
+                {status.data?.unsupported.map((contract, index) => (
+                  <li key={`${contract.familyCode}-${index}`}>
+                    <Token label={contract.familyCode} />
+                  </li>
+                ))}
+              </ul>
+            </ConnectorSection>
           )}
         </>
       )}
@@ -459,141 +425,66 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         <form
           // submit() checks the identifier and shows the bank's translated length limits.
           noValidate
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             void submit()
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <ConnectorField
-                id="lbp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.lbp.customerId")}
-                minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerIdValue} onChange={setCustomerId}
-              />
-              <div className="flex items-start gap-2">
-                <input
-                  id="lbp-remember-identifier"
-                  type="checkbox"
-                  checked={rememberValue}
-                  onChange={(event) => setRememberIdentifier(event.target.checked)}
-                  className="mt-1 size-4 shrink-0 accent-primary"
-                />
-                <div className="space-y-0.5">
-                  <Label htmlFor="lbp-remember-identifier" className="text-sm font-normal">
-                    {t("sync.lbp.rememberIdentifier")}
-                  </Label>
-                  <p className="text-sm text-muted-foreground">
-                    {desktopMode ? t("sync.lbp.rememberIdentifierHintDesktop") : t("sync.lbp.rememberIdentifierHint")}
-                  </p>
-                </div>
-              </div>
-              <ConnectorSubmit
-                busy={pending} label={t("sync.lbp.connect")} busyLabel={t("sync.lbp.connecting")}
-              />
-            </CardContent>
-          </Card>
+          <ConnectorField
+            id="lbp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.lbp.customerId")}
+            minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerIdValue} onChange={setCustomerId}
+          />
+          <CheckboxInput
+            id="lbp-remember-identifier"
+            label={t("sync.lbp.rememberIdentifier")}
+            description={desktopMode ? t("sync.lbp.rememberIdentifierHintDesktop") : t("sync.lbp.rememberIdentifierHint")}
+            value={rememberValue}
+            onChange={setRememberIdentifier}
+          />
+          <ConnectorSubmit
+            busy={pending} label={t("sync.lbp.connect")} busyLabel={t("sync.lbp.connecting")}
+          />
         </form>
       )}
 
-      {!connected && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t("sync.lbp.securPassPrompt")}</p>
-              <p className="text-sm text-muted-foreground">
-                {t("sync.lbp.securPassHint")}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {t("sync.lbp.countdownLabel")}{" "}
-                <span data-testid="lbp-countdown" className="tabular-nums font-medium">
-                  {formatCountdown(secondsLeft)}
-                </span>
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+      {keypadUp && pad && (
+        <ConnectorKeypad
+          testIdPrefix="lbp"
+          title={t("sync.lbp.keypad.title")}
+          description={t("sync.lbp.keypad.description")}
+          columns={pad.columns}
+          // The ten shuffled digit labels. The user clicks their own digits; only the clicked
+          // positions leave this component.
+          keys={pad.keys}
+          keyLabel={(index) => pad.keys[index]}
+          enteredCount={positions.length}
+          enteredLabel={t("sync.lbp.keypad.entered", { count: positions.length })}
+          countdownLabel={t("sync.lbp.keypad.countdownLabel")}
+          secondsLeft={keypadSecondsLeft}
+          canValidate={positions.length >= MIN_POSITIONS && positions.length <= MAX_POSITIONS}
+          onPress={pressKey}
+          onClear={() => setPositions([])}
+          onCancel={cancelKeypad}
+          onValidate={() => void validateKeypad()}
+          labels={{
+            cancel: t("sync.lbp.keypad.cancel"),
+            clear: t("sync.lbp.keypad.clear"),
+            validate: t("sync.lbp.keypad.validate"),
+          }}
+        />
       )}
-      <Dialog
-        open={authState === "KEYPAD"}
-        onOpenChange={(open) => {
-          if (!open) cancelKeypad()
-        }}
-      >
-        <DialogContent
-          showCloseButton={false}
-          className="sm:max-w-md"
-          onInteractOutside={(event) => event.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle>{t("sync.lbp.keypad.title")}</DialogTitle>
-            <DialogDescription>{t("sync.lbp.keypad.description")}</DialogDescription>
-          </DialogHeader>
-          {pad && (
-            <>
-              {/* The ten shuffled digit labels. The user clicks his own digits; only
-                  the clicked positions leave this component. */}
-              <div
-                data-testid="lbp-keypad-grid"
-                className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(${pad.columns}, minmax(0, 1fr))` }}
-              >
-                {pad.keys.map((key, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    aria-label={key}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-2xl font-semibold hover:bg-muted"
-                    onClick={() => pressKey(index)}
-                  >
-                    {key}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <div
-                  data-testid="lbp-keypad-dots"
-                  role="img"
-                  aria-label={t("sync.lbp.keypad.entered", { count: positions.length })}
-                  className="flex min-h-4 flex-wrap items-center gap-1.5"
-                >
-                  {positions.map((_, index) => (
-                    <span key={index} data-dot className="size-2.5 rounded-full bg-foreground" />
-                  ))}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {t("sync.lbp.keypad.countdownLabel")}{" "}
-                  <span data-testid="lbp-keypad-countdown" className="tabular-nums font-medium">
-                    {formatCountdown(keypadSecondsLeft)}
-                  </span>
-                </p>
-              </div>
-              <DialogFooter className="gap-2">
-                <Button type="button" variant="outline" onClick={cancelKeypad}>
-                  {t("sync.lbp.keypad.cancel")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={positions.length === 0}
-                  onClick={() => setPositions([])}
-                >
-                  {t("sync.lbp.keypad.clear")}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={positions.length < MIN_POSITIONS || positions.length > MAX_POSITIONS}
-                  onClick={() => void validateKeypad()}
-                >
-                  {t("sync.lbp.keypad.validate")}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+
+      {!connected && authState === "AWAITING_APP" && (
+        <ConnectorWaiting icon={DeviceMobile} title={t("sync.lbp.securPassPrompt")} hint={t("sync.lbp.securPassHint")}>
+          <Text type="supporting" color="secondary">
+            {t("sync.lbp.countdownLabel")}{" "}
+            <span data-testid="lbp-countdown" className="font-medium tabular-nums">
+              {formatCountdown(secondsLeft)}
+            </span>
+          </Text>
+        </ConnectorWaiting>
+      )}
 
       <ConfirmDialog
         open={confirmingDisconnect}

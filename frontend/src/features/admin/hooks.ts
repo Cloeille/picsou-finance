@@ -1,4 +1,5 @@
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation } from '@tanstack/react-query'
+import { ANY_PROFILE } from '@/features/family/profile-switch'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { adminApi } from './api'
 import { telemetryKeys } from '@/features/telemetry/hooks'
@@ -95,6 +96,7 @@ export function useUpdateAi() {
 export function useUpdateTelemetry() {
   return useInvalidatingMutation({
     mutationFn: (enabled: boolean) => adminApi.updateTelemetry(enabled),
+    meta: ANY_PROFILE,
     invalidates: [adminKeys.settings(), telemetryKeys.config()],
     awaitRefresh: true,
   })
@@ -112,11 +114,15 @@ export function useListAiModels() {
   })
 }
 
-export function useAiCalls(limit: number, offset: number) {
+/** One page of the categorisation request log, read only while its panel is open. */
+export function useAiCalls(limit: number, offset: number, enabled = true) {
   return useQuery({
     queryKey: [...adminKeys.all, 'ai-calls', limit, offset],
     queryFn: () => adminApi.listAiCalls(limit, offset),
     staleTime: 10_000,
+    enabled,
+    // Turning a page keeps the previous one in place until the next arrives, so the list never blanks.
+    placeholderData: keepPreviousData,
   })
 }
 

@@ -33,6 +33,12 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', async (original) => {
+  const sonner = await original<typeof import('sonner')>()
+  return { ...sonner, toast: Object.assign(vi.fn(), sonner.toast, { error: toastError }) }
+})
+
 const mockGetInstanceStatus = vi.hoisted(() => vi.fn())
 vi.mock('@/features/admin/api', () => ({
   adminApi: { getInstanceStatus: mockGetInstanceStatus },
@@ -58,7 +64,7 @@ const { useDesktopUpdateStore } = await import('@/stores/desktop-update-store')
 type StatusListener = (event: { payload: DesktopUpdateStatus }) => void
 
 function installMockTauri(
-  invokeImpl: (cmd: string) => Promise<unknown>,
+  invokeImpl: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
   options?: {
     listenImpl?: (event: string, handler: StatusListener) => Promise<() => unknown>
   },
@@ -189,10 +195,12 @@ describe('DesktopUpdateBanner', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'desktop.update.install' }))
     await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('install_desktop_update'))
-    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeDisabled()
+    // Astryx keeps a button that may not be pressed focusable and says so with aria-disabled.
+    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toHaveAttribute('aria-disabled', 'true')
+    // No Close while the installer runs: hiding the banner would hide the only sign of it.
+    expect(screen.queryByRole('button', { name: 'common.close' })).not.toBeInTheDocument()
 
-    // When an install fails, the shell emits installing: false so both Install and Close re-enable.
+    // When an install fails, the shell emits installing: false so Install and Close come back.
     act(() => {
       tauri.emit({
         enabled: true,
@@ -203,8 +211,8 @@ describe('DesktopUpdateBanner', () => {
         error: null,
       })
     })
-    expect(screen.getByRole('button', { name: 'desktop.update.install' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'desktop.update.install' })).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('button', { name: 'common.close' })).not.toHaveAttribute('aria-disabled')
 
     // Dismissing hides 1.4.0 persistently, but a later 1.5.0 reappears.
     fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
@@ -433,8 +441,8 @@ describe('DesktopUpdateBanner', () => {
     const installBtn = await screen.findByRole('button', { name: 'desktop.update.install' })
     fireEvent.click(installBtn)
     await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('install_desktop_update'))
-    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'desktop.update.installing' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: 'common.close' })).not.toBeInTheDocument()
 
     act(() => {
       tauri.emit({
@@ -448,8 +456,8 @@ describe('DesktopUpdateBanner', () => {
     })
 
     const retryBtn = screen.getByRole('button', { name: 'desktop.update.install' })
-    expect(retryBtn).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'common.close' })).toBeEnabled()
+    expect(retryBtn).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('button', { name: 'common.close' })).not.toHaveAttribute('aria-disabled')
 
     // Retrying invokes install_desktop_update a second time.
     fireEvent.click(retryBtn)
@@ -498,8 +506,9 @@ describe('DesktopUpdateBanner', () => {
     await waitFor(() => {
       const installButtons = screen.getAllByRole('button', { name: 'desktop.update.install' })
       expect(installButtons).toHaveLength(2)
+      // The banner's Astryx button says it with aria-disabled, the Settings one with disabled.
       for (const btn of installButtons) {
-        expect(btn).toBeDisabled()
+        expect(btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true').toBe(true)
       }
     })
 
@@ -635,6 +644,67 @@ describe('SettingsPage System tab desktop updater', () => {
     vi.restoreAllMocks()
   })
 
+  function renderSystemTab(nightly: boolean | null, saveChannel: () => Promise<void> = () => Promise.resolve()) {
+    const status = {
+      enabled: true,
+      currentVersion: '1.3.16',
+      availableVersion: null as string | null,
+      checked: true,
+      installing: false,
+      error: null,
+    }
+    const tauri = installMockTauri((cmd) => {
+      if (cmd === 'get_desktop_update_status') return Promise.resolve(status)
+      if (cmd === 'get_desktop_nightly') return Promise.resolve(nightly)
+      if (cmd === 'set_desktop_nightly') return saveChannel()
+      if (cmd === 'check_desktop_update') {
+        return Promise.resolve({ ...status, availableVersion: '1.3.17-nightly.202612231016' })
+      }
+      return Promise.reject(new Error(`unexpected command: ${cmd}`))
+    })
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <MemoryRouter initialEntries={['/settings?tab=system']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return tauri
+  }
+
+  it('joins the nightly channel and offers its version at once', async () => {
+    const tauri = renderSystemTab(false)
+    const nightly = await screen.findByRole('switch', { name: 'desktop.update.nightly' })
+    expect(nightly).not.toBeChecked()
+
+    fireEvent.click(nightly)
+    expect(await screen.findByText('whatsNew.updateAvailable:v1.3.17-nightly.202612231016')).toBeInTheDocument()
+    expect(nightly).toBeChecked()
+    // Saved before the check, which reads the channel.
+    expect(tauri.invoke.mock.calls.slice(-2)).toEqual([
+      ['set_desktop_nightly', { enabled: true }],
+      ['check_desktop_update'],
+    ])
+  })
+
+  it('puts the nightly switch back when the choice is not saved', async () => {
+    const tauri = renderSystemTab(true, () => Promise.reject(new Error('read-only folder')))
+    const nightly = await screen.findByRole('switch', { name: 'desktop.update.nightly' })
+    expect(nightly).toBeChecked()
+
+    fireEvent.click(nightly)
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('desktop.update.nightlyNotSaved'))
+    expect(nightly).toBeChecked()
+    expect(tauri.invoke).not.toHaveBeenCalledWith('check_desktop_update')
+  })
+
+  it('has no nightly switch in a build without a nightly channel', async () => {
+    const tauri = renderSystemTab(null)
+    await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('get_desktop_nightly'))
+    expect(await screen.findByText('whatsNew.upToDate')).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'desktop.update.nightly' })).not.toBeInTheDocument()
+  })
+
   it('checks via Tauri, shows checking -> up to date -> available with install, and skips backend instance status', async () => {
     let resolveCheck!: (status: DesktopUpdateStatus) => void
     const tauri = installMockTauri((cmd) => {
@@ -672,7 +742,8 @@ describe('SettingsPage System tab desktop updater', () => {
 
     // First click: checking -> up to date
     fireEvent.click(checkBtn)
-    expect(await screen.findByRole('button', { name: 'desktop.update.checking' })).toBeDisabled()
+    // Astryx holds a busy button with aria-disabled: a second press does nothing.
+    expect(await screen.findByRole('button', { name: 'desktop.update.checking' })).toHaveAttribute('aria-disabled', 'true')
 
     await act(async () => {
       resolveCheck({

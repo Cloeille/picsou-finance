@@ -2,7 +2,7 @@
 //! (all or nothing), and its write: holdings, the ledger (reconciled by id when every row has one,
 //! else the trailing window), the day's snapshot and the history reconstructed before it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::writer::{self, Recognition, Recognitions, Upsert};
+use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
@@ -24,14 +24,17 @@ use crate::connectors::sidecar::{
     SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
-use crate::ledger::model::{Account, AccountType, HoldingDraft, NewTransaction, TransactionType};
+use crate::ledger::model::{
+    Account, AccountType, HoldingDraft, NewTransaction, Transaction as StoredTransaction,
+    TransactionType,
+};
 use crate::ledger::providers::FORTUNEO as PROVIDER;
-use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{
     clean, java_trim, limit, money_close, sum_complete, weighted_average,
 };
-use crate::ledger::{holdings, members, snapshots, transactions};
+use crate::ledger::transactions::StoredByContent;
+use crate::ledger::{holdings, members, reconstruct, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(120);
@@ -142,7 +145,9 @@ fn client(state: &AppState) -> SidecarClient {
 }
 
 fn template() -> SyncTemplate<Strategy> {
-    SyncTemplate::new(BANK, Strategy, false)
+    // Lock the member row during commit so post-commit history reconstruction serializes
+    // cleanly with concurrent Fortuneo imports for the same member.
+    SyncTemplate::new(BANK, Strategy, true)
 }
 
 pub struct Strategy;
@@ -190,6 +195,54 @@ impl SyncStrategy for Strategy {
             upsert_account(state, conn, data, job.member_id, synced_at).await?;
         }
         Ok(())
+    }
+
+    async fn after_commit(&self, state: &AppState, job: &SyncJob, prepared: &Vec<PreparedAccount>) {
+        // Only reconstruct accounts whose synced ledger is complete: when Fortuneo omits stable
+        // transaction ids, `sync_transactions` falls back to a 90-day rolling window, and a
+        // truncated ledger must never be back-propagated into balance curves. Scope the sweep to
+        // Fortuneo's own synced accounts so other sources' accounts on the same member (such as
+        // 90-day Enable Banking feeds) are never touched.
+        // An empty transaction list passes `all()` vacuously; Fortuneo returning no rows leaves
+        // the stored ledger unchanged, so such an account must not be reconstructed.
+        let complete_external_ids: Vec<String> = prepared
+            .iter()
+            .filter(|data| {
+                !data.transactions.is_empty()
+                    && data.transactions.iter().all(|tx| tx.external_id.is_some())
+            })
+            .map(|data| data.external_id.clone())
+            .collect();
+        if complete_external_ids.is_empty() {
+            return;
+        }
+        let account_ids: Vec<i64> = match crate::db::query_scalar(
+            "SELECT id FROM account \
+             WHERE member_id = $1 AND deleted_at IS NULL AND is_manual = false \
+               AND requisition_id IS NULL AND external_account_id = ANY($2) \
+             ORDER BY id",
+        )
+        .bind(job.member_id)
+        .bind(&complete_external_ids)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::warn!(
+                    "Fortuneo history reconstruction could not resolve synced accounts (member={}): {e}",
+                    job.member_id
+                );
+                return;
+            }
+        };
+        if let Err(e) = reconstruct::reconstruct_accounts(state, job.member_id, &account_ids).await
+        {
+            tracing::warn!(
+                "Fortuneo history reconstruction failed (member={}): {e}",
+                job.member_id
+            );
+        }
     }
 
     fn describe(&self, prepared: &Vec<PreparedAccount>) -> String {
@@ -550,57 +603,134 @@ fn invested_amount(
     invested
 }
 
-/// A year of daily prices for every instrument the import holds or traded, sold-out lines
-/// included, so the reconstruction has something to value its days with. Outside any
-/// transaction, and never fatal: the prices draw the history, they are not the import.
+/// Daily prices for every instrument the import holds or traded, sold-out lines included, so the
+/// reconstruction has something to value its days with. As the IBKR sync does, each instrument is
+/// asked from its own first operation, not a trailing year: the replay walks from the first trade,
+/// and a day with a held line it cannot price is not drawn. The operations are the ones this
+/// response carries and the ones already stored for the account, within its own account: an
+/// empty answer (or one without stable ids) is not reconstructed (`after_commit`), but
+/// its prices are fetched for the next sync that returns operations. A held line
+/// no operation names is asked from the account's first operation on an instrument, a year back
+/// when the account has none. Outside any transaction, and never fatal:
+/// the prices draw the history, they are not the import.
 async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_id: i64) {
-    let mut tickers = BTreeSet::new();
-    let mut add = |ticker: Option<&str>| {
-        if let Some(ticker) = ticker.filter(|t| !t.trim().is_empty()) {
-            tickers.insert(ticker.trim().to_owned());
-        }
+    let year_ago = {
+        let today = state.clock.today();
+        today.checked_sub_months(Months::new(12)).unwrap_or(today)
     };
+    let mut first: BTreeMap<String, NaiveDate> = BTreeMap::new();
+    let mut conn = state.db.pool_handle();
     for account in prepared {
-        for position in &account.positions {
-            add(Some(&position.ticker));
-        }
+        // Per account: a line held here is never dated by another account's trades of it.
+        let mut own: BTreeMap<String, NaiveDate> = BTreeMap::new();
         for tx in &account.transactions {
-            add(tx.ticker.as_deref());
+            if let Some(ticker) = tx.ticker.as_deref() {
+                note_first_day(&mut own, ticker, tx.date);
+            }
+        }
+        // Cash accounts hold no instrument: their stored rows cannot date one.
+        if matches!(
+            account.account_type,
+            AccountType::Pea | AccountType::CompteTitres
+        ) {
+            match stored_operations(&mut conn, &account.external_id, member_id).await {
+                Ok(stored) => {
+                    for (ticker, day) in stored {
+                        note_first_day(&mut own, &ticker, day);
+                    }
+                }
+                Err(e) => tracing::warn!(
+                    "Fortuneo: stored operations not read for the price backfill: {e}"
+                ),
+            }
+        }
+        let opened = own.values().min().copied().unwrap_or(year_ago);
+        for position in &account.positions {
+            // A position and its trades resolve their ISIN through the same resolver, so they
+            // share their ticker.
+            let day = own
+                .get(&position.ticker.trim().to_uppercase())
+                .copied()
+                .unwrap_or(opened);
+            note_first_day(&mut own, &position.ticker, day);
+        }
+        for (key, day) in own {
+            note_first_day(&mut first, &key, day);
         }
     }
-    // A line that follows another instrument's price (#1034) needs that instrument's history.
-    match crate::accounts::price_alias::aliases_of(&state.db, member_id).await {
+    // A line that follows another instrument's price (#1034) needs that instrument's history from
+    // the line's first day.
+    match crate::accounts::price_alias::aliases_of(&mut conn, member_id).await {
         Ok(aliases) => {
-            let targets: Vec<String> = tickers
+            let followed: Vec<(String, NaiveDate)> = first
                 .iter()
-                .filter_map(|t| aliases.get(&t.to_uppercase()).cloned())
+                .filter_map(|(ticker, day)| {
+                    aliases.get(ticker).map(|target| (target.clone(), *day))
+                })
                 .collect();
-            tickers.extend(targets);
+            for (target, day) in followed {
+                note_first_day(&mut first, &target, day);
+            }
         }
         Err(e) => tracing::warn!("Fortuneo price aliases unavailable for the backfill: {e}"),
     }
-    if tickers.is_empty() {
-        return;
+    // One backfill per first day: from one earlier start, an instrument first traded later would
+    // never read as covered and would be fetched again on every sync.
+    let mut by_start: BTreeMap<NaiveDate, BTreeSet<String>> = BTreeMap::new();
+    for (ticker, day) in first {
+        by_start.entry(day).or_default().insert(ticker);
     }
-    let today = state.clock.today();
-    let from = today.checked_sub_months(Months::new(12)).unwrap_or(today);
-    match state
-        .connectors
-        .seams
-        .price_backfill
-        .backfill(&tickers, from)
-        .await
-    {
-        Ok(saved) => tracing::info!(
-            "Fortuneo backfilled {saved} price(s) for {} instrument(s)",
-            tickers.len()
-        ),
-        Err(e) => {
-            tracing::warn!(
+    for (from, tickers) in by_start {
+        match state
+            .connectors
+            .seams
+            .price_backfill
+            .backfill(&tickers, from)
+            .await
+        {
+            Ok(saved) => tracing::info!(
+                "Fortuneo backfilled {saved} price(s) for {} instrument(s)",
+                tickers.len()
+            ),
+            Err(e) => tracing::warn!(
                 "Fortuneo price backfill failed; the reconstructed history will be shorter: {e}"
-            );
+            ),
         }
     }
+}
+
+/// The ticker and date of each synced operation on an instrument already stored for the
+/// member's account with this provider id; none when the account is new.
+async fn stored_operations(
+    conn: &mut DbHandle<'_>,
+    external_id: &str,
+    member_id: i64,
+) -> sqlx::Result<Vec<(String, NaiveDate)>> {
+    let Some(account) =
+        crate::ledger::accounts::find_by_external_id_and_member(&mut *conn, external_id, member_id)
+            .await?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        transactions::find_synced_by_account(&mut *conn, account.id, None)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.ticker.map(|ticker| (ticker, row.date)))
+            .collect(),
+    )
+}
+
+/// Keys are upper-cased, as the backfill and the alias table store them.
+fn note_first_day(first: &mut BTreeMap<String, NaiveDate>, ticker: &str, day: NaiveDate) {
+    let ticker = ticker.trim().to_uppercase();
+    if ticker.is_empty() {
+        return;
+    }
+    first
+        .entry(ticker)
+        .and_modify(|first| *first = (*first).min(day))
+        .or_insert(day);
 }
 
 fn color_for(account_type: AccountType) -> &'static str {
@@ -665,17 +795,9 @@ async fn upsert_account(
         now,
     )
     .await?;
-    // A sync writes one point dated today; the ledger just imported establishes the days before.
-    reconstruct::reconstruct(
-        conn,
-        &saved,
-        &*state.ledger.prices,
-        data.balance_eur,
-        today,
-        now,
-        state.clock.zone(),
-    )
-    .await?;
+    // A sync writes one point dated today; `Strategy::after_commit` rebuilds the days before from
+    // the synced ledger in its own transaction so a reconstruction failure never rolls back the
+    // import.
     Ok(())
 }
 
@@ -763,43 +885,68 @@ async fn reconcile_full_history(
             obsolete.push(row);
         }
     }
-    // An obsolete row is often the same payment re-sent with an id it lacked before.
-    let mut recognised = Recognitions::of(&obsolete);
+    // An obsolete row is often the same payment sent again with an id it lacked before: it takes
+    // the id, and keeps what it carries.
+    let mut obsolete = StoredByContent::of(obsolete);
     let mut upserts = Vec::with_capacity(order.len());
     for id in order {
         let tx = reported[id];
-        match stored_by_id.remove(id) {
-            None => {
-                let mut row = new_row(account, tx);
-                recognised.restore_on(&mut row, dividend_categories);
-                upserts.push(Upsert::Insert(Box::new(row)));
-            }
-            Some(mut row) => {
-                let recognition = Recognition::of(&row);
-                row.date = tx.date;
-                row.description = description_of(tx);
-                row.amount = tx.amount;
-                row.category.clone_from(&tx.category);
-                row.kind.clone_from(&tx.kind);
-                row.tx_type = tx.tx_type;
-                row.ticker.clone_from(&tx.ticker);
-                row.name = instrument_name_of(tx);
-                row.quantity = tx.quantity;
-                row.price_per_unit = tx.unit_price;
-                row.fees = tx.fees;
-                if let Some(recognition) = recognition {
-                    recognition.restore_on(&mut row, dividend_categories);
-                }
-                upserts.push(Upsert::Update(Box::new(row)));
-            }
-        }
+        let stored = stored_by_id
+            .remove(id)
+            .or_else(|| obsolete.take(tx.date, tx.amount, &description_of(tx)));
+        upserts.push(upsert_of(account, stored, tx, dividend_categories));
     }
-    writer::reconcile_history(conn, &obsolete, &upserts, now).await?;
+    writer::reconcile_history(conn, &obsolete.left(), &upserts, now).await?;
     Ok(())
 }
 
+/// The write of a reported operation: the stored row brought up to date where it stands, or a new
+/// one.
+fn upsert_of(
+    account: &Account,
+    stored: Option<StoredTransaction>,
+    tx: &PreparedTransaction,
+    dividend_categories: &HashSet<i64>,
+) -> Upsert {
+    let Some(mut row) = stored else {
+        let mut row = new_row(account, tx);
+        row.budget_neutral = writer::is_internal(account.account_type, &row);
+        return Upsert::Insert(Box::new(row));
+    };
+    let read_category = row.category_id;
+    let recognition = Recognition::of(&row);
+    let was_internal = writer::is_internal(account.account_type, &row);
+    row.external_id.clone_from(&tx.external_id);
+    row.date = tx.date;
+    row.description = description_of(tx);
+    row.amount = tx.amount;
+    row.category.clone_from(&tx.category);
+    row.kind.clone_from(&tx.kind);
+    row.tx_type = tx.tx_type;
+    row.ticker.clone_from(&tx.ticker);
+    row.name = instrument_name_of(tx);
+    row.quantity = tx.quantity;
+    row.price_per_unit = tx.unit_price;
+    row.fees = tx.fees;
+    if let Some(recognition) = recognition {
+        recognition.restore_on(&mut row, dividend_categories);
+    }
+    // Rows stored before the flag was written get it here. A row filed by hand keeps
+    // its place, and a flag this rule did not set is never cleared.
+    if writer::is_internal(account.account_type, &row) {
+        row.budget_neutral |= !row.category_manual;
+    } else if was_internal {
+        row.budget_neutral = false;
+    }
+    Upsert::Update {
+        row: Box::new(row),
+        read_category,
+    }
+}
+
 /// Replaces the trailing window of synced rows, keeping older history and manual rows; only what
-/// falls inside the window is inserted, or every older row would be appended again each sync.
+/// falls inside the window is inserted, or every older row would be appended again each sync. An
+/// operation sent again is the stored row, told by its day, amount and label.
 async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -809,17 +956,20 @@ async fn replace_recent_transactions(
     dividend_categories: &HashSet<i64>,
 ) -> JobResult<()> {
     let cutoff = today - Days::new(TRANSACTION_WINDOW_DAYS);
-    let replaced =
-        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?;
-    let mut recognised = Recognitions::of(&replaced);
-    let mut to_insert = Vec::new();
+    let mut stored = StoredByContent::of(
+        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?,
+    );
+    let mut upserts = Vec::new();
     for tx in rows.iter().filter(|tx| tx.date >= cutoff) {
-        let mut row = new_row(account, tx);
-        row.external_id = None;
-        recognised.restore_on(&mut row, dividend_categories);
-        to_insert.push(row);
+        // Some of these rows carry an id and others none: none is stored.
+        let tx = PreparedTransaction {
+            external_id: None,
+            ..tx.clone()
+        };
+        let row = stored.take(tx.date, tx.amount, &description_of(&tx));
+        upserts.push(upsert_of(account, row, &tx, dividend_categories));
     }
-    writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;
+    writer::reconcile_history(conn, &stored.left(), &upserts, now).await?;
     Ok(())
 }
 

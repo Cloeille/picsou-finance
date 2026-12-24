@@ -22,6 +22,27 @@ function renderHeader(
   )
 }
 
+describe('PageHeader title', () => {
+  it('prints only the title, without the date it used to carry', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-07-06T12:00:00Z'))
+    try {
+      const { container } = render(<PageHeader title="Budget" />)
+
+      expect(container).toHaveTextContent(/^Budget$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('prints a surtitle when the page has one', () => {
+    render(<PageHeader surtitle="Checking · Example Bank" title="Main account" />)
+
+    expect(screen.getByText('Checking · Example Bank')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Main account' })).toBeInTheDocument()
+  })
+})
+
 describe('PageHeader back control', () => {
   it('omits the back link when the back prop is not passed', () => {
     render(<PageHeader title="Dashboard" />)

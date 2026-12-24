@@ -34,7 +34,19 @@ pub struct PendingLease<T> {
 
 struct PendingMap<T> {
     entries: HashMap<String, PendingEntry<T>>,
+    /// The attempts out on a lease, with their creation times. A lease missing here was cancelled
+    /// while its code was being checked, so it is not parked again.
+    leased: HashMap<String, DateTime<Utc>>,
     sweeper_active: bool,
+}
+
+impl<T> PendingMap<T> {
+    fn sweep(&mut self, now: DateTime<Utc>, ttl: Duration) {
+        self.entries
+            .retain(|_, entry| is_live(now, entry.created_at, ttl));
+        self.leased
+            .retain(|_, created_at| is_live(now, *created_at, ttl));
+    }
 }
 
 /// Thread-safe in-memory store for pending authentication attempts between `/initiate` and `/complete`.
@@ -69,6 +81,7 @@ impl<T: Send + 'static> PendingStore<T> {
             clock,
             state: Arc::new(Mutex::new(PendingMap {
                 entries: HashMap::new(),
+                leased: HashMap::new(),
                 sweeper_active: false,
             })),
             wake: Arc::new(Notify::new()),
@@ -96,9 +109,7 @@ impl<T: Send + 'static> PendingStore<T> {
                     };
                     let mut guard = state.lock().await;
                     let now = clock.now();
-                    guard
-                        .entries
-                        .retain(|_, entry| is_live(now, entry.created_at, ttl));
+                    guard.sweep(now, ttl);
                     let earliest = guard
                         .entries
                         .values()
@@ -126,17 +137,13 @@ impl<T: Send + 'static> PendingStore<T> {
     pub async fn expire(&self) {
         let now = self.clock.now();
         let mut guard = self.state.lock().await;
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.sweep(now, self.ttl);
     }
 
     pub async fn put(&self, process_id: String, value: T) -> bool {
         let now = self.clock.now();
         let mut guard = self.state.lock().await;
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.sweep(now, self.ttl);
         if let Some(max) = self.max_size
             && guard.entries.len() >= max
             && !guard.entries.contains_key(&process_id)
@@ -171,40 +178,57 @@ impl<T: Send + 'static> PendingStore<T> {
     }
 
     pub async fn take_lease(&self, process_id: &str) -> Option<PendingLease<T>> {
-        let entry = {
-            let mut guard = self.state.lock().await;
-            guard.entries.remove(process_id)?
-        };
+        let mut guard = self.state.lock().await;
+        let entry = guard.entries.remove(process_id)?;
         if !is_live(self.clock.now(), entry.created_at, self.ttl) {
-            None
-        } else {
-            Some(PendingLease {
-                value: entry.value,
-                created_at: entry.created_at,
-            })
+            return None;
         }
+        guard.leased.insert(process_id.to_owned(), entry.created_at);
+        Some(PendingLease {
+            value: entry.value,
+            created_at: entry.created_at,
+        })
     }
 
     pub async fn take(&self, process_id: &str) -> Option<T> {
         self.take_lease(process_id).await.map(|lease| lease.value)
     }
 
-    /// Re-parks a taken lease under its original creation timestamp. Drops the lease immediately
-    /// without re-inserting if its TTL already elapsed while checked out.
-    pub async fn repark(&self, process_id: String, lease: PendingLease<T>) -> bool {
-        let now = self.clock.now();
-        if !is_live(now, lease.created_at, self.ttl) {
-            return true;
-        }
+    /// Ends an attempt, parked or out on a lease: a lease cancelled here is not parked again.
+    pub async fn cancel(&self, process_id: &str) {
         let mut guard = self.state.lock().await;
-        guard
-            .entries
-            .retain(|_, entry| is_live(now, entry.created_at, self.ttl));
+        guard.leased.remove(process_id);
+        let entry = guard.entries.remove(process_id);
+        drop(guard);
+        drop(entry);
+    }
+
+    /// Only a live lease nobody cancelled can be retried. Time spent verifying a code, including waiting for
+    /// the store lock, counts against the original deadline.
+    pub async fn repark_or_err(
+        &self,
+        process_id: String,
+        lease: PendingLease<T>,
+        detail: &str,
+    ) -> Result<(), NativeSidecarError> {
+        let mut guard = self.state.lock().await;
+        let now = self.clock.now();
+        let cancelled = guard.leased.remove(&process_id).is_none();
+        if cancelled || !is_live(now, lease.created_at, self.ttl) {
+            return Err(NativeSidecarError::new(
+                StatusCode::GONE,
+                "AUTH_ATTEMPT_EXPIRED",
+            ));
+        }
+        guard.sweep(now, self.ttl);
         if let Some(max) = self.max_size
             && guard.entries.len() >= max
             && !guard.entries.contains_key(&process_id)
         {
-            return false;
+            return Err(NativeSidecarError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                detail,
+            ));
         }
         guard.entries.insert(
             process_id,
@@ -218,23 +242,7 @@ impl<T: Send + 'static> PendingStore<T> {
         } else {
             self.spawn_sweeper_if_needed(&mut guard);
         }
-        true
-    }
-
-    pub async fn repark_or_err(
-        &self,
-        process_id: String,
-        lease: PendingLease<T>,
-        detail: &str,
-    ) -> Result<(), NativeSidecarError> {
-        if self.repark(process_id, lease).await {
-            Ok(())
-        } else {
-            Err(NativeSidecarError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                detail,
-            ))
-        }
+        Ok(())
     }
 }
 
@@ -304,6 +312,13 @@ impl MemoryCookieJar {
             .rev()
             .find(|c| c.name.eq_ignore_ascii_case(name))
             .map(|c| c.value.clone())
+    }
+
+    pub fn snapshot(&self) -> Vec<StoredCookie> {
+        self.cookies
+            .read()
+            .expect("cookie jar lock poisoned")
+            .clone()
     }
 
     pub fn serialize_json(&self) -> String {
@@ -560,7 +575,13 @@ pub fn unescape_html(input: &str) -> String {
 
 fn decode_entity(s: &str) -> Option<(String, usize)> {
     let rest = s.strip_prefix('&')?;
-    let semi = rest.find(';').filter(|&pos| pos > 0 && pos <= 16)?;
+    // An entity name has at most 16 characters: the `;` is never looked for further, so a page of
+    // bare `&` is decoded in linear time.
+    let semi = rest
+        .bytes()
+        .take(17)
+        .position(|b| b == b';')
+        .filter(|&pos| pos > 0)?;
     let entity = &rest[..semi];
     let consumed = semi + 2; // '&' + entity + ';'
 
@@ -762,6 +783,17 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn entities_are_decoded_in_linear_time() {
+        assert_eq!(unescape_html("caf&eacute; &amp; th&#233;"), "café & thé");
+        let long = format!("&{};", "a".repeat(17));
+        assert_eq!(unescape_html(&long), long);
+        let page = format!("{}x;", "&".repeat(400_000));
+        let started = std::time::Instant::now();
+        assert_eq!(unescape_html(&page), page);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
     struct DropFlag(Arc<AtomicBool>);
 
     impl Drop for DropFlag {
@@ -786,6 +818,39 @@ mod tests {
         assert!(store.put("p3".to_owned(), "secret-3").await);
         // At cap=2, p4 is rejected.
         assert!(!store.put("p4".to_owned(), "secret-4").await);
+        let lease = store.take_lease("p2").await.unwrap();
+        assert!(store.put("p4".to_owned(), "secret-4").await);
+        let full = store
+            .repark_or_err("p2".to_owned(), lease, "FULL")
+            .await
+            .unwrap_err();
+        assert_eq!(full.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(full.detail, "FULL");
+    }
+
+    #[tokio::test]
+    async fn an_attempt_cancelled_while_its_code_is_checked_is_not_parked_again() {
+        let store = PendingStore::new(Duration::from_secs(300), None);
+        for process_id in ["cancelled", "kept"] {
+            assert!(store.put(process_id.to_owned(), "secret").await);
+        }
+        let cancelled = store.take_lease("cancelled").await.unwrap();
+        let kept = store.take_lease("kept").await.unwrap();
+
+        store.cancel("cancelled").await;
+
+        let refused = store
+            .repark_or_err("cancelled".to_owned(), cancelled, "FULL")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::GONE);
+        assert_eq!(refused.detail, "AUTH_ATTEMPT_EXPIRED");
+        assert!(store.take("cancelled").await.is_none());
+        store
+            .repark_or_err("kept".to_owned(), kept, "FULL")
+            .await
+            .unwrap();
+        assert!(store.take("kept").await.is_some());
     }
 
     #[tokio::test]
@@ -801,7 +866,10 @@ mod tests {
         clock.advance(Duration::from_secs(200));
         assert!(store.put("p1".to_owned(), "secret").await);
         let lease = store.take_lease("p1").await.expect("still live at 200s");
-        assert!(store.repark("p1".to_owned(), lease).await);
+        store
+            .repark_or_err("p1".to_owned(), lease, "FULL")
+            .await
+            .unwrap();
         clock.advance(Duration::from_secs(105));
         assert!(
             store.take("p1").await.is_none(),

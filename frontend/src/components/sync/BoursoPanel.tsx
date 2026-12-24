@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import {
-  Bank,
-  ArrowsClockwise,
-  DeviceMobile,
-} from '@phosphor-icons/react'
+import { Bank, DeviceMobile } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
+import { Text } from "@astryxdesign/core/Text"
+import {
+  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
+} from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
@@ -88,8 +86,8 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   // What the last sync left out, shown while the session is active and that sync succeeded.
   const skipped = connected && syncStatus === "SUCCESS" ? (status.data?.skipped ?? []) : []
-  const skippedPers = skipped.filter((entry) => entry.kind === "PER_UNREADABLE")
-  const thirdPartyCount = skipped.length - skippedPers.length
+  const unreadable = skipped.filter((entry) => entry.kind !== "THIRD_PARTY")
+  const thirdPartyCount = skipped.length - unreadable.length
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
 
@@ -99,50 +97,26 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
     onConnected?.()
   }, [onConnected, syncStatus])
 
-  if (status.isLoading)
-    return (
-      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-    )
+  if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
   return (
-    <div className="space-y-6">
-      <Card size="sm">
-        <CardContent>
-          <Badge
-            className={
-              connected
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                : undefined
-            }
-            variant={connected ? "default" : "outline"}
-          >
-            {connected
-              ? t("sync.bourso.sessionActive")
-              : t("sync.bourso.noSession")}
-          </Badge>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t("sync.bourso.scope")}
-          </p>
-          {isSyncing && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {syncStatus === "QUEUED"
-                ? t("sync.bourso.queued")
-                : t("sync.bourso.syncing")}
-            </p>
-          )}
-          {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              {t("sync.bourso.syncSuccess")}
-              {skipped.length > 0 && (
-                <span className="text-muted-foreground">
-                  {" "}
-                  {t("sync.bourso.skipped.count", { count: skipped.length })}
-                </span>
-              )}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <ConnectorStatus connected={connected} activeLabel={t("sync.bourso.sessionActive")} scope={t("sync.bourso.scope")}>
+        {isSyncing && (
+          <ConnectorNote>{syncStatus === "QUEUED" ? t("sync.bourso.queued") : t("sync.bourso.syncing")}</ConnectorNote>
+        )}
+        {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
+          <ConnectorNote tone="success">
+            {t("sync.bourso.syncSuccess")}
+            {skipped.length > 0 && (
+              <span className="text-muted-foreground">
+                {" "}
+                {t("sync.bourso.skipped.count", { count: skipped.length })}
+              </span>
+            )}
+          </ConnectorNote>
+        )}
+      </ConnectorStatus>
 
       {visibleError && (
         <ConnectorErrorCard
@@ -158,26 +132,32 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
       )}
 
       {skipped.length > 0 && (
-        <Card size="sm">
-          <CardContent className="space-y-2">
-            <p className="text-sm font-medium">{t("sync.bourso.skipped.title")}</p>
-            <ul className="space-y-1 text-sm text-muted-foreground">
-              {skippedPers.map((entry, index) => (
-                <li key={index}>
+        <ConnectorSection className="gap-2">
+          <Text weight="medium">{t("sync.bourso.skipped.title")}</Text>
+          <ul className="flex flex-col gap-1">
+            {unreadable.map((entry, index) => (
+              <li key={index}>
+                <Text type="supporting" color="secondary">
                   {entry.accountName && entry.lastSyncedAt
-                    ? t("sync.bourso.skipped.per", {
+                    ? t("sync.bourso.skipped.account", {
                         name: entry.accountName,
                         date: formatDate(entry.lastSyncedAt),
                       })
-                    : t("sync.bourso.skipped.perNew")}
-                </li>
-              ))}
-              {thirdPartyCount > 0 && (
-                <li>{t("sync.bourso.skipped.thirdParty", { count: thirdPartyCount })}</li>
-              )}
-            </ul>
-          </CardContent>
-        </Card>
+                    : t(entry.kind === "PER_UNREADABLE"
+                        ? "sync.bourso.skipped.perNew"
+                        : "sync.bourso.skipped.accountNew")}
+                </Text>
+              </li>
+            ))}
+            {thirdPartyCount > 0 && (
+              <li>
+                <Text type="supporting" color="secondary">
+                  {t("sync.bourso.skipped.thirdParty", { count: thirdPartyCount })}
+                </Text>
+              </li>
+            )}
+          </ul>
+        </ConnectorSection>
       )}
 
       {connected && (
@@ -223,7 +203,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
 
       {!connected && authState === "IDLE" && (
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
             setError(null)
@@ -258,38 +238,27 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
             )
           }}
         >
-          <Card size="sm">
-            <CardContent className="space-y-4">
-              <ConnectorField
-                id="bourso-customer-id" kind="login" format="digits" icon={Bank} label={t("sync.bourso.customerId")}
-                value={customerId} onChange={setCustomerId}
-              />
-              {/* The bank's virtual keyboard can only encode digits. */}
-              <ConnectorField
-                id="bourso-password" kind="password" format="digits" label={t("sync.bourso.password")}
-                value={password} onChange={setPassword}
-              />
-              <ConnectorSubmit
-                busy={initiate.isPending} label={t("sync.bourso.connect")} busyLabel={t("sync.bourso.connecting")}
-              />
-            </CardContent>
-          </Card>
+          <ConnectorField
+            id="bourso-customer-id" kind="login" format="digits" icon={Bank} label={t("sync.bourso.customerId")}
+            value={customerId} onChange={setCustomerId}
+          />
+          {/* The bank's virtual keyboard can only encode digits. */}
+          <ConnectorField
+            id="bourso-password" kind="password" format="digits" label={t("sync.bourso.password")}
+            value={password} onChange={setPassword}
+          />
+          <ConnectorSubmit
+            busy={initiate.isPending} label={t("sync.bourso.connect")} busyLabel={t("sync.bourso.connecting")}
+          />
         </form>
       )}
 
       {!connected && authState === "AWAITING_APP" && (
-        <Card size="sm">
-          <CardContent className="flex items-center gap-3">
-            <DeviceMobile className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex-1 space-y-1">
-              <p className="text-sm">{t("sync.bourso.appValidationPrompt")}</p>
-              <p className="text-sm text-muted-foreground">
-                {t("sync.bourso.appValidationHint")}
-              </p>
-            </div>
-            <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
-          </CardContent>
-        </Card>
+        <ConnectorWaiting
+          icon={DeviceMobile}
+          title={t("sync.bourso.appValidationPrompt")}
+          hint={t("sync.bourso.appValidationHint")}
+        />
       )}
     </div>
   )

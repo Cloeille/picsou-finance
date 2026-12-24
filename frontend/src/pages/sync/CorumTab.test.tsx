@@ -187,7 +187,7 @@ describe('CorumTab', () => {
 
     fireEvent.click(await screen.findByText('sync.corum.clearSession'))
     expect(apiDelete).not.toHaveBeenCalled()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'sync.corum.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/corum/session'))

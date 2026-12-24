@@ -3,6 +3,7 @@
 mod bitvavo;
 mod okx;
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use chrono::NaiveDate;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::exchanges;
@@ -1083,7 +1084,7 @@ async fn sessions_are_scoped_to_their_member_and_removal_soft_deletes_the_accoun
         .await;
     assert_eq!(orphan.status, 422);
     assert!(
-        detail(&orphan).contains("Remove the MERIA session in Settings"),
+        detail(&orphan).contains("remove the MERIA connection"),
         "{}",
         orphan.text()
     );
@@ -1111,6 +1112,27 @@ async fn sessions_are_scoped_to_their_member_and_removal_soft_deletes_the_accoun
     .unwrap();
     assert!(deleted, "soft-deleted, not removed");
     assert_eq!(snapshots, 1, "the net-worth history survives");
+
+    // Connecting it again does not undo the deletion: the answer says how to, and that works.
+    let connect = json!({"type": "MERIA", "apiKey": KEY});
+    let refused = add(&admin, connect.clone()).await;
+    assert_eq!(refused.status, 422, "{}", refused.text());
+    assert_eq!(
+        detail(&refused),
+        "Your MERIA account was deleted. Restore it in Settings, Workspace & System, Deleted \
+         accounts, then try again.",
+        "there is no connection left to remove"
+    );
+    assert_eq!(session_count(&app).await, 0);
+    let restored = admin
+        .post(&format!("/api/accounts/{account_id}/restore"))
+        .send()
+        .await;
+    assert_eq!(restored.status, 200, "{}", restored.text());
+    let connected = add(&admin, connect).await;
+    assert_eq!(connected.status, 200, "{}", connected.text());
+    assert_eq!(connected.json()["id"], account_id);
+    assert_eq!(session_count(&app).await, 1);
 }
 
 #[tokio::test]
@@ -1390,4 +1412,92 @@ async fn kraken_errors_save_nothing_and_a_rejected_key_says_which_permission() {
         assert_eq!(detail(&failed), message);
     }
     assert_eq!(session_count(&app).await, 0);
+}
+
+#[tokio::test]
+async fn a_kraken_nano_holding_synced_before_the_xno_rename_keeps_its_cost_basis() {
+    let server = MockServer::start().await;
+    kraken(&server, json!({"error": [], "result": {"NANO": "10"}})).await;
+    let app = app_with(&server).await;
+    price(&app, "XNO", "1.20").await;
+    let client = app.login_admin().await;
+    let account_id = add(
+        &client,
+        json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": KRAKEN_SECRET}),
+    )
+    .await
+    .json()["id"]
+        .as_i64()
+        .unwrap();
+    // A sync from before the rename stored the coin as NANO, and the member set its cost basis.
+    picsou::db::query(
+        "UPDATE account_holding SET ticker = 'NANO', name = 'NANO', average_buy_in = 0.70 \
+         WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let holding_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account_holding WHERE account_id = $1 AND ticker = 'NANO'",
+    )
+    .bind(account_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let session_id: i64 = picsou::db::query_scalar("SELECT id FROM crypto_exchange_session")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+
+    let response = client
+        .post(&format!("{EXCHANGE}/{session_id}/sync"))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    type Row = (i64, String, Option<String>, Decimal, Option<Decimal>);
+    let rows: Vec<Row> = picsou::db::query_as(
+        "SELECT id, ticker, name, quantity, average_buy_in FROM account_holding WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(
+            holding_id,
+            "XNO".to_owned(),
+            Some("XNO".to_owned()),
+            d("10"),
+            Some(d("0.70"))
+        )],
+        "the NANO holding carries over to XNO with the member's cost basis"
+    );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone() {
+    let server = MockServer::start().await;
+    binance_quantity(&server, "1", "0").await;
+    let app = app_with(&server).await;
+    price(&app, "BTC", "50000").await;
+    let client = app.login_admin().await;
+    let added = add_binance(&client).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let session_id: i64 = picsou::db::query_scalar("SELECT id FROM crypto_exchange_session")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    keep_by_hand(&app, &client, "crypto_exchange_binance").await;
+
+    let response = client
+        .post(&format!("{EXCHANGE}/{session_id}/sync"))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json()["type"], "PEER_LOAN");
+    assert_left_alone(&app, "crypto_exchange_binance").await;
 }

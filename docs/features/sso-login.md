@@ -1,6 +1,6 @@
 # Feature: SSO login (OIDC), alongside passwords
 
-> Last updated: 2026-11-06
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -59,7 +59,8 @@ Re-authentication (account without a password, e.g. before an export)
  ReauthPanel -> POST ... intent=reauth, redirect=/settings?resume=export
  -> IdP with prompt=login&max_age=0 -> callback -> identity linked to the signed-in user?
  -> auth_time >= start - 60 s? -> reauth_proof cookie -> /settings?resume=export
- -> SecuritySection reopens the export dialog, which the proof now authorizes
+ -> Settings opens Space and system, whose exports card reopens the export dialog,
+    which the proof now authorizes
 
 Linking (Settings -> Sign-in methods)
  reauth_proof first (password + TOTP, or an SSO reauth) -> POST ... intent=link
@@ -67,6 +68,7 @@ Linking (Settings -> Sign-in methods)
 
 Activation (invitation link /activate/{token}, never-activated accounts only)
  acknowledgement ticked -> POST ... intent=activate, token=..., ack=1
+ (pressed without it, the page says so under the box and posts nothing)
  -> account activated without a password, identity bound, local TOTP removed
  -> /login/sso-complete
 
@@ -162,7 +164,9 @@ Active only when SSO is enabled and `SSO_ADMIN_GROUP` is set (`SsoProperties.adm
 - An admin can remove every identity of another member
   (`DELETE /api/admin/members/{memberId}/identities`, no proof, not on themselves). It bumps the
   member's `tv` and revokes their series. Self-targeting returns a 403 ProblemDetail with
-  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member.
+  `code=SELF_UNLINK_FORBIDDEN`; the admin UI hides this action for the current member. It names
+  the action and the member's sign-in methods after the provider (`providerName` from
+  `GET /api/auth/sso`), and says "SSO" only when that name cannot be read.
 - A password reset does not remove linked identities: the member can still sign in with the IdP
   after it. If the IdP account is the thing to cut off, the admin removes the identities with
   `DELETE /api/admin/members/{memberId}/identities`.
@@ -278,6 +282,11 @@ Frontend (`frontend/src/`):
 - **`SSO_ISSUER_URI` must equal the discovery document's `issuer` exactly.** Spring validates the
   discovered issuer against the configured one, and the ID token's `iss` is what links store. A
   mismatch makes discovery fail, and starts answer `IDP_UNAVAILABLE`.
+- **A request to the IdP that fails is logged with its causes** (`request_error`: refused connection, TLS
+  alert, answer cut halfway...), not only « error sending request » (#1256). An answer that is not the
+  expected JSON is logged without its cause, which would quote it. The backend trusts the
+  public certificate authorities built into the binary: an IdP behind a private CA fails with
+  `UnknownIssuer`.
 - **Password sign-ins do not sync roles.** A linked admin removed from the group keeps `ADMIN`
   while they sign in with their password. Turn password login off for admins whose rights must
   follow the group. Removing a person at the IdP does not remove their Picsou password either.

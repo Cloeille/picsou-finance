@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { getSelectOptionValues } from '@/test/radix-select'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { makeMoneyFormatter } from '@/lib/money'
@@ -50,6 +52,32 @@ const { finaryStatus, previewFinaryApi, importFinary, executeFinaryApiSync } = v
   executeFinaryApiSync: vi.fn(),
 }))
 
+/**
+ * The account list the dialog reads. A mocked connector adds its account here before it reports
+ * success, as a real one has stored its accounts by then.
+ */
+const { accounts, connectorAdds, refetchAccounts, toggleVisibility, initiateBankSync, connect } = vi.hoisted(() => {
+  const accounts = { current: [] as Array<{ id: number; name: string; type: string; currency: string; currentBalance: number; hidden: boolean }> }
+  // Off for a connector still importing when it reports success: nothing new in the list yet.
+  const connectorAdds = { current: true }
+  return {
+    accounts,
+    connectorAdds,
+    refetchAccounts: vi.fn(),
+    toggleVisibility: vi.fn(),
+    initiateBankSync: vi.fn(),
+    connect: (name: string, onConnected?: () => void) => {
+      if (connectorAdds.current) {
+        accounts.current = [
+          ...accounts.current,
+          { id: 900 + accounts.current.length, name: `${name} account`, type: 'CHECKING', currency: 'EUR', currentBalance: 10, hidden: false },
+        ]
+      }
+      onConnected?.()
+    },
+  }
+})
+
 const { desktopUnavailable, navigate } = vi.hoisted(() => ({
   desktopUnavailable: vi.fn<(key: string) => boolean>(() => false),
   navigate: vi.fn(),
@@ -67,15 +95,18 @@ vi.mock('@/features/desktop/hooks', () => ({
 vi.mock('@/features/accounts/hooks', () => ({
   useCreateAccount: () => ({ mutateAsync: createAccount, isPending: false }),
   useUpdateDebtMetadata: () => ({ mutateAsync: updateDebtMetadata, isPending: false }),
+  useAllAccounts: () => ({ data: accounts.current, refetch: refetchAccounts }),
+  useToggleAccountVisibility: () => ({ mutate: toggleVisibility, isPending: false }),
 }))
 
 vi.mock('@/features/sync/hooks', () => ({
   useSearchInstitutions: () => institutionSearch.current,
   useBankCountries: () => ({ data: undefined }),
-  useInitiateBankSync: () => ({ mutate: vi.fn(), isPending: false }),
+  useInitiateBankSync: () => ({ mutate: initiateBankSync, isPending: false }),
   useInitiateTrAuth: () => ({ mutate: initiateTrAuth, isPending: false }),
   useReconnectTrAuth: () => ({ mutate: vi.fn(), isPending: false }),
   useCompleteTrAuth: () => ({ mutate: completeTrAuth, isPending: false }),
+  useLostTrConfirmation: () => vi.fn(),
   useAddCryptoExchange: () => ({ mutate: addCryptoExchange, isPending: false }),
   useAddCryptoWallet: () => ({ mutate: vi.fn(), isPending: false }),
   useFinaryConnectionStatus: () => finaryStatus.current,
@@ -96,67 +127,67 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/components/sync/BourseDirectPanel', () => ({
   BourseDirectPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>bourse-direct-wizard</button>
+    <button onClick={() => connect('bourse-direct', onConnected)}>bourse-direct-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/AmundiPanel', () => ({
   AmundiPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>amundi-wizard</button>
+    <button onClick={() => connect('amundi', onConnected)}>amundi-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/CaisseEpargnePanel', () => ({
   CaisseEpargnePanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>caisse-epargne-wizard</button>
+    <button onClick={() => connect('caisse-epargne', onConnected)}>caisse-epargne-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/BanquePopulairePanel', () => ({
   BanquePopulairePanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>banque-populaire-wizard</button>
+    <button onClick={() => connect('banque-populaire', onConnected)}>banque-populaire-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/IbkrPanel', () => ({
   IbkrPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>ibkr-wizard</button>
+    <button onClick={() => connect('ibkr', onConnected)}>ibkr-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/SimplefinPanel', () => ({
   SimplefinPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>simplefin-wizard</button>
+    <button onClick={() => connect('simplefin', onConnected)}>simplefin-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/WisePanel', () => ({
   WisePanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>wise-wizard</button>
+    <button onClick={() => connect('wise', onConnected)}>wise-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/YomoniPanel', () => ({
   YomoniPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>yomoni-wizard</button>
+    <button onClick={() => connect('yomoni', onConnected)}>yomoni-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/AmexPanel', () => ({
   AmexPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>amex-wizard</button>
+    <button onClick={() => connect('amex', onConnected)}>amex-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/CorumPanel', () => ({
   CorumPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>corum-wizard</button>
+    <button onClick={() => connect('corum', onConnected)}>corum-wizard</button>
   ),
 }))
 
 vi.mock('@/components/sync/SofidyPanel', () => ({
   SofidyPanel: ({ onConnected }: { onConnected?: () => void }) => (
-    <button onClick={onConnected}>sofidy-wizard</button>
+    <button onClick={() => connect('sofidy', onConnected)}>sofidy-wizard</button>
   ),
 }))
 
@@ -172,9 +203,48 @@ Object.defineProperty(document, 'elementFromPoint', {
 
 const { AddAccountModal } = await import('./AddAccountModal')
 
+/**
+ * A source row is an Astryx list item: one button named by its label, followed by its
+ * description for the ways that are not a connection. A browser puts a space between the two
+ * (their wrappers are blocks); jsdom has no stylesheet and runs them together.
+ */
+function sourceRow(labelKey: string) {
+  return screen.getByRole('button', { name: (name) => name.startsWith(labelKey) })
+}
+
+function pickSource(labelKey: string) {
+  fireEvent.click(sourceRow(labelKey))
+}
+
+/** The step the dialog's stepper marks as current. */
+function currentStep() {
+  return document.querySelector('[aria-current="step"]')
+}
+
+// jsdom has no matchMedia. The dialog asks it whether the pointer is coarse (a phone) before it
+// focuses the search; Astryx's controls also listen to it, hence the listener methods.
+function pointer(kind: 'fine' | 'coarse') {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: kind === 'coarse' && query.includes('coarse'),
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+}
+
+beforeEach(() => {
+  pointer('fine')
+  accounts.current = [
+    { id: 1, name: 'Existing account', type: 'CHECKING', currency: 'EUR', currentBalance: 5, hidden: false },
+  ]
+  refetchAccounts.mockReset()
+  toggleVisibility.mockReset()
+  initiateBankSync.mockReset()
+})
+
 function renderTradeRepublicWizard() {
   render(<AddAccountModal open onOpenChange={vi.fn()} />)
-  fireEvent.click(screen.getByText('sync.tr.title'))
+  pickSource('sync.tr.title')
 }
 
 function fillPhoneAndPin() {
@@ -186,11 +256,10 @@ function fillPhoneAndPin() {
 
 describe('AddAccountModal Trade Republic wizard', () => {
   beforeEach(() => {
-    // The OTP/PIN field (input-otp) schedules an internal setTimeout that it
-    // does not cancel on unmount. With real timers it can fire after jsdom is
-    // torn down, throwing "window is not defined" as an unhandled error that
-    // fails the whole vitest run (all assertions still pass). Fake timers keep
-    // that callback under our control so afterEach can drop it before teardown.
+    // A timer the wizard leaves behind (a field's focus or the app-confirmation
+    // countdown) can fire after jsdom is torn down, throwing "window is not
+    // defined" as an unhandled error that fails the whole vitest run. Fake
+    // timers keep it under the test's control so afterEach drops it first.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     createAccount.mockReset()
     updateDebtMetadata.mockReset()
@@ -264,18 +333,20 @@ describe('AddAccountModal exchange wizard', () => {
 
   function openExchangeWizard() {
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
-    fireEvent.click(screen.getByText('sync.exchanges.title'))
+    pickSource('sync.exchanges.title')
   }
 
-  it('asks Meria for an API key only, and posts no secret', () => {
+  const exchangeTrigger = () => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ })
+
+  it('asks Meria for an API key only, and posts no secret', async () => {
     // The backend rejects a stray secret for a single-key exchange with a 400, so hiding the
     // field is what keeps that error unreachable.
     openExchangeWizard()
-    fireEvent.click(screen.getByRole('button', { name: 'BITVAVO' }))
+    await chooseSelectorOption(exchangeTrigger, 'Bitvavo')
     const key = screen.getByLabelText('sync.exchanges.apiKey')
     fireEvent.change(key, { target: { value: 'bitvavo-key' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
-    fireEvent.click(screen.getByRole('button', { name: 'MERIA' }))
+    await chooseSelectorOption(exchangeTrigger, 'Meria')
     expect(key).toHaveValue('')
     fireEvent.change(key, { target: { value: 'k' } })
 
@@ -289,16 +360,16 @@ describe('AddAccountModal exchange wizard', () => {
     )
   })
 
-  it.each(['BINANCE', 'BITVAVO', 'KRAKEN'])('sends both credentials for %s', (type) => {
+  it.each(['Binance', 'Bitvavo', 'Kraken'])('sends both credentials for %s', async (name) => {
     openExchangeWizard()
-    if (type !== 'BINANCE') fireEvent.click(screen.getByRole('button', { name: type }))
+    if (name !== 'Binance') await chooseSelectorOption(exchangeTrigger, name)
 
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.exchanges.connect' }))
 
     expect(addCryptoExchange).toHaveBeenCalledWith(
-      { type, apiKey: 'k', apiSecret: 's' },
+      { type: name.toUpperCase(), apiKey: 'k', apiSecret: 's' },
       expect.any(Object),
     )
   })
@@ -308,7 +379,7 @@ describe('AddAccountModal bank wizard', () => {
   function openBankWizardWith(institutions: unknown[]) {
     institutionSearch.current = { data: institutions, isError: false, isLoading: false, error: null }
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
-    fireEvent.click(screen.getByText('sync.banks.title'))
+    pickSource('sync.banks.title')
     // The list only renders past the 2-character search gate.
     fireEvent.change(screen.getByPlaceholderText('sync.banks.searchPlaceholder'), {
       target: { value: 'swan' },
@@ -319,17 +390,17 @@ describe('AddAccountModal bank wizard', () => {
     institutionSearch.current = { data: undefined, isError: false, isLoading: false, error: null }
   })
 
-  /** Swan and other BaaS providers are business-only; the badge warns before the OAuth redirect. */
-  it('marks a business-only institution with a Pro badge', () => {
+  /** Swan and other BaaS providers are business-only; the row says so before the OAuth redirect. */
+  it('says a business-only institution serves business accounts', () => {
     openBankWizardWith([
       { id: 'Swan::FR::business', name: 'Swan', bic: 'SWNBFR22', logoUrl: null, country: 'FR', psuType: 'business' },
     ])
 
     expect(screen.getByText('Swan')).toBeInTheDocument()
-    expect(screen.getByText('sync.banks.proBadge')).toBeInTheDocument()
+    expect(screen.getByText('sync.banks.proDescription')).toBeInTheDocument()
   })
 
-  it('leaves a retail institution unbadged', () => {
+  it('leaves a retail institution unmarked', () => {
     openBankWizardWith([
       {
         id: 'BNP Paribas::FR::personal',
@@ -342,34 +413,42 @@ describe('AddAccountModal bank wizard', () => {
     ])
 
     expect(screen.getByText('BNP Paribas')).toBeInTheDocument()
-    expect(screen.queryByText('sync.banks.proBadge')).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.banks.proDescription')).not.toBeInTheDocument()
   })
 
   /**
    * resolvePsuType falls through to the provider's own first value when it offers
    * neither personal nor business, and a requisition written before PSU types were
-   * modelled carries none at all. The badge claims a specific thing about a bank --
+   * modelled carries none at all. The mark claims a specific thing about a bank --
    * an unrecognised value is not evidence for it, so it stays off.
    */
-  it('leaves an institution with an unknown PSU type unbadged', () => {
+  it('leaves an institution with an unknown PSU type unmarked', () => {
     openBankWizardWith([
       { id: 'Swan::FR::corporate', name: 'Swan', bic: 'SWNBFR22', logoUrl: null, country: 'FR', psuType: 'corporate' },
     ])
 
     expect(screen.getByText('Swan')).toBeInTheDocument()
-    expect(screen.queryByText('sync.banks.proBadge')).not.toBeInTheDocument()
+    expect(screen.queryByText('sync.banks.proDescription')).not.toBeInTheDocument()
   })
-})
 
-describe('AddAccountModal Bourse Direct wizard', () => {
-  it('opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
+  it('shows where the bank leads, and asks it for a link only on Continue', () => {
+    openBankWizardWith([
+      { id: 'Swan::FR::personal', name: 'Swan', bic: 'SWNBFR22', logoUrl: null, country: 'FR', psuType: 'personal' },
+    ])
+    expect(currentStep()).toHaveTextContent('addAccount.steps.source')
 
-    fireEvent.click(screen.getByText('sync.bourseDirect.title'))
-    fireEvent.click(screen.getByRole('button', { name: 'bourse-direct-wizard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Swan' }))
 
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.getByText('addAccount.authorize.title')).toBeInTheDocument()
+    expect(currentStep()).toHaveTextContent('addAccount.steps.connect')
+    expect(initiateBankSync).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'addAccount.authorize.continue' }))
+
+    expect(initiateBankSync).toHaveBeenCalledWith(
+      { institutionId: 'Swan::FR::personal', institutionName: 'Swan' },
+      expect.any(Object),
+    )
   })
 })
 
@@ -418,7 +497,7 @@ describe('AddAccountModal Finary wizard', () => {
       options.onSuccess(data)
     })
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
-    fireEvent.click(screen.getByText('sync.finary.title'))
+    pickSource('sync.finary.title')
     fireEvent.click(screen.getByRole('button', { name: 'sync.finary.sync' }))
   }
 
@@ -431,6 +510,23 @@ describe('AddAccountModal Finary wizard', () => {
 
   afterEach(() => {
     finaryStatus.current = { data: { connected: false } }
+  })
+
+  it('keeps one Back while matching accounts: the step own, not the way out to institutions', () => {
+    syncWithPreview(preview(false))
+
+    expect(screen.getByRole('button', { name: 'sync.finary.back' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.back' })).not.toBeInTheDocument()
+  })
+
+  it('waits for the Finary status before drawing the sign-in, so it never flashes before Sync', () => {
+    finaryStatus.current = { data: undefined, isLoading: true } as never
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.finary.title')
+
+    expect(screen.getByText('common.loading')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.finary\.email/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.finary.sync' })).not.toBeInTheDocument()
   })
 
   it('executes an auto-mapped API sync through the API endpoint, not the XLSX import', () => {
@@ -450,120 +546,234 @@ describe('AddAccountModal Finary wizard', () => {
     expect(screen.queryByText(enMoney.amount(1234.5, 'EUR'))).not.toBeInTheDocument()
   })
 
-  it('does not offer a Picsou account that another Finary row already maps onto', () => {
+  it('does not offer a Picsou account that another Finary row already maps onto', async () => {
     syncWithPreview(preview(false))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'sync.finary.mapExisting' })[1])
+    fireEvent.click(screen.getAllByRole('radio', { name: 'sync.finary.mapExisting' })[1])
 
-    const [ledgerPicker, courantPicker] = screen.getAllByRole('combobox')
-    const offered = (select: HTMLElement) =>
-      getSelectOptionValues(select).filter(Boolean)
-    expect(offered(ledgerPicker)).toEqual(['10', '20'])
-    expect(offered(courantPicker)).toEqual(['20'])
+    const pickers = () => screen.getAllByRole('combobox', { name: /^sync\.finary\.target/ })
+    const offered = async (trigger: () => HTMLElement) => {
+      const list = await openSelector(trigger)
+      const names = within(list).getAllByRole('option').map((option) => option.textContent ?? '')
+      fireEvent.keyDown(list, { key: 'Escape' })
+      return names
+    }
+    expect(await offered(() => pickers()[0])).toEqual([expect.stringMatching(/^Ledger/), expect.stringMatching(/^Courant/)])
+    expect(await offered(() => pickers()[1])).toEqual([expect.stringMatching(/^Courant/)])
   })
 })
 
-describe('AddAccountModal Amundi wizard', () => {
-  it('opens the connector and closes after authentication', () => {
+describe.each([
+  ['sync.bourseDirect.title', 'bourse-direct'],
+  ['sync.amundi.title', 'amundi'],
+  ['sync.ibkr.title', 'ibkr'],
+  ['sync.caisseEpargne.title', 'caisse-epargne'],
+  ['sync.banquePopulaire.title', 'banque-populaire'],
+  ['sync.simplefin.title', 'simplefin'],
+  ['sync.wise.title', 'wise'],
+  ['sync.amex.title', 'amex'],
+  ['sync.corum.title', 'corum'],
+  ['sync.sofidy.title', 'sofidy'],
+  ['sync.yomoni.title', 'yomoni'],
+])('AddAccountModal %s', (title, panel) => {
+  it('opens the connector, then lists only the accounts it brought until Done', () => {
     const onOpenChange = vi.fn()
     render(<AddAccountModal open onOpenChange={onOpenChange} />)
 
-    fireEvent.click(screen.getByText('sync.amundi.title'))
+    pickSource(title)
+    fireEvent.click(screen.getByRole('button', { name: `${panel}-wizard` }))
+
+    expect(screen.getByText('addAccount.chooseAccounts.intro')).toBeInTheDocument()
+    expect(screen.getByText(`${panel} account`)).toBeInTheDocument()
+    expect(screen.queryByText('Existing account')).not.toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'addAccount.chooseAccounts.done' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('AddAccountModal accounts step', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function connectAmundi() {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.amundi.title')
     fireEvent.click(screen.getByRole('button', { name: 'amundi-wizard' }))
+  }
 
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+  it('turns the switch off at once, before the save lands', () => {
+    connectAmundi()
+    const shown = screen.getByRole('switch', { name: 'addAccount.chooseAccounts.show' })
+    expect(shown).toBeChecked()
+
+    fireEvent.click(shown)
+
+    expect(toggleVisibility).toHaveBeenCalledWith({ id: 901, hidden: true }, expect.any(Object))
+    expect(shown).not.toBeChecked()
+  })
+
+  it('turns the switch back on when the save fails', () => {
+    toggleVisibility.mockImplementation((_vars, options: { onError: (err: unknown) => void }) => {
+      options.onError(new Error('offline'))
+    })
+    connectAmundi()
+    const shown = screen.getByRole('switch', { name: 'addAccount.chooseAccounts.show' })
+
+    fireEvent.click(shown)
+
+    expect(shown).toBeChecked()
+  })
+
+  it('asks for the accounts again on arrival, since a panel reports success from its own status', () => {
+    connectAmundi()
+    expect(refetchAccounts).toHaveBeenCalled()
+  })
+
+  it('says no account came once it has waited for one', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    connectorAdds.current = false
+    connectAmundi()
+    connectorAdds.current = true
+
+    expect(screen.getByRole('status', { name: 'addAccount.chooseAccounts.looking' })).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(20_000)
+    })
+    expect(screen.getByText('addAccount.chooseAccounts.none')).toBeInTheDocument()
+  })
+
+  it('reaches the accounts step from an exchange that connects', () => {
+    addCryptoExchange.mockImplementation((_vars, options: { onSuccess: () => void }) => {
+      connect('binance', options.onSuccess)
+    })
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.exchanges.title')
+    fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
+    fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.exchanges.connect' }))
+
+    expect(screen.getByText('binance account')).toBeInTheDocument()
+    expect(currentStep()).toHaveTextContent('addAccount.steps.accounts')
   })
 })
 
-describe('AddAccountModal IBKR wizard', () => {
-  it('opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
-
-    fireEvent.click(screen.getByText('sync.ibkr.title'))
-    fireEvent.click(screen.getByRole('button', { name: 'ibkr-wizard' }))
-
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-})
-
-describe('AddAccountModal Caisse d\'Epargne wizard', () => {
-  it('lists the source with its own description', () => {
+describe('AddAccountModal source list', () => {
+  it('groups the sources, the ways that are not a connection last', () => {
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
 
-    expect(screen.getByText('sync.caisseEpargne.title')).toBeInTheDocument()
-    expect(screen.getByText('addAccount.desc.caisseEpargne')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'sync.categories.banks',
+      'sync.categories.investing',
+      'sync.categories.cryptoAndWealth',
+      'addAccount.otherWays',
+    ])
+    expect(screen.getByRole('list', { name: 'addAccount.otherWays' })).toHaveTextContent('sync.finary.title')
   })
 
-  it('opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
-
-    fireEvent.click(screen.getByText('sync.caisseEpargne.title'))
-    fireEvent.click(screen.getByRole('button', { name: 'caisse-epargne-wizard' }))
-
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-})
-
-describe('AddAccountModal Banque Populaire wizard', () => {
-  it('lists the source with its own description', () => {
+  it('describes the other ways only, since a connector name says what it adds', () => {
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
 
-    expect(screen.getByText('sync.banquePopulaire.title')).toBeInTheDocument()
-    expect(screen.getByText('addAccount.desc.banquePopulaire')).toBeInTheDocument()
+    expect(screen.queryByText('addAccount.desc.caisseEpargne')).not.toBeInTheDocument()
+    expect(screen.getByText('addAccount.desc.manual')).toBeInTheDocument()
+    expect(screen.getByText('addAccount.desc.finary')).toBeInTheDocument()
   })
 
-  it('opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
-
-    fireEvent.click(screen.getByText('sync.banquePopulaire.title'))
-    fireEvent.click(screen.getByRole('button', { name: 'banque-populaire-wizard' }))
-
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-})
-
-describe('AddAccountModal source rows', () => {
-  // jsdom does no layout, so the real geometry is covered by e2e/add-account-source-list.spec.ts;
-  // this pins the classes that keep a long description inside its row and the arrow in place.
-  it('lets a long description wrap in the row and keeps the arrow fixed-size', () => {
+  it('offers the European bank search with what the member typed', () => {
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Crédit Agricole' } })
 
-    const description = screen.getByText('addAccount.desc.caisseEpargne')
-    expect(description).toHaveClass('line-clamp-2')
-    expect(description).toHaveAttribute('title', 'addAccount.desc.caisseEpargne')
+    pickSource('addAccount.searchEuropeanBanks')
 
-    const column = description.parentElement!
-    expect(column).toHaveClass('min-w-0', 'flex-1', 'whitespace-normal')
+    expect(screen.getByPlaceholderText('sync.banks.searchPlaceholder')).toHaveValue('Crédit Agricole')
+  })
 
-    const row = column.parentElement!
-    expect(row.querySelector('svg[data-slot="source-arrow"]')).toHaveClass('shrink-0')
+  it('opens at the source list again after closing on a later step', () => {
+    const { rerender } = render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.amundi.title')
+    expect(screen.getByRole('button', { name: 'amundi-wizard' })).toBeInTheDocument()
+
+    rerender(<AddAccountModal open={false} onOpenChange={vi.fn()} />)
+    rerender(<AddAccountModal open onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByRole('button', { name: 'amundi-wizard' })).not.toBeInTheDocument()
+    expect(screen.getByRole('searchbox')).toBeInTheDocument()
   })
 })
 
-describe('AddAccountModal SimpleFIN wizard', () => {
-  it('opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
+describe('AddAccountModal manual entry', () => {
+  beforeEach(() => {
+    createAccount.mockReset()
+    updateDebtMetadata.mockReset()
+    institutionSearch.current = { data: undefined, isError: false, isLoading: false, error: null }
+  })
 
-    fireEvent.click(screen.getByText('sync.simplefin.title'))
-    fireEvent.click(screen.getByRole('button', { name: 'simplefin-wizard' }))
+  // The source list closes as the form opens, as it does in the app.
+  function Harness() {
+    const [open, setOpen] = useState(true)
+    return <AddAccountModal open={open} onOpenChange={setOpen} />
+  }
 
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+  function openManualForm() {
+    render(<Harness />)
+    pickSource('addAccount.manualSource')
+  }
+
+  it('says a refused creation in the form, which keeps what was typed', async () => {
+    createAccount.mockRejectedValue({ response: { status: 400, data: { detail: 'Ce nom est déjà pris.' } } })
+    openManualForm()
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Livret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    expect(await screen.findByText('Ce nom est déjà pris.')).toBeInTheDocument()
+    expect(screen.getByLabelText('accounts.accountName')).toHaveValue('Livret')
+  })
+
+  it('closes on a loan whose terms were not saved, and says where to enter them', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    createAccount.mockResolvedValue({ id: 5 })
+    updateDebtMetadata.mockRejectedValue(new Error('boom'))
+    openManualForm()
+
+    await chooseSelectorOption(() => screen.getByRole('button', { name: /accounts\.accountType/ }), 'accountTypes.loan')
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Prêt immo' } })
+    fireEvent.change(screen.getByLabelText(/debt\.borrowedAmount/), { target: { value: '200000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('addAccount.loanTermsFailed'))
+    expect(updateDebtMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 5, data: expect.objectContaining({ borrowedAmount: 200000 }) }),
+    )
+    await waitFor(() => expect(screen.queryByLabelText('accounts.accountName')).not.toBeInTheDocument())
   })
 })
 
-describe.each(['wise', 'amex', 'corum', 'sofidy', 'yomoni'])('AddAccountModal %s wizard', (key) => {
-  it('lists the source, opens the connector and closes after authentication', () => {
-    const onOpenChange = vi.fn()
-    render(<AddAccountModal open onOpenChange={onOpenChange} />)
+describe('AddAccountModal focus on open', () => {
+  it('puts the cursor in the search with a mouse', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    expect(screen.getByRole('searchbox')).toHaveFocus()
+  })
 
-    fireEvent.click(screen.getByText(`sync.${key}.title`))
-    fireEvent.click(screen.getByRole('button', { name: `${key}-wizard` }))
+  it('leaves the focus in the bank search the next step opens on', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.banks.title')
+    expect(screen.getByPlaceholderText('sync.banks.searchPlaceholder')).toHaveFocus()
+  })
 
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+  it('moves the focus to the title of a step with no field of its own', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.amundi.title')
+    expect(screen.getByRole('heading', { name: 'sync.amundi.title' })).toHaveFocus()
+  })
+
+  it('focuses the title on a phone, so the keyboard does not cover the list', async () => {
+    pointer('coarse')
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'addAccount.title' })).toHaveFocus())
+    expect(screen.getByRole('searchbox')).not.toHaveFocus()
   })
 })
 
@@ -572,10 +782,14 @@ describe('AddAccountModal on desktop', () => {
     desktopUnavailable.mockImplementation((key: string) => key === 'amex')
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
 
-    const amex = screen.getByText('sync.amex.title').closest('button')!
-    expect(amex).toBeDisabled()
-    expect(amex).toHaveTextContent('desktop.unavailable')
-    expect(screen.getByText('sync.bourso.title').closest('button')).not.toBeDisabled()
+    // Astryx keeps a disabled row focusable, so screen readers still reach and announce it.
+    const amex = sourceRow('sync.amex.title')
+    expect(amex).toHaveAttribute('aria-disabled', 'true')
+    expect(amex.closest('li')).toHaveTextContent('desktop.unavailable')
+    expect(sourceRow('sync.bourso.title')).not.toHaveAttribute('aria-disabled')
+
+    fireEvent.click(amex)
+    expect(screen.queryByRole('button', { name: 'amex-wizard' })).not.toBeInTheDocument()
     desktopUnavailable.mockImplementation(() => false)
   })
 })

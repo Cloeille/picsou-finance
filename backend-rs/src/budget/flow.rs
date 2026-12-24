@@ -656,15 +656,19 @@ pub async fn category_detail(
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
     let mut rows = repo::member_in_categories_between(&state.db, member_id, &ids, from, to).await?;
+    // The list names each row's own currency, so it keeps the row's own amount: only the totals are
+    // in euros.
+    let own_amounts: Vec<Decimal> = rows.iter().map(|tx| tx.amount).collect();
     repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut total = Decimal::ZERO;
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();
     let mut transactions = Vec::with_capacity(rows.len());
-    for tx in &rows {
-        let Some(resp) = refs.response(tx) else {
+    for (tx, own_amount) in rows.iter().zip(own_amounts) {
+        let Some(mut resp) = refs.response(tx) else {
             continue;
         };
+        resp.amount = own_amount;
         total += tx.amount;
         transactions.push(resp);
         if let Some(id) = tx.category_id {

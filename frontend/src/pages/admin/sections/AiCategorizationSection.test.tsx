@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { useRef, useState } from 'react'
-import { chooseSelectOption, getSelectOptions } from '@/test/radix-select'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type { AdminAiModelsRequest, AdminAiRequest, AiModelsResult } from '@/features/admin/api'
 import { useAppStore } from '@/stores/app-store'
 import { AiCategorizationSection } from './AiCategorizationSection'
@@ -21,9 +21,15 @@ const state = vi.hoisted(() => ({
   listModelsReset: vi.fn(),
 }))
 
+// Keys come back as they are, followed by any interpolated values, so a test can tell them apart.
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts ? [key, ...Object.values(opts).map(String)].join(' ') : key,
+  }),
 }))
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast }))
 
 vi.mock('@/features/admin/hooks', () => ({
   useUpdateAi: () => ({
@@ -35,8 +41,11 @@ vi.mock('@/features/admin/hooks', () => ({
   }),
   useTestAi: () => {
     const [cleared, setCleared] = useState(false)
+    // A mutation re-renders its component, as TanStack does, so the shared result is read again.
+    const [, rerender] = useState(0)
     const mutate = (body: AdminAiRequest) => {
       setCleared(false)
+      rerender((n) => n + 1)
       state.testAiMutate(body)
     }
     const reset = () => {
@@ -99,9 +108,22 @@ const DEFAULT_SETTINGS = {
   maxConcurrency: 4,
 }
 
-function getProviderSelect() {
-  return screen.getByRole('combobox', { name: 'admin.ai.provider' })
+const getProviderSelect = () => screen.getByRole('combobox', { name: 'admin.ai.provider' })
+const chooseProvider = (label: string) => chooseSelectorOption(getProviderSelect, label)
+const PROVIDER_LABELS: Record<string, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  gemini: 'Google Gemini',
+  mistral: 'Mistral',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+  custom: 'admin.ai.providerCustom',
 }
+const choose = (provider: string) => chooseProvider(PROVIDER_LABELS[provider])
+const baseUrl = () => screen.getByLabelText('admin.ai.baseUrl')
+const model = () => screen.getByLabelText('admin.ai.model')
+const concurrency = () => screen.getByLabelText('admin.ai.maxConcurrency')
+const saveButton = () => screen.getByRole('button', { name: 'common.save' })
 
 function getDatalistOptionValues(): string[] {
   const datalist = document.getElementById('admin-ai-model-suggestions')
@@ -122,6 +144,7 @@ describe('AiCategorizationSection', () => {
     state.listModelsFn = vi.fn().mockResolvedValue({ ok: true, models: [] })
     state.listModelsReset = vi.fn()
     useAppStore.setState({ desktopMode: false })
+    toast.success.mockClear()
   })
 
   it('shows empty state with an Add provider button when provider is none', () => {
@@ -134,23 +157,13 @@ describe('AiCategorizationSection', () => {
     expect(screen.queryByText('admin.ai.test')).not.toBeInTheDocument()
   })
 
-  it('opens the configuration form with all seven providers in order and with the new names, and can close it', () => {
+  it('opens the configuration form with all seven providers in order and with the new names, and can close it', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    const select = getProviderSelect()
-    const options = getSelectOptions(select)
-    expect(options.map((o) => o.getAttribute('data-option-value'))).toEqual([
-      'anthropic',
-      'openai',
-      'gemini',
-      'mistral',
-      'openrouter',
-      'ollama',
-      'custom',
-    ])
-    expect(options.map((o) => o.textContent?.trim())).toEqual([
+    const list = await openSelector(getProviderSelect)
+    expect(within(list).getAllByRole('option').map((o) => o.textContent?.trim())).toEqual([
       'Anthropic',
       'OpenAI',
       'Google Gemini',
@@ -159,25 +172,20 @@ describe('AiCategorizationSection', () => {
       'Ollama',
       'admin.ai.providerCustom',
     ])
-    fireEvent.keyDown(options[0], { key: 'Escape' })
+    fireEvent.keyDown(list, { key: 'Escape' })
 
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     expect(screen.queryByRole('combobox', { name: 'admin.ai.provider' })).not.toBeInTheDocument()
     expect(screen.getByText('admin.ai.empty')).toBeInTheDocument()
   })
 
-  it('fills base URL, model and parallel requests with each provider defaults when chosen', () => {
+  it('fills base URL, model and parallel requests with each provider defaults when chosen', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    const select = getProviderSelect()
-    const baseUrlInput = screen.getByLabelText('admin.ai.baseUrl')
-    const modelInput = screen.getByLabelText('admin.ai.model')
-    const concurrencyInput = screen.getByLabelText('admin.ai.maxConcurrency')
-
-    expect(baseUrlInput).toHaveValue('https://api.anthropic.com')
-    expect(modelInput).toHaveValue('claude-haiku-4-5')
-    expect(concurrencyInput).toHaveValue(8)
+    expect(baseUrl()).toHaveValue('https://api.anthropic.com')
+    expect(model()).toHaveValue('claude-haiku-5-5')
+    expect(concurrency()).toHaveValue('8')
 
     const cases = [
       {
@@ -219,10 +227,10 @@ describe('AiCategorizationSection', () => {
     ]
 
     for (const c of cases) {
-      chooseSelectOption(select, c.provider)
-      expect(baseUrlInput).toHaveValue(c.baseUrl)
-      expect(modelInput).toHaveValue(c.model)
-      expect(concurrencyInput).toHaveValue(c.maxConcurrency)
+      await choose(c.provider)
+      expect(baseUrl()).toHaveValue(c.baseUrl)
+      expect(model()).toHaveValue(c.model)
+      expect(concurrency()).toHaveValue(String(c.maxConcurrency))
     }
   })
 
@@ -231,11 +239,11 @@ describe('AiCategorizationSection', () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    chooseSelectOption(getProviderSelect(), 'ollama')
+    await choose('ollama')
 
-    expect(screen.getByLabelText('admin.ai.baseUrl')).toHaveValue('http://localhost:11434')
+    expect(baseUrl()).toHaveValue('http://localhost:11434')
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
     expect(state.listModelsFn).toHaveBeenCalledWith({
       provider: 'ollama',
@@ -244,22 +252,19 @@ describe('AiCategorizationSection', () => {
     })
   })
 
-  it('starts each provider from its default base URL, even after the URL was edited', () => {
+  it('starts each provider from its default base URL, even after the URL was edited', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    const select = getProviderSelect()
-    const baseUrlInput = screen.getByLabelText('admin.ai.baseUrl')
+    await choose('openai')
+    expect(baseUrl()).toHaveValue('https://api.openai.com')
 
-    chooseSelectOption(select, 'openai')
-    expect(baseUrlInput).toHaveValue('https://api.openai.com')
-
-    fireEvent.change(baseUrlInput, { target: { value: 'https://proxy.example.com/v1' } })
-    chooseSelectOption(select, 'mistral')
-    expect(baseUrlInput).toHaveValue('https://api.mistral.ai')
+    fireEvent.change(baseUrl(), { target: { value: 'https://proxy.example.com/v1' } })
+    await choose('mistral')
+    expect(baseUrl()).toHaveValue('https://api.mistral.ai')
   })
 
-  it('restores the saved base URL and model when the user comes back to the saved provider', () => {
+  it('restores the saved base URL and model when the user comes back to the saved provider', async () => {
     render(
       <AiCategorizationSection
         settings={{
@@ -273,13 +278,12 @@ describe('AiCategorizationSection', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
 
-    const select = getProviderSelect()
-    chooseSelectOption(select, 'ollama')
-    expect(screen.getByLabelText('admin.ai.baseUrl')).toHaveValue('http://ollama:11434')
+    await choose('ollama')
+    expect(baseUrl()).toHaveValue('http://ollama:11434')
 
-    chooseSelectOption(select, 'custom')
-    expect(screen.getByLabelText('admin.ai.baseUrl')).toHaveValue('http://localhost:1234/v1')
-    expect(screen.getByLabelText('admin.ai.model')).toHaveValue('local-model')
+    await choose('custom')
+    expect(baseUrl()).toHaveValue('http://localhost:1234/v1')
+    expect(model()).toHaveValue('local-model')
   })
 
   it('keeps working for an install saved with openai and its own base URL, and fills defaults when saved base URL is blank', async () => {
@@ -296,12 +300,12 @@ describe('AiCategorizationSection', () => {
     )
 
     expect(screen.getByText('OpenAI')).toBeInTheDocument()
-    expect(screen.getByText('https://gateway.example.com/v1')).toBeInTheDocument()
+    expect(screen.getByText('admin.ai.summaryAddress https://gateway.example.com/v1')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(screen.getByLabelText('admin.ai.baseUrl')).toHaveValue('https://gateway.example.com/v1')
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
@@ -320,7 +324,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(screen.getByLabelText('admin.ai.baseUrl')).toHaveValue('https://api.openai.com')
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
   })
 
@@ -339,10 +343,29 @@ describe('AiCategorizationSection', () => {
 
     expect(screen.getByText('Anthropic')).toBeInTheDocument()
     expect(screen.getByText('admin.ai.statusActive')).toBeInTheDocument()
-    expect(screen.getByText('claude-haiku-4-5')).toBeInTheDocument()
-    expect(screen.queryByText('admin.ai.apiKeySaved')).not.toBeInTheDocument()
-    expect(screen.queryByText('admin.ai.parallelRequests')).not.toBeInTheDocument()
+    expect(screen.getByText('admin.ai.summaryModel claude-haiku-4-5')).toBeInTheDocument()
+    // The default address goes unsaid; the key never shows outside the dialog.
+    expect(screen.queryByText(/admin\.ai\.summaryAddress/)).not.toBeInTheDocument()
     expect(screen.queryByLabelText('admin.ai.apiKey')).not.toBeInTheDocument()
+  })
+
+  it('names the default model in the summary when none is stored', () => {
+    render(
+      <AiCategorizationSection
+        settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic', model: '', apiKeyPresent: true }}
+      />,
+    )
+    expect(screen.getByText('admin.ai.summaryModel claude-haiku-5-5')).toBeInTheDocument()
+  })
+
+  it("leaves the service's default address unsaid in the summary", () => {
+    render(
+      <AiCategorizationSection
+        settings={{ ...DEFAULT_SETTINGS, provider: 'ollama', model: 'qwen3:0.6b', baseUrl: 'http://ollama:11434' }}
+      />,
+    )
+    expect(screen.getByText('admin.ai.summaryModel qwen3:0.6b')).toBeInTheDocument()
+    expect(screen.queryByText(/admin\.ai\.summaryAddress/)).not.toBeInTheDocument()
   })
 
   it('clicking Test on the summary card calls testAi.mutate with saved values', () => {
@@ -363,13 +386,17 @@ describe('AiCategorizationSection', () => {
   it('renders the success message when testAi returns ok: true', () => {
     state.testAiData = { ok: true, message: 'Connected.' }
     render(<AiCategorizationSection settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic' }} />)
-    expect(screen.getByText('Connected.')).toBeInTheDocument()
+    expect(screen.getByText('admin.ai.testOk')).toBeInTheDocument()
+    // The server's English sentence stays out of a translated page.
+    expect(screen.queryByText('Connected.')).not.toBeInTheDocument()
   })
 
   it('renders an error alert when testAi returns ok: false', () => {
     state.testAiData = { ok: false, message: 'Invalid API key.' }
     render(<AiCategorizationSection settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic' }} />)
-    expect(screen.getByRole('alert')).toHaveTextContent('Invalid API key.')
+    // Scoped to the outcome: Astryx keeps a page-wide live region of its own between tests.
+    const alert = screen.getByText('Invalid API key.').closest('[role="alert"]')
+    expect(alert).toHaveTextContent('admin.ai.testFailed')
   })
 
   it('does not render an API key input when editing an ollama provider', async () => {
@@ -377,7 +404,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(screen.queryByLabelText('admin.ai.apiKey')).not.toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
   })
 
@@ -392,7 +419,7 @@ describe('AiCategorizationSection', () => {
     expect(apiKeyInput).toHaveAttribute('type', 'password')
     expect(screen.getByText('admin.ai.apiKeyHintPresent')).toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
   })
 
@@ -424,7 +451,7 @@ describe('AiCategorizationSection', () => {
       baseUrl: 'https://api.anthropic.com',
       apiKey: '',
     })
-    expect(screen.getByLabelText('admin.ai.model')).toHaveValue('claude-custom-snapshot')
+    expect(model()).toHaveValue('claude-custom-snapshot')
   })
 
   it('loads model suggestions after leaving the API key field and shows a loading indicator while pending', async () => {
@@ -452,14 +479,14 @@ describe('AiCategorizationSection', () => {
       baseUrl: 'https://api.anthropic.com',
       apiKey: 'sk-test-key',
     })
-    expect(screen.getByRole('status')).toHaveTextContent('admin.ai.modelsLoading')
+    expect(screen.getByText('admin.ai.modelsLoading')).toBeInTheDocument()
 
     resolveList({ ok: true, models: ['claude-haiku-4-5', 'claude-sonnet-4-5'] })
 
     await waitFor(() => {
       expect(getDatalistOptionValues()).toEqual(['claude-haiku-4-5', 'claude-sonnet-4-5'])
     })
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
   })
 
   it('loads model suggestions immediately after choosing ollama', async () => {
@@ -471,7 +498,7 @@ describe('AiCategorizationSection', () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    chooseSelectOption(getProviderSelect(), 'ollama')
+    await choose('ollama')
 
     await waitFor(() => {
       expect(getDatalistOptionValues()).toEqual(['qwen3:0.6b', 'llama3.2:3b'])
@@ -493,7 +520,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
     const modelInput = screen.getByLabelText('admin.ai.model')
-    expect(modelInput).not.toHaveAttribute('aria-describedby')
+    expect(modelInput.getAttribute('aria-describedby') ?? '').not.toContain('admin-ai-models-error')
 
     const apiKeyInput = screen.getByLabelText('admin.ai.apiKey')
     fireEvent.change(apiKeyInput, { target: { value: 'sk-bad-key' } })
@@ -505,8 +532,8 @@ describe('AiCategorizationSection', () => {
     const failedHint = screen.getByText('admin.ai.modelsLoadFailed')
     expect(failedHint).toHaveAttribute('id', 'admin-ai-models-error')
     expect(failedHint).toHaveAttribute('aria-live', 'polite')
-    expect(modelInput).toHaveAttribute('aria-describedby', 'admin-ai-models-error')
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(modelInput.getAttribute('aria-describedby')).toContain('admin-ai-models-error')
+    expect(failedHint.closest('[role="alert"]')).toBeNull()
 
     fireEvent.change(modelInput, { target: { value: 'my-manual-model' } })
     expect(modelInput).toHaveValue('my-manual-model')
@@ -529,27 +556,27 @@ describe('AiCategorizationSection', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
 
-    chooseSelectOption(getProviderSelect(), 'openai')
+    await choose('openai')
 
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).not.toHaveBeenCalled()
     })
-    expect(screen.getByText('admin.ai.apiKeyRequired')).toBeInTheDocument()
+    expect(screen.getByLabelText('admin.ai.apiKey')).toHaveAccessibleDescription(expect.stringContaining('admin.ai.apiKeyRequired'))
   })
 
   it('requires a base URL for custom provider and allows saving custom with a blank API key', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    chooseSelectOption(getProviderSelect(), 'custom')
+    await choose('custom')
 
     // Cannot save custom with a blank base URL
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
-      expect(screen.getByText('admin.ai.baseUrlRequired')).toBeInTheDocument()
+      expect(baseUrl()).toHaveAccessibleDescription(expect.stringContaining('admin.ai.baseUrlRequired'))
     })
     expect(state.updateMutateAsync).not.toHaveBeenCalled()
 
@@ -566,7 +593,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.change(screen.getByLabelText('admin.ai.model'), {
       target: { value: 'local-model-id' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
@@ -588,12 +615,13 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(screen.getByLabelText('admin.ai.model')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledOnce()
     })
-    expect(screen.queryByLabelText('admin.ai.model')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByLabelText('admin.ai.model')).not.toBeInTheDocument())
+    expect(toast.success).toHaveBeenCalledWith('admin.ai.saved')
   })
 
   it('removes the configured provider after confirmation', async () => {
@@ -603,7 +631,7 @@ describe('AiCategorizationSection', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.removeProvider' }))
-    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.remove' }))
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
@@ -614,6 +642,7 @@ describe('AiCategorizationSection', () => {
         maxConcurrency: 4,
       })
     })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('admin.ai.removed'))
   })
 
   it('clears a typed API key when switching from Anthropic to custom or Ollama', async () => {
@@ -621,7 +650,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
     fireEvent.change(screen.getByLabelText('admin.ai.apiKey'), { target: { value: 'sk-test-key' } })
-    chooseSelectOption(getProviderSelect(), 'custom')
+    await choose('custom')
     expect(screen.getByLabelText('admin.ai.apiKey')).toHaveValue('')
 
     fireEvent.change(screen.getByLabelText('admin.ai.baseUrl'), {
@@ -630,7 +659,7 @@ describe('AiCategorizationSection', () => {
     fireEvent.change(screen.getByLabelText('admin.ai.model'), {
       target: { value: 'local-model-id' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
@@ -644,9 +673,10 @@ describe('AiCategorizationSection', () => {
 
     // Reopen, type a key for Anthropic, switch to Ollama, test and save: both send blank apiKey
     state.updateMutateAsync.mockClear()
+    await waitFor(() => expect(screen.queryByLabelText('admin.ai.model')).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
     fireEvent.change(screen.getByLabelText('admin.ai.apiKey'), { target: { value: 'sk-test-key' } })
-    chooseSelectOption(getProviderSelect(), 'ollama')
+    await choose('ollama')
 
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.test' }))
     expect(state.testAiMutate).toHaveBeenCalledWith({
@@ -656,7 +686,7 @@ describe('AiCategorizationSection', () => {
       apiKey: '',
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
         provider: 'ollama',
@@ -672,23 +702,23 @@ describe('AiCategorizationSection', () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
-    chooseSelectOption(getProviderSelect(), 'custom')
+    await choose('custom')
     fireEvent.change(screen.getByLabelText('admin.ai.baseUrl'), {
       target: { value: 'https://vllm.example.com/v1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('admin.ai.modelRequired')
+      expect(model()).toHaveAccessibleDescription(expect.stringContaining('admin.ai.modelRequired'))
     })
     expect(state.updateMutateAsync).not.toHaveBeenCalled()
 
     // Filling model clears the error; a failed save keeps the form open without throwing
     state.updateMutateAsync.mockRejectedValueOnce(new Error('Server error'))
     fireEvent.change(screen.getByLabelText('admin.ai.model'), { target: { value: 'local-model' } })
-    expect(screen.queryByText('admin.ai.modelRequired')).not.toBeInTheDocument()
+    expect(model()).not.toHaveAccessibleDescription(expect.stringContaining('admin.ai.modelRequired'))
 
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledOnce()
     })
@@ -710,30 +740,34 @@ describe('AiCategorizationSection', () => {
     expect(state.listModelsFn).toHaveBeenCalledTimes(1)
   })
 
-  it('clears a shown connection test result after changing provider', () => {
+  it('clears a shown connection test result after changing provider', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
 
     state.testAiData = { ok: true, message: 'Connected.' }
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.test' }))
-    expect(screen.getByText('Connected.')).toBeInTheDocument()
+    expect(screen.getByText('admin.ai.testOk')).toBeInTheDocument()
 
-    chooseSelectOption(getProviderSelect(), 'openai')
-    expect(screen.queryByText('Connected.')).not.toBeInTheDocument()
+    await choose('openai')
+    expect(screen.queryByText('admin.ai.testOk')).not.toBeInTheDocument()
   })
 
-  it('shows a range error and blocks save when parallel requests is 0', async () => {
+  it('keeps parallel requests within 1 to 16, behind Advanced', async () => {
     render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
+    const advanced = screen.getByRole('button', { name: 'admin.ai.advanced' })
+    expect(advanced).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(advanced)
 
     fireEvent.change(screen.getByLabelText('admin.ai.apiKey'), { target: { value: 'sk-test-key' } })
-    fireEvent.change(screen.getByLabelText('admin.ai.maxConcurrency'), { target: { value: '0' } })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.change(concurrency(), { target: { value: '40' } })
+    fireEvent.blur(concurrency())
+    expect(concurrency()).toHaveValue('16')
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('admin.ai.maxConcurrencyRange')
+      expect(state.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrency: 16 }))
     })
-    expect(state.updateMutateAsync).not.toHaveBeenCalled()
   })
 
   it('fetches models with a kept key only when the base URL matches the saved origin', async () => {
@@ -751,7 +785,7 @@ describe('AiCategorizationSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
     expect(state.listModelsFn).toHaveBeenCalledTimes(1)
     expect(state.listModelsFn).toHaveBeenLastCalledWith({
@@ -791,12 +825,12 @@ describe('AiCategorizationSection', () => {
     const { rerender } = render(<AiCategorizationSection settings={DEFAULT_SETTINGS} />)
     fireEvent.click(screen.getByRole('button', { name: 'admin.ai.addProvider' }))
     fireEvent.change(screen.getByLabelText('admin.ai.apiKey'), { target: { value: 'sk-test-key' } })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({
         provider: 'anthropic',
-        model: 'claude-haiku-4-5',
+        model: 'claude-haiku-5-5',
         baseUrl: 'https://api.anthropic.com',
         apiKey: 'sk-test-key',
         maxConcurrency: 8,
@@ -817,9 +851,9 @@ describe('AiCategorizationSection', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     await waitFor(() => {
-      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('admin.ai.modelsLoading')).not.toBeInTheDocument()
     })
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.save' }))
+    fireEvent.click(saveButton())
 
     await waitFor(() => {
       expect(state.updateMutateAsync).toHaveBeenCalledWith({

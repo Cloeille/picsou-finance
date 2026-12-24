@@ -25,8 +25,8 @@ use sha2::Sha256;
 
 pub use kraken::sign as kraken_signature;
 pub use service::{
-    SuppliedCredentials, add_exchange, get_positions, get_status, remove_exchange,
-    resync_all_reporting, sync,
+    SuppliedCredentials, add_exchange, delete_connection, get_positions, get_status,
+    remove_exchange, resync_all_reporting, sync,
 };
 pub use sign_sha256_hex as binance_signature;
 

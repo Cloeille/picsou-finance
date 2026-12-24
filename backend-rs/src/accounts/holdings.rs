@@ -15,6 +15,7 @@ use super::query::Params;
 use super::scale::column;
 use crate::AppState;
 use crate::accounts::instrument_logo::{self, LogoUrls};
+use crate::accounts::price_alias;
 use crate::auth::Auth;
 use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
@@ -182,7 +183,9 @@ pub async fn owned_holdings_batch(
     let non_crypto_logos = if non_crypto_logo_tickers.is_empty() {
         HashMap::new()
     } else {
-        instrument_logo::stored_urls(&mut *conn, &non_crypto_logo_tickers).await?
+        let followed = price_alias::aliases_of(&mut *conn, member_id).await?;
+        instrument_logo::stored_urls_following(&mut *conn, &non_crypto_logo_tickers, &followed)
+            .await?
     };
 
     // A line with an ISIN on a non-crypto account is priced by its ISIN only, never by its
@@ -326,7 +329,7 @@ fn fix_holding(h: &mut AccountHolding) {
 
 /// logosFor: a crypto account asks the crypto logo source, any other one reads the stored marks.
 async fn logos_for(
-    db: impl DbExec<'_>,
+    conn: &mut DbHandle<'_>,
     crypto_logos: &dyn crate::accounts::positions::CryptoLogoRead,
     account: &Account,
     lines: &[AccountHolding],
@@ -336,7 +339,8 @@ async fn logos_for(
         return Ok(HashMap::new());
     }
     if account.account_type != AccountType::Crypto {
-        return instrument_logo::stored_urls(db, &tickers).await;
+        let followed = price_alias::aliases_of(&mut *conn, account.member_id).await?;
+        return instrument_logo::stored_urls_following(conn, &tickers, &followed).await;
     }
     Ok(crypto_logos
         .logo_urls(&tickers)

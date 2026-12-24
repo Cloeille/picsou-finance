@@ -39,7 +39,7 @@ from export_parser import (
     pending_subscriptions,
 )
 from fastapi import HTTPException
-from picsou_sidecar import configure_logging, create_app, proxy_from_env
+from picsou_sidecar import CURSOR_MAX_SECONDS, configure_logging, create_app, proxy_from_env
 from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise, renewed_cookies
 from playwright.async_api import (
     Browser,
@@ -85,7 +85,7 @@ WALLET_TOLERANCE_EUR = Decimal("0.05")
 DOWNLOAD_TIMEOUT_MS = 30_000
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 TYPING_DELAY_MS = 90
-# One headful Camoufox uses most of a 1 GiB container (bricks-auth measured ~980 MiB).
+# One headful Camoufox takes between 1 and 1.8 GiB of the 2 GiB container.
 MAX_CONCURRENT_BROWSERS = 1
 _browsers = 0
 _browser_lock = asyncio.Lock()
@@ -454,7 +454,8 @@ async def _open(
     # driver, outside the page, and would not follow HTTPS_PROXY otherwise. Built before the slot
     # is taken, so a malformed proxy setting fails without holding it.
     camoufox = AsyncCamoufox(
-        headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True, proxy=proxy_from_env(),
+        headless=False, humanize=CURSOR_MAX_SECONDS, os="linux", locale="fr-FR", block_webrtc=True,
+        proxy=proxy_from_env(),
     )
     await _acquire_browser_slot()
     browser: Browser | None = None

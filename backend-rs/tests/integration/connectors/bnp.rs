@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, count, d, edit_account, fail,
+    member, n, seed_account, seed_relabelled, session_of, settle, store_session,
 };
 
 const URL: &str = "BNP_AUTH_URL";
@@ -116,6 +117,40 @@ async fn strict_validation_refuses_malformed_bodies_before_calling_sidecar() {
         400
     );
     assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_keypad_that_is_not_five_columns_wide_or_not_ten_distinct_digits_is_refused() {
+    let sidecar = MockServer::start().await;
+    let bad_cases = [
+        keypad_body(
+            "p1",
+            &["5", "5", "9", "8", "6", "1", "0", "7", "2", "4"],
+            5,
+            300,
+        ),
+        keypad_body(
+            "p1",
+            &["5", "3", "9", "8", "6", "1", "0", "7", "2", "x"],
+            5,
+            300,
+        ),
+        keypad_body("p1", &["5", "3", "9", "8", "6", "1", "0", "7", "2"], 5, 300),
+        keypad_body("p1", &KEYS, 4, 300),
+    ];
+    for body in bad_cases {
+        sidecar.reset().await;
+        answer(&sidecar, "/initiate", body).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, _) = admin(&app).await;
+        let res = client
+            .post("/api/bnp/auth/initiate")
+            .json(&json!({ "customerId": "1234567890" }))
+            .send()
+            .await;
+        assert_eq!(res.status, 422);
+        assert_eq!(res.json()["code"], "KEYPAD_CHANGED");
+    }
 }
 
 #[tokio::test]
@@ -285,6 +320,42 @@ async fn separate_rate_limit_buckets_isolate_initiate_keypad_and_code() {
             .await
             .status,
         429
+    );
+}
+
+#[tokio::test]
+async fn a_bnp_ledger_is_not_back_propagated_because_the_feed_is_not_proven_complete() {
+    let mut account = acct("c1", "CURRENT_ACCOUNT", "Compte", "100", None, None, vec![]);
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10") }
+    ]);
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "brand": "bnp", "accounts": [account], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        count(&app, "SELECT count(*) FROM \"transaction\"").await,
+        1,
+        "the movement is imported for Budget"
+    );
+    let dates: Vec<String> =
+        picsou::db::query_scalar("SELECT date::text FROM balance_snapshot ORDER BY date")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        dates,
+        vec!["2026-01-15".to_owned()],
+        "bnp_ is off the allow-list: only today's point is written"
     );
 }
 
@@ -913,4 +984,110 @@ async fn a_rejected_snapshot_keeps_the_renewal_for_the_next_daily_import() {
         .await
         .unwrap();
     assert_eq!(imported, vec![owner]);
+}
+
+#[tokio::test]
+async fn editing_the_provider_does_not_hide_an_account_from_its_banks_sync() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    let livret = |id: &str| acct(id, "LIVRET_A", "Livret", "80.00", None, None, vec![]);
+    let snapshots = [
+        ("hellobank", vec![livret("hello")]),
+        ("bnp", vec![livret("kept"), livret("gone")]),
+        ("bnp", vec![livret("kept")]),
+    ];
+    for (brand, accounts) in snapshots {
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            "/accounts",
+            json!({ "brand": brand, "accounts": accounts, "unsupported": [] }),
+        )
+        .await;
+        assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+        // The other bank's name would hand the account to its sync, and a blank hides it from both.
+        if brand == "hellobank" {
+            let provider =
+                edit_account(&app, &client, "bnp_hello", "LIVRET_A", Some("BNP Paribas")).await;
+            assert_eq!(provider, "Hello bank!");
+        } else {
+            let provider = edit_account(&app, &client, "bnp_gone", "LIVRET_A", None).await;
+            assert_eq!(provider, "BNP Paribas");
+        }
+    }
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("bnp_gone".into(), d("0")),
+            ("bnp_hello".into(), d("80")),
+            ("bnp_kept".into(), d("80")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unlisted_manual_account_keeps_its_balance() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "brand": "bnp", "accounts": [
+            acct("c1", "CURRENT_ACCOUNT", "Compte", "10.00", None, None, vec![])
+        ], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    seed_account(
+        &app,
+        member_id,
+        "bnp_kept_by_hand",
+        "Prêt",
+        "PEER_LOAN",
+        "BNP Paribas",
+        true,
+    )
+    .await;
+
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("bnp_c1".into(), d("10")),
+            ("bnp_kept_by_hand".into(), d("50")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_account_already_relabelled_takes_its_banks_name_back() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    seed_relabelled(&app, member_id, "bnp_old", "Livret", "LIVRET_A", false).await;
+
+    let provider = edit_account(&app, &client, "bnp_old", "LIVRET_A", Some("BNP Paribas")).await;
+
+    assert_eq!(provider, "BNP Paribas");
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let mut account = acct("c1", "CURRENT_ACCOUNT", "Compte", "100", None, None, vec![]);
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10") }
+    ]);
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "brand": "bnp", "accounts": [account], "unsupported": [] }),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/bnp", &sidecar, "bnp_c1").await;
 }

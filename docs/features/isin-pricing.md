@@ -16,7 +16,9 @@ history recorded by ISIN (#702).
 
 1. **justETF** (`JustEtfIsinPriceSource`). `GET /api/etfs/{isin}/quote?currency=EUR` for the
    quote and `/performance-chart` for daily closes, both by ISIN, in EUR. It covers listed shares
-   and ETFs. An unlisted fund answers `latestQuote: null`, which means no price.
+   and ETFs. The chart request starts on the first of the month so the provider cannot
+   infer the exact trade day. The reader keeps only closes in the requested interval.
+   An unlisted fund answers `latestQuote: null`, which means no price.
 2. **Yahoo by ISIN** (`YahooIsinPriceSource`). Yahoo's own search maps the ISIN to the symbols
    Yahoo lists for it (`/v1/finance/search?q=<ISIN>`), and the price is read from the ISIN's
    **reference listing**: the first match, in Yahoo's order, that trades in the currency of the
@@ -67,7 +69,9 @@ distinct `account_holding.isin` on live non-crypto accounts.
 
 - **Daily backfill.** `price_backfill` calls `PriceService::backfill_isin_history`, which fills
   twelve months from `IsinPriceService::daily_history` and skips an ISIN whose recorded series has
-  no hole wider than a week, as for tickers.
+  no hole wider than a week, as for tickers. A range of two weeks or less is always asked (a
+  connector's backfill from a recent first trade): the NAV the hourly refresh filed a day or two
+  back must not pass for the days before it.
 - **Hourly refresh.** `scheduler::refresh_prices` calls `refresh_isin_prices`, which records the
   ISIN quote on the date its source gives it (never later than today, read once the lookups
   finish, so a refresh crossing midnight files the quote under the new day). This feeds the
@@ -155,6 +159,11 @@ value, or is left unpriced (#706), never the ticker price.
   ordering of exchanges works for every Irish or Luxembourg fund. The currency of the ISIN's
   market is a property of the instrument, not a guess about which line Yahoo carries.
 - **Cache.** 15 min for a quote, 5 min for a miss, so an unlisted fund is not asked on every render.
+  A miss met while a source was paused is no verdict: it expires when that pause ends, if sooner (10 s at least).
+  The Yahoo source keeps the listing it had found for an ISIN when Yahoo does not answer (a 429, a
+  timeout), and forgets it, pause or not, when Yahoo answers without a price in the reference
+  currency. The daily closes are stored for the ISIN, so their own answer must be in that currency
+  too; otherwise they are refused, and the listing is searched again.
 - **429.** justETF pauses itself for 5 minutes. Yahoo arms the existing `YahooCooldown`.
   Boursorama pauses itself for 5 minutes on a 429 or a 403.
 - **Boursorama windows.** `GetTicksEOD` answers `[]` for any `length` outside
@@ -175,7 +184,7 @@ value, or is left unpriced (#706), never the ticker price.
   still records its price, because a logo is fetched only for a ticker with a recorded price.
 - Past days valued through a wrong ticker are rewritten once per account at startup, see
   [Rewriting wrong history](#rewriting-wrong-history-705).
-- Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss).
+- Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss, less if a source was paused).
 
 ## Key files
 
