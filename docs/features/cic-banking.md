@@ -180,8 +180,9 @@ login says which site it is for.
   Requests for Crédit Mutuel include `bank: "CREDIT_MUTUEL"`. CIC requests omit `bank`.
   Each site has a separate client and pending second factors. A confirmation started at one site
   cannot be completed at the other. Tests override the hosts with `CIC_BASE_URL` and
-  `CREDIT_MUTUEL_BASE_URL`. Configuration validates both bank origins before the native
-  clients start. A bad override identifies the variable without printing its value.
+  `CREDIT_MUTUEL_BASE_URL`. Invalid bank origins stop backend startup even with an explicit
+  `CIC_AUTH_URL`. Leave these overrides unset outside tests or provide HTTPS origins.
+  Loopback HTTP is allowed for local tests. Errors name only the variable.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection (`connectionLabel`).
   Stored external ids use `cic_cic_<number>` and `cic_credit_mutuel_<number>`. Each site has
@@ -235,10 +236,13 @@ The bank supplies the whole page. The choice controls what Picsou imports.
 - Unchecking an existing account pauses it and hides it using the ordinary
   [visibility setting](./account-visibility.md). Its id, transactions and snapshots stay
   in place. Listing updates, zero-on-closure and nightly balance copies skip it.
-  Checking it again restores its previous visibility and resumes updates at the next
-  sync. Changing visibility alone does not resume a paused import.
+  Checking it again restores the visibility recorded at pause time, even if the
+  member changed it while paused. Updates resume at the next sync. Changing visibility
+  alone does not resume a paused import. Before and after hiding an account, Picsou
+  checks recurring payments so copies in other visible accounts still count.
 - Unapproved balances stay in process memory for at most ten minutes of availability.
-  Sync again after expiry or a server restart to see them. An expired bank session
+  Expiry removes proposals and keeps unsaved edits to accounts still on the same list.
+  Sync again after expiry or a server restart to see proposals. An expired bank session
   with stored credentials still allows changes to existing accounts. A failed refresh
   invalidates the previous proposals. Changing sites, clearing a session or submitting
   an obsolete list cannot approve a different balance.

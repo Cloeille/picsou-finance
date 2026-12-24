@@ -329,17 +329,31 @@ fn stale() -> AppError {
     )
 }
 
+#[derive(Clone, Copy)]
+enum TrackingChange {
+    Pause,
+    Resume { was_visible: bool },
+}
+
+impl TrackingChange {
+    fn hidden(self) -> bool {
+        match self {
+            Self::Pause => true,
+            Self::Resume { was_visible } => !was_visible,
+        }
+    }
+}
+
 async fn set_tracking(
     conn: &mut DbHandle<'_>,
     site: Site,
     account: &Account,
-    selected: bool,
-    restore_visibility: Option<bool>,
+    change: TrackingChange,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     let member = account.member_id;
-    match (selected, restore_visibility) {
-        (false, None) => {
+    match change {
+        TrackingChange::Pause => {
             db::query(
                 "INSERT INTO cic_account_pause (member_id, site, account_id, restore_visibility) \
                  VALUES ($1, $2, $3, $4)",
@@ -351,7 +365,7 @@ async fn set_tracking(
             .execute(&mut *conn)
             .await?;
         }
-        (true, Some(restore)) => {
+        TrackingChange::Resume { .. } => {
             db::query(
                 "DELETE FROM cic_account_pause \
                  WHERE member_id = $1 AND site = $2 AND account_id = $3",
@@ -361,17 +375,16 @@ async fn set_tracking(
             .bind(account.id)
             .execute(&mut *conn)
             .await?;
-            if !restore {
-                return Ok(());
-            }
         }
-        _ => return Ok(()),
+    }
+    if account.hidden == change.hidden() {
+        return Ok(());
     }
     db::query(
         "UPDATE account SET hidden = $1, updated_at = $2 \
          WHERE id = $3 AND member_id = $4 AND deleted_at IS NULL",
     )
-    .bind(!selected)
+    .bind(change.hidden())
     .bind(now)
     .bind(account.id)
     .bind(member)
@@ -386,17 +399,39 @@ pub(super) async fn save(
     Json(input): Json<Selection>,
 ) -> AppResult<StatusCode> {
     let member = auth.member_id;
-    let _write = super::logins(&state).write_lock().await;
+    let mut refreshed = false;
+    while let SaveStep::RefreshBeforeHiding = save_step(&state, member, &input, refreshed).await? {
+        crate::budget::detection::refresh(&state, member).await;
+        refreshed = true;
+    }
+    if refreshed {
+        crate::budget::detection::refresh(&state, member).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+enum SaveStep {
+    RefreshBeforeHiding,
+    Saved,
+}
+
+async fn save_step(
+    state: &AppState,
+    member: i64,
+    input: &Selection,
+    refreshed: bool,
+) -> AppResult<SaveStep> {
+    let _write = super::logins(state).write_lock().await;
     let mut tx = state.db.begin().await?;
     let session = session::find_for_update(&mut tx, BANK, member)
         .await?
         .ok_or_else(stale)?;
-    let site = current_site(&state, &session).ok_or_else(stale)?;
+    let site = current_site(state, &session).ok_or_else(stale)?;
     if session.is_sync_in_flight() || input.bank != site.selection_key() {
         return Err(stale());
     }
     let rows = accounts::lock_cic_accounts(&mut tx, member).await?;
-    let choices = Choices::read(&state, &mut tx.as_handle(), &session, site, rows).await?;
+    let choices = Choices::read(state, &mut tx.as_handle(), &session, site, rows).await?;
     let decisions: HashMap<_, _> = input
         .accounts
         .iter()
@@ -409,18 +444,36 @@ pub(super) async fn save(
         return Err(stale());
     }
     let selected = |id: String| decisions.get(id.as_str()).copied().ok_or_else(stale);
+    let mut changes = Vec::new();
+    for account in choices.existing.live.values() {
+        let track = selected(format!("account-{}", account.id))?;
+        let change = match (track, choices.policy.paused.get(&account.id)) {
+            (false, None) => TrackingChange::Pause,
+            (true, Some(&was_visible)) => TrackingChange::Resume { was_visible },
+            _ => continue,
+        };
+        changes.push((account, change));
+    }
+    let mut proposals = Vec::new();
+    for (index, account) in choices.new {
+        proposals.push((account, selected(format!("new-{index}"))?));
+    }
+
+    // As in accounts::set_hidden, link copies before hiding and detect the
+    // remaining series afterwards. Detection needs its own SQLite writer.
+    // Release both locks and revalidate the whole selection when we return.
+    if !refreshed
+        && changes
+            .iter()
+            .any(|(a, change)| !a.hidden && change.hidden())
+    {
+        tx.rollback().await?;
+        return Ok(SaveStep::RefreshBeforeHiding);
+    }
     let revision = enable(&mut tx.as_handle(), member, site).await?;
     let now = state.clock.now();
-    for a in choices.existing.live.values() {
-        set_tracking(
-            &mut tx.as_handle(),
-            site,
-            a,
-            selected(format!("account-{}", a.id))?,
-            choices.policy.paused.get(&a.id).copied(),
-            now,
-        )
-        .await?;
+    for (account, change) in changes {
+        set_tracking(&mut tx.as_handle(), site, account, change, now).await?;
     }
 
     let ctx = SnapshotContext {
@@ -432,8 +485,8 @@ pub(super) async fn save(
         now,
     };
     let mut remaining = Vec::new();
-    for (index, account) in choices.new {
-        if selected(format!("new-{index}"))? {
+    for (account, approved) in proposals {
+        if approved {
             upsert_account(
                 &mut tx.as_handle(),
                 &ctx,
@@ -457,5 +510,5 @@ pub(super) async fn save(
     };
     state.connectors.cic_previews.replace(member, preview);
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(SaveStep::Saved)
 }

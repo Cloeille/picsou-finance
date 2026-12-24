@@ -412,6 +412,65 @@ async fn a_failed_refresh_or_disconnect_invalidates_unaccepted_balances() {
 }
 
 #[tokio::test]
+async fn pausing_keeps_recurring_payments_from_another_visible_copy_in_the_budget() {
+    use picsou::ledger::{model::NewTransaction, transactions};
+    use picsou::testing::epoch;
+
+    let bank = MockServer::start().await;
+    let app = app_with_sidecar(URL, &bank).await;
+    let (client, id) = admin(&app).await;
+    store_with_credentials(&app, id, "s").await;
+    insert_account(&app, id, "cic_12340001", "CHECKING", "10").await;
+    seed_account(&app, id, "other", "Other", "CHECKING", "Other", true).await;
+    let accounts = saved(&app, id).await;
+    let (original, copy) = (accounts[0].0, accounts[1].0);
+    let payment = async |account, date: &str, label: &str| {
+        let mut row = NewTransaction::new(account, date.parse().unwrap(), label, d("-30"));
+        row.counterparty = Some(label.to_owned());
+        transactions::insert(&app.state.db, &row, epoch())
+            .await
+            .unwrap();
+    };
+
+    // The single copy of the quarterly payment must be linked before the pause.
+    for date in ["2025-04-20", "2025-07-20", "2025-10-20"] {
+        payment(original, date, "WATER").await;
+    }
+    let detected = client.post("/api/recurring/detect").send().await;
+    assert_eq!(detected.json(), json!({"detected": 1}));
+    payment(copy, "2025-10-22", "WATER").await;
+    // The monthly series becomes regular only after one of its copies is hidden.
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        for account in [original, copy] {
+            payment(account, date, "GYM").await;
+        }
+    }
+    let pause = select(&choices(&client).await, &[]);
+    let mut stale = pause.clone();
+    stale["revision"] = json!("stale");
+    conflict(&client, &stale).await;
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE account_id = $1 AND recurring_series_id IS NOT NULL",
+    )
+    .bind(copy)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 0, "a stale form cannot trigger detection");
+    assert_eq!(client.put(SELECTION).json(&pause).send().await.status, 204);
+    let series = client.get("/api/recurring").send().await.json();
+    let mut labels: Vec<_> = series
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["GYM", "WATER"]);
+    assert!(bank.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn pausing_everything_survives_disconnect_and_respects_manual_visibility() {
     let bank = MockServer::start().await;
     let app = app_with_sidecar(URL, &bank).await;
@@ -453,6 +512,17 @@ async fn pausing_everything_survives_disconnect_and_respects_manual_visibility()
     let list = choices(&client).await;
     assert_eq!(list["accounts"].as_array().unwrap().len(), 2);
     assert_eq!(list["accounts"][0]["selected"], false);
+    // Showing a paused account does not resume imports. Resuming restores
+    // its original hidden state even after this separate visibility edit.
+    let visibility = format!("/api/accounts/{}/visibility", before[0].0);
+    let shown = client
+        .put(&visibility)
+        .json(&json!({"hidden":false}))
+        .send()
+        .await;
+    assert_eq!(shown.status, 200);
+    assert!(!saved(&app, id).await[0].2);
+    assert_eq!(choices(&client).await["accounts"][0]["selected"], false);
     assert_eq!(
         client
             .put(SELECTION)
