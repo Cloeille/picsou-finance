@@ -36,11 +36,11 @@ One release creates:
 - **migration Job** — `pre-upgrade` hook running `ReleaseMigrationCli migrate` then `verify`
   with the new image.
 - **NetworkPolicies** — ingress to each sidecar and to PostgreSQL only from the app (and the
-  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth` and `revolut-auth` also
-  get an Egress policy (DNS and public TCP 443 only; private, link-local, CGNAT and loopback
-  ranges blocked; `networkPolicy.amexEgress` and `networkPolicy.revolutEgress`), the chart's
-  counterpart of Compose's `amex-auth-net` / `amex-egress` and `revolut-auth-net` /
-  `revolut-egress` pairs.
+  migration Job for PostgreSQL), optional restriction of the app's own ingress. `amex-auth`,
+  `etrade-auth` and `revolut-auth` also get an Egress policy (DNS and public TCP 443 only;
+  private, link-local, CGNAT and loopback ranges blocked; `networkPolicy.amexEgress`,
+  `networkPolicy.etradeEgress` and `networkPolicy.revolutEgress`), the chart's counterpart of
+  Compose's `*-auth-net` / `*-egress` pairs.
 - **Ingress or HTTPRoute** — optional, TLS terminated by the controller. NOTES accept empty or
   null hostname lists and direct operators to their controller or Gateway listener address.
   Empty or null `ingress.hosts` routes requests to the app through the Ingress default backend;
@@ -142,7 +142,7 @@ helm upgrade
 | Bundled `postgres:16-alpine` StatefulSet | Same image as Compose, no dependency on a third-party chart | Bitnami PostgreSQL subchart |
 | Startup and liveness on `/actuator/health/liveness`, readiness on `/actuator/health` | Health includes the database; once the app has started, a database outage must not restart it in a loop. The liveness group ignores the database, and `SecurityConfig`/`SetupFilter` permit it. The JVM is the only process, so a hung one is now detected (the old TCP check on nginx answered while Java was dead). Startup allows five minutes before liveness starts | Liveness on `/actuator/health`; TCP liveness; no startup probe |
 | Startup probe on the bundled PostgreSQL | Crash recovery after an unclean stop can outlast the liveness window; liveness starts once it succeeds | Longer `initialDelaySeconds` on liveness, which would also delay detecting a hung database |
-| `shareProcessNamespace` for `amex-auth`, `bnp-auth` and `revolut-auth` | Equivalent of Compose `init: true`: the pause container reaps orphaned browser processes | Patching the image with an init |
+| `shareProcessNamespace` for `amex-auth`, `bnp-auth`, `etrade-auth` and `revolut-auth` | Equivalent of Compose `init: true`: the pause container reaps orphaned browser processes | Patching the image with an init |
 
 ## Gotchas / Pitfalls
 

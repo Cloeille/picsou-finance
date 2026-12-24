@@ -14,6 +14,7 @@ pub mod cic;
 pub mod cmes;
 pub mod corum;
 pub mod degiro;
+pub mod etrade;
 pub mod fortuneo;
 pub mod lbp;
 pub mod linxea;
@@ -52,6 +53,7 @@ pub fn register(routes: &mut Routes) {
     cmes::register(routes);
     corum::register(routes);
     degiro::register(routes);
+    etrade::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
     linxea::register(routes);
@@ -170,6 +172,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     corum::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("corum", e))?;
+    etrade::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("etrade", e))?;
     fortuneo::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("fortuneo", e))?;

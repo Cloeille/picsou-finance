@@ -10,6 +10,7 @@ pub const NATIXIS: &str = "Natixis Interépargne";
 pub const LINXEA: &str = "Linxea";
 pub const BOURSO: &str = "BoursoBank";
 pub const FORTUNEO: &str = "Fortuneo";
+pub const ETRADE: &str = "E*TRADE";
 pub const BNP: &str = "BNP Paribas";
 pub const BRICKS: &str = "Bricks";
 pub const HELLO_BANK: &str = "Hello bank!";

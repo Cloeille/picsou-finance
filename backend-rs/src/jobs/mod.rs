@@ -151,6 +151,7 @@ pub fn spawn_schedulers(state: AppState, stop: watch::Receiver<bool>) -> Schedul
                 let s = s.clone();
                 async move {
                     crate::connectors::amex::reconcile_remote_profiles(&s).await;
+                    crate::connectors::etrade::reconcile_remote_profiles(&s).await;
                     crate::connectors::revolut::reconcile_remote_profiles(&s).await;
                 }
             },

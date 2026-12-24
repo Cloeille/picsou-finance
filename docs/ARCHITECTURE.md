@@ -303,6 +303,7 @@ and the [ADR](./decisions/2026-11-04-sso-login-alongside-passwords.md).
 | Bourse Direct | PEA/CTO sync via internal Python sidecar | `BOURSE_DIRECT_AUTH_URL` |
 | Amundi Épargne Salariale | PEE/PEG/PERCO/PER sync via internal Python sidecar | `AMUNDI_AUTH_URL` |
 | Fortuneo | Current accounts, PEA/PEA-PME/CTO and transaction history via internal Python sidecar | `FORTUNEO_AUTH_URL` |
+| E*TRADE | ESPP and DRIP stock-plan lots via internal remote-browser sidecar (`etrade-auth`); dated purchase history, USD ledger, EUR valuation | `ETRADE_AUTH_URL` |
 | BoursoBank | Current accounts, livrets and PEA/CTO sync via internal Python sidecar | `BOURSO_AUTH_URL` |
 | CORUM | SCPI shares and CORUM Life (assurance-vie) contracts via internal Python sidecar (`corum-auth`) | `CORUM_AUTH_URL` |
 | Bricks.co | Real-estate crowdfunding contracts and wallet via internal Camoufox sidecar (`bricks-auth`); e-mail, password and e-mailed code; one `CROWDFUNDING` account per contract and a `CHECKING` wallet | `BRICKS_AUTH_URL` |

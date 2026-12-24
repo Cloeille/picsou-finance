@@ -95,7 +95,7 @@ DESKTOP_EXCLUDED_BASES = {"camoufox"}
 # The desktop app serves AMEX and Revolut natively through its WebView bridge
 # (`webview_bank::PROVIDED_SERVICES`), so it never bundles or runs these sidecars, and the macOS and
 # Windows runs skip them.
-DESKTOP_EXCLUDED_SERVICES = {"amex-auth", "revolut-auth"}
+DESKTOP_EXCLUDED_SERVICES = {"amex-auth", "etrade-auth", "revolut-auth"}
 
 
 def desktop_served(sidecar):

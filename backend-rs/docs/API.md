@@ -1731,6 +1731,119 @@ rate limiting returns `429`.
 
 ---
 
+### 10c. E*TRADE stock plan — `/api/etrade`
+
+The connector is unofficial and read-only. The member signs in to the stock-plan site in a
+remote Firefox; the backend stores only the encrypted `SMSESSION` cookie, never a password or
+automatic relogin. Rate limits are per IP on the webview endpoints and the shared sync budget
+on `/sync`.
+
+#### `POST /api/etrade/webview/start`
+
+- **Auth:** Required
+- **Rate limit:** Per IP
+
+**Request body (optional):**
+```json
+{ "viewport": { "width": 1024, "height": 712 } }
+```
+
+**Response `200` — `EtradeWebviewStartResponse`:**
+```json
+{ "processId": "uuid", "status": "WAITING_LOGIN", "remoteView": true }
+```
+
+Starts the remote-browser login for the authenticated member and returns the process to poll
+and to show through the remote-view WebSocket.
+
+---
+
+#### `GET /api/etrade/webview/status/{processId}`
+
+- **Auth:** Required (the attempt belongs to the authenticated member)
+
+**Response `200` — `EtradeWebviewStatusResponse`:**
+```json
+{ "status": "WAITING_LOGIN" | "FETCHING" | "SYNCING" | "DONE" | "CANCELLED" | "FAILED",
+  "errorCode": "SESSION_EXPIRED", "session": { "isActive": true, "syncStatus": "QUEUED" } }
+```
+
+`errorCode` and `session` are omitted when not applicable. `DONE` queues the first import and
+transitions the attempt to `SYNCING`; a finished attempt is forgotten after its status is read.
+
+---
+
+#### `POST /api/etrade/webview/cancel/{processId}`
+
+- **Auth:** Required
+
+**Response `200` — `EtradeWebviewCancelResponse`:**
+```json
+{ "cancelled": true }
+```
+
+Cancels only an attempt owned by the authenticated member. Unknown or already-finished
+attempts answer `{ "cancelled": false }`.
+
+---
+
+#### WebSocket `/api/etrade/webview/view/{processId}`
+
+- **Auth:** Required
+- **Origin:** Same-origin check
+
+Byte-for-byte relay to the private VNC view of the member's pending login attempt (binary
+`noVNC` subprotocol). The viewer never receives the sidecar key.
+
+---
+
+#### `POST /api/etrade/sync`
+
+- **Auth:** Required
+- **Body:** none
+
+**Response `202` — `EtradeSessionStatus`.** An already queued or running job is not duplicated;
+its current status is returned. A synchronous executor submission failure transitions the
+persisted job to `FAILED`.
+
+---
+
+#### `GET /api/etrade/status`
+
+- **Auth:** Required
+
+**Response `200` — `EtradeSessionStatus`:**
+```json
+{
+  "isActive": true,
+  "syncStatus": "SUCCESS",
+  "lastSyncStartedAt": "2026-08-24T09:59:40Z",
+  "lastSyncCompletedAt": "2026-08-24T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-24T10:00:00Z",
+  "lastSyncError": null,
+  "webviewLoginSupported": true
+}
+```
+
+`syncStatus` is one of `IDLE`, `QUEUED`, `RUNNING`, `SUCCESS`, or `FAILED`.
+`webviewLoginSupported` is present and `true` when a sidecar is configured.
+
+---
+
+#### `DELETE /api/etrade/session`
+
+- **Auth:** Required
+
+**Response `204`.** Cancels any pending login for the member, forgets the sidecar profile, and
+deletes the stored session. Imported accounts and history are retained.
+
+Domain failures use `422` RFC 7807 responses with a stable `code` property:
+`AUTH_ATTEMPT_EXPIRED`, `SESSION_EXPIRED`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA`, `UPSTREAM_UNAVAILABLE`, or `INTERNAL_ERROR`.
+Authentication rate limiting returns `429`.
+
+---
+
 ### 11. Crypto Wallets — `/api/crypto/wallet`
 
 #### `POST /api/crypto/wallet`

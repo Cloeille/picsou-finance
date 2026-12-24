@@ -359,6 +359,7 @@ pub fn run_60s_cleanups(state: &AppState) {
     state.sync.finary.purge_expired(now);
     state.mcp.evict_idle_streamable(now);
     crate::connectors::amex::evict_expired_pending_logins(state);
+    crate::connectors::etrade::evict_expired_pending_logins(state);
     crate::connectors::bourso::evict_expired_pending_logins(state);
     crate::connectors::bpce::evict_expired_pending_logins(state);
     crate::connectors::cic::evict_expired_pending_credentials(state);

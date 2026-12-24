@@ -27,6 +27,7 @@ BROWSER_AND_OTHER_SIDECARS = {
     "bnp-auth": "BNP_AUTH_URL",
     "amex-auth": "AMEX_AUTH_URL",
     "revolut-auth": "REVOLUT_AUTH_URL",
+    "etrade-auth": "ETRADE_AUTH_URL",
     "tr-auth": "TR_AUTH_URL",
     "fortuneo-auth": "FORTUNEO_AUTH_URL",
 }
@@ -187,6 +188,9 @@ class NativeSidecarsRenderTest(unittest.TestCase):
     def _revolut_policy(self, *args):
         return self._egress_policy("revolut-auth", *args)
 
+    def _etrade_policy(self, *args):
+        return self._egress_policy("etrade-auth", *args)
+
     def _assert_dns_and_public_https_only(self, policy):
         self.assertEqual(sorted(policy["spec"]["policyTypes"]), ["Egress", "Ingress"])
         dns, internet = policy["spec"]["egress"]
@@ -209,6 +213,9 @@ class NativeSidecarsRenderTest(unittest.TestCase):
     def test_revolut_auth_egress_is_limited_to_dns_and_public_https(self):
         self._assert_dns_and_public_https_only(self._revolut_policy())
 
+    def test_etrade_auth_egress_is_limited_to_dns_and_public_https(self):
+        self._assert_dns_and_public_https_only(self._etrade_policy())
+
     def test_amex_auth_egress_extra_blocked_cidrs_are_appended(self):
         policy = self._amex_policy("--set", "networkPolicy.amexEgress.extraBlockedCidrs={198.51.100.0/24}")
         internet = policy["spec"]["egress"][1]
@@ -229,8 +236,14 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         )
         self.assertNotIn("198.51.100.0/24", amex_v4["except"])
 
+    def test_etrade_auth_egress_extra_blocked_cidrs_are_appended(self):
+        policy = self._etrade_policy("--set", "networkPolicy.etradeEgress.extraBlockedCidrs={198.51.100.0/24}")
+        internet = policy["spec"]["egress"][1]
+        v4 = next(b["ipBlock"] for b in internet["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0")
+        self.assertIn("198.51.100.0/24", v4["except"])
+
     def test_other_sidecars_keep_unrestricted_egress(self):
-        restricted = {"picsou-amex-auth", "picsou-revolut-auth"}
+        restricted = {"picsou-amex-auth", "picsou-revolut-auth", "picsou-etrade-auth"}
         for r in self.resources():
             if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] not in restricted:
                 with self.subTest(policy=r["metadata"]["name"]):
@@ -246,6 +259,12 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
         self.assertNotIn("egress", policy["spec"])
         self.assertEqual(sorted(self._amex_policy("--set", "networkPolicy.revolutEgress.enabled=false")["spec"]["policyTypes"]), ["Egress", "Ingress"])
+
+    def test_etrade_egress_policy_can_be_switched_off(self):
+        policy = self._etrade_policy("--set", "networkPolicy.etradeEgress.enabled=false")
+        self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
+        self.assertNotIn("egress", policy["spec"])
+        self.assertEqual(sorted(self._amex_policy("--set", "networkPolicy.etradeEgress.enabled=false")["spec"]["policyTypes"]), ["Egress", "Ingress"])
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ spec:
     matchLabels:
       {{- include "picsou.selectorLabels" (dict "ctx" $ "component" $name) | nindent 6 }}
   {{- /* Sidecars a member drives a real browser in get the restricted egress policy. */}}
-  {{- $egressKeys := dict "amex-auth" "amexEgress" "revolut-auth" "revolutEgress" }}
+  {{- $egressKeys := dict "amex-auth" "amexEgress" "revolut-auth" "revolutEgress" "etrade-auth" "etradeEgress" }}
   {{- $egress := get $.Values.networkPolicy (get $egressKeys $name | default "") | default dict }}
   {{- $restrictEgress := $egress.enabled | default false }}
   policyTypes:

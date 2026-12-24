@@ -202,10 +202,7 @@ async fn reconstruct_with_ledger(
 ) -> AppResult<usize> {
     // Only a ledger-summed balance can be walked back from the anchor; position-valued accounts
     // are replayed from their trades (securities) or skipped entirely.
-    let securities_replay = matches!(
-        account.account_type,
-        AccountType::Pea | AccountType::CompteTitres
-    );
+    let securities_replay = replays_securities(account);
     // Liabilities are skipped too: their rows include pending card lines that are not settled
     // movements, and walking them back would shift every earlier day permanently.
     if !securities_replay
@@ -266,9 +263,10 @@ pub async fn rebuild_securities_history(
     super::members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
-    for account in list.iter().filter(|a| {
-        !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
-    }) {
+    for account in list
+        .iter()
+        .filter(|a| !a.is_manual && replays_securities(a))
+    {
         let mut savepoint = tx.begin().await?;
         let outcome: AppResult<usize> = async {
             let ledger =
@@ -377,8 +375,25 @@ fn is_reconstructable_type(account_type: AccountType) -> bool {
         || (account_type.is_ledger() && !account_type.is_liability())
 }
 
+/// Whether the account's past days are replayed from its trades: PEA and CTO accounts, plus
+/// E*TRADE stock-plan BROKERAGE accounts, whose dated lot purchases are the only holdings history
+/// the connector can provide. Other BROKERAGE accounts (SimpleFIN, Trade Republic IKE) have no
+/// complete trade ledger to replay.
+fn replays_securities(account: &Account) -> bool {
+    matches!(
+        account.account_type,
+        AccountType::Pea | AccountType::CompteTitres
+    ) || (account.account_type == AccountType::Brokerage
+        && account
+            .external_account_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with(super::sidecar::SidecarBank::Etrade.id_prefix())))
+}
+
 fn is_reconstructable_account(account: &Account) -> bool {
-    !account.is_manual && is_reconstructable_type(account.account_type)
+    !account.is_manual
+        && (replays_securities(account)
+            || (account.account_type.is_ledger() && !account.account_type.is_liability()))
 }
 
 /// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of
@@ -564,7 +579,9 @@ async fn currency_needs(
     // provider work to the FX prefetch.
     let eligible_types: Vec<String> = AccountType::ALL
         .iter()
-        .filter(|t| is_reconstructable_type(**t))
+        .filter(|t| {
+            is_reconstructable_type(**t) || (account_ids.is_some() && **t == AccountType::Brokerage)
+        })
         .map(|t| t.as_str().to_owned())
         .collect();
     let currencies: Vec<String> = match account_ids {
