@@ -508,6 +508,7 @@ async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
         .await
         .unwrap();
 
+    let (logs, _capture) = super::amex_remote::capture_logs().await;
     let queued = client.post("/api/bourso/sync").send().await;
     assert_eq!(queued.status, 202, "{}", queued.text());
     settle(&app).await;
@@ -523,6 +524,23 @@ async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
         .await
         .is_err(),
         "the sweep itself can fail"
+    );
+
+    // The queued job itself reached the post-commit sweep and logged its failure (not just the
+    // independent call above), then carried on to `after_import`: dividend classification also
+    // reads the renamed column, so its error log can only appear after the sweep warning.
+    let text = logs.text();
+    let sweep_at = text.find("post-commit history reconstruction failed");
+    let after_import_at = text.find(&format!(
+        "Dividend classification failed for member {member_id}"
+    ));
+    assert!(
+        sweep_at.is_some_and(|at| text[at..].contains(&format!("member={member_id}"))),
+        "the queued job encountered the sweep failure:\n{text}"
+    );
+    assert!(
+        after_import_at.is_some_and(|at| sweep_at.is_some_and(|s| s < at)),
+        "execution continued past the failed sweep into after_import:\n{text}"
     );
 
     let account_id: i64 = picsou::db::query_scalar(
