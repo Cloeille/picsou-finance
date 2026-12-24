@@ -700,7 +700,7 @@ async fn upsert_account(
         today,
         now,
     };
-    valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, data.balance, today).await?;
+    valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, data.balance, today).await?;
 
     let rows: Vec<_> = data
         .txns

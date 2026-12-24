@@ -140,12 +140,18 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
   manual account by `external_account_id` or `(iban, currency)`.
 - When snapshots exist, the first day of the newest run of equal snapshots becomes a `MANUAL`
   statement carrying the imported balance, preserving its `statement_entered_at` (or `created_at`
-  when unset). The daily job copies a balance the bank stopped refreshing onto every later day;
+  when unset): a row of that day stored by then is in the balance. Enable Banking moves `created_at`
+  with the balance (`snapshots::record_anew`) and leaves it when the same figure is served again. A
+  deposit the balance counted while it was still pending is therefore added once it is booked. The
+  daily job copies a balance the bank stopped refreshing onto every later day;
   those copies stay `DERIVED` for the rebuild. Every older snapshot becomes `MANUAL` too, so the
   rebuild keeps the history the bank reported.
 - When no snapshot exists yet: a zero-balance account inserts no statement (so manual deposits
   entered before the switch count from zero); a non-zero balance anchors on `last_synced_at`
   (falling back to `created_at`) instead of `now`.
+- A sync of a foreign account that found no EUR rate left no snapshot. When it stored rows, the
+  statement is its own balance, on the day of `last_synced_at`: the balance counts them already. A
+  card is left out, as the bank may list it without a balance, which leaves no snapshot either.
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.

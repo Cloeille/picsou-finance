@@ -18,7 +18,7 @@ use super::model::{
     Account, AccountHolding, AccountType, BalanceSnapshot, Debt, PeerLoanRepayment, PeerLoanTerms,
     SnapshotSource,
 };
-use super::prices::{PriceNeeds, PriceRead, Quote};
+use super::prices::{PriceNeeds, PriceRead, Quote, log_unconverted};
 use super::sync_values::java_is_blank;
 use super::{
     accounts, holdings, loans, peer_loans, providers, reconstruct, snapshots, transactions,
@@ -39,8 +39,8 @@ pub struct Valuation {
     pub invested_eur: Decimal,
     /// False when at least one held asset had no price of any age.
     pub all_priced: bool,
-    /// False only when the account holds assets and none could be valued: callers that persist
-    /// a valuation must then refuse rather than record a blank.
+    /// False when the account holds assets and none could be valued, or when its balance has no
+    /// EUR rate and stands here unconverted: callers that persist a valuation must then refuse.
     pub any_priced: bool,
     /// True when at least one price or line value is a recorded fallback.
     pub any_stale: bool,
@@ -54,6 +54,27 @@ impl Valuation {
             all_priced: true,
             any_priced: true,
             any_stale: false,
+        }
+    }
+
+    /// The account's own balance as value and cost, converted to EUR; see `any_priced` without a
+    /// rate.
+    async fn of_balance(prices: &dyn PriceRead, account: &Account, today: NaiveDate) -> Self {
+        let currency = account.currency.as_str();
+        let ticker = account.ticker.as_deref();
+        let balance = account.current_balance;
+        match prices
+            .to_eur_if_known(balance, currency, ticker, today)
+            .await
+        {
+            Some(eur) => Self::plain(eur, eur),
+            None => {
+                log_unconverted(currency, ticker);
+                Self {
+                    any_priced: false,
+                    ..Self::plain(balance, balance)
+                }
+            }
         }
     }
 }
@@ -116,23 +137,19 @@ async fn loan_valuation(
     debt: Option<&Debt>,
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
-    let scheduled = debt
-        .filter(|d| loans::has_schedule(d))
-        .map(|d| loans::compute_remaining_balance(d, today));
-    let invested = prices
-        .to_eur(Some(account.current_balance), currency, ticker, today)
-        .await;
-    let outstanding = match scheduled {
-        Some(remaining) => {
-            prices
-                .to_eur(Some(remaining), currency, ticker, today)
-                .await
-        }
-        None => invested,
-    };
-    Valuation::plain(outstanding, invested)
+    let mut valuation = Valuation::of_balance(prices, account, today).await;
+    if let Some(debt) = debt.filter(|d| loans::has_schedule(d)) {
+        let remaining = loans::compute_remaining_balance(debt, today);
+        valuation.live_eur = prices
+            .to_eur(
+                Some(remaining),
+                &account.currency,
+                account.ticker.as_deref(),
+                today,
+            )
+            .await;
+    }
+    valuation
 }
 
 /// Collects the read-path price needs across a preloaded [`ValuationBatch`] and warms `prices`
@@ -230,8 +247,6 @@ pub async fn valuation_from_batch(
     batch: &ValuationBatch,
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
             return loan_valuation(prices, account, batch.debts.get(&account.id), today).await;
@@ -245,15 +260,10 @@ pub async fn valuation_from_batch(
                     .unwrap_or(&[]);
                 peer_loans::principal_remaining(terms, repayments)
             });
-            let value = match remaining {
-                Some(remaining) => remaining,
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
+            return match remaining {
+                Some(remaining) => Valuation::plain(remaining, remaining),
+                None => Valuation::of_balance(prices, account, today).await,
             };
-            return Valuation::plain(value, value);
         }
         _ => {}
     }
@@ -273,8 +283,6 @@ pub async fn valuation(
     account: &Account,
     today: NaiveDate,
 ) -> sqlx::Result<Valuation> {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
             let debt = liabilities::debt_of_account(&mut *conn, account.id).await?;
@@ -291,16 +299,11 @@ pub async fn valuation(
                     }
                     None => None,
                 };
-            let value = match remaining {
-                Some(remaining) => remaining,
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
             // Invested equals live so the receivable contributes nothing to the P&L series.
-            return Ok(Valuation::plain(value, value));
+            return Ok(match remaining {
+                Some(remaining) => Valuation::plain(remaining, remaining),
+                None => Valuation::of_balance(prices, account, today).await,
+            });
         }
         _ => {}
     }
@@ -315,8 +318,6 @@ async fn valuation_with_holdings(
     holdings: &[AccountHolding],
     today: NaiveDate,
 ) -> Valuation {
-    let currency = account.currency.as_str();
-    let ticker = account.ticker.as_deref();
     if holdings.is_empty() {
         // A CORUM Life, Yomoni or Linxea contract keeps its own cost basis without lines too; both
         // figures are the EUR amounts the insurer reported, so an edited account currency must not
@@ -326,11 +327,8 @@ async fn valuation_with_holdings(
         {
             return Valuation::plain(account.current_balance, invested);
         }
-        let cash = prices
-            .to_eur(Some(account.current_balance), currency, ticker, today)
-            .await;
         // Cash costs what it is worth, in the same currency on both sides.
-        return Valuation::plain(cash, cash);
+        return Valuation::of_balance(prices, account, today).await;
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
@@ -981,12 +979,9 @@ pub async fn refresh_today_point(
     account: &Account,
     today: NaiveDate,
 ) -> sqlx::Result<()> {
-    let has_rate = match account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
-        Some(ticker) => prices.quote(ticker, false, today).await.is_some(),
-        None if account.currency.eq_ignore_ascii_case("EUR") => true,
-        None => prices.fx_rate_eur(&account.currency).await.is_some(),
-    };
-    if !has_rate {
+    let ticker = account.ticker.as_deref();
+    let rate = prices.to_eur_if_known(Decimal::ONE, &account.currency, ticker, today);
+    if rate.await.is_none() {
         return Ok(());
     }
     let v = valuation(&mut *conn, prices, account, today).await?;
@@ -1093,6 +1088,33 @@ async fn statement_invested(
     Ok(Some(kept.unwrap_or(balance_eur)))
 }
 
+/// [`upsert_snapshot_from_native`] for a balance a sync read. Without a EUR rate no point is
+/// stored: the amount would stand unconverted on the curve, and no history rebuild would agree with
+/// it, so the past would never be drawn. The next sync, or the daily job, writes the point.
+pub async fn upsert_synced_snapshot(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    native_balance: Decimal,
+    date: NaiveDate,
+) -> sqlx::Result<()> {
+    let ticker = account.ticker.as_deref();
+    let eur = ctx
+        .prices
+        .to_eur_if_known(native_balance, &account.currency, ticker, ctx.today)
+        .await;
+    match eur {
+        Some(eur) => {
+            store_from_native(conn, ctx, account, native_balance, eur, date, None).await?;
+        }
+        None => tracing::warn!(
+            "No EUR rate for account {} -- its balance is saved, without a point on its history",
+            account.id
+        ),
+    }
+    Ok(())
+}
+
 /// AccountService.upsertSnapshotFromNative: converts a balance in the account's currency to EUR
 /// (at today's rate, even back-dated) before storing it; a MANUAL row keeps its native figure
 /// and entry instant current.
@@ -1137,6 +1159,27 @@ async fn write_from_native(
             ctx.today,
         )
         .await;
+    store_from_native(
+        conn,
+        ctx,
+        account,
+        native_balance,
+        eur,
+        date,
+        statement_zone,
+    )
+    .await
+}
+
+async fn store_from_native(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    native_balance: Decimal,
+    eur: Decimal,
+    date: NaiveDate,
+    statement_zone: Option<Tz>,
+) -> sqlx::Result<BalanceSnapshot> {
     let invested = match statement_zone {
         Some(zone) => statement_invested(&mut *conn, ctx, zone, account, eur, date).await?,
         None => None,

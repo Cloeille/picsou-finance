@@ -1,6 +1,8 @@
 //! The ingestion, deduplication and valuation subset of TransactionRepository. Budget and
 //! cashflow aggregates belong to track T3.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
@@ -41,6 +43,22 @@ pub async fn lock_by_id_and_account<'e>(
     .bind(account_id)
     .fetch_optional(db)
     .await
+}
+
+/// The current category of those of the rows no member filed by hand, locked until the transaction
+/// ends: what an automatic pass may still file.
+pub async fn lock_not_filed_by_hand<'e>(
+    db: impl DbExec<'e>,
+    ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Option<i64>>> {
+    let rows: Vec<(i64, Option<i64>)> = crate::db::query_as(
+        "SELECT id, category_id FROM \"transaction\" \
+         WHERE id = ANY($1) AND category_manual = false ORDER BY id FOR UPDATE",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// A transaction on any account the member owns.
@@ -339,6 +357,22 @@ pub async fn sum_amount_by_currency_after_statement<'e>(
     .await
 }
 
+/// Whether a sync stored a row on the account after `instant`.
+pub async fn has_synced_after<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    instant: DateTime<Utc>,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND created_at > $2)",
+    )
+    .bind(account_id)
+    .bind(instant)
+    .fetch_one(db)
+    .await
+}
+
 /// The sum of the rows dated after date.
 pub async fn sum_amount_after<'e>(
     db: impl DbExec<'e>,
@@ -476,42 +510,73 @@ pub(crate) async fn insert_batch(
 
 /// Writes every mutable column of a loaded row back (JPA save).
 pub async fn update<'e>(db: impl DbExec<'e>, tx: &Transaction) -> sqlx::Result<Transaction> {
-    crate::db::query_as(&format!(
+    write_back(db, tx, "category_id = $8, category_manual = $9", None).await
+}
+
+/// [`update`] for a bank sync, which rewrites rows it read a moment earlier. The category is
+/// written only when the sync changed it from `read_category`, the one it read, and nobody filed
+/// the row since: a member who files, corrects or clears a category meanwhile keeps that choice.
+pub async fn update_synced<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+    read_category: Option<i64>,
+) -> sqlx::Result<Transaction> {
+    // A row without a category is nobody's choice, even one flagged as filed by hand (the interest
+    // of a peer loan).
+    let filed_here = "$27 AND category_id IS NOT DISTINCT FROM $28 \
+                      AND (category_manual = false OR category_id IS NULL)";
+    let category = format!(
+        "category_id = CASE WHEN {filed_here} THEN $8 ELSE category_id END, \
+         category_manual = CASE WHEN {filed_here} THEN $9 ELSE category_manual END"
+    );
+    write_back(db, tx, &category, Some(read_category)).await
+}
+
+async fn write_back<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+    category: &str,
+    read_category: Option<Option<i64>>,
+) -> sqlx::Result<Transaction> {
+    let sql = format!(
         "UPDATE \"transaction\" SET account_id = $2, date = $3, description = $4, amount = $5, type = $6, \
-         category = $7, category_id = $8, category_manual = $9, counterparty = $10, merchant_label = $11, \
+         category = $7, {category}, counterparty = $10, merchant_label = $11, \
          merchant_brand_id = $12, ai_suggested_category_id = $13, ai_confidence = $14, external_id = $15, \
          recurring_series_id = $16, native_currency = $17, is_manual = $18, budget_neutral = $19, \
          external_transaction_id = $20, tx_type = $21, ticker = $22, name = $23, quantity = $24, \
          price_per_unit = $25, fees = $26 WHERE id = $1 RETURNING {TRANSACTION_RETURNING}"
-    ))
-    .bind(tx.id)
-    .bind(tx.account_id)
-    .bind(tx.date)
-    .bind(&tx.description)
-    .bind(tx.amount)
-    .bind(&tx.kind)
-    .bind(&tx.category)
-    .bind(tx.category_id)
-    .bind(tx.category_manual)
-    .bind(&tx.counterparty)
-    .bind(&tx.merchant_label)
-    .bind(tx.merchant_brand_id)
-    .bind(tx.ai_suggested_category_id)
-    .bind(tx.ai_confidence)
-    .bind(&tx.external_id)
-    .bind(tx.recurring_series_id)
-    .bind(&tx.native_currency)
-    .bind(tx.is_manual)
-    .bind(tx.budget_neutral)
-    .bind(&tx.external_transaction_id)
-    .bind(tx.tx_type)
-    .bind(&tx.ticker)
-    .bind(&tx.name)
-    .bind(tx.quantity)
-    .bind(tx.price_per_unit)
-    .bind(tx.fees)
-    .fetch_one(db)
-    .await
+    );
+    let mut query = crate::db::query_as(&sql)
+        .bind(tx.id)
+        .bind(tx.account_id)
+        .bind(tx.date)
+        .bind(&tx.description)
+        .bind(tx.amount)
+        .bind(&tx.kind)
+        .bind(&tx.category)
+        .bind(tx.category_id)
+        .bind(tx.category_manual)
+        .bind(&tx.counterparty)
+        .bind(&tx.merchant_label)
+        .bind(tx.merchant_brand_id)
+        .bind(tx.ai_suggested_category_id)
+        .bind(tx.ai_confidence)
+        .bind(&tx.external_id)
+        .bind(tx.recurring_series_id)
+        .bind(&tx.native_currency)
+        .bind(tx.is_manual)
+        .bind(tx.budget_neutral)
+        .bind(&tx.external_transaction_id)
+        .bind(tx.tx_type)
+        .bind(&tx.ticker)
+        .bind(&tx.name)
+        .bind(tx.quantity)
+        .bind(tx.price_per_unit)
+        .bind(tx.fees);
+    if let Some(read) = read_category {
+        query = query.bind(tx.category_id != read).bind(read);
+    }
+    query.fetch_one(db).await
 }
 
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {

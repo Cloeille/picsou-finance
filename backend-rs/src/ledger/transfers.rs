@@ -70,14 +70,14 @@ pub async fn pair_between(
             .filter(is_candidate)
             .collect();
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
-    let paired: Vec<usize> = unique_pairs(&legs)
+    let pairs: Vec<(usize, usize)> = unique_pairs(&legs)
         .into_iter()
         .filter(|&(debit, credit)| in_window(&legs[debit]) && in_window(&legs[credit]))
-        .flat_map(|(debit, credit)| [debit, credit])
         .collect();
-    if paired.is_empty() {
+    if pairs.is_empty() {
         return Ok(0);
     }
+    // Locks the member, which an import does before it writes rows: the legs come after.
     let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
         .await?
         .remove(TRANSFER_SLUG)
@@ -85,17 +85,38 @@ pub async fn pair_between(
     else {
         return Ok(0);
     };
-    let current: Vec<i64> = paired.iter().filter_map(|&i| legs[i].category_id).collect();
+    let current: Vec<i64> = pairs
+        .iter()
+        .flat_map(|&(debit, credit)| [legs[debit].category_id, legs[credit].category_id])
+        .flatten()
+        .collect();
     let already_transfer = transfer_category_ids(&mut tx, &current).await?;
-    let mut changed = 0;
-    for i in paired {
-        let leg = &mut legs[i];
-        if leg
+    let is_filed = |i: usize| {
+        legs[i]
             .category_id
             .is_some_and(|id| already_transfer.contains(&id))
-        {
-            continue;
-        }
+    };
+    let pairs: Vec<(usize, usize)> = pairs
+        .into_iter()
+        .filter(|&(debit, credit)| !(is_filed(debit) && is_filed(credit)))
+        .collect();
+    // A leg the member filed since it was read is theirs: both legs wait for the next pass.
+    let ids: Vec<i64> = pairs
+        .iter()
+        .flat_map(|&(debit, credit)| [legs[debit].id, legs[credit].id])
+        .collect();
+    let automatic: HashMap<i64, Option<i64>> =
+        transactions::lock_not_filed_by_hand(&mut tx, &ids).await?;
+    let as_read = |i: usize| automatic.get(&legs[i].id) == Some(&legs[i].category_id);
+    let to_file: Vec<usize> = pairs
+        .into_iter()
+        .filter(|&(debit, credit)| as_read(debit) && as_read(credit))
+        .flat_map(|(debit, credit)| [debit, credit])
+        .filter(|&i| !is_filed(i))
+        .collect();
+    let mut changed = 0;
+    for i in to_file {
+        let leg = &mut legs[i];
         leg.category_id = Some(target.id);
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
