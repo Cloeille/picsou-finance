@@ -257,6 +257,46 @@ async fn a_reverse_split_under_the_same_ticker_no_longer_empties_the_holdings_of
 }
 
 #[tokio::test]
+async fn shares_no_order_prices_are_valued_by_the_ratio_of_the_split_that_regroups_them() {
+    // 10 OLD bought at 100 are exchanged for 20,000 ACME, at no price, later regrouped into 20
+    // and sold at 50. No order says what ACME traded at before the reverse split: the split
+    // itself says the source multiplied its prices by 1,000.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 8).await;
+    stored(&app, "OLD", 8, &["100"; 8]).await;
+    stored(&app, "ACME", 8, &["50"; 8]).await;
+    trade(&app, pea.id, days_ago(8), Buy, "OLD", "10", "100").await;
+    movement(&app, pea.id, days_ago(6), None, "OLD", "10").await;
+    movement(&app, pea.id, days_ago(6), None, "ACME", "20000").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20000").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "20", "50").await;
+
+    let balances: Vec<(u64, Decimal)> = history(&app, &pea, "800")
+        .await
+        .into_iter()
+        .map(|(day, balance, _)| (day, balance))
+        .collect();
+    // 1,000 of OLD, then of ACME on both sides of its split, beside the 800 kept: never the
+    // 1,000,000 that 20,000 shares at 50 would make.
+    assert_eq!(
+        balances,
+        vec![
+            (8, d("1800")),
+            (7, d("1800")),
+            (6, d("1800")),
+            (5, d("1800")),
+            (4, d("1800")),
+            (3, d("1800")),
+            (2, d("800")),
+            (1, d("800")),
+            (0, d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_line_still_held_after_a_reverse_split_is_valued_once_on_each_side() {
     // 20,000 shares bought at 0.05, regrouped into the 20 the account holds today, worth 50
     // each. Before the split the prices paid give the basis, after it the stored prices are the

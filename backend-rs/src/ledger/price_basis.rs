@@ -44,13 +44,17 @@ pub struct Period {
 /// prices are not those the line traded at.
 ///
 /// A holding is closed when its shares are back to zero, or on a day of `breaks`: a split
-/// replayed under the line's own ticker, after which the shares are no longer those of before. The one still open at the end is never judged: what is
-/// held is valued at today's prices. Each purchase or
-/// sale in euros with a unit price and a stored price of its day gives one ratio, stored over
-/// paid. With one order, only a ratio beyond [`AGREE`] counts: no session moves a price that far.
-/// With several, they must agree around their median (the mean of the two in the middle for an
-/// even count); a median within [`SAME`] changes nothing. The other holdings of the line are not
-/// asked: each is judged on its own orders.
+/// replayed under the line's own ticker, after which the shares are no longer those of before.
+/// The orders of that day are of the shares of before, as the replay applies them. The holding
+/// still open at the end is never judged: what is held is valued at today's prices.
+///
+/// Each purchase or sale in euros with a unit price and a stored price of its day gives one
+/// ratio, stored over paid. With one order, only a ratio beyond [`AGREE`] counts: no session moves
+/// a price that far. With several, they must agree around their median (the mean of the two in
+/// the middle for an even count); a median within [`SAME`] changes nothing. The holding a split
+/// ends without an order to go by takes the ratio of the split, its shares before over its
+/// shares after: the source restates the prices of before by that much. The other holdings of the
+/// line are not asked: each is judged on its own orders.
 pub fn of_closed_holdings(
     trades: &[&Transaction],
     prices: &HashMap<(String, NaiveDate), Decimal>,
@@ -63,18 +67,13 @@ pub fn of_closed_holdings(
             days.entry(tx.date).or_default().push(tx);
         }
     }
-    for (ticker, day) in breaks {
-        if let Some(days) = by_line.get_mut(ticker.as_str()) {
-            days.entry(*day).or_default();
-        }
-    }
     let mut periods = Vec::new();
     for (ticker, days) in by_line {
         let mut position = Decimal::ZERO;
-        // The first day of the holding, and the ratios of its orders so far.
+        // The first day of the holding, and the ratios of its orders so far, in their order.
         let mut open: Option<(NaiveDate, Vec<Decimal>)> = None;
-        let mut close = |from: NaiveDate, until: NaiveDate, ratios: &[Decimal]| {
-            if let Some(basis) = basis(ratios).filter(|_| from < until) {
+        let mut close = |from: NaiveDate, until: NaiveDate, basis: Option<Basis>| {
+            if let Some(basis) = basis.filter(|_| from < until) {
                 periods.push(Period {
                     ticker: ticker.to_owned(),
                     from,
@@ -84,20 +83,20 @@ pub fn of_closed_holdings(
             }
         };
         for (day, orders) in days {
-            // The shares of before the break are another holding than those of after.
-            if breaks.contains(&(ticker.to_owned(), day))
-                && let Some((from, ratios)) = open.take()
-            {
-                close(from, day, &ratios);
-                open = Some((day, Vec::new()));
-            }
+            let broken = breaks.contains(&(ticker.to_owned(), day));
             let mut ratios = Vec::new();
+            // The shares before and after the split of the day: it comes after the orders.
+            let mut split = None;
             for tx in orders {
                 let Some(moved) = tx.quantity.map(|q| q.abs()) else {
                     continue;
                 };
                 let bought = tx.tx_type == Some(TransactionType::Buy);
-                position = position.saturating_add(if bought { moved } else { -moved });
+                let next = position.saturating_add(if bought { moved } else { -moved });
+                if broken && tx.price_per_unit.is_none() {
+                    split = Some((position, next));
+                }
+                position = next;
                 ratios.extend(ratio(tx, prices));
             }
             match open.as_mut() {
@@ -105,10 +104,22 @@ pub fn of_closed_holdings(
                 None if position > Decimal::ZERO => open = Some((day, ratios)),
                 None => {}
             }
+            if let Some((before, after)) = split
+                && let Some((from, ratios)) = open.take()
+            {
+                let restated = before.checked_div(after).map(Basis::Ratio);
+                let basis = if ratios.is_empty() {
+                    restated
+                } else {
+                    basis(&ratios)
+                };
+                close(from, day, basis);
+                open = Some((day, Vec::new()));
+            }
             if position <= Decimal::ZERO
                 && let Some((from, ratios)) = open.take()
             {
-                close(from, day, &ratios);
+                close(from, day, basis(&ratios));
             }
         }
     }
@@ -122,7 +133,7 @@ fn ratio(tx: &Transaction, prices: &HashMap<(String, NaiveDate), Decimal>) -> Op
         Some(TransactionType::Buy | TransactionType::Sell)
     );
     let paid = tx.price_per_unit.filter(|price| *price > Decimal::ZERO)?;
-    if !traded || !tx.native_currency.eq_ignore_ascii_case("EUR") {
+    if !traded || !tx.native_currency.eq_ignore_ascii_case("EUR") || !in_euros(tx, paid) {
         return None;
     }
     let stored = prices.get(&(tx.ticker.clone()?, tx.date))?;
@@ -131,6 +142,17 @@ fn ratio(tx: &Transaction, prices: &HashMap<(String, NaiveDate), Decimal>) -> Op
         .filter(|ratio| *ratio > Decimal::ZERO)
 }
 
+/// Whether the cash the order moved, when its row carries it, is its shares at `paid`. A row may
+/// give the unit price in the currency of the listing without saying so: its ratio would be an
+/// exchange rate.
+fn in_euros(tx: &Transaction, paid: Decimal) -> bool {
+    let cost = tx
+        .quantity
+        .and_then(|shares| shares.abs().checked_mul(paid));
+    tx.amount.is_zero() || cost.is_some_and(|cost| within(tx.amount.abs(), cost, SAME))
+}
+
+/// What `ratios`, in the order of their orders, say of the stored prices.
 fn basis(ratios: &[Decimal]) -> Option<Basis> {
     let mut sorted = ratios.to_vec();
     sorted.sort();
@@ -138,18 +160,19 @@ fn basis(ratios: &[Decimal]) -> Option<Basis> {
     let low = *sorted.get(sorted.len().checked_sub(1)? / 2)?;
     let high = *sorted.get(sorted.len() / 2)?;
     let median = low.checked_add(high)?.checked_div(Decimal::TWO)?;
-    // Against both, so that two orders are compared with each other and not with their mean.
-    let beyond = |factor: Decimal| {
-        sorted
-            .iter()
-            .any(|ratio| !within(*ratio, low, factor) || !within(*ratio, high, factor))
+    // Against both, so that two orders are compared with each other and not with their mean. An
+    // order that stands out counts when it is the first or the last: a basis that changed while
+    // the line was held leaves the orders of before on one side. In between, one price is off.
+    let apart = |factor: Decimal| {
+        let out = |ratio: &Decimal| !within(*ratio, low, factor) || !within(*ratio, high, factor);
+        ratios.first().is_some_and(out) || ratios.last().is_some_and(out)
     };
-    let same = within(median, Decimal::ONE, SAME);
-    match sorted.len() {
+    let same = within(low, Decimal::ONE, SAME) && within(high, Decimal::ONE, SAME);
+    match ratios.len() {
         // Alone, it is compared with a price that would be the same.
         1 => (!within(median, Decimal::ONE, AGREE)).then_some(Basis::Ratio(median)),
-        _ if same => beyond(BREAK).then_some(Basis::Unknown),
-        _ if beyond(AGREE) => Some(Basis::Unknown),
+        _ if same => apart(BREAK).then_some(Basis::Unknown),
+        _ if apart(AGREE) => Some(Basis::Unknown),
         _ => Some(Basis::Ratio(median)),
     }
 }
@@ -286,8 +309,13 @@ mod tests {
             judged(&orders, &stored),
             [period("2020-01-06", "2020-03-02", Basis::Ratio(d("6.5")))]
         );
-        // Two orders are compared with each other, not with their mean: bought before a 2-for-1
-        // split the ledger does not show, sold after it.
+    }
+
+    #[test]
+    fn two_orders_are_compared_with_each_other_not_with_their_mean() {
+        // Bought before a 2-for-1 split the ledger does not show, sold after it: half the price
+        // paid, then the same price. Each is within 3/2 of their mean, not of the other.
+        let orders = [buy("2020-01-06", "10", "1"), sell("2020-03-02", "10", "1")];
         let stored = [("2020-01-06", "0.5"), ("2020-03-02", "1")];
         assert_eq!(
             judged(&orders, &stored),
@@ -296,18 +324,8 @@ mod tests {
     }
 
     #[test]
-    fn orders_that_contradict_each_other_leave_the_days_unknown() {
-        // Bought before a 10-for-1 split, sold after it: a tenth, then the same price.
-        let orders = [
-            buy("2020-01-06", "10", "100"),
-            sell("2020-03-02", "100", "11"),
-        ];
-        let stored = [("2020-01-06", "10"), ("2020-03-02", "11")];
-        assert_eq!(
-            judged(&orders, &stored),
-            [period("2020-01-06", "2020-03-02", Basis::Unknown)]
-        );
-        // Three orders on another basis, one far from them.
+    fn the_last_order_far_from_those_that_agree_leaves_the_days_unknown() {
+        // Three orders on another basis, the sale far from them.
         let orders = [
             buy("2020-01-06", "10", "1"),
             buy("2020-01-07", "10", "1"),
@@ -326,58 +344,116 @@ mod tests {
         );
     }
 
-    #[test]
-    fn one_order_on_a_rough_day_changes_nothing_around_orders_paid_at_the_stored_price() {
+    /// Two purchases at the stored price, then a sale on a day stored at `last`.
+    fn sold_on_a_day_stored_at(last: &str) -> Vec<Period> {
         let orders = [
             buy("2020-01-06", "10", "100"),
             buy("2020-01-07", "10", "100"),
             sell("2020-03-02", "20", "100"),
         ];
-        // 1.7 times the others: a rough day. Beyond 1.8: the basis changed meanwhile.
-        let rough = [
+        let stored = [
             ("2020-01-06", "100"),
             ("2020-01-07", "100"),
-            ("2020-03-02", "170"),
+            ("2020-03-02", last),
         ];
-        assert_eq!(judged(&orders, &rough), []);
-        let changed = [
-            ("2020-01-06", "100"),
-            ("2020-01-07", "100"),
-            ("2020-03-02", "190"),
-        ];
+        judged(&orders, &stored)
+    }
+
+    #[test]
+    fn a_last_order_on_a_rough_day_changes_nothing() {
+        assert_eq!(sold_on_a_day_stored_at("170"), []);
+    }
+
+    #[test]
+    fn a_last_order_beyond_a_rough_day_says_the_basis_changed_meanwhile() {
         assert_eq!(
-            judged(&orders, &changed),
+            sold_on_a_day_stored_at("190"),
             [period("2020-01-06", "2020-03-02", Basis::Unknown)]
         );
     }
 
     #[test]
-    fn a_single_order_counts_only_far_from_the_stored_price() {
-        // The sale is in dollars: only the purchase can be compared.
+    fn one_order_that_stands_out_between_two_that_agree_is_one_price_off() {
+        // A split in the middle would leave the orders of before on one side: here the first
+        // and the last agree, and the days stay drawn as they were.
+        let orders = [
+            buy("2020-01-06", "10", "100"),
+            buy("2020-01-07", "10", "100"),
+            sell("2020-03-02", "20", "100"),
+        ];
+        let stored = [
+            ("2020-01-06", "100"),
+            ("2020-01-07", "190"),
+            ("2020-03-02", "100"),
+        ];
+        assert_eq!(judged(&orders, &stored), []);
+    }
+
+    /// A purchase at `paid` on a day stored at 100, the only order that can be compared: the
+    /// sale is in dollars.
+    fn bought_alone_at(paid: &str) -> Vec<Period> {
         let mut sale = sell("2020-03-02", "10", "100");
         sale.native_currency = "USD".to_owned();
-        let far = [buy("2020-01-06", "10", "4"), sale.clone()];
+        let orders = [buy("2020-01-06", "10", paid), sale];
         let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        judged(&orders, &stored)
+    }
+
+    #[test]
+    fn a_single_order_far_from_the_stored_price_gives_the_basis() {
         assert_eq!(
-            judged(&far, &stored),
+            bought_alone_at("4"),
             [period("2020-01-06", "2020-03-02", Basis::Ratio(d("25")))]
         );
-        // 1.4 times the price paid: a rough day, or a small adjustment. Left as it is.
-        let near = [buy("2020-01-06", "10", "71.42857143"), sale];
-        assert_eq!(judged(&near, &stored), []);
+    }
+
+    #[test]
+    fn a_single_order_near_the_stored_price_changes_nothing() {
+        // 1.4 times the price paid: a rough day, or a small adjustment.
+        assert_eq!(bought_alone_at("70"), []);
+    }
+
+    #[test]
+    fn an_order_whose_cash_is_not_its_shares_at_its_price_is_not_in_euros() {
+        // 10 shares at 8,000 that cost 1,000: the unit price is in another unit than the cash,
+        // pence or a foreign currency, and the stored price in euros says nothing of a split.
+        let mut bought = buy("2020-01-06", "10", "8000");
+        bought.amount = d("-1000");
+        let mut sold = sell("2020-03-02", "10", "8000");
+        sold.amount = d("1000");
+        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        assert_eq!(judged(&[bought, sold], &stored), []);
+    }
+
+    #[test]
+    fn an_order_whose_cash_is_its_shares_at_its_price_counts() {
+        // Fees included: 10 shares at 4 for 41.
+        let mut bought = buy("2020-01-06", "10", "4");
+        bought.amount = d("-41");
+        let mut sold = sell("2020-03-02", "10", "4");
+        sold.amount = d("39");
+        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        assert_eq!(
+            judged(&[bought, sold], &stored),
+            [period("2020-01-06", "2020-03-02", Basis::Ratio(d("25")))]
+        );
     }
 
     #[test]
     fn a_holding_still_open_is_never_judged() {
-        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
-        let held = [buy("2020-01-06", "10", "4")];
-        assert_eq!(judged(&held, &stored), []);
+        let stored = [("2020-01-06", "100")];
+        assert_eq!(judged(&[buy("2020-01-06", "10", "4")], &stored), []);
+    }
+
+    #[test]
+    fn a_fraction_of_a_share_left_keeps_the_holding_open() {
         // A reverse split under the same ticker leaves a real fraction of a share: not zero.
-        let fraction = [
+        let orders = [
             buy("2020-01-06", "3", "4"),
             sell("2020-03-02", "2.9998", "4"),
         ];
-        assert_eq!(judged(&fraction, &stored), []);
+        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        assert_eq!(judged(&orders, &stored), []);
     }
 
     #[test]
@@ -401,14 +477,28 @@ mod tests {
         );
     }
 
+    /// The order that brings a line from `before` shares to `after` on the day of a split
+    /// replayed under its ticker: shares in or out, at no price.
+    fn split(date: &str, before: &str, after: &str) -> Transaction {
+        let moved = d(after) - d(before);
+        let kind = if moved > Decimal::ZERO {
+            TransactionType::Buy
+        } else {
+            TransactionType::Sell
+        };
+        let mut tx = order(date, kind, &moved.abs().to_string(), "0");
+        tx.price_per_unit = None;
+        tx
+    }
+
     #[test]
-    fn a_split_no_trade_shows_ends_the_holding_of_before() {
-        // Bought at 4.00 where the source shows 100.00, then shares out and in under the ticker
-        // on 2020-02-03, then sold at the stored price: two holdings, not one that contradicts
-        // itself.
+    fn a_split_replayed_under_the_ticker_ends_the_holding_of_before() {
+        // Bought at 4.00 where the source shows 100.00, regrouped 25 for 1 on 2020-02-03, then
+        // sold at the stored price: two holdings, not one that contradicts itself.
         let orders = [
             buy("2020-01-06", "250", "4"),
             buy("2020-01-07", "250", "4"),
+            split("2020-02-03", "500", "20"),
             sell("2020-03-02", "20", "100"),
         ];
         let stored = [
@@ -420,6 +510,44 @@ mod tests {
             judged_with(&orders, &stored, &["2020-02-03"]),
             [period("2020-01-06", "2020-02-03", Basis::Ratio(d("25")))]
         );
-        assert_eq!(judged(&orders, &stored), []);
+    }
+
+    #[test]
+    fn an_order_of_the_day_of_a_split_is_of_the_shares_of_before() {
+        // The replay applies the orders of the day, then the split: the 250 shares bought that
+        // day at 4.00 are regrouped with the others.
+        let orders = [
+            buy("2020-01-06", "250", "4"),
+            buy("2020-02-03", "250", "4"),
+            split("2020-02-03", "500", "20"),
+            sell("2020-03-02", "20", "100"),
+        ];
+        let stored = [
+            ("2020-01-06", "100"),
+            ("2020-02-03", "100"),
+            ("2020-03-02", "100"),
+        ];
+        assert_eq!(
+            judged_with(&orders, &stored, &["2020-02-03"]),
+            [period("2020-01-06", "2020-02-03", Basis::Ratio(d("25")))]
+        );
+    }
+
+    #[test]
+    fn a_holding_a_split_ends_without_an_order_to_go_by_takes_the_ratio_of_the_split() {
+        // The shares came in at no price (a conversion): 500 regrouped into 20 says the source
+        // multiplied the prices of before by 25.
+        let mut entry = buy("2020-01-06", "500", "0");
+        entry.price_per_unit = None;
+        let orders = [
+            entry,
+            split("2020-02-03", "500", "20"),
+            sell("2020-03-02", "20", "100"),
+        ];
+        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        assert_eq!(
+            judged_with(&orders, &stored, &["2020-02-03"]),
+            [period("2020-01-06", "2020-02-03", Basis::Ratio(d("25")))]
+        );
     }
 }

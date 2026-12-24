@@ -345,7 +345,10 @@ were traded. The price paid is the proof of the basis: for a holding that is
 closed (the replayed shares back to zero, by a sale or a conversion, or a split
 replayed under the same ticker), each purchase or sale in
 euros with a stored price of its day gives a ratio, stored over paid
-(`ledger/price_basis.rs`). A line bought at 2.00
+(`ledger/price_basis.rs`). An order whose row carries its cash amount counts
+only when that amount is its shares at its unit price, within a quarter: a row
+may give the unit price in the currency of the listing, or in pence, without
+saying so, and its ratio would be an exchange rate. A line bought at 2.00
 on a day the source now shows at 50.00, because of a rights issue it never
 listed, gives 25; when the orders of the holding agree, its days are valued at
 the stored price divided by their median ratio (the mean of the two middle ones
@@ -364,13 +367,19 @@ which never came from them, does not change.
 | several | outside, each order within 3/2 of it | stored prices divided by the median |
 | several | outside, one order further | days left out |
 
-A day left out is a day the replay does not draw: its orders contradict each
-other, most likely a split in the middle of the holding. A figure an earlier
+An order "further" counts when it is the first or the last of the holding: a
+basis that changed while the line was held leaves the orders of before on one
+side. Between two orders that agree, it is one price that is off, and it is
+ignored. A day left out is a day the replay does not draw: its orders contradict
+each other, most likely a split in the middle of the holding. A figure an earlier
 reconstruction drew on such a day stays, even through a rebuild. Two cases keep
 their stored prices: the holding still open (what is held is valued on today's
 basis, and a fraction of a share left is held), and an order in another
 currency (its ratio would mix in the exchange rate). The days before a split
-replayed under the line's own ticker are a closed holding like another. Each
+replayed under the line's own ticker are a closed holding like another, the
+orders of the day of the split included; without any order to go by (shares
+that came in by a conversion), they take the ratio of the split itself, the
+shares before over the shares after. Each
 holding is judged on its own orders: the ratio of another holding of the same
 line is not used, even when it has more orders to go by. A
 holding valued on another basis, or left out, is logged in one line with its
