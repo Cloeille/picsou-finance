@@ -533,17 +533,21 @@ pub async fn find_openings<'e>(
 /// Makes the balance the account was added with a plain point again, for a source that brings its
 /// own balance: a file or a sync mapped onto the account. One the member corrected stays the opening,
 /// and one typed on a later day takes its place: the days before still lead up to it.
+/// `keep` leaves it the balance of its day ([`BalanceSnapshot::is_given`]): a source without the
+/// whole ledger cannot draw that day again.
 pub async fn forget_opening(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     today: NaiveDate,
+    keep: bool,
 ) -> sqlx::Result<()> {
     let forgotten: Vec<NaiveDate> = crate::db::query_scalar(
         "UPDATE balance_snapshot SET source = 'DERIVED', native_balance = NULL, \
-         statement_entered_at = NULL, opening = NULL \
+         statement_entered_at = CASE WHEN $2 THEN statement_entered_at END, opening = NULL \
          WHERE account_id = $1 AND opening = 'GIVEN' RETURNING date",
     )
     .bind(account_id)
+    .bind(keep)
     .fetch_all(&mut *conn)
     .await?;
     let Some(day) = forgotten.into_iter().min() else {

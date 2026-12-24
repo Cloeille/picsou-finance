@@ -712,7 +712,7 @@ async fn execute_in(
         }
 
         // The account shows Finary's balance now, not the one it was added with.
-        snapshots::forget_opening(&mut *conn, account.id, today).await?;
+        snapshots::forget_opening(&mut *conn, account.id, today, true).await?;
         let account_txs: Vec<&Transaction> = session
             .transactions
             .get(category)

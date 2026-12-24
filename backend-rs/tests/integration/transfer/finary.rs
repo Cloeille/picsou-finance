@@ -985,3 +985,48 @@ async fn a_finary_file_counts_the_rows_of_the_day_a_balance_was_typed_once() {
         );
     }
 }
+
+/// The first file gives 1,400 and no transaction; the one of two days later has a transaction of its
+/// own day only. What the first said stays.
+#[tokio::test]
+async fn a_file_keeps_the_balance_the_last_one_gave() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let current = manual_account(&app, member, "Courant", AccountType::Checking).await;
+    let (first, second) = (day(&app, 0), day(&app, 2));
+    for (balance, booked) in [(1400.0, None), (1500.0, Some(second))] {
+        let client = app.login_admin().await;
+        let mut rows = vec![vec![C::S("Category")]];
+        if let Some(date) = booked {
+            rows.push(tx_row(date.to_string(), "Salary", 60.0, "Courant"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Checkings",
+                vec![header(), account_row("Courant", balance, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(current);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        app.clock
+            .advance(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    }
+
+    let history: Vec<(NaiveDate, Decimal)> = snapshots(&app, current)
+        .await
+        .into_iter()
+        .map(|(date, balance, _)| (date, balance))
+        .collect();
+    assert_eq!(
+        history,
+        [(second, Decimal::from(1500)), (first, Decimal::from(1400))]
+    );
+}

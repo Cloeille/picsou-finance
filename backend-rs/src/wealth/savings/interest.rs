@@ -10,7 +10,7 @@ use super::model::{RateBasis, SavingsConfig, SavingsProduct};
 use crate::error::{AppError, AppResult};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::manual_ledger::sum_in_account_currency;
-use crate::ledger::model::{Account, SnapshotSource};
+use crate::ledger::model::{Account, SnapshotSource, Transaction};
 use crate::ledger::prices::PriceRead;
 use crate::ledger::{snapshots, transactions};
 
@@ -154,22 +154,19 @@ pub async fn compute_projection(
     });
     let starting_capital = match anchor {
         Some((snap, anchor_balance)) => {
-            let booked: Decimal = if snap.source == SnapshotSource::Manual {
-                let entered_at = snap.statement_entered_at.unwrap_or(snap.created_at);
-                tx_rows
-                    .iter()
-                    .filter(|t| {
-                        t.date < snap.date || (t.date == snap.date && t.created_at <= entered_at)
-                    })
-                    .map(|t| t.amount)
-                    .sum()
-            } else {
-                tx_rows
-                    .iter()
-                    .filter(|t| t.date <= snap.date)
-                    .map(|t| t.amount)
-                    .sum()
+            // A figure the member typed or Finary gave says when: it does not hold the rows of its
+            // day stored since. Any other point holds the whole day.
+            let entered_at = match snap.source {
+                SnapshotSource::Manual => {
+                    Some(snap.statement_entered_at.unwrap_or(snap.created_at))
+                }
+                SnapshotSource::Derived => snap.statement_entered_at,
             };
+            let holds = |t: &Transaction| {
+                t.date < snap.date
+                    || (t.date == snap.date && entered_at.is_none_or(|at| t.created_at <= at))
+            };
+            let booked: Decimal = tx_rows.iter().filter(|t| holds(t)).map(|t| t.amount).sum();
             anchor_balance - booked
         }
         None => {

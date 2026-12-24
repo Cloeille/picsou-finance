@@ -562,14 +562,14 @@ async fn execute(
         result.snapshots_created += persist::reconstruct_snapshots(
             &mut tx.as_handle(),
             prices,
-            account.id,
+            &account,
             finary,
             &parsed.transactions,
             today,
             now,
         )
         .await?;
-        // The rebuild replaced every DERIVED row: a property or a loan is carried back again
+        // The rebuild deleted the days drawn before: a property or a loan is carried back again
         // before the imported history (#1490).
         purchase_history::refresh(&mut tx.as_handle(), prices, &account, today, now).await?;
         result.transactions_imported += persist::import_transactions(
