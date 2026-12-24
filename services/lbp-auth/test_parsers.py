@@ -91,6 +91,7 @@ class AccountCardsTest(unittest.TestCase):
             ("Plan d\u2019Epargne Logement", "PEL"),
             ("Compte d'Epargne Logement", "CEL"),
             ("LIVRET JEUNE.", "LIVRET_JEUNE"),
+            ("Plan_&Eacute;pargne_Logement", "PEL"),
         ):
             with self.subTest(label=label):
                 accounts = parsers.parse_account_cards(fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label))
@@ -120,6 +121,14 @@ class AccountCardsTest(unittest.TestCase):
         for page in (cut, unavailable):
             with self.subTest(page=page[-40:]), self.assertRaises(parsers.FormatError):
                 parsers.parse_account_cards(page)
+
+    def test_an_unread_account_card_next_to_a_life_insurance_is_a_format_error(self):
+        renamed = '<li><div class="new-card"><a href="releve.ea?compte.numero=1111">Livret A</a></div></li>'
+        for cards in (fixtures.INSURANCE_CARD_HTML + renamed, renamed + fixtures.INSURANCE_CARD_HTML):
+            with self.subTest(first=cards[:20]), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards("<html><body><ul>" + cards + "</ul></body></html>")
+        two = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML * 2 + "</ul></body></html>"
+        self.assertEqual(parsers.parse_account_cards(two), [])
 
     def test_a_card_without_statement_link_still_fails_next_to_a_life_insurance(self):
         page = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML

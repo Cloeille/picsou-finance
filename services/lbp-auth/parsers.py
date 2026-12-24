@@ -54,7 +54,7 @@ def _label_key(label: str) -> str:
     so letters of any alphabet and a "+" stay in the key instead of being dropped.
     """
     plain = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
-    words = re.findall(r"[\w+]+", plain.casefold())
+    words = re.findall(r"(?:[^\W_]|\+)+", plain.casefold())
     return " ".join(word for word in words if word not in ("d", "de", "et"))
 
 
@@ -296,9 +296,12 @@ def parse_account_cards(source: str) -> list[dict]:
     seen: set[str] = set()
     saw_linkless_card = False
     saw_insurance_card = False
+    # The page without its insurance cards, to find an account card the parser does not recognise.
+    remainder = source
     for block in _card_blocks(source):
         if _insurance_contract_number(block):
             saw_insurance_card = True
+            remainder = remainder.replace(block, " ", 1)
             continue
         link = re.search(r'href="([^"]*compte\.numero=[^"]*)"', block, re.I)
         if not link:
@@ -380,8 +383,12 @@ def parse_account_cards(source: str) -> list[dict]:
     if saw_linkless_card:
         raise FormatError()
     if saw_insurance_card:
-        # A page cut after the insurance card may have lost a savings card.
-        if not _COMPLETE_DOCUMENT_END.search(source) or _UNAVAILABLE_PAGE.search(visible_text):
+        # A savings card may be missing from a page that is cut, or be there in a shape not read above.
+        if (
+            not _COMPLETE_DOCUMENT_END.search(source)
+            or _UNPARSED_ACCOUNT_MARKER.search(remainder)
+            or _UNAVAILABLE_PAGE.search(visible_text)
+        ):
             raise FormatError()
         return []
     if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):

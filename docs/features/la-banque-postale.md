@@ -104,8 +104,8 @@ bank-specific.
 their link, which opens the insurer's page (`nsi.identifiantContrat`) and carries no
 `compte.numero`. Any other product the sidecar does not import still refuses the whole
 sync as a format change: nothing is partially imported. A savings page that shows only an
-insurance contract counts as "no savings account" when the page is complete; a page cut
-before its end is refused, since a savings card may be missing. Product labels are compared
+insurance contract counts as "no savings account" when the page is complete and holds no
+other account markup; otherwise it is refused, since a savings card may be missing. Product labels are compared
 without case, accents, punctuation or linking words ("Plan Épargne Logement" and "Plan
 d'Épargne Logement" are the same product); a label with any other word is refused.
 
