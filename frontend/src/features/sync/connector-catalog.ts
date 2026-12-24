@@ -1,5 +1,4 @@
 import type { ComponentType } from 'react'
-import { EXCHANGE_KEYWORDS } from './crypto-names'
 import { Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
@@ -31,6 +30,7 @@ import {
   WiseLogo,
   YomoniLogo,
 } from '@/pages/setup/components/IntegrationLogos'
+import { EXCHANGE_KEYWORDS } from './crypto-names'
 
 /** The groups of the Connections page, in the order it lists them. */
 export type SyncCategory = 'banks' | 'investing' | 'cryptoAndWealth' | 'imports' | 'yourAccounts'
