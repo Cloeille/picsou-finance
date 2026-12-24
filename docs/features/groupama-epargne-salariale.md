@@ -1,10 +1,10 @@
 # Groupama Épargne Salariale PEE sync
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-24
 
 ## Scope
 
-From Add account or Sync, choose **Groupama Épargne Salariale**. This read-only
+From Add account or Connections, choose **Groupama Épargne Salariale**. This read-only
 connector imports each Plan d'épargne entreprise (PEE) as an `EMPLOYEE_SAVINGS`
 account in EUR. It reads fund valuations and any absolute gains or losses shown
 on the detailed statement. Retirement plans, unlock dates, contributions and
@@ -18,17 +18,19 @@ prevent sign-in. The connector never resubmits credentials automatically.
 
 A login can succeed directly or require a 4–8 digit code. Each pending attempt
 belongs to the member who started it and expires after ten minutes, including
-retries. Two browser slots hold logins. A separate slot serves portfolio reads
+retries. Replacing an attempt or disconnecting asks the service to close the
+matching browser. A failed cleanup falls back to the original expiry.
+Two browser slots hold logins. A separate slot serves portfolio reads
 so abandoned challenges cannot block scheduled imports. Use one process and
 one replica because the pending browsers live in memory.
 
-Picsou encrypts the portal cookies scoped to the statement in `sidecar_session`.
+Picsou encrypts the statement cookies and customer reference in `sidecar_session`.
 It never saves the password or the confirmation code. Signing in queues the
 first import. Manual and [scheduled syncs](scheduler-catch-up.md) each use the
 stored session once. When the portal ends it, the member signs in again.
 Disconnecting invalidates pending challenges and removes the session. Previously
-imported accounts remain visible. Deleting the last linked account also
-disconnects the session.
+imported accounts remain visible. Deleting the current login's last account
+disconnects it, even when accounts from earlier logins remain.
 
 ## Valuation and identity
 
@@ -45,13 +47,24 @@ zero as the required quantity field for unreported units. The UI shows
 unavailable units and no public quote. An absolute gain supplies a cost basis
 through the provider valuation. A percentage alone leaves the gain unknown.
 
-A member has one Groupama session. The account key uses the plan label with
-case, spacing, apostrophes and PEE punctuation normalized. A renamed plan can
-create another account, and a different login with the same plan label can
-reuse the account. The connector cannot infer transfers or closures. Fund
-keys use the support link's id when present, otherwise the fund label.
-Neither key includes the customer number. Internal `GES-` identifiers stay
-out of market price and security lookup requests.
+A member can retain accounts from several Groupama customer numbers. Only
+the latest login refreshes. The [account key](../decisions/2026-12-24-groupama-session-and-plan-identity.md)
+combines a private reference for the member and customer number with the
+normalized plan label. Reconnecting with the same number preserves the account
+and its history, even after a password change. A different number can have a
+plan with the same name. The two histories and deletion choices stay separate.
+
+If you have earlier plans with no known owner, choose **This number** or
+**Other number** for each plan at sign-in. Include deleted plans so their
+exclusions follow the right customer. Linking keeps the existing account id
+and history. Other plans remain separate. If the statement lacks a confirmed
+plan or the target already exists, the import stops without changing history.
+Sign in again and check the choices. Do not link a plan by name alone.
+
+A renamed plan can still create an account. The connector cannot infer
+transfers or closures. Fund keys use the support link's id when present,
+otherwise the fund label. Internal `GES-` identifiers stay out of market price
+and security lookup requests.
 
 ## Running and testing
 
@@ -60,7 +73,14 @@ For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8021`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
 Migrations V179 (PostgreSQL) and V26 (SQLite) allow Groupama sessions and
-their error codes while disallowing stored credentials.
+their error codes while disallowing stored credentials. In Helm the browser
+service is optional. Set `sidecars.groupama-es-auth.enabled=true` to enable it.
+
+An early development build used PostgreSQL V172 or SQLite V19 for Groupama.
+Those versions now belong to BRICKS. If you ran that build, keep the original
+database and its encryption key. Reconcile the migration conflict on a restored
+copy before upgrading. The normal migration checks reject a conflicting
+history. Never reset a database holding real accounts to resolve the conflict.
 
 Run `make test-sidecar SIDECAR=groupama-es-auth` for synthetic browser tests
 and `make integration-backend TEST=connectors::groupama_es` with each of
