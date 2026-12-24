@@ -2464,7 +2464,7 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
     let series_id = created.json()["id"].as_i64().unwrap();
 
     // Direct lookup with lowercase accented equivalent must find the exact same row on both PG and SQLite.
-    let by_label = picsou::budget::recurring::by_label(&c.app.state.db, c.member)
+    let by_label = picsou::budget::recurring::lock_by_label(&c.app.state.db, c.member)
         .await
         .unwrap();
     let found = by_label.get(&picsou::budget::recurring::label_key("élodie"));
@@ -3211,4 +3211,491 @@ async fn a_dollar_cards_payment_due_weighs_its_euros_in_the_calendar() {
     let calendar = c.get("/api/recurring/calendar").await;
     assert_eq!(calendar[0]["seriesId"], -card.id, "{calendar}");
     assert_eq!(d(&num(&calendar[0]["expectedAmount"])), d("-90"));
+}
+
+/// Alice pays 2,000 yen a month, 12 EUR at 0.006. No provider gives a rate for the yen yet.
+async fn with_a_yen_subscription() -> (wiremock::MockServer, Ctx) {
+    let yahoo = wiremock::MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let client = app.login("alice", "password-1234").await;
+    let c = Ctx {
+        app,
+        member,
+        client,
+    };
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        let mut row = NewTransaction::new(checking.id, day(date), "EXAMPLE STREAMING", d("-2000"));
+        row.counterparty = Some("EXAMPLE STREAMING".to_owned());
+        row.native_currency = "JPY".to_owned();
+        transactions::insert(&c.app.state.db, &row, epoch())
+            .await
+            .unwrap();
+    }
+    (yahoo, c)
+}
+
+/// A series is kept in euros: one stored without a rate would stay at 2,000 EUR a month.
+#[tokio::test]
+async fn a_subscription_without_a_rate_is_not_stored_as_euros() {
+    let (_yahoo, c) = with_a_yen_subscription().await;
+    c.detected().await;
+    assert_eq!(c.get("/api/recurring").await, json!([]));
+}
+
+#[tokio::test]
+async fn a_rate_that_comes_back_is_no_price_change() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let (yahoo, c) = with_a_yen_subscription().await;
+    c.detected().await;
+
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/JPYEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.006},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.006]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    // Past the minute a missing rate is remembered.
+    c.app.clock.advance(std::time::Duration::from_secs(120));
+    c.detected().await;
+
+    let all = c.get("/api/recurring").await;
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    let series = &all[0];
+    assert_eq!(d(&num(&series["expectedAmount"])), d("-12"), "{series}");
+    assert_eq!(
+        (
+            series["previousAmount"].clone(),
+            series["priceChangedAt"].clone()
+        ),
+        (Value::Null, Value::Null),
+        "the payee never changed its price: {series}"
+    );
+}
+
+#[tokio::test]
+async fn the_rule_preview_names_the_currency_of_a_foreign_row() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let mut row = NewTransaction::new(checking.id, day("2026-01-06"), "EXAMPLE DINER", d("-2000"));
+    row.native_currency = "JPY".to_owned();
+    transactions::insert(&c.app.state.db, &row, epoch())
+        .await
+        .unwrap();
+    let preview = c
+        .client
+        .post("/api/categorization-rules/preview")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "diner"}))
+        .send()
+        .await
+        .json();
+    let row = &preview["transactions"][0];
+    assert_eq!(d(&num(&row["amount"])), d("-2000"), "{preview}");
+    assert_eq!(row["nativeCurrency"], "JPY", "{preview}");
+}
+
+/// The payee bills in euros up to December, then 2,000 yen on 5 January, seen while the yen had
+/// a rate. The rate is missing at the next run: the January payment is still paid.
+#[tokio::test]
+async fn a_missing_rate_does_not_make_a_paid_series_due_again() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-12", "EXAMPLE STREAMING", None)
+            .await;
+    }
+    let id = c.detected().await[0].0;
+    let mut row = NewTransaction::new(
+        checking.id,
+        day("2026-01-05"),
+        "EXAMPLE STREAMING",
+        d("-2000"),
+    );
+    row.counterparty = Some("EXAMPLE STREAMING".to_owned());
+    row.native_currency = "JPY".to_owned();
+    let paid = transactions::insert(&c.app.state.db, &row, epoch())
+        .await
+        .unwrap()
+        .id;
+    // What the run that had a rate left.
+    picsou::db::query("UPDATE \"transaction\" SET recurring_series_id = $1 WHERE id = $2")
+        .bind(id)
+        .bind(paid)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE recurring_series SET last_seen_date = '2026-01-05', next_due_date = '2026-02-05' \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    c.detected().await;
+    let all = c.get("/api/recurring").await;
+    assert_eq!(all[0]["nextDueDate"], "2026-02-05", "{all}");
+}
+
+impl Ctx {
+    /// The one series of the member: its amount, its due date and the price it left, if any.
+    async fn only_series(&self) -> (Decimal, Value, Value) {
+        let all = self.get("/api/recurring").await;
+        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+        let series = &all[0];
+        (
+            d(&num(&series["expectedAmount"])),
+            series["nextDueDate"].clone(),
+            series["previousAmount"].clone(),
+        )
+    }
+}
+
+/// The bank takes back the rent of December: the next one is due again on 5 December. A payment in
+/// yens to someone else, which has no rate, has nothing to do with it.
+#[tokio::test]
+async fn a_payment_without_a_rate_does_not_freeze_the_series_of_another_payee() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let mut last = 0;
+    for date in [
+        "2025-08-05",
+        "2025-09-05",
+        "2025-10-05",
+        "2025-11-05",
+        "2025-12-05",
+    ] {
+        last = c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+    let mut foreign =
+        NewTransaction::new(checking.id, day("2025-12-20"), "EXAMPLE SHOP", d("-3000"));
+    foreign.native_currency = "JPY".to_owned();
+    transactions::insert(&c.app.state.db, &foreign, epoch())
+        .await
+        .unwrap();
+    c.detected().await;
+    assert_eq!(c.only_series().await.1, json!("2026-01-05"));
+
+    picsou::db::query("DELETE FROM \"transaction\" WHERE id = $1")
+        .bind(last)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    c.detected().await;
+
+    assert_eq!(c.only_series().await.1, json!("2025-12-05"));
+}
+
+/// Alice's rent, 900 a month, then the amount she typed for the next one.
+async fn with_a_rent_edited_to(expected: i64) -> (Ctx, Account) {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-08-05", "2025-09-05", "2025-10-05", "2025-11-05"] {
+        c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+    let id = c.detected().await[0].0;
+    c.edit_rent(id, "EXAMPLE RENT", expected, "2025-12-10")
+        .await;
+    (c, checking)
+}
+
+impl Ctx {
+    async fn edit_rent(&self, id: i64, label: &str, expected: i64, due: &str) {
+        let edited = self
+            .client
+            .put(&format!("/api/recurring/{id}"))
+            .json(&json!({
+                "label": label,
+                "counterparty": "EXAMPLE RENT",
+                "expectedAmount": expected,
+                "cadence": "MONTHLY",
+                "nextDueDate": due,
+            }))
+            .send()
+            .await;
+        assert_eq!(edited.status, 200, "{}", edited.text());
+    }
+}
+
+/// Every sync runs the detection, whether or not it brought a payment.
+#[tokio::test]
+async fn an_edited_series_keeps_its_figures_until_a_payment_says_otherwise() {
+    let (c, checking) = with_a_rent_edited_to(-950).await;
+    c.detected().await;
+    assert_eq!(
+        c.only_series().await,
+        (d("-950"), json!("2025-12-10"), Value::Null)
+    );
+
+    // The new price is paid once: the usual amount is still the old one.
+    c.tx(&checking, "2025-12-10", "-950", "EXAMPLE RENT", None)
+        .await;
+    c.detected().await;
+    assert_eq!(
+        c.only_series().await,
+        (d("-950"), json!("2026-01-10"), Value::Null)
+    );
+}
+
+/// The payee never asked for what the member typed, so no price step is told either way.
+#[tokio::test]
+async fn a_typed_price_stands_only_when_it_is_paid() {
+    // 930 is a rise below what counts as a price step.
+    for (typed, paid, expected) in [
+        (-930, &["-930"][..], "-930"),
+        (-930, &["-930", "-930"], "-930"),
+        (-950, &["-900"], "-900"),
+        (-930, &["-900"], "-900"),
+    ] {
+        let (c, checking) = with_a_rent_edited_to(typed).await;
+        for (date, amount) in ["2025-12-10", "2026-01-10"].into_iter().zip(paid) {
+            c.tx(&checking, date, amount, "EXAMPLE RENT", None).await;
+            c.detected().await;
+        }
+        let (amount, _, step) = c.only_series().await;
+        assert_eq!(
+            (amount, step),
+            (d(expected), Value::Null),
+            "{typed} typed, {paid:?} paid"
+        );
+    }
+}
+
+/// A name is no figure: the series goes on following its payments, a corrected one included.
+#[tokio::test]
+async fn a_renamed_series_still_follows_its_payments() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-09-05", "2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+    let id = c.detected().await[0].0;
+    c.edit_rent(id, "Loyer", -900, "2026-01-05").await;
+    picsou::db::query("UPDATE \"transaction\" SET amount = -880 WHERE account_id = $1")
+        .bind(checking.id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    c.detected().await;
+    assert_eq!(
+        c.only_series().await,
+        (d("-880"), json!("2026-01-05"), Value::Null)
+    );
+}
+
+/// The detection reads every series, then writes each one back whole.
+#[tokio::test]
+async fn a_series_ignored_while_the_detection_runs_stays_ignored() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    // The detection goes through the payees in the order of their first payment.
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+    for date in ["2025-10-08", "2025-11-08", "2025-12-08"] {
+        c.tx(&checking, date, "-30", "EXAMPLE GYM", None).await;
+    }
+    let series = c.detected().await;
+    let gym = series.iter().find(|s| s.1 == "EXAMPLE GYM").unwrap().0;
+    let rent = c
+        .tx(&checking, "2026-01-05", "-900", "EXAMPLE RENT", None)
+        .await;
+
+    // The detection links the new rent to its series, and waits for whoever holds that row: it has
+    // read every series by then.
+    let mut busy = c.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE \"transaction\" SET description = description WHERE id = $1")
+        .bind(rent)
+        .execute(&mut busy)
+        .await
+        .unwrap();
+    let (run, ignored, ()) = tokio::join!(
+        c.client.post("/api/recurring/detect").send(),
+        async {
+            c.app.wait_for_blocked(1).await;
+            c.client
+                .post(&format!("/api/recurring/{gym}/ignore"))
+                .send()
+                .await
+        },
+        async {
+            // Long enough for the member's request to be done, or to wait for the detection.
+            c.app.wait_for_blocked(1).await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            busy.commit().await.unwrap();
+        },
+    );
+    assert_eq!(run.status, 200, "{}", run.text());
+    assert_eq!(ignored.status, 200, "{}", ignored.text());
+    let after = c.detected().await;
+    let gym = after.iter().find(|s| s.0 == gym).unwrap();
+    assert_eq!(gym.2, "IGNORED");
+}
+
+/// The other way round: the member's action must not write back figures read before the detection.
+#[tokio::test]
+async fn ignoring_a_series_keeps_what_a_detection_is_writing() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-30", "EXAMPLE GYM", None).await;
+    }
+    let id = c.detected().await[0].0;
+
+    let mut detection = c.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE recurring_series SET expected_amount = -35 WHERE id = $1")
+        .bind(id)
+        .execute(&mut detection)
+        .await
+        .unwrap();
+    let path = format!("/api/recurring/{id}/ignore");
+    let (ignored, ()) = tokio::join!(c.client.post(&path).send(), async {
+        c.app.wait_for_blocked(1).await;
+        detection.commit().await.unwrap();
+    });
+    assert_eq!(ignored.status, 200, "{}", ignored.text());
+    assert_eq!(c.only_series().await.0, d("-35"));
+}
+
+/// 900 three times, then 1,000: the usual amount is still 900. The member corrects the due date and
+/// leaves the amount alone. The second 1,000 is a price rise the payee asked for, told from 900.
+#[tokio::test]
+async fn a_price_rise_is_told_after_an_edit_of_the_due_date_alone() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for (date, amount) in [
+        ("2025-08-05", "-900"),
+        ("2025-09-05", "-900"),
+        ("2025-10-05", "-900"),
+        ("2025-11-05", "-1000"),
+    ] {
+        c.tx(&checking, date, amount, "EXAMPLE RENT", None).await;
+    }
+    let id = c.detected().await[0].0;
+    assert_eq!(c.only_series().await.0, d("-900"));
+    c.edit_rent(id, "EXAMPLE RENT", -900, "2025-12-10").await;
+
+    c.tx(&checking, "2025-12-05", "-1000", "EXAMPLE RENT", None)
+        .await;
+    c.detected().await;
+
+    let (amount, due, step) = c.only_series().await;
+    assert_eq!((amount, due), (d("-950"), json!("2026-01-05")));
+    assert_eq!(num(&step).parse::<Decimal>().ok(), Some(d("-900")));
+}
+
+/// The member adds the rent by hand at 1,000, from memory. The payments are of 900: nobody changed
+/// a price.
+#[tokio::test]
+async fn an_amount_typed_with_a_new_series_makes_no_price_step() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let created = c
+        .client
+        .post("/api/recurring")
+        .json(&json!({
+            "label": "EXAMPLE RENT",
+            "counterparty": "EXAMPLE RENT",
+            "expectedAmount": -1000,
+            "cadence": "MONTHLY",
+            "nextDueDate": "2026-01-05",
+        }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    for date in ["2025-09-05", "2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+
+    c.detected().await;
+
+    let (amount, _, step) = c.only_series().await;
+    assert_eq!((amount, step), (d("-900"), Value::Null));
+}
+
+/// Two connections to one bank, the second a day late. The member edits the series, then drops the
+/// first connection: no payment came, so what they typed stays.
+#[tokio::test]
+async fn an_edited_series_keeps_its_figures_when_the_older_copy_leaves() {
+    for deleted in [false, true] {
+        let (c, old) = with_a_rent_edited_to(-950).await;
+        let new = c.account("New link", AccountType::Checking).await;
+        for date in ["2025-08-06", "2025-09-06", "2025-10-06", "2025-11-06"] {
+            c.tx(&new, date, "-900", "EXAMPLE RENT", None).await;
+        }
+        c.detected().await;
+
+        if deleted {
+            let r = c.client.delete(&format!("/api/accounts/{}", old.id));
+            assert_eq!(r.send().await.status, 204);
+        } else {
+            c.hide(&old).await;
+        }
+
+        assert_eq!(
+            c.only_series().await,
+            (d("-950"), json!("2025-12-10"), Value::Null),
+            "deleted: {deleted}"
+        );
+    }
+}
+
+/// The bank books the last payment a day later than it first said. It is the payment the member had
+/// in front of them when they typed the next amount.
+#[tokio::test]
+async fn an_edited_series_keeps_its_figures_when_its_last_payment_is_redated() {
+    let (c, _) = with_a_rent_edited_to(-950).await;
+    picsou::db::query("UPDATE \"transaction\" SET date = '2025-11-06' WHERE date = '2025-11-05'")
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    c.detected().await;
+
+    assert_eq!(
+        c.only_series().await,
+        (d("-950"), json!("2025-12-10"), Value::Null)
+    );
+}
+
+/// The member types 950 for December, then ignores the rent. It is paid 900 in December and January.
+/// Followed again, the series tells what was paid and the next due date, not the typed ones, which two
+/// payments have passed since.
+#[tokio::test]
+async fn a_series_followed_again_catches_up_with_its_payments() {
+    let (c, checking) = with_a_rent_edited_to(-950).await;
+    let id = c.detected().await[0].0;
+    let answer = async |action: &str| {
+        let r = c
+            .client
+            .post(&format!("/api/recurring/{id}/{action}"))
+            .send()
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    };
+    answer("ignore").await;
+    for date in ["2025-12-10", "2026-01-10"] {
+        c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+        c.detected().await;
+    }
+
+    answer("confirm").await;
+    c.detected().await;
+
+    let (amount, due, _) = c.only_series().await;
+    assert_eq!((amount, due), (d("-900"), json!("2026-02-10")));
 }

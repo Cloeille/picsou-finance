@@ -117,6 +117,7 @@ column	balance_snapshot	date	date
 column	balance_snapshot	id	int8
 column	balance_snapshot	invested_amount	numeric
 column	balance_snapshot	native_balance	numeric
+column	balance_snapshot	opening	varchar
 column	balance_snapshot	source	varchar
 column	balance_snapshot	statement_entered_at	timestamptz
 column	budget	category_id	int8
@@ -566,12 +567,14 @@ column	real_estate_metadata	valuation_mode	varchar
 column	real_estate_metadata	works_cost	numeric
 column	recurring_series	amount_max	numeric
 column	recurring_series	amount_min	numeric
+column	recurring_series	amount_typed	bool
 column	recurring_series	auto_confirmed	bool
 column	recurring_series	cadence	recurring_cadence
 column	recurring_series	category_id	int8
 column	recurring_series	confidence	numeric
 column	recurring_series	counterparty	varchar
 column	recurring_series	created_at	timestamptz
+column	recurring_series	edited	bool
 column	recurring_series	expected_amount	numeric
 column	recurring_series	id	int8
 column	recurring_series	is_variable	bool

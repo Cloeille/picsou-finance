@@ -25,7 +25,7 @@ the help does not carry:
   `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.
 - `make test-backend` needs PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust
   authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`.
-- `make test-e2e` starts its own Vite: stop `make dev` first (port 5173).
+- `make test-e2e` starts its own Vite: stop `make dev` (port 5173) and any `vite preview` (port 4173) first.
 - After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
   (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).

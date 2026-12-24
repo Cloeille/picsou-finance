@@ -31,8 +31,8 @@ use crate::ledger::manual_transactions::ManualEntryContext;
 use crate::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::{
-    accounts, categorize, holding_compute, holdings, instrument, manual_transactions, transactions,
-    valuation,
+    accounts, categorize, holding_compute, holdings, instrument, manual_ledger,
+    manual_transactions, transactions, valuation,
 };
 use crate::routes::Routes;
 use crate::transfer::import_rate_limit;
@@ -421,12 +421,22 @@ async fn import_cash(
         for row in &mut to_save {
             categorize::auto_categorize(row, &context);
         }
-        transactions::insert_batch(&mut tx.as_handle(), &to_save, now).await?;
         let ctx = ManualEntryContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
             now,
         };
+        let zone = state.clock.zone();
+        let counted = manual_ledger::counted_days(&mut tx.as_handle(), account.id, zone).await?;
+        // A balance typed the day a line was booked counts it already.
+        let (before, after): (Vec<_>, Vec<_>) = to_save
+            .iter()
+            .cloned()
+            .partition(|row| counted.contains_key(&row.date));
+        for row in &before {
+            transactions::insert(&mut tx, row, counted[&row.date]).await?;
+        }
+        transactions::insert_batch(&mut tx.as_handle(), &after, now).await?;
         manual_transactions::recompute_derived_state(&mut tx.as_handle(), ctx, account).await?;
     }
     tx.commit().await?;

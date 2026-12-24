@@ -16,7 +16,6 @@ import { SnowfallToggle } from '@/components/christmas/SnowfallToggle'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useReducedMotion } from '@/hooks/use-reduced-motion'
-import { isChristmasSeason } from '@/lib/christmas'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
 import { AllocationCard } from './AllocationCard'
@@ -61,7 +60,7 @@ export function DashboardPage() {
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const mountSyncModal = showSyncModal || hasActiveSync
   const christmasMode = useAppStore((s) => s.christmasMode)
-  const christmas = christmasMode !== 'off' && isChristmasSeason(now)
+  const christmas = christmasMode !== 'off'
   // Under "reduce motion" nothing falls, so there is nothing to stop either: no button.
   const canSnow = !useReducedMotion() && christmas
   // The snow goes beside the page's root, never in it: `space-y` would give it a margin that cuts

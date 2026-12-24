@@ -205,6 +205,15 @@ string_enum!(
     }
 );
 
+string_enum!(
+    /// Who gave the balance an account was added with. A source that brings its own replaces a GIVEN
+    /// one, not one the member CORRECTED since.
+    Opening {
+        Given = "GIVEN",
+        Corrected = "CORRECTED",
+    }
+);
+
 string_enum!(CardNature {
     ImmediateDebit = "IMMEDIATE_DEBIT",
     DeferredDebit = "DEFERRED_DEBIT",
@@ -390,6 +399,12 @@ impl Account {
             && self.requisition_id.is_some()
             && self.account_type.is_ledger()
             && self.account_type != AccountType::Loan
+    }
+
+    /// The balance of a manual cash account is a statement: its transactions count from there. A
+    /// loan follows its schedule.
+    pub fn opens_with_a_statement(&self) -> bool {
+        self.is_manual && self.account_type.is_ledger() && self.account_type != AccountType::Loan
     }
 
     /// An immediate-debit card: each of its purchases is also debited, line by line, on the
@@ -619,13 +634,24 @@ pub struct BalanceSnapshot {
     pub source: SnapshotSource,
     pub native_balance: Option<Decimal>,
     pub statement_entered_at: Option<DateTime<Utc>>,
+    /// Set on the balance a manual cash account was added with: a statement that, unlike the others,
+    /// does not hide the days before it.
+    pub opening: Option<Opening>,
+}
+
+impl BalanceSnapshot {
+    /// The balance a source gave that day, kept as a point: a rebuild cannot draw it again. A point
+    /// the daily job or a rebuild wrote comes from the account's own balance and has no such instant.
+    pub fn is_given(&self) -> bool {
+        self.source == SnapshotSource::Derived && self.statement_entered_at.is_some()
+    }
 }
 
 pub(crate) const SNAPSHOT_COLUMNS: &str = "s.id, s.account_id, s.date, s.balance, s.invested_amount, \
-    s.created_at, s.source, s.native_balance, s.statement_entered_at";
+    s.created_at, s.source, s.native_balance, s.statement_entered_at, s.opening";
 
 pub(crate) const SNAPSHOT_RETURNING: &str = "id, account_id, date, balance, invested_amount, \
-    created_at, source, native_balance, statement_entered_at";
+    created_at, source, native_balance, statement_entered_at, opening";
 
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
 pub struct AccountOwnership {

@@ -148,6 +148,7 @@ ifneq ($(PLAYWRIGHT_READY),1)
 	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium
 endif
 	cd frontend && VITE_DEMO_MODE=true bun run test:e2e
+	cd frontend && bunx playwright test --config playwright.build.config.ts
 
 test-sidecars: test-sidecar-base
 	for sidecar in $(SIDECARS); do $(MAKE) --no-print-directory test-sidecar SIDECAR=$$sidecar || exit 1; done

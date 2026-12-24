@@ -447,8 +447,19 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
+    let transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    // A series keeps its amount in euros: a payment without a rate waits for a later run.
+    let booked: Vec<(i64, Option<i64>)> = transactions
+        .iter()
+        .map(|t| (t.id, t.recurring_series_id))
+        .collect();
+    let transactions = repo::known_in_eur(&*state.ledger.prices, today, transactions).await;
+    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
+    let left_out_of: HashSet<i64> = booked
+        .into_iter()
+        .filter(|(id, _)| !known.contains(id))
+        .filter_map(|(_, series)| series)
+        .collect();
     let categories: Vec<i64> = transactions.iter().filter_map(|t| t.category_id).collect();
     let categories = transfers::transfer_category_ids(&state.db, &categories).await?;
     let loans: HashSet<i64> = accounts::find_visible_by_member(&state.db, member_id)
@@ -470,8 +481,9 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
-    let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
+    let mut series = recurring::lock_by_label(&mut conn.as_handle(), member_id).await?;
     let mut labels: HashSet<String> = series.keys().cloned().collect();
+    let stored: HashSet<i64> = series.values().map(|s| s.id).collect();
     let existing = assign(&mut series, &candidates, today);
     // One label is one series: a second candidate cannot start another under the same name.
     let detected: Vec<_> = candidates
@@ -483,6 +495,12 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         .collect();
     let held = held_back(&series, &detected, today);
     for (i, ((candidate, group), existing)) in detected.into_iter().enumerate() {
+        // The payment left out may be the last one the series had: it is still paid.
+        if existing.as_ref().is_some_and(|s| {
+            left_out_of.contains(&s.id) && s.last_seen_date > Some(candidate.last_seen)
+        }) {
+            continue;
+        }
         // What the member typed already counts this payment: they decide which one to keep.
         let suggested = existing
             .as_ref()
@@ -502,7 +520,8 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
             upserted += 1;
         }
     }
-    for (row, series) in copies {
+    // The member may have deleted a series since its payments were read.
+    for (row, series) in copies.into_iter().filter(|(_, s)| stored.contains(s)) {
         link(&mut conn.as_handle(), series, &[row]).await?;
     }
     conn.commit().await?;
@@ -729,53 +748,53 @@ async fn upsert(
     group: &[Transaction],
     auto_confirm: bool,
 ) -> AppResult<bool> {
+    // A payment the series does not know. One the bank books on another day, or that a second
+    // connection also brings, is linked to it already.
+    let brings_new = |series: &Series| {
+        let is_new = |t: &Transaction| {
+            t.recurring_series_id != Some(series.id) && Some(t.date) > series.last_seen_date
+        };
+        group.iter().any(is_new)
+    };
     if let Some(ignored) = existing
         .as_ref()
         .filter(|s| s.status == RecurringStatus::Ignored)
     {
+        // Linked, the payment is no longer new once the member follows the series again: what they
+        // had typed ends here, or it would stand until the one after.
+        if ignored.edited && brings_new(ignored) {
+            recurring::end_edit(&mut *conn, ignored.id).await?;
+        }
         link(conn, ignored.id, &unlinked(group, ignored.id)).await?;
         return Ok(false);
     }
-    let mut series = match existing {
-        Some(mut s) => {
-            if is_price_change(Some(s.expected_amount), c.expected_amount) {
-                s.previous_amount = Some(s.expected_amount);
-                s.price_changed_at = Some(c.last_seen);
-            }
-            s
-        }
-        None => Series {
-            id: 0,
-            label: c.label.clone(),
-            counterparty: None,
-            expected_amount: c.expected_amount,
-            cadence: c.cadence,
-            status: RecurringStatus::Suggested,
-            next_due_date: None,
-            last_seen_date: None,
-            category_id: None,
-            category_name: None,
-            category_color: None,
-            category_icon: None,
-            confidence: None,
-            amount_min: None,
-            amount_max: None,
-            is_variable: false,
-            previous_amount: None,
-            price_changed_at: None,
-            auto_confirmed: false,
-        },
-    };
-    let latest = group.last().expect("a detected group is never empty");
-    series.counterparty.clone_from(&latest.counterparty);
-    series.expected_amount = c.expected_amount;
-    series.amount_min = Some(c.amount_min);
-    series.amount_max = Some(c.amount_max);
-    series.is_variable = c.is_variable;
-    series.confidence = Some(c.confidence);
-    series.cadence = c.cadence;
-    series.last_seen_date = Some(c.last_seen);
-    series.next_due_date = Some(c.next_due);
+    let mut series = existing.unwrap_or_else(|| Series {
+        id: 0,
+        label: c.label.clone(),
+        counterparty: None,
+        expected_amount: c.expected_amount,
+        cadence: c.cadence,
+        status: RecurringStatus::Suggested,
+        next_due_date: None,
+        last_seen_date: None,
+        category_id: None,
+        category_name: None,
+        category_color: None,
+        category_icon: None,
+        confidence: None,
+        amount_min: None,
+        amount_max: None,
+        is_variable: false,
+        previous_amount: None,
+        price_changed_at: None,
+        auto_confirmed: false,
+        edited: false,
+        amount_typed: false,
+    });
+    // Every sync runs the detection: what the member typed stays until there is a new payment.
+    if !series.edited || brings_new(&series) {
+        observe(&mut series, c, group);
+    }
     if auto_confirm {
         series.status = RecurringStatus::Confirmed;
         series.auto_confirmed = true;
@@ -783,6 +802,40 @@ async fn upsert(
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
     link(conn, id, &unlinked(group, id)).await?;
     Ok(true)
+}
+
+/// Brings the series up to date with its payments.
+fn observe(series: &mut Series, c: &Candidate, group: &[Transaction]) {
+    let latest = group.last().expect("a detected group is never empty");
+    series.counterparty.clone_from(&latest.counterparty);
+    if !typed_and_paid(series, c, latest.amount) {
+        // From an amount the member typed, it is no change of what the payee asks.
+        if !series.amount_typed && is_price_change(Some(series.expected_amount), c.expected_amount)
+        {
+            series.previous_amount = Some(series.expected_amount);
+            series.price_changed_at = Some(c.last_seen);
+        }
+        series.expected_amount = c.expected_amount;
+        series.amount_typed = false;
+    }
+    series.edited = false;
+    series.amount_min = Some(c.amount_min);
+    series.amount_max = Some(c.amount_max);
+    series.is_variable = c.is_variable;
+    series.confidence = Some(c.confidence);
+    series.cadence = c.cadence;
+    series.last_seen_date = Some(c.last_seen);
+    series.next_due_date = Some(c.next_due);
+}
+
+/// The detected amount is a median, which a new price moves only once paid several times. A member
+/// who typed that price beforehand is right from its first payment on, as long as the last payment
+/// is nearer to the typed amount than to the median.
+fn typed_and_paid(series: &Series, c: &Candidate, latest: Decimal) -> bool {
+    let gap = |amount: Decimal| (latest - amount).abs();
+    series.amount_typed
+        && !is_price_change(Some(series.expected_amount), latest)
+        && gap(series.expected_amount) < gap(c.expected_amount)
 }
 
 /// The rows of the group that are not linked to the series yet.

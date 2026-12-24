@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -616,7 +616,14 @@ silently**, with a safety net so silent ≠ unexplained.
   typed as the statement shows it, and names a missing name, a zero amount or text that is not a
   date under its field when Save is pressed. Saving sends `PUT /api/recurring/{id}` with every editable
   field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
-  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  an emptied field is sent absent and cleared. The status is left as it was. A new amount,
+  due date, cadence or counterparty sets `recurring_series.edited` (V179, SQLite V26): the detection
+  leaves the figures alone until a payment that is later than the last one and not linked to the
+  series yet, then they follow the payments again. A payment that comes while the series is ignored
+  ends the edit too, so one followed again catches up. The expected amount is the median of the last
+  ones, late on a new price, so an amount typed here or with a new series (`amount_typed`) stays as
+  long as the last payment is nearer to it than to the median. It never makes a price step: only the
+  payee changes a price. A new name or category edits no figure. The form is mounted
   only while open, so it always starts from the series as listed, and it keeps an archived
   category listed when the series still points at one. With hidden amounts, the edit dialog
   keeps the saved amount out of the input until you reveal it. You can edit other fields
@@ -763,7 +770,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 
 ## Gotchas / Pitfalls
 
-- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros.
+- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros. A recurring series is stored in euros, so the detection leaves out a payment without a rate (`repo::known_in_eur`) and takes it on a later run, without taking back what that payment had already moved in its own series: stored unconverted, it would weigh its foreign figure in the calendar, then read as a price change once the rate is back.
 - **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
   write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed
@@ -830,6 +837,11 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   holds three regular payments. MCP `get_recurring_series` still finds a series left out by its
   id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
   that payment again, which overrides the rejection.
+- **A series is written back whole, so whoever writes one locks it first.** The detection
+  (`recurring::lock_by_label`) and the member's actions (`lock_series`) read it
+  `FOR NO KEY UPDATE`, which still lets a sync that holds its transactions link one to a series.
+  Without the lock, an Ignore clicked during a sync was undone, or put older figures back. An edit
+  may delete a series left out of the list (`save_typed`), so it locks them all, in the same order.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes

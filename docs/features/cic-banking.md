@@ -247,10 +247,18 @@ The bank supplies the whole page. The choice controls what Picsou imports.
   invalidates the previous proposals. Changing sites, clearing a session or submitting
   an obsolete list cannot approve a different balance.
 
-PostgreSQL V179 and SQLite V26 add two empty tables. The policy belongs to one member
+PostgreSQL V182 and SQLite V29 add two empty tables. The policy belongs to one member
 and bank. Pauses refer to existing account ids. No account is rewritten during migration.
 See the [selection decision](../decisions/2026-12-19-cic-account-selection.md)
 and [API contract](../../backend-rs/docs/API.md#16g-cic-and-crédit-mutuel-account-selection).
+
+**Testing an older draft.** If the database already recorded `cic_account_selection` at
+PostgreSQL V173, V174 or V179, or SQLite V20, V21 or V26, those numbers now refer to
+different migrations on the main branch. A direct upgrade fails checksum validation.
+Keep the original database, encryption keys and matching build together. Before changing
+builds, back up the database offline. Validate any recovery on a separate copy, including
+account ids, transactions, balance history, approval revisions and paused accounts.
+Keep migration checks enabled. These steps concern draft installations only.
 
 ## Connection lifecycle
 

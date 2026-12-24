@@ -162,9 +162,10 @@ async fn only_properties_and_loans_are_carried_back() {
     let admin = app.login_admin().await;
     let card = create(&admin, "Visa", "CREDIT_CARD", 500).await;
     put_debt(&admin, card, "2024-01-15", "2025-01-15").await;
+    // Only the balance typed with the card, its first statement.
     assert_eq!(
         sources(&app, card).await,
-        [("2026-01-15".to_owned(), "DERIVED".to_owned())]
+        [("2026-01-15".to_owned(), "MANUAL".to_owned())]
     );
 }
 
@@ -383,9 +384,10 @@ async fn a_property_turned_into_another_type_loses_its_carried_back_point() {
         .send()
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    // A cash account now: the balance typed is its statement.
     assert_eq!(
         sources(&app, house).await,
-        [("2026-01-15".to_owned(), "DERIVED".to_owned())]
+        [("2026-01-15".to_owned(), "MANUAL".to_owned())]
     );
 }
 
@@ -430,10 +432,8 @@ async fn a_changed_purchase_without_a_rate_leaves_no_point_of_the_old_one() {
     .await;
 
     put_property(&admin, condo, 400000, Some("2016-01-01")).await;
-    assert_eq!(
-        sources(&app, condo).await,
-        [("2026-01-15".to_owned(), "DERIVED".to_owned())]
-    );
+    // Nor a first point: the value typed without a rate waits for one.
+    assert!(sources(&app, condo).await.is_empty());
 }
 
 #[tokio::test]
