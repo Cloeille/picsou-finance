@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { ChristmasMode } from '@/lib/christmas'
 
 export type DateFormat = 'locale' | 'iso'
+
+/** What the member keeps of the Christmas mode: everything, the decor without the falling snow, or nothing. */
+export type ChristmasMode = 'snowing' | 'still' | 'off'
 
 interface AppState {
   sidebarCollapsed: boolean
@@ -43,7 +45,7 @@ interface AppState {
    * back with the next release.
    */
   dismissedWhatsNewVersion: string | null
-  /** The Christmas decor, on by default. It only shows in season (`lib/christmas`). */
+  /** The Christmas decor, on by default. No date takes it down: a release will. */
   christmasMode: ChristmasMode
   toggleSidebar: () => void
   setDemoMode: (enabled: boolean) => void
