@@ -132,7 +132,7 @@ export default defineConfig(({ command }) => {
             // routes keep their own chunks. A second group for the libraries saves nothing after
             // an update: tree shaking changes that file whenever the app uses one more icon or
             // component. Never cut a group with `maxSize`: its pieces import each other and the
-            // page crashes at startup, which only e2e-build/ would notice.
+            // page crashes at startup (e2e-build/ checks that it does not).
             groups: [{ name: 'initial', tags: ['$initial'] }],
           },
         },

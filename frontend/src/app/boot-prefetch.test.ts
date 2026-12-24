@@ -99,12 +99,12 @@ describe('startBootPrefetch', () => {
     expect(preloadDashboard).toHaveBeenCalledTimes(1)
   })
 
-  it('requests the sign-in page in parallel with the session probe, from any address', () => {
+  it.each(['/', '/accounts'])('requests the sign-in page in parallel with the session probe, from %s', (pathname) => {
     getStatus.mockReturnValue(new Promise(() => {}))
     refresh.mockReturnValue(new Promise(() => {}))
     const prefetchRoutePath = vi.fn()
 
-    startBootPrefetch(queryClient, { pathname: '/', search: '' }, vi.fn().mockResolvedValue({}), prefetchRoutePath)
+    startBootPrefetch(queryClient, { pathname, search: '' }, vi.fn().mockResolvedValue({}), prefetchRoutePath)
 
     expect(prefetchRoutePath).toHaveBeenCalledWith('/login')
   })
