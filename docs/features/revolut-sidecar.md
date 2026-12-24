@@ -212,7 +212,7 @@ authentication, `/health`, and sanitized logging.
 - `services/revolut-auth/Dockerfile` — non-root `revoauth` (UID 999, existing volumes) on the `python` base,
   plus Mozilla's Firefox release, `tigervnc-standalone-server`, `matchbox-window-manager` and fonts, like
   AMEX; copies `main.py`, `remote.py`, `session.py` and `harvest.py` only; profiles in
-  `/data/revolut-profiles` (`REVOLUT_PROFILES_DIR`), port 8002, `uvicorn main:app`.
+  `/data/revolut-profiles` (`REVOLUT_PROFILES_DIR`), port 8002 (`SIDECAR_PORT` tells the shared health check), `uvicorn main:app`.
 - `backend-rs/src/connectors/revolut/adapter.rs` — `SidecarWebClientFactory` client → sidecar `/sync` (480 s
   timeout) + a best-effort `/progress` poll side-channel relayed into `SyncProgressService`; maps
   `401`/`408`/`409`/`503`. A 401 carrying the `Picsou-Sidecar-Key` challenge is a key mismatch

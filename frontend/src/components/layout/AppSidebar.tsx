@@ -18,7 +18,6 @@ import { readAsNewProfile } from '@/features/family/profile-switch'
 import { useFamilyMembers } from '@/features/family/hooks'
 import { selectSwitchableMembers } from '@/features/family/members'
 import { useLogout } from '@/features/auth/hooks'
-import { isChristmasSeason } from '@/lib/christmas'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
@@ -183,7 +182,7 @@ function AccountMenu() {
  */
 export function AppSidebar() {
   const { t } = useTranslation()
-  const christmas = useAppStore((s) => s.christmasMode) !== 'off' && isChristmasSeason(new Date())
+  const christmas = useAppStore((s) => s.christmasMode) !== 'off'
   return (
     <SideNav
       header={

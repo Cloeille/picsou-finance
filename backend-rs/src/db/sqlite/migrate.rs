@@ -62,7 +62,10 @@ const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
 const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
     include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
 
-const V26_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V26__account_cash_history.sql");
+const V26_RECURRING_SERIES_EDITED: &str =
+    include_str!("migrations/V26__recurring_series_edited.sql");
+
+const V27_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V27__account_cash_history.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -306,9 +309,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "26",
+            description: "recurring series edited",
+            sql: V26_RECURRING_SERIES_EDITED,
+            checksum: sha256_checksum(V26_RECURRING_SERIES_EDITED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "27",
             description: "account cash history",
-            sql: V26_ACCOUNT_CASH_HISTORY,
-            checksum: sha256_checksum(V26_ACCOUNT_CASH_HISTORY),
+            sql: V27_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V27_ACCOUNT_CASH_HISTORY),
             mode: MigrationMode::Transactional,
         },
     ]
