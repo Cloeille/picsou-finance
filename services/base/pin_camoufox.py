@@ -25,9 +25,11 @@ PINNED_ADDONS = {
     ),
 }
 
-# Camoufox ships the fonts of the three systems it can imitate. Every sidecar launches with os='linux',
-# which gives Firefox the Linux font list only, so these two folders are never shown to a page. They
-# are over two thirds of the installed browser.
+# Camoufox ships the fonts of the three systems it can imitate, over two thirds of the installed browser
+# for macOS and Windows. Every sidecar launches with os='linux', which names the Linux families only.
+# Firefox still reads all three folders: five of those families (Noto Sans Armenian, Kannada, Myanmar and
+# Oriya, Noto Serif Myanmar) took their light and bold weights from the macOS file of the same name. A
+# page that measures them now sees what the Linux files hold.
 UNUSED_FONTS = ('macos', 'windows')
 
 

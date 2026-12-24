@@ -1,5 +1,6 @@
 """Regression checks for published sidecar and image-test workflow coverage."""
 
+import ast
 from collections import Counter
 from functools import cache
 import json
@@ -464,6 +465,21 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                     self.assertIn("python /opt/sidecar-base/smoke_camoufox.py", commands)
                     self.assertIn("-m unittest discover -v", commands)
         self.assertNotIn("smoke_camoufox.py", _sidecar_steps("tr-auth"))
+
+    def test_every_camoufox_launch_imitates_linux(self):
+        # The base image has the Linux fonts only: a browser that says it runs macOS or Windows would
+        # announce fonts a page cannot find. Two levels deep, so a virtualenv is never read.
+        launches = {}
+        for source in sorted([*ROOT.glob("services/*/*.py"), *ROOT.glob("services/*/*/*.py")]):
+            if source.name.startswith("test"):
+                continue
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in ("AsyncCamoufox", "Camoufox"):
+                    system = next((ast.unparse(k.value) for k in node.keywords if k.arg == "os"), None)
+                    launches[f"{source.relative_to(ROOT)}:{node.lineno}"] = system
+
+        self.assertGreaterEqual(len(launches), 4)
+        self.assertEqual({where: system for where, system in launches.items() if system != "'linux'"}, {})
 
     def test_every_shared_base_test_module_runs_in_the_camoufox_base(self):
         # The camoufox target inherits the python one: discovery there runs the

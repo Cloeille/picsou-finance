@@ -1,6 +1,5 @@
 """Tests for architecture-specific Camoufox release pinning and digest verification."""
 
-import ast
 import hashlib
 import io
 import os
@@ -238,20 +237,6 @@ class PinCamoufoxTest(unittest.TestCase):
                 with patch("camoufox.pkgman.INSTALL_DIR", Path(tmpdir)):
                     with self.assertRaises(FileNotFoundError):
                         pin_camoufox.drop_unused_fonts()
-
-    def test_every_launch_imitates_linux(self):
-        # The image has no other fonts: imitating macOS or Windows would announce fonts a page cannot find.
-        launches = {}
-        for source in Path(__file__).resolve().parent.parent.rglob("*.py"):
-            if source.name.startswith("test"):
-                continue
-            for node in ast.walk(ast.parse(source.read_text())):
-                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in ("AsyncCamoufox", "Camoufox"):
-                    system = next((ast.unparse(k.value) for k in node.keywords if k.arg == "os"), None)
-                    launches[f"{source.parent.name}/{source.name}:{node.lineno}"] = system
-
-        self.assertGreaterEqual(len(launches), 4)
-        self.assertEqual({where: system for where, system in launches.items() if system != "'linux'"}, {})
 
     def test_fetch_latest_selects_x86_64_archive_and_pins_version(self):
         with patch.object(platform, "machine", return_value="x86_64"):
