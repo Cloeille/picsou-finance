@@ -159,5 +159,7 @@ test('connects a Groupama PEE from Add account with a confirmation code', async 
   await modal.getByRole('button', { name: 'Se connecter' }).click()
   await modal.getByLabel('Code de confirmation').fill('001234')
   await modal.getByRole('button', { name: 'Valider le code' }).click()
+  await expect(modal.getByRole('heading', { name: 'Vos comptes' })).toBeVisible()
+  await modal.getByRole('button', { name: 'Terminer' }).click()
   await expect(modal).toBeHidden()
 })
