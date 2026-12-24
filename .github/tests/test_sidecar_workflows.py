@@ -468,15 +468,21 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
     def test_every_camoufox_launch_imitates_linux(self):
         # The base image has the Linux fonts only: a browser that says it runs macOS or Windows would
-        # announce fonts a page cannot find. Two levels deep, so a virtualenv is never read.
+        # announce fonts a page cannot find. Tracked files only, so a virtualenv is never read.
+        entry_points = {"AsyncCamoufox", "Camoufox", "AsyncNewBrowser", "NewBrowser", "launch_options", "launch_server"}
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "services/*.py"], cwd=ROOT, capture_output=True, text=True, check=True)
         launches = {}
-        for source in sorted([*ROOT.glob("services/*/*.py"), *ROOT.glob("services/*/*/*.py")]):
-            if source.name.startswith("test"):
+        for name in tracked.stdout.splitlines():
+            if Path(name).name.startswith("test"):
                 continue
-            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in ("AsyncCamoufox", "Camoufox"):
+            for node in ast.walk(ast.parse((ROOT / name).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in entry_points:
                     system = next((ast.unparse(k.value) for k in node.keywords if k.arg == "os"), None)
-                    launches[f"{source.relative_to(ROOT)}:{node.lineno}"] = system
+                    launches[f"{name}:{node.lineno}"] = system
+                elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "camoufox":
+                    # Under another name, a launch would escape the check above.
+                    self.assertEqual([a.name for a in node.names if a.asname and a.name in entry_points], [], name)
 
         self.assertGreaterEqual(len(launches), 4)
         self.assertEqual({where: system for where, system in launches.items() if system != "'linux'"}, {})
