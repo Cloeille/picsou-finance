@@ -21,6 +21,7 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
+use crate::ledger::prices::MAX_FALLBACK_AGE_DAYS;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_strip, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -399,7 +400,7 @@ async fn run_sync(
             state,
             exchange,
             member_id,
-            &valued,
+            valued,
             now,
             today,
         )
@@ -450,9 +451,42 @@ struct Valued<'a> {
     positions: &'a [ExchangePosition],
     renamed: &'static [(&'static str, &'static str)],
     quantities: BTreeMap<String, Decimal>,
-    prices: HashMap<String, Decimal>,
-    provider_values: HashMap<String, Decimal>,
+    prices: HashMap<String, AssetQuote>,
     total: Decimal,
+}
+
+struct AssetQuote {
+    unit: Decimal,
+    // Only the exchange's own quote is stored on the holding. Keep its original date.
+    provider: Option<(Decimal, NaiveDate)>,
+}
+
+fn valuation_out_of_range(exchange: ExchangeType) -> FetchError {
+    port::invalid_response(
+        exchange,
+        "The EUR valuation is outside the supported range.",
+    )
+}
+
+fn add_line(
+    total: &mut Decimal,
+    exchange: ExchangeType,
+    quantity: Decimal,
+    unit: Decimal,
+    provider_date: Option<NaiveDate>,
+) -> Result<AssetQuote, FetchError> {
+    let overflow = || valuation_out_of_range(exchange);
+    let line = quantity.checked_mul(unit).ok_or_else(overflow)?;
+    if provider_date.is_some() && !port::fits_numeric_20_8(line) {
+        return Err(overflow());
+    }
+    *total = total
+        .checked_add(set_scale(line, 2, HALF_UP))
+        .ok_or_else(overflow)?;
+    Ok(AssetQuote {
+        unit,
+        provider: provider_date.map(|date| (set_scale(line, 8, HALF_UP), date)),
+    })
 }
 
 async fn value<'a>(
@@ -475,48 +509,71 @@ async fn value<'a>(
         HashMap::new()
     };
     let mut prices = HashMap::new();
-    let mut provider_values = HashMap::new();
     let mut total = Decimal::ZERO;
-    let valuation_out_of_range = || {
-        port::invalid_response(
-            exchange,
-            "The EUR valuation is outside the supported range.",
-        )
-    };
     for (ticker, quantity) in &quantities {
-        let quote = quotes.get(ticker);
-        let Some(price) = quote
-            .map(|q| q.price)
-            .or_else(|| markets.get(ticker).copied())
-        else {
-            tracing::warn!("No EUR price for an exchange holding -- skipping in total");
+        let (price, date) = if let Some(quote) = quotes.get(ticker) {
+            (quote.price, None)
+        } else if let Some(price) = markets.get(ticker) {
+            (*price, Some(today))
+        } else {
             continue;
         };
-        let line = quantity
-            .checked_mul(price)
-            .ok_or_else(valuation_out_of_range)?;
-        if quote.is_none() {
-            if !port::fits_numeric_20_8(line) {
-                return Err(valuation_out_of_range());
-            }
-            provider_values.insert(ticker.clone(), set_scale(line, 8, HALF_UP));
-        }
-        prices.insert(ticker.clone(), price);
-        total = total
-            .checked_add(set_scale(line, 2, HALF_UP))
-            .ok_or_else(valuation_out_of_range)?;
+        let quote = add_line(&mut total, exchange, *quantity, price, date)?;
+        prices.insert(ticker.clone(), quote);
     }
     if !port::fits_numeric_20_8(total) {
-        return Err(valuation_out_of_range());
+        return Err(valuation_out_of_range(exchange));
     }
     Ok(Valued {
         positions,
         renamed,
         quantities,
         prices,
-        provider_values,
         total,
     })
+}
+
+/// The session is locked. Only this account's previous quotes can fill gaps. A missing
+/// market on a coin we still own must not turn a partial price outage into a loss.
+async fn fill_bitvavo_gaps(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    valued: &mut Valued<'_>,
+    today: NaiveDate,
+) -> Result<(), Failure> {
+    if valued.prices.len() == valued.quantities.len() {
+        return Ok(());
+    }
+    let oldest = today
+        .checked_sub_days(chrono::Days::new(MAX_FALLBACK_AGE_DAYS))
+        .unwrap_or(today);
+    for holding in holdings::find_by_account(&mut *conn, account.id).await? {
+        let Some(&quantity) = valued.quantities.get(&holding.ticker) else {
+            continue; // Sold or withdrawn.
+        };
+        if holding.current_price.is_none() || valued.prices.contains_key(&holding.ticker) {
+            continue;
+        }
+        let Some(quote) = valuation::exchange_quote(account, &holding)
+            .filter(|q| q.price > Decimal::ZERO && (oldest..=today).contains(&q.as_of))
+        else {
+            return Err(Failure::Specific(
+                "A Bitvavo asset has no recent EUR price. The previous balance was kept. Try again later.".into(),
+            ));
+        };
+        let line = add_line(
+            &mut valued.total,
+            ExchangeType::Bitvavo,
+            quantity,
+            quote.price,
+            Some(quote.as_of),
+        )?;
+        valued.prices.insert(holding.ticker, line);
+    }
+    if !port::fits_numeric_20_8(valued.total) {
+        return Err(valuation_out_of_range(ExchangeType::Bitvavo).into());
+    }
+    Ok(())
 }
 
 /// Writes the account, its holdings (summed per asset), the per-product breakdown and today's
@@ -526,20 +583,10 @@ async fn apply(
     state: &AppState,
     exchange: ExchangeType,
     member_id: i64,
-    valued: &Valued<'_>,
+    mut valued: Valued<'_>,
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<Account, Failure> {
-    let Valued {
-        positions,
-        renamed,
-        quantities,
-        prices,
-        provider_values,
-        total,
-    } = valued;
-    let total = *total;
-    let nothing_priced = !quantities.is_empty() && prices.is_empty();
     let external_id = exchange.external_id();
 
     let existing =
@@ -548,6 +595,23 @@ async fn apply(
         && accounts::kept_by_hand(account, exchange.as_str())
     {
         return Ok(account.clone());
+    }
+    if exchange == ExchangeType::Bitvavo
+        && let Some(account) = &existing
+    {
+        fill_bitvavo_gaps(conn, account, &mut valued, today).await?;
+    }
+    let Valued {
+        positions,
+        renamed,
+        quantities,
+        prices,
+        total,
+    } = &valued;
+    let total = *total;
+    let nothing_priced = !quantities.is_empty() && prices.is_empty();
+    if prices.len() < quantities.len() {
+        tracing::warn!("No EUR price for an exchange holding -- skipping in total");
     }
     // Nothing valued: refuse when there is a balance to overwrite (a zero snapshot is never
     // revisited); on the first sync create the account unvalued and write no snapshot.
@@ -620,7 +684,8 @@ async fn apply(
     }
 
     for (ticker, quantity) in quantities {
-        let price = prices.get(ticker).copied();
+        let quote = prices.get(ticker);
+        let price = quote.map(|q| q.unit);
         if price.is_some() || exchange == ExchangeType::Bitvavo {
             let holding = holdings::upsert_holding(
                 &mut *conn,
@@ -633,7 +698,7 @@ async fn apply(
                 now,
             )
             .await?;
-            let value = provider_values.get(ticker).copied();
+            let value = quote.and_then(|q| q.provider);
             if exchange == ExchangeType::Bitvavo
                 && (value.is_some()
                     || holding.provider_price_date.is_some()
@@ -642,8 +707,8 @@ async fn apply(
                 let mut draft = HoldingDraft::from(&holding);
                 // The first import may have had a quantity but no price to seed the cost.
                 draft.average_buy_in = draft.average_buy_in.or(price);
-                draft.provider_value_eur = value;
-                draft.provider_price_date = value.map(|_| today);
+                draft.provider_value_eur = value.map(|(amount, _)| amount);
+                draft.provider_price_date = value.map(|(_, date)| date);
                 holdings::update(&mut *conn, holding.id, &draft, now).await?;
             }
         }

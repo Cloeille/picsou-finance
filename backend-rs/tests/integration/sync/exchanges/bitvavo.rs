@@ -107,7 +107,7 @@ async fn bitvavo_signs_both_reads_and_counts_reserved_orders_and_fixed_staking_o
 }
 
 #[tokio::test]
-async fn bitvavo_only_prices_missing_assets_and_drops_unavailable_quotes_on_resync() {
+async fn bitvavo_fills_only_missing_prices_and_keeps_recent_quotes_on_resync() {
     let server = MockServer::start().await;
     let app = app_with(&server).await;
     price(&app, "ETH", "100").await;
@@ -120,10 +120,11 @@ async fn bitvavo_only_prices_missing_assets_and_drops_unavailable_quotes_on_resy
     let usd_only = r#"[{"market":"BVTEST-USD","price":"50"}]"#;
     let mut session = None;
     for (spot, public, quote) in [
+        (2, ok(usd_only), None),
         (3, ok(prices), Some(d("2.50"))),
-        (4, ResponseTemplate::new(503), None),
-        (5, ok(usd_only), None),
-        (6, ok(prices), Some(d("2.50"))),
+        (4, ResponseTemplate::new(503), Some(d("2.50"))),
+        (5, ok(usd_only), Some(d("2.50"))),
+        (6, ok(BVTEST_EUR), Some(d("2"))),
     ] {
         let wallet = json!([
             {"symbol":"ETH","available":"1","inOrder":"0"},
@@ -205,6 +206,85 @@ fn assert_line(
     ] {
         assert_eq!(line.get(key).map(|v| d(&v.to_string())), expected, "{line}");
     }
+}
+
+#[tokio::test]
+async fn bitvavo_does_not_redate_a_fallback_or_write_a_partial_balance_after_expiry() {
+    let server = MockServer::start().await;
+    let app = app_with(&server).await;
+    let client = app.login_admin().await;
+    let wallet = |quantity: &str| {
+        ResponseTemplate::new(200).set_body_json(json!([
+            {"symbol":"EUR","available":"10","inOrder":"0"},
+            {"symbol":"BVTEST","available":quantity,"inOrder":"0"}
+        ]))
+    };
+    replies(&server, wallet("3"), ok("[]")).await;
+    public_prices(&server, ok(BVTEST_EUR)).await;
+    let added = add(&client, credentials()).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let id = added.json()["id"].as_i64().unwrap();
+    let status = get(&client, &format!("{EXCHANGE}/status")).await;
+    let sync = format!("{EXCHANGE}/{}/sync", status[0]["id"]);
+    let edited = client
+        .put(&format!("/api/accounts/{id}/holdings/BVTEST"))
+        .json(&json!({"quantity": 3, "averageBuyIn": 1.5}))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    let first = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].balance, d("16"));
+
+    // The last dated unit price values the new quantity, not the original quantity.
+    let day = std::time::Duration::from_secs(86_400);
+    app.clock.advance(7 * day);
+    let client = app.login_admin().await;
+    replies(&server, wallet("5"), ok("[]")).await;
+    public_prices(&server, ResponseTemplate::new(503)).await;
+    let refreshed = client.post(&sync).send().await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.text());
+    assert_eq!(refreshed.json()["id"], id);
+    let before = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(before.contains(&first[0]));
+    assert!(before.iter().any(|point| point.balance == d("20")));
+    let positions = format!("/api/accounts/{id}/positions");
+    let lines = get(&client, &positions).await;
+    assert_line(&lines, "BVTEST", Some("SPOT"), 5, Some(d("2")));
+    let coin = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["ticker"] == "BVTEST")
+        .unwrap();
+    assert_eq!(coin["priceAsOf"], first[0].date.to_string());
+    assert_eq!(coin["priceStale"], true);
+    assert_eq!(d(&coin["averageBuyIn"].to_string()), d("1.5"));
+
+    // EUR is still priced. A partial write would fake a loss and replace the old positions.
+    app.clock.advance(day);
+    let client = app.login_admin().await;
+    let before_failure = get(&client, &positions).await;
+    replies(&server, wallet("9"), ok("[]")).await;
+    public_prices(&server, ok("[]")).await;
+    let failed = client.post(&sync).send().await;
+    assert_eq!(failed.status, 422, "{}", failed.text());
+    assert_eq!(get(&client, &positions).await, before_failure);
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        before
+    );
+
+    // A genuine sale removes the asset, keeping the old history on the same account.
+    replies(&server, wallet("0"), ok("[]")).await;
+    let sold = client.post(&sync).send().await;
+    assert_eq!(sold.status, 200, "{}", sold.text());
+    assert_eq!(sold.json()["id"], id);
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(before.iter().all(|point| history.contains(point)));
+    assert_eq!(holdings(&app, id).await, [("EUR".into(), d("10"))]);
 }
 
 #[tokio::test]

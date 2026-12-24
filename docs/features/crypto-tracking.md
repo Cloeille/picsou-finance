@@ -1,6 +1,6 @@
 # Feature: Crypto Tracking
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -46,7 +46,7 @@ address is sent without the spaces or line break a paste brings.
 ### Bitvavo adapter
 
 Create an [API key](https://docs.bitvavo.com/docs/get-started/) with **View access** only.
-Leave trading and withdrawals disabled. In **Sync → Exchanges**, choose **Bitvavo** and enter
+Leave trading and withdrawals disabled. In **Add account**, open **Exchanges**, choose **Bitvavo** and enter
 the key and secret. Picsou needs neither a region nor a passphrase.
 
 Each sync reads two [signed GETs](https://docs.bitvavo.com/docs/rest-api/introduction/).
@@ -69,9 +69,16 @@ Only a unique, positive `<symbol>-EUR` price that fits the eight-decimal storage
 can fill a gap. The dated price belongs to this holding alone. It never enters the shared cache.
 The first available quote seeds the editable cost basis.
 
-An asset without a usable EUR quote stays visible with its quantity and contributes nothing
-to the total. If no asset can be priced on the first sync, Picsou skips the daily snapshot.
-On later syncs, a complete price outage leaves the previous account intact.
+During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
+to seven days. It keeps the original quote date and applies the price to the new quantity.
+If an asset is still held and had a price but no usable quote remains, the sync fails
+before changing balances, positions or daily history. A sale still removes the position.
+See the [Bitvavo pricing decision](../decisions/2026-12-24-bitvavo-prices.md).
+
+An asset that has never been priced stays visible with its quantity and contributes
+nothing to the total. If no asset can be priced on the first sync, Picsou skips the
+daily snapshot. On later syncs, if no held asset has a usable price even after the
+fallback, the previous account remains intact.
 
 ### Kraken adapter
 

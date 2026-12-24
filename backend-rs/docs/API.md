@@ -1821,6 +1821,11 @@ rate limiting returns `429`.
 error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or
 `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn.
 
+For Bitvavo, an asset that has never had a price can appear without a valuation.
+If a previously priced asset is still held and neither a current quote nor an eligible
+fallback is available, the sync returns `422` and keeps the previous account, positions
+and snapshots. A Bitvavo fallback retains its original date and expires after seven days.
+
 ---
 
 #### `GET /api/accounts/{id}/positions`
