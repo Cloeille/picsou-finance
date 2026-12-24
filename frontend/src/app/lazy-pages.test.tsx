@@ -3,13 +3,16 @@ import { StrictMode, Suspense } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { reloadOnceOnChunkError } from '@/lib/chunk-reload'
-import { BudgetLayout, BudgetTransactionsPage, EnvelopesPage } from './lazy-pages'
+import { BudgetLayout, BudgetTransactionsPage, EnvelopesPage, LoginPage } from './lazy-pages'
 import * as preloadable from './preloadable'
 import { prefetchRoute } from './route-prefetch'
 
 const mounted = vi.hoisted(() => vi.fn())
 vi.mock('@/pages/budget/EnvelopesPage', () => ({
   EnvelopesPage: () => <div>envelopes</div>,
+}))
+vi.mock('@/pages/login/LoginPage', () => ({
+  LoginPage: () => <div>sign in</div>,
 }))
 vi.mock('@/pages/budget/BudgetLayout', () => ({
   BudgetLayout: () => <div>layout</div>,
@@ -59,6 +62,20 @@ it('keeps a cold navigation local to the page and renders synchronously on retur
 
   render(<EnvelopesPage />)
   expect(screen.getByText('envelopes')).toBeTruthy()
+})
+
+it('shows the sign-in form on the first commit once the boot prefetch has its code', async () => {
+  prefetchRoute('/login?redirect=%2Faccounts')
+  await vi.dynamicImportSettled()
+
+  render(
+    <Suspense fallback="outer boundary">
+      <LoginPage />
+    </Suspense>,
+  )
+
+  expect(screen.queryByText('outer boundary')).toBeNull()
+  expect(screen.getByText('sign in')).toBeTruthy()
 })
 
 it('shares an in-flight import and never mounts a page after navigation away', async () => {
