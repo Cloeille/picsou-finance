@@ -18,7 +18,7 @@ use super::model::{
     Account, AccountHolding, AccountType, BalanceSnapshot, Debt, PeerLoanRepayment, PeerLoanTerms,
     SnapshotSource,
 };
-use super::prices::{PriceNeeds, PriceRead, Quote, log_unconverted};
+use super::prices::{MAX_FALLBACK_AGE_DAYS, PriceNeeds, PriceRead, Quote, log_unconverted};
 use super::sync_values::java_is_blank;
 use super::{
     accounts, holdings, loans, peer_loans, providers, reconstruct, snapshots, transactions,
@@ -40,7 +40,8 @@ pub struct Valuation {
     /// False when at least one held asset had no price of any age.
     pub all_priced: bool,
     /// False when the account holds assets and none could be valued, or when its balance has no
-    /// EUR rate and stands here unconverted: callers that persist a valuation must then refuse.
+    /// EUR rate and stands here unconverted, or when we show the last complete balance instead
+    /// of using a partial set of prices. Callers must never persist these display fallbacks.
     pub any_priced: bool,
     /// True when at least one price or line value is a recorded fallback.
     pub any_stale: bool,
@@ -332,7 +333,7 @@ async fn valuation_with_holdings(
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
-    valuation_with_quotes(prices, account, holdings, &quotes).await
+    valuation_with_quotes(prices, account, holdings, &quotes, today).await
 }
 
 /// Computes an account's valuation from already-fetched quotes for its non-empty `holdings`,
@@ -342,8 +343,31 @@ pub(crate) async fn valuation_with_quotes(
     account: &Account,
     holdings: &[AccountHolding],
     quotes: &HashMap<String, Quote>,
+    today: NaiveDate,
 ) -> Valuation {
     debug_assert!(!holdings.is_empty());
+    // If a price used in the last import disappeared, show that import in full.
+    // No new valuation was possible, so neither the daily job nor a cost edit may
+    // persist a partial sum (e.g. only the euros left in the wallet).
+    if account.is_synced_bitvavo()
+        && holdings.iter().any(|h| {
+            h.current_price.is_some()
+                && !quotes.contains_key(&h.ticker)
+                && recent_exchange_quote(account, h, today).is_none()
+        })
+    {
+        return Valuation {
+            live_eur: account.current_balance,
+            invested_eur: holdings
+                .iter()
+                .filter(|h| h.current_price.is_some())
+                .map(cost_basis_of)
+                .sum(),
+            all_priced: false,
+            any_priced: false,
+            any_stale: true,
+        };
+    }
     let currency = account.currency.as_str();
     let mut value = value_holdings(account, holdings, quotes);
     if value.any_cost_basis_unknown {
@@ -765,6 +789,19 @@ pub(crate) fn exchange_quote(account: &Account, holding: &AccountHolding) -> Opt
         as_of: holding.provider_price_date?,
         live: false,
     })
+}
+
+/// A stale price can stay visible on a line long after it stops qualifying for a new snapshot.
+pub(crate) fn recent_exchange_quote(
+    account: &Account,
+    holding: &AccountHolding,
+    today: NaiveDate,
+) -> Option<Quote> {
+    let oldest = today
+        .checked_sub_days(chrono::Days::new(MAX_FALLBACK_AGE_DAYS))
+        .unwrap_or(today);
+    exchange_quote(account, holding)
+        .filter(|q| q.price > Decimal::ZERO && (oldest..=today).contains(&q.as_of))
 }
 
 /// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. A line with an ISIN

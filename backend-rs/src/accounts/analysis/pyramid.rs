@@ -251,7 +251,7 @@ pub async fn pyramid(
         // The wrapper does not determine the asset: fetch quotes once, value the account and
         // each line without triggering logo lookups, then reconcile.
         let quotes = valuation::quotes_for(prices, account, lines, today).await;
-        let live = valuation::valuation_with_quotes(prices, account, lines, &quotes)
+        let live = valuation::valuation_with_quotes(prices, account, lines, &quotes, today)
             .await
             .live_eur;
         let account_total = weigh(live, share) - debt;

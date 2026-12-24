@@ -528,7 +528,16 @@ pub async fn get_intraday(
             data.push(HoldingData {
                 series,
                 quantity: h.quantity,
-                provider_value_eur: h.provider_value_eur,
+                // EUR (including amounts reserved for orders) has no hourly series.
+                // Keep the last synced line value when an hour has no price. A real
+                // hourly price still wins, and nothing goes into a shared cache.
+                provider_value_eur: h.provider_value_eur.or_else(|| {
+                    if account.is_synced_bitvavo() {
+                        h.quantity.checked_mul(h.current_price?)
+                    } else {
+                        None
+                    }
+                }),
                 flat_value_eur,
             });
         }

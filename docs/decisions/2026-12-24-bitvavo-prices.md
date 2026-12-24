@@ -43,4 +43,6 @@ an incomplete total for assets that have no price history at all.
 Signed balances and public prices are fetched before opening the transaction.
 Only a sync with missing prices reads the previous holdings for this check.
 When a quote expires, the last successful import remains visible until pricing
-recovers or the asset leaves the wallet. No schema or account key changes.
+recovers or the asset leaves the wallet. A daily refresh cannot bypass that
+check and record a partial balance. The intraday chart can still show the last
+synced value of a line when its hourly series is empty. No schema or account key changes.

@@ -249,9 +249,9 @@ async fn bitvavo_does_not_redate_a_fallback_or_write_a_partial_balance_after_exp
     assert_eq!(before.len(), 2);
     assert!(before.contains(&first[0]));
     assert!(before.iter().any(|point| point.balance == d("20")));
-    let positions = format!("/api/accounts/{id}/positions");
-    let lines = get(&client, &positions).await;
-    assert_line(&lines, "BVTEST", Some("SPOT"), 5, Some(d("2")));
+    let lines_url = format!("/api/accounts/{id}/holdings");
+    let lines = get(&client, &lines_url).await;
+    assert_line(&lines, "BVTEST", None, 5, Some(d("2")));
     let coin = lines
         .as_array()
         .unwrap()
@@ -262,15 +262,19 @@ async fn bitvavo_does_not_redate_a_fallback_or_write_a_partial_balance_after_exp
     assert_eq!(coin["priceStale"], true);
     assert_eq!(d(&coin["averageBuyIn"].to_string()), d("1.5"));
 
-    // EUR is still priced. A partial write would fake a loss and replace the old positions.
+    // EUR is still priced. A partial write would fake a loss and replace the old holdings.
     app.clock.advance(day);
     let client = app.login_admin().await;
-    let before_failure = get(&client, &positions).await;
+    let before_failure = get(&client, &lines_url).await;
     replies(&server, wallet("9"), ok("[]")).await;
     public_prices(&server, ok("[]")).await;
     let failed = client.post(&sync).send().await;
     assert_eq!(failed.status, 422, "{}", failed.text());
-    assert_eq!(get(&client, &positions).await, before_failure);
+    assert_eq!(get(&client, &lines_url).await, before_failure);
+    // The scheduled job must respect the same expiry, even without a new sync.
+    picsou::jobs::scheduler::daily_snapshots(&app.state)
+        .await
+        .unwrap();
     assert_eq!(
         snapshots::find_by_account(&app.state.db, id).await.unwrap(),
         before
@@ -285,6 +289,53 @@ async fn bitvavo_does_not_redate_a_fallback_or_write_a_partial_balance_after_exp
     assert_eq!(history.len(), 3);
     assert!(before.iter().all(|point| history.contains(point)));
     assert_eq!(holdings(&app, id).await, [("EUR".into(), d("10"))]);
+}
+
+#[tokio::test]
+async fn bitvavo_daily_history_skips_the_day_when_a_registry_price_expires() {
+    let (app, _, server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let before = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert_eq!(before[0].balance, d("210"));
+    app.clock
+        .advance(std::time::Duration::from_secs(8 * 86_400));
+    let client = app.login_admin().await;
+    let status = get(&client, &format!("{EXCHANGE}/status")).await;
+    public_prices(&server, ok("[]")).await;
+    let sync = format!("{EXCHANGE}/{}/sync", status[0]["id"]);
+    assert_eq!(client.post(&sync).send().await.status, 422);
+    picsou::jobs::scheduler::daily_snapshots(&app.state)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        before
+    );
+    let accounts = get(&client, "/api/accounts").await;
+    let wallet = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == id)
+        .unwrap();
+    assert_eq!(d(&wallet["currentBalance"].to_string()), d("210"));
+}
+
+#[tokio::test]
+async fn bitvavo_intraday_keeps_reserved_euros_and_coins_without_an_hourly_series() {
+    let (_app, client, _server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let chart = get(
+        &client,
+        &format!("/api/history/net-worth/intraday?accountIds={id}"),
+    )
+    .await;
+    let points = chart.as_array().unwrap();
+    assert!(!points.is_empty());
+    for point in points {
+        assert_eq!(d(&point["total"].to_string()), d("210"));
+        assert_eq!(d(&point["invested"].to_string()), d("210"));
+    }
 }
 
 #[tokio::test]

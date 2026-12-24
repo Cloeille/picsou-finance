@@ -21,7 +21,6 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
-use crate::ledger::prices::MAX_FALLBACK_AGE_DAYS;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_strip, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -544,9 +543,6 @@ async fn fill_bitvavo_gaps(
     if valued.prices.len() == valued.quantities.len() {
         return Ok(());
     }
-    let oldest = today
-        .checked_sub_days(chrono::Days::new(MAX_FALLBACK_AGE_DAYS))
-        .unwrap_or(today);
     for holding in holdings::find_by_account(&mut *conn, account.id).await? {
         let Some(&quantity) = valued.quantities.get(&holding.ticker) else {
             continue; // Sold or withdrawn.
@@ -554,9 +550,7 @@ async fn fill_bitvavo_gaps(
         if holding.current_price.is_none() || valued.prices.contains_key(&holding.ticker) {
             continue;
         }
-        let Some(quote) = valuation::exchange_quote(account, &holding)
-            .filter(|q| q.price > Decimal::ZERO && (oldest..=today).contains(&q.as_of))
-        else {
+        let Some(quote) = valuation::recent_exchange_quote(account, &holding, today) else {
             return Err(Failure::Specific(
                 "A Bitvavo asset has no recent EUR price. The previous balance was kept. Try again later.".into(),
             ));
