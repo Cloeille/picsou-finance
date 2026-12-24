@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { makeMoneyFormatter } from '@/lib/money'
+import { localeFromLanguage } from '@/lib/utils'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
 import { useAppStore } from '@/stores/app-store'
@@ -42,6 +44,8 @@ const HOLDINGS: HoldingResponse[] = [
   holding({ ticker: 'ZZZ', name: 'Zeta', quantity: 9 }),
   holding({ ticker: 'AAPL', name: 'Apple', quantity: 1, currentValueEur: 100, pnlEur: 10, pnlPercent: 11 }),
 ]
+
+const GROUPAMA_FUND = holding({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 })
 
 const BTC_LOGO = 'https://coin-images.coingecko.com/coins/images/1/small/bitcoin.png'
 
@@ -94,12 +98,13 @@ describe('HoldingsTable sorting', () => {
   })
 
   it('distinguishes an unknown Groupama fund unit count from zero', () => {
-    render(<HoldingsTable holdings={[holding({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 })]} />)
+    render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
     const cells = rowFor('Fonds A').getAllByRole('cell')
     expect(screen.queryByText(/GES-A1B2C3D4E5F6A1B2C3D4E5F6|dashboard\.shares/)).not.toBeInTheDocument()
     expect(cells[1]).toHaveTextContent(/^—$/)
     expect(cells[3]).toHaveTextContent(/^—$/)
-    expect(cells[4]).toHaveTextContent(/^30,00 €$/)
+    const money = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') })
+    expect(cells[4].textContent).toBe(money.amount(30))
   })
 
   it('opens on the largest position, without being asked', () => {
@@ -343,6 +348,13 @@ describe('HoldingsTable in privacy mode', () => {
 
   beforeEach(() => { useAppStore.getState().setHideAmounts(true) })
   afterEach(() => { useAppStore.getState().setHideAmounts(false) })
+
+  it('masks the Groupama value even when there is no unit price', () => {
+    render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
+    const cells = rowFor('Fonds A').getAllByRole('cell')
+    const money = makeMoneyFormatter({ hidden: true, locale: localeFromLanguage('fr') })
+    expect(cells[4].textContent).toBe(money.amount(30))
+  })
 
   it('masks the buy-in and the price when they are the member own figures', () => {
     render(<HoldingsTable holdings={[LOAN]} privatePrices />)
