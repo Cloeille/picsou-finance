@@ -2091,7 +2091,7 @@
         "EEA": "Espace économique européen",
         "US": "États-Unis"
       },
-      "bitvavoKeyHelp": "Sur Bitvavo, cochez uniquement « View access » (lecture seule). Laissez les ordres et les retraits désactivés. Picsou synchronise vos soldes au comptant, y compris les fonds réservés aux ordres ouverts, et vos actifs en staking fixe.",
+      "bitvavoKeyHelp": "Sur Bitvavo, cochez uniquement « View access » (lecture seule). Laissez les ordres et les retraits désactivés. Picsou synchronise vos soldes au comptant, y compris les fonds réservés aux ordres ouverts, et vos actifs en staking fixe.",
       "apiKeyOnly": "Meria se connecte avec une seule clé API en lecture seule, sans secret supplémentaire.",
       "okxRegionHelp": "Sélectionnez Monde pour okx.com, Espace économique européen pour my.okx.com ou États-Unis pour app.okx.com.",
       "okxRegionMismatch": "Choisissez la région dans laquelle vous avez créé votre clé API OKX.",
