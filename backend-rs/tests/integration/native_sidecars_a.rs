@@ -1281,7 +1281,7 @@ async fn an_unknown_confirmation_state_is_named_in_the_log() {
         .respond_with(CmesResponder(fake.clone()))
         .mount(&bank)
         .await;
-    let mut site = cmes::default_site(&bank.uri());
+    let mut site = cmes::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cmes_sidecar = NativeCmes::with_site(site);
     let init = cmes_sidecar
