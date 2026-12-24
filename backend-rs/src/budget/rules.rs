@@ -323,6 +323,7 @@ pub struct PreviewTransaction {
     pub label: String,
     #[serde(with = "jdec")]
     pub amount: Decimal,
+    pub native_currency: String,
     pub current_category_name: Option<String>,
 }
 
@@ -368,6 +369,7 @@ pub async fn preview(
                 .or_else(|| tx.counterparty.clone())
                 .unwrap_or_else(|| tx.description.clone()),
             amount: tx.amount,
+            native_currency: tx.native_currency.clone(),
             current_category_name: tx
                 .category_id
                 .and_then(|id| categories.get(&id))

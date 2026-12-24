@@ -447,8 +447,19 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
-    repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
+    let transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    // A series keeps its amount in euros: a payment without a rate waits for a later run.
+    let booked: Vec<(i64, Option<i64>)> = transactions
+        .iter()
+        .map(|t| (t.id, t.recurring_series_id))
+        .collect();
+    let transactions = repo::known_in_eur(&*state.ledger.prices, today, transactions).await;
+    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
+    let left_out_of: HashSet<i64> = booked
+        .into_iter()
+        .filter(|(id, _)| !known.contains(id))
+        .filter_map(|(_, series)| series)
+        .collect();
     let categories: Vec<i64> = transactions.iter().filter_map(|t| t.category_id).collect();
     let categories = transfers::transfer_category_ids(&state.db, &categories).await?;
     let loans: HashSet<i64> = accounts::find_visible_by_member(&state.db, member_id)
@@ -483,6 +494,12 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         .collect();
     let held = held_back(&series, &detected, today);
     for (i, ((candidate, group), existing)) in detected.into_iter().enumerate() {
+        // The payment left out may be the last one the series had: it is still paid.
+        if existing.as_ref().is_some_and(|s| {
+            left_out_of.contains(&s.id) && s.last_seen_date > Some(candidate.last_seen)
+        }) {
+            continue;
+        }
         // What the member typed already counts this payment: they decide which one to keep.
         let suggested = existing
             .as_ref()

@@ -9,7 +9,9 @@ use serde::Serialize;
 use super::model::{RateBasis, SavingsConfig, SavingsProduct};
 use crate::error::{AppError, AppResult};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
+use crate::ledger::manual_ledger::sum_in_account_currency;
 use crate::ledger::model::{Account, SnapshotSource};
+use crate::ledger::prices::PriceRead;
 use crate::ledger::{snapshots, transactions};
 
 /// SavingsInterestProjection.
@@ -122,14 +124,20 @@ pub async fn compute_projection(
     conn: &mut DbHandle<'_>,
     account: &Account,
     config: &SavingsConfig,
+    prices: &dyn PriceRead,
     as_of: NaiveDate,
 ) -> AppResult<SavingsInterestProjection> {
     validate(config.product, config.rate_basis)?;
     let year = as_of.year();
     let jan1 = NaiveDate::from_ymd_opt(year, 1, 1).expect("a valid day");
     let dec31 = NaiveDate::from_ymd_opt(year, 12, 31).expect("a valid day");
-    let tx_rows =
+    let mut tx_rows =
         transactions::find_by_accounts_between(&mut *conn, &[account.id], jan1, dec31).await?;
+    // The account's balance counts a row in another currency at its rate; so does its interest.
+    for tx in &mut tx_rows {
+        let amount = [(tx.native_currency.clone(), tx.amount)];
+        tx.amount = sum_in_account_currency(&amount, &account.currency, prices).await?;
+    }
     let movements: Vec<(NaiveDate, Decimal)> = tx_rows.iter().map(|t| (t.date, t.amount)).collect();
     let snapshots = snapshots::find_by_account_between(&mut *conn, account.id, jan1, as_of).await?;
     let is_eur = account.currency.eq_ignore_ascii_case("EUR");

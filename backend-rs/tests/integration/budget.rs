@@ -3212,3 +3212,175 @@ async fn a_dollar_cards_payment_due_weighs_its_euros_in_the_calendar() {
     assert_eq!(calendar[0]["seriesId"], -card.id, "{calendar}");
     assert_eq!(d(&num(&calendar[0]["expectedAmount"])), d("-90"));
 }
+
+/// Alice pays 2,000 yen a month, 12 EUR at 0.006. No provider gives a rate for the yen yet.
+async fn with_a_yen_subscription() -> (wiremock::MockServer, Ctx) {
+    let yahoo = wiremock::MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let client = app.login("alice", "password-1234").await;
+    let c = Ctx {
+        app,
+        member,
+        client,
+    };
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        let mut row = NewTransaction::new(checking.id, day(date), "EXAMPLE STREAMING", d("-2000"));
+        row.counterparty = Some("EXAMPLE STREAMING".to_owned());
+        row.native_currency = "JPY".to_owned();
+        transactions::insert(&c.app.state.db, &row, epoch())
+            .await
+            .unwrap();
+    }
+    (yahoo, c)
+}
+
+/// A series is kept in euros: one stored without a rate would stay at 2,000 EUR a month.
+#[tokio::test]
+async fn a_subscription_without_a_rate_is_not_stored_as_euros() {
+    let (_yahoo, c) = with_a_yen_subscription().await;
+    c.detected().await;
+    assert_eq!(c.get("/api/recurring").await, json!([]));
+}
+
+#[tokio::test]
+async fn a_rate_that_comes_back_is_no_price_change() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let (yahoo, c) = with_a_yen_subscription().await;
+    c.detected().await;
+
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/JPYEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.006},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.006]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    // Past the minute a missing rate is remembered.
+    c.app.clock.advance(std::time::Duration::from_secs(120));
+    c.detected().await;
+
+    let all = c.get("/api/recurring").await;
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    let series = &all[0];
+    assert_eq!(d(&num(&series["expectedAmount"])), d("-12"), "{series}");
+    assert_eq!(
+        (
+            series["previousAmount"].clone(),
+            series["priceChangedAt"].clone()
+        ),
+        (Value::Null, Value::Null),
+        "the payee never changed its price: {series}"
+    );
+}
+
+#[tokio::test]
+async fn the_rule_preview_names_the_currency_of_a_foreign_row() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let mut row = NewTransaction::new(checking.id, day("2026-01-06"), "EXAMPLE DINER", d("-2000"));
+    row.native_currency = "JPY".to_owned();
+    transactions::insert(&c.app.state.db, &row, epoch())
+        .await
+        .unwrap();
+    let preview = c
+        .client
+        .post("/api/categorization-rules/preview")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "diner"}))
+        .send()
+        .await
+        .json();
+    let row = &preview["transactions"][0];
+    assert_eq!(d(&num(&row["amount"])), d("-2000"), "{preview}");
+    assert_eq!(row["nativeCurrency"], "JPY", "{preview}");
+}
+
+/// The payee bills in euros up to December, then 2,000 yen on 5 January, seen while the yen had
+/// a rate. The rate is missing at the next run: the January payment is still paid.
+#[tokio::test]
+async fn a_missing_rate_does_not_make_a_paid_series_due_again() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&checking, date, "-12", "EXAMPLE STREAMING", None)
+            .await;
+    }
+    let id = c.detected().await[0].0;
+    let mut row = NewTransaction::new(
+        checking.id,
+        day("2026-01-05"),
+        "EXAMPLE STREAMING",
+        d("-2000"),
+    );
+    row.counterparty = Some("EXAMPLE STREAMING".to_owned());
+    row.native_currency = "JPY".to_owned();
+    let paid = transactions::insert(&c.app.state.db, &row, epoch())
+        .await
+        .unwrap()
+        .id;
+    // What the run that had a rate left.
+    picsou::db::query("UPDATE \"transaction\" SET recurring_series_id = $1 WHERE id = $2")
+        .bind(id)
+        .bind(paid)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE recurring_series SET last_seen_date = '2026-01-05', next_due_date = '2026-02-05' \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    c.detected().await;
+    let all = c.get("/api/recurring").await;
+    assert_eq!(all[0]["nextDueDate"], "2026-02-05", "{all}");
+}
+
+/// The bank takes back the rent of December: the next one is due again on 5 December. A payment in
+/// yens to someone else, which has no rate, has nothing to do with it.
+#[tokio::test]
+async fn a_payment_without_a_rate_does_not_freeze_the_series_of_another_payee() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let mut last = 0;
+    for date in [
+        "2025-08-05",
+        "2025-09-05",
+        "2025-10-05",
+        "2025-11-05",
+        "2025-12-05",
+    ] {
+        last = c.tx(&checking, date, "-900", "EXAMPLE RENT", None).await;
+    }
+    let mut foreign =
+        NewTransaction::new(checking.id, day("2025-12-20"), "EXAMPLE SHOP", d("-3000"));
+    foreign.native_currency = "JPY".to_owned();
+    transactions::insert(&c.app.state.db, &foreign, epoch())
+        .await
+        .unwrap();
+    c.detected().await;
+    assert_eq!(c.only_series().await.1, json!("2026-01-05"));
+
+    picsou::db::query("DELETE FROM \"transaction\" WHERE id = $1")
+        .bind(last)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    c.detected().await;
+
+    assert_eq!(c.only_series().await.1, json!("2025-12-05"));
+}

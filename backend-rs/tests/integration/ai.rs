@@ -824,6 +824,7 @@ async fn edge_cases_empty_categories_unreadable_body_kept_key_and_concurrency_cl
         merchant_label: "Any Shop".to_owned(),
         description: "Any Shop".to_owned(),
         amount: dec("-10.00"),
+        currency: "EUR".to_owned(),
     };
     let empty_cats = ai.categorize(&input, &[], &[]).await;
     assert_eq!(empty_cats.status, "EMPTY");
