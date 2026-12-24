@@ -1451,6 +1451,11 @@ class LoginFailureLoggingTest(LoginTestBase):
                 "https://www.icgauth.caisse-epargne.fr/se-connecter/icg/mot-de-passe/(modal:icg/cloudcard)",
                 ("login", "securpass"),
             ),
+            ("https://www.icgauth.caisse-epargne.fr/se-connecter/iag/mot-de-passe", ("login", "keys")),
+            (
+                "https://www.icgauth.caisse-epargne.fr/se-connecter/iag/mot-de-passe/(modal:iag/cloudcard)",
+                ("login", "securpass"),
+            ),
             ("https://www.icgauth.caisse-epargne.fr/se-connecter/erreur", ("login", "error")),
             ("https://www.caisse-epargne.fr/espace-client/synthese", ("client", "client_space")),
             ("https://www.caisse-epargne.fr/erreur", ("client", "error")),

@@ -44,8 +44,12 @@ from .site import Site
 
 log = logging.getLogger("bpce.login")
 
-KEYS_PATH = "/se-connecter/icg/mot-de-passe"
-SECURPASS_URL_MARKER = "(modal:icg/cloudcard)"
+# The login app routes a customer to one of two identity providers, `icg` or `iag`, after
+# the identifier. Both show the same keypad component and the same Sécur'Pass step, under
+# their own path. The `iag` flow was run live on Banque Populaire du Sud (2026-12-24); its
+# Sécur'Pass path is the one declared by the bank's public login app.
+KEYS_PATHS = frozenset({"/se-connecter/icg/mot-de-passe", "/se-connecter/iag/mot-de-passe"})
+SECURPASS_URL_MARKERS = ("(modal:icg/cloudcard)", "(modal:iag/cloudcard)")
 ERROR_PATH_PREFIX = "/erreur"
 AUTHORIZE_PATH = "/api/oauth/v2/authorize"
 DROPPED_AUTHORIZE_PARAMS = ("code_challenge", "code_challenge_method", "nonce")
@@ -325,9 +329,9 @@ def _classify_url(site: Site, page: Any) -> tuple[str, str]:
         host_kind = "other"
 
     clean_path = path.rstrip("/")
-    if SECURPASS_URL_MARKER in path:
+    if _has_securpass_marker(path):
         path_kind = "securpass"
-    elif clean_path == KEYS_PATH:
+    elif clean_path in KEYS_PATHS:
         path_kind = "keys"
     elif path.startswith(ERROR_PATH_PREFIX) or "/erreur" in path:
         path_kind = "error"
@@ -340,6 +344,10 @@ def _classify_url(site: Site, page: Any) -> tuple[str, str]:
     else:
         path_kind = "other"
     return host_kind, path_kind
+
+
+def _has_securpass_marker(url: str) -> bool:
+    return any(marker in url for marker in SECURPASS_URL_MARKERS)
 
 
 def _needs_failure_log(exc: BaseException) -> bool:
@@ -678,7 +686,7 @@ async def _submit_identifier(
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while True:
         url = page.url
-        if _url_parts(url)[1].rstrip("/") == KEYS_PATH:
+        if _url_parts(url)[1].rstrip("/") in KEYS_PATHS:
             count = await keys.count()
             if count == keypad_table.KEY_COUNT:
                 return
@@ -744,7 +752,7 @@ async def _expect_securpass(page: Any) -> None:
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while True:
         url = page.url
-        if SECURPASS_URL_MARKER in url or await _visible(page, SECURPASS_SELECTOR):
+        if _has_securpass_marker(url) or await _visible(page, SECURPASS_SELECTOR):
             return
         if await _visible(page, ERROR_SELECTOR):
             raise LoginError(401, "INVALID_CREDENTIALS")

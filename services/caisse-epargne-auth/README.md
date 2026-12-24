@@ -15,6 +15,8 @@ The login, replay and import code is the shared `bpce` package
 1. `POST {authorize}?<params>` with a fresh PKCE `code_challenge` (S256) and `nonce` -> `{action, parameters{SAMLRequest}}`
 2. `POST action` (form `SAMLRequest`, SSO cookies) -> `response.status == "AUTHENTICATION_SUCCESS"` and `response.saml2_post{action, samlResponse}`
 3. `POST saml2_post.action` (form `SAMLResponse`) -> `parameters.code`
+   (a customer on the `iag` identity provider gets an OAuth request at step 1 instead: see the
+   docstring of `services/base/bpce/replay.py`; not observed on Caisse d'Epargne)
 4. `POST {token}` (form `grant_type=authorization_code, client_id, code, code_verifier, redirect_uri`) -> `{access_token, token_type: Bearer, expires_in}` (about 267 s)
 
 Step 2's status is the validity signal. Any other status, a 401/403, or an empty
@@ -298,7 +300,7 @@ bank files them under another id, the import fails with
 
 ## Safety
 
-- SSRF guard: authorize, token, SAML and the `action` URLs returned by the bank must be `https` on `*.caisse-epargne.fr` (default port, no userinfo, no apex), or on exactly one of the two home-loan hosts `www.as-ext-bad-me.bpce.fr` and `www.rs-ext-bad-me.bpce.fr` (never a wildcard on `bpce.fr`). A URL that fails is rejected before any request is sent. Redirects are never followed.
+- SSRF guard: authorize, token, SAML and the `action` URLs returned by the bank must be `https` on `*.caisse-epargne.fr` (default port, no userinfo, no apex), or on exactly one of the two home-loan hosts `www.as-ext-bad-me.bpce.fr` and `www.rs-ext-bad-me.bpce.fr` (never a wildcard on `bpce.fr`). A URL that fails is rejected before any request is sent. Redirects are never followed, except a few that stay on the same https host during the replay.
 - Finite timeouts (10 s connect, 25 s per request), response bodies capped at 1 MiB, the httpx client is always closed.
 - Never log cookies, SAML payloads, codes, tokens or authorize parameters. Only `/complete` and `/accounts` return session state to the backend. The access token lives only in an in-memory cache until `expires_in - 30 s` (at most 64 entries) and is never returned by the API.
 - Read-only target: the OAuth/SAML replay POSTs and, for `/accounts`, GET data calls only. No balance, account label, IBAN or token is ever logged (the unsupported-contract diagnostic

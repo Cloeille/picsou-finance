@@ -40,10 +40,10 @@ DECOY_AUTHORIZE_URL = (
 )
 
 
-def bp_world() -> World:
+def bp_world(provider: str = "icg") -> World:
     world = World(
         identifier_url=f"{LOGIN_HOST}/se-connecter/identifier",
-        keys_url=f"{LOGIN_HOST}/se-connecter/icg/mot-de-passe",
+        keys_url=f"{LOGIN_HOST}/se-connecter/{provider}/mot-de-passe",
         client_url="https://www.banquepopulaire.fr/espace-client/synthese",
         error_url="https://www.banquepopulaire.fr/erreur",
         authorize_url=AUTHORIZE_URL,
@@ -96,6 +96,27 @@ class BanquePopulaireLoginTest(unittest.IsolatedAsyncioTestCase):
 
     def clicks(self):
         return [e for e in self.world.events if e.startswith(("click", "key:"))]
+
+
+class IagProviderTest(BanquePopulaireLoginTest):
+    """Some customers are routed to the `iag` identity provider instead of `icg` (#1298)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.world = bp_world("iag")
+
+    async def test_the_keypad_and_securpass_are_reached_on_iag(self):
+        started = await self.initiate()
+        self.assertEqual(len(started["keypad"]["images"]), 10)
+
+        with patch.object(login, "SECURPASS_SELECTOR", "text=never-shown"):
+            pending = await login.keypad(started["processId"], POSITIONS)
+        self.assertEqual(pending["status"], "SECURPASS_PENDING")
+        self.assertEqual(len(self.world.key_clicks), len(POSITIONS))
+
+        state = json.loads(await login.complete(started["processId"]))
+        self.assertTrue(state["cookies"])
+        self.assertClean()
 
 
 class RegionPickerTest(BanquePopulaireLoginTest):

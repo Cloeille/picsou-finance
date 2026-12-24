@@ -306,6 +306,164 @@ class FakeBank:
         return httpx.Response(404)
 
 
+IAG_HOST = "https://10000-auth-iag.caisse-epargne.fr"
+IAG_CALLBACK = "https://www.as-ext-bad-ce.caisse-epargne.fr/api/oauth/v2/callback"
+SECRET_JWE = "iag-request-secret-HHHH"
+SECRET_IAG_CODE = "iag-code-secret-IIII"
+
+
+class IagFakeBank(FakeBank):
+    """The same bank for a customer of the `iag` provider: synthetic values, real shapes."""
+
+    def __init__(self, *, authenticated=True, asks_session=True, callback=IAG_CALLBACK,
+                 redirect="/authorize/callback?x=1", form=None, pending=None,
+                 answer=None, answer_http=200, success_url=f"{IAG_HOST}/am/done?x=1", **kwargs):
+        super().__init__(**kwargs)
+        self.authenticated = authenticated
+        self.asks_session = asks_session
+        self.callback = callback
+        self.redirect = redirect
+        self.form = form
+        self.pending = pending
+        self.answer = answer
+        self.answer_http = answer_http
+        self.success_url = success_url
+
+    def _form(self) -> httpx.Response:
+        text = self.form if self.form is not None else (
+            f'<form method="post" action="{self.callback}">'
+            '<input type="hidden" name="iss" value="https://iag.test/am?a=1&amp;b=2"/>'
+            f'<input type="hidden" name="code" value="{SECRET_IAG_CODE}"/>'
+            '<input type="hidden" name="state" value="st"/>'
+            '<input type="hidden" name="client_id" value="iag-client"/></form>'
+        )
+        return httpx.Response(200, text=text, headers={"Content-Type": "text/html"})
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/oauth/v2/authorize":
+            self.requests.append(request)
+            return httpx.Response(200, json={
+                "method": "GET", "action": f"{IAG_HOST}/am/oauth2/authorize",
+                "parameters": {"request": SECRET_JWE, "client_id": "iag-client", "scope": "openid"},
+            })
+        if path == "/am/oauth2/authorize":
+            self.requests.append(request)
+            if self.asks_session:
+                return httpx.Response(302, headers={"Location": self.redirect})
+            return self._form()
+        if path == "/authorize/callback":
+            self.requests.append(request)
+            if self.pending is not None:
+                return httpx.Response(200, json=self.pending)
+            return httpx.Response(200, json={"authenticate_url": f"{IAG_HOST}/am/json/authenticate?r=1"})
+        if path == "/am/json/authenticate":
+            self.requests.append(request)
+            if self.answer is not None:
+                return httpx.Response(self.answer_http, content=self.answer)
+            if self.authenticated:
+                return httpx.Response(200, json={"tokenId": "t", "successUrl": self.success_url})
+            return httpx.Response(200, json={"authId": "a", "callbacks": [{"type": "PasswordCallback"}]})
+        if path == "/am/done":
+            self.requests.append(request)
+            return self._form()
+        if path == "/api/oauth/v2/callback":
+            self.requests.append(request)
+            return httpx.Response(200, json={"parameters": {"code": SECRET_CODE}})
+        return super().handle(request)
+
+
+class IagReplayTest(unittest.IsolatedAsyncioTestCase):
+    async def run_chain(self, bank: FakeBank) -> replay.TokenResult:
+        state = replay.parse_session_state(make_state())
+        return await replay.replay_chain(ce_main.SITE, state, transport=bank.transport())
+
+    async def test_a_session_presented_to_iag_mints_a_token(self):
+        bank = IagFakeBank()
+        self.assertEqual((await self.run_chain(bank)).access_token, SECRET_TOKEN)
+        self.assertEqual(bank.paths(), [
+            "/api/oauth/v2/authorize", "/am/oauth2/authorize", "/authorize/callback",
+            "/am/json/authenticate", "/am/done", "/api/oauth/v2/callback", "/api/oauth/v2/token",
+        ])
+        authorize, authenticate, callback = bank.requests[1], bank.requests[3], bank.requests[5]
+        self.assertEqual(authorize.url.params["request"], SECRET_JWE)
+        self.assertEqual(authorize.url.params["response_mode"], "form_post")
+        self.assertEqual((authenticate.method, authenticate.content), ("POST", b""))
+        self.assertEqual(authenticate.headers["x-requested-with"], "XMLHttpRequest")
+        self.assertNotIn("content-type", authenticate.headers)
+        self.assertEqual(dict(callback.url.params), {
+            "iss": "https://iag.test/am?a=1&b=2", "code": SECRET_IAG_CODE,
+            "state": "st", "client_id": "iag-client",
+        })
+        self.assertIn(b"code=" + SECRET_CODE.encode(), bank.requests[6].content)
+
+    async def test_iag_may_answer_the_form_at_once(self):
+        bank = IagFakeBank(asks_session=False)
+        self.assertEqual((await self.run_chain(bank)).access_token, SECRET_TOKEN)
+        self.assertNotIn("/am/json/authenticate", bank.paths())
+
+    async def test_a_factor_request_is_an_expired_session_and_is_never_answered(self):
+        bank = IagFakeBank(authenticated=False)
+        with self.assertRaises(replay.SessionExpired):
+            await self.run_chain(bank)
+        self.assertEqual(bank.paths()[-1], "/am/json/authenticate")
+        self.assertEqual(bank.paths().count("/am/json/authenticate"), 1)
+
+    async def test_iag_never_leaves_the_allowed_hosts(self):
+        for bank, last in (
+            (IagFakeBank(redirect="https://evil.example.com/x"), "/am/oauth2/authorize"),
+            (IagFakeBank(redirect="https://www.caisse-epargne.fr/x"), "/am/oauth2/authorize"),
+            (IagFakeBank(callback="https://evil.example.com/cb"), "/am/done"),
+            (IagFakeBank(pending={"authenticate_url": "https://evil.example.com/a"}), "/authorize/callback"),
+            (IagFakeBank(success_url="https://evil.example.com/s"), "/am/json/authenticate"),
+        ):
+            with self.subTest(last=last), self.assertRaises(replay.HostNotAllowed):
+                await self.run_chain(bank)
+            self.assertEqual(bank.paths()[-1], last)
+
+    async def test_a_refused_session_is_expired(self):
+        for status in (401, 403):
+            with self.subTest(status=status), self.assertRaises(replay.SessionExpired):
+                await self.run_chain(IagFakeBank(answer=b'{"code": 401}', answer_http=status))
+
+    async def test_an_unexpected_provider_answer_keeps_the_session(self):
+        for bank in (
+            IagFakeBank(answer=b"<html>maintenance</html>"),
+            IagFakeBank(answer=b"{}"),
+            IagFakeBank(answer=b"", answer_http=503),
+            IagFakeBank(pending={"error": "x"}),
+        ):
+            with self.subTest(), self.assertRaises(replay.ReplayError) as ctx:
+                await self.run_chain(bank)
+            self.assertIs(type(ctx.exception), replay.UpstreamError)
+
+    async def test_an_explicit_default_port_is_the_same_host(self):
+        bank = IagFakeBank(redirect=f"{IAG_HOST}:443/authorize/callback")
+        self.assertEqual((await self.run_chain(bank)).access_token, SECRET_TOKEN)
+
+    async def test_an_unreadable_form_or_a_redirect_loop_is_an_upstream_error(self):
+        for bank in (IagFakeBank(form="<html></html>"), IagFakeBank(redirect="/am/oauth2/authorize")):
+            with self.subTest(), self.assertRaises(replay.UpstreamError):
+                await self.run_chain(bank)
+            self.assertNotIn("/api/oauth/v2/token", bank.paths())
+
+    async def test_no_iag_secret_reaches_the_logs_or_exception_text(self):
+        banks = (
+            IagFakeBank(token_http=500, token_body=SECRET_TOKEN.encode()),
+            IagFakeBank(form=f'<form action="{IAG_CALLBACK}"><input name="code" value="{SECRET_IAG_CODE}"/>'),
+            IagFakeBank(answer=SECRET_JWE.encode()),
+            IagFakeBank(callback=f"https://evil.example.com/{SECRET_IAG_CODE}"),
+            IagFakeBank(authenticated=False),
+        )
+        for bank in banks:
+            with self.subTest(), self.assertLogs(level="DEBUG") as logs:
+                with self.assertRaises(replay.ReplayError) as ctx:
+                    await self.run_chain(bank)
+            rendered = "\n".join(logs.output) + repr(ctx.exception)
+            for secret in ALL_SECRETS + (SECRET_JWE, SECRET_IAG_CODE):
+                self.assertNotIn(secret, rendered)
+
+
 class ReplayChainTest(unittest.IsolatedAsyncioTestCase):
     async def run_chain(self, bank: FakeBank, **kwargs) -> replay.TokenResult:
         state = replay.parse_session_state(make_state())
