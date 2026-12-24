@@ -132,6 +132,14 @@ class AccountCardsTest(unittest.TestCase):
         two = "<html><body><ul>" + insurance * 2 + "</ul></body></html>"
         self.assertEqual(parsers.parse_account_cards(two), [])
 
+    def test_a_life_insurance_without_its_number_does_not_take_the_next_one(self):
+        insurance = fixtures.INSURANCE_CARD_HTML
+        unnumbered = insurance.replace("N&deg;&nbsp;00000000009", "") + "<li>N&deg;&nbsp;00000000008</li>"
+        page = "<html><body><ul>" + unnumbered + insurance + "</ul></body></html>"
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+        self.assertEqual(len(parsers.parse_unsupported_contracts(page)), 1)
+
     def test_a_card_without_statement_link_still_fails_next_to_a_life_insurance(self):
         page = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML
         for old, new in (("nsi.identifiantContrat=", "other="), ("compte.numero=2222", "other=2222"), ("N&deg;&nbsp;00000000009", "")):

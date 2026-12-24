@@ -263,11 +263,17 @@ def _card_blocks(source: str) -> list[str]:
     return blocks
 
 
+def _own_item(block: str) -> str:
+    """A block runs to the next known card: keep the card's own list item, not what follows it."""
+    return re.split(r"</li\s*>", block, maxsplit=1, flags=re.I)[0]
+
+
 def _insurance_contract_number(block: str) -> str | None:
     """The displayed number of a life insurance card, None for any other card."""
-    if re.search(r"compte\.numero=", block, re.I) or not _INSURANCE_LINK.search(block):
+    card = _own_item(block)
+    if re.search(r"compte\.numero=", block, re.I) or not _INSURANCE_LINK.search(card):
         return None
-    number = _DISPLAYED_NUMBER.search(text(block))
+    number = _DISPLAYED_NUMBER.search(text(card))
     return number.group(1) if number else None
 
 
@@ -301,9 +307,7 @@ def parse_account_cards(source: str) -> list[dict]:
     for block in _card_blocks(source):
         if _insurance_contract_number(block):
             saw_insurance_card = True
-            # A block runs to the next known card: take out this card only, not what follows its list item.
-            card = re.split(r"</li\s*>", block, maxsplit=1, flags=re.I)[0]
-            remainder = remainder.replace(card, " ", 1)
+            remainder = remainder.replace(_own_item(block), " ", 1)
             continue
         link = re.search(r'href="([^"]*compte\.numero=[^"]*)"', block, re.I)
         if not link:
