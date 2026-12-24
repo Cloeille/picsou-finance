@@ -64,7 +64,7 @@ pub async fn pair_between(
         return Ok(0);
     }
     let gap = Days::new(MAX_DAY_GAP);
-    let mut legs: Vec<Transaction> =
+    let legs: Vec<Transaction> =
         transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
@@ -102,14 +102,18 @@ pub async fn pair_between(
         .into_iter()
         .filter(|&(debit, credit)| !(is_filed(debit) && is_filed(credit)))
         .collect();
-    // A leg the member filed since it was read is theirs: both legs wait for the next pass.
+    // A leg the member filed or a sync corrected since it was read may be no transfer any more:
+    // both legs wait for a later pass, a recategorization when they are old.
     let ids: Vec<i64> = pairs
         .iter()
         .flat_map(|&(debit, credit)| [legs[debit].id, legs[credit].id])
         .collect();
-    let automatic: HashMap<i64, Option<i64>> =
-        transactions::lock_not_filed_by_hand(&mut tx, &ids).await?;
-    let as_read = |i: usize| automatic.get(&legs[i].id) == Some(&legs[i].category_id);
+    let mut automatic = transactions::lock_not_filed_by_hand(&mut tx, &ids).await?;
+    let as_read = |i: usize| {
+        automatic
+            .get(&legs[i].id)
+            .is_some_and(|now| is_same_leg(&legs[i], now))
+    };
     let to_file: Vec<usize> = pairs
         .into_iter()
         .filter(|&(debit, credit)| as_read(debit) && as_read(credit))
@@ -118,11 +122,13 @@ pub async fn pair_between(
         .collect();
     let mut changed = 0;
     for i in to_file {
-        let leg = &mut legs[i];
+        let Some(mut leg) = automatic.remove(&legs[i].id) else {
+            continue;
+        };
         leg.category_id = Some(target.id);
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
-        transactions::update(&mut tx, leg).await?;
+        transactions::update(&mut tx, &leg).await?;
         changed += 1;
     }
     tx.commit().await?;
@@ -202,6 +208,17 @@ fn is_pairable(tx: &Transaction) -> bool {
         )
 }
 
+/// Whether a leg still makes the pair it was read for: a new label, for instance, changes nothing.
+fn is_same_leg(read: &Transaction, now: &Transaction) -> bool {
+    key(now) == key(read)
+        && now.amount == read.amount
+        && now.date == read.date
+        && now.account_id == read.account_id
+        && now.category_id == read.category_id
+        && is_candidate(now)
+        && is_pairable(now)
+}
+
 /// String.equalsIgnoreCase: char by char, equal after upper-casing or after lower-casing the
 /// upper case (the Kelvin sign matches "k", the dotless i matches "I").
 fn java_equals_ignore_case(a: &str, b: &str) -> bool {
@@ -264,7 +281,8 @@ impl DividendClassifier for NoDividendClassifier {
 /// Pairing and the PayPal pass look back LOOKBACK_DAYS, or to the oldest row stored since
 /// `import_started` and the other leg it may have before it: a connector may read a year at once.
 /// Past LOOKBACK_DAYS, a pair needs a leg this import stored, and a bank row an earlier sync left out
-/// of the budget stays out unless pairing takes its PayPal row.
+/// of the budget stays out unless pairing takes its PayPal row. That takes the copies the first PayPal
+/// pass found: when it fails, only recent legs are paired, and older ones wait for a recategorization.
 /// Best effort: each pass is isolated, and a failure, its commit included, is logged and never
 /// reaches the caller.
 pub async fn after_import(
@@ -292,18 +310,21 @@ pub async fn after_import(
     let before =
         super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today, may_give_back)
             .await
-            .unwrap_or_else(|e| {
+            .inspect_err(|e| {
                 tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
-                super::paypal::Pass::default()
-            });
+            })
+            .ok()
+            .map(|pass| pass.copies);
     let may_pair = |debit: &Transaction, credit: &Transaction| {
-        (is_recent(debit) && is_recent(credit)) || is_new(debit) || is_new(credit)
+        (is_recent(debit) && is_recent(credit))
+            || (before.is_some() && (is_new(debit) || is_new(credit)))
     };
     if let Err(e) = pair_between(db, member_id, from, today, may_pair, now).await {
         tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
     }
     // A copy that is one no more lost its PayPal row to pairing.
-    let may_give_back = |t: &Transaction| may_give_back(t) || before.copies.contains(&t.id);
+    let was_copy = |t: &Transaction| before.as_ref().is_some_and(|ids| ids.contains(&t.id));
+    let may_give_back = |t: &Transaction| may_give_back(t) || was_copy(t);
     if let Err(e) =
         super::paypal::leave_paypal_copies_out_of_budget(db, member_id, from, today, may_give_back)
             .await

@@ -378,6 +378,84 @@ async fn a_long_import_gives_back_the_old_debit_of_a_purchase_pairing_took() {
     }
 }
 
+/// Without the copies the first pass finds, nothing would give the old debit back.
+#[tokio::test]
+async fn a_failed_first_pass_leaves_an_old_purchase_to_its_copy() {
+    let f = Fixture::new().await;
+    let started = epoch() + Days::new(1);
+    let purchase = f
+        .tx(f.paypal, "2026-03-02", "Example Merchant Ltd", "-50")
+        .await;
+    let debit = f.tx(f.bank, "2026-03-03", DEBIT, "-50").await;
+    picsou::db::query("UPDATE \"transaction\" SET budget_neutral = true WHERE id = $1")
+        .bind(debit)
+        .execute(f.db())
+        .await
+        .unwrap();
+    let date = NaiveDate::from_str("2026-03-04").unwrap();
+    let credit = NewTransaction::new(f.bank, date, "Example Transfer", Decimal::from(50));
+    transactions::insert(f.db(), &credit, started)
+        .await
+        .unwrap();
+    // The first pass has this one to write, and fails; once the purchase is paired, writes succeed.
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let recent = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
+    fail_copies_until_paired(f.db(), purchase).await;
+
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        started,
+        today(),
+        started,
+    )
+    .await;
+
+    let purchase = transactions::find_by_id_and_member(f.db(), purchase, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(purchase.category_id, None, "still the one counted");
+    assert!(f.neutral(debit).await);
+    assert!(!f.neutral(recent).await, "the pass failed");
+}
+
+/// Makes taking a row out of the budget fail as long as `row` has no category.
+async fn fail_copies_until_paired(db: &Db, row: i64) {
+    let unpaired = format!(
+        "NEW.budget_neutral AND EXISTS \
+         (SELECT 1 FROM \"transaction\" WHERE id = {row} AND category_id IS NULL)"
+    );
+    match db {
+        Db::Postgres(pool) => {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE FUNCTION fail_copies() RETURNS trigger AS $$ BEGIN \
+                 IF {unpaired} THEN RAISE EXCEPTION 'injected failure'; END IF; RETURN NEW; END; \
+                 $$ LANGUAGE plpgsql; \
+                 CREATE TRIGGER fail_copies BEFORE UPDATE ON \"transaction\" \
+                 FOR EACH ROW EXECUTE FUNCTION fail_copies();"
+            )))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        Db::Sqlite(sqlite) => {
+            let sql = format!(
+                "CREATE TRIGGER fail_copies BEFORE UPDATE ON \"transaction\" \
+                 BEGIN SELECT RAISE(ABORT, 'injected failure') WHERE {unpaired}; END;"
+            );
+            sqlite
+                .with_conn(move |conn| {
+                    conn.execute_batch(&sql)?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+}
+
 #[tokio::test]
 async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget() {
     let f = Fixture::new().await;

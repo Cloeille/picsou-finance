@@ -773,9 +773,10 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed
   it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
-  out a row filed meanwhile; pairing locks the member first, as every import that locks it does. A
-  row a sync replaces by another (an Amex pending charge once posted) hands over the category it
-  read.
+  out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected
+  meanwhile (pairing still takes it when only its label changed, say, and keeps that label);
+  pairing locks the member first, as every import that locks it does. A row a sync replaces by
+  another (an Amex pending charge once posted) hands over the category it read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
   first access. The services are `@Transactional(readOnly = true)` at class level, and the seed

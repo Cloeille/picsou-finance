@@ -261,6 +261,41 @@ async fn a_leg_filed_by_hand_while_the_pairing_runs_keeps_its_category_and_its_p
     assert_eq!(f.category_of(inc).await, None);
 }
 
+/// Another bank's sync rewrites a leg between the read and the lock: the pass keeps what it wrote,
+/// and pairs the leg only when it still fits.
+#[tokio::test]
+async fn a_leg_a_sync_rewrites_while_the_pairing_runs_keeps_what_the_sync_wrote() {
+    for (amount, legs_paired) in [(-400, 0), (-500, 2)] {
+        let f = Fixture::new().await;
+        let checking = f.account(AccountType::Checking).await;
+        let livret = f.account(AccountType::LivretA).await;
+        let out = f.tx(checking, "2026-11-02", "-500").await;
+        let inc = f.tx(livret, "2026-11-02", "500").await;
+
+        let mut sync = f.db().begin().await.unwrap();
+        picsou::db::query(
+            "UPDATE \"transaction\" SET amount = $2, description = 'VIR LIVRET' WHERE id = $1",
+        )
+        .bind(out)
+        .bind(Decimal::from(amount))
+        .execute(&mut sync)
+        .await
+        .unwrap();
+        let (paired, ()) = tokio::join!(f.pair(), async {
+            f.app.wait_for_blocked(1).await;
+            sync.commit().await.unwrap();
+        });
+
+        assert_eq!(paired, legs_paired);
+        let leg = f.load(out).await;
+        assert_eq!(leg.amount, Decimal::from(amount));
+        assert_eq!(leg.description, "VIR LIVRET");
+        let category = (legs_paired > 0).then_some(f.virement.id);
+        assert_eq!(leg.category_id, category);
+        assert_eq!(f.category_of(inc).await, category);
+    }
+}
+
 #[tokio::test]
 async fn legs_outside_the_window_only_make_a_group_ambiguous() {
     let f = Fixture::new().await;
