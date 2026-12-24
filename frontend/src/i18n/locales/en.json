@@ -2736,7 +2736,7 @@
         "firstSave": "Save your selection to require approval before Picsou adds any new accounts.",
         "beforeFirstImport": "Enable account selection before the next sync to choose which accounts to add.",
         "enable": "Enable account selection",
-        "preview": "After a sync you have 10 minutes to tick the new accounts you want to add.",
+        "preview": "Save your choices within 10 minutes of syncing. After that, sync again to see the new accounts.",
         "new": "New",
         "paused": "Paused",
         "save": "Save selection",

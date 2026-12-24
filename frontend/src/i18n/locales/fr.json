@@ -2736,7 +2736,7 @@
         "firstSave": "Enregistrez votre sélection pour que Picsou vous demande votre accord avant tout nouvel ajout.",
         "beforeFirstImport": "Activez la sélection avant la prochaine synchronisation pour choisir les comptes à ajouter.",
         "enable": "Activer la sélection",
-        "preview": "Vous avez 10 minutes après la synchronisation pour cocher les nouveaux comptes à ajouter.",
+        "preview": "Enregistrez votre choix dans les 10 minutes qui suivent la synchronisation. Passé ce délai, relancez-la pour revoir les nouveaux comptes.",
         "new": "Nouveau",
         "paused": "En pause",
         "save": "Enregistrer la sélection",

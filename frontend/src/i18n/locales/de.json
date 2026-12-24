@@ -2307,13 +2307,13 @@
         "firstSave": "Speichern Sie Ihre Auswahl, damit Picsou neue Konten nur mit Ihrer Zustimmung hinzufügt.",
         "beforeFirstImport": "Aktivieren Sie vor der nächsten Synchronisierung die Kontoauswahl, um selbst zu entscheiden, welche Konten hinzugefügt werden.",
         "enable": "Kontoauswahl aktivieren",
-        "preview": "Nach der Synchronisierung haben Sie 10 Minuten Zeit, neue Konten auszuwählen.",
+        "preview": "Speichern Sie Ihre Auswahl innerhalb von 10 Minuten nach der Synchronisierung. Synchronisieren Sie danach erneut, um die neuen Konten wieder zu sehen.",
         "new": "Neu",
         "paused": "Pausiert",
         "save": "Auswahl speichern",
         "saved": "Auswahl gespeichert.",
         "empty": "Derzeit stehen keine Konten zur Auswahl. Synchronisieren Sie, um die Liste zu aktualisieren.",
-        "changed": "Die Kontoliste hat sich geändert oder ist abgelaufen. Laden Sie sie neu und prüfen Sie Ihre Auswahl. Falls neue Konten fehlen, synchronisieren Sie erneut."
+        "changed": "Die Kontoliste hat sich geändert oder ist abgelaufen. Laden Sie sie neu und prüfen Sie Ihre Auswahl. Falls neue Konten fehlen, synchronisieren Sie erneut.",
         "loadError": "Die Kontoliste konnte nicht geladen werden. Versuchen Sie es erneut.",
         "saveError": "Die Auswahl konnte nicht gespeichert werden. Versuchen Sie es erneut."
       },
