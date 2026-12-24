@@ -21,6 +21,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
+import { ErrorState } from '@/components/shared/ErrorState'
 import { SourceDisc } from '@/components/shared/AddAccountSourceList'
 import {
   ArrowsClockwise,
@@ -305,7 +306,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: yomoniStatus } = useYomoniStatus()
   const { data: wiseStatus } = useWiseStatus()
   const { data: louveStatus } = useLouveStatus()
-  const { data: accounts } = useAccounts()
+  const { data: accounts, isLoading: accountsLoading, isError: accountsFailed, refetch: refetchAccounts } = useAccounts()
+  const accountsMissing = accountsFailed && !accounts
 
   // Show TR in modal if: there are active TR accounts, the session is active, or the session
   // is deactivated but a sync once ran on it. This keeps TR visible even when accounts were
@@ -932,7 +934,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           </DialogActions>
         )}
       >
-        {isLoading ? (
+        {/* Some connections are known by their accounts only: without them the list may be short,
+            and an empty one says nothing yet. */}
+        {accountsMissing && <ErrorState title={t('common.error')} onRetry={() => void refetchAccounts()} />}
+        {isLoading || (connections.length === 0 && accountsLoading) ? (
           <ul className="flex flex-col" aria-busy="true">
             {Array.from({ length: 3 }).map((_, i) => (
               <li key={i} className="flex items-center gap-3 border-b border-[var(--color-border)] py-3 last:border-b-0">
@@ -945,7 +950,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
               </li>
             ))}
           </ul>
-        ) : connections.length === 0 ? (
+        ) : connections.length === 0 && accountsMissing ? null : connections.length === 0 ? (
           <Text color="secondary">{t('sync.all.noConnections')}</Text>
         ) : (
           // One list with dividers, as in the dialogs that list accounts: a card per connection

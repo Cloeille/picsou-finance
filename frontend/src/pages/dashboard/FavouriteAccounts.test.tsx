@@ -97,6 +97,21 @@ describe('FavouriteAccounts', () => {
     expect(screen.queryByText('Hidden pinned')).not.toBeInTheDocument()
   })
 
+  it('does not pass an old performance for a current one when its refresh fails', () => {
+    hooks.useAccounts.mockReturnValue({ data: [account(3, 'PEA', { dashboardPinned: true, type: 'PEA' })] })
+    hooks.usePnl.mockReturnValue({ data: { pnl: 1200, pnlPercent: 5 }, isLoading: false, isError: true })
+    renderFavourites({ holdingAccountIds: [3] })
+    expect(screen.getByText('common.error')).toBeInTheDocument()
+  })
+
+  it('says a performance could not be read rather than that there is none', () => {
+    hooks.useAccounts.mockReturnValue({ data: [account(3, 'PEA', { dashboardPinned: true, type: 'PEA' })] })
+    hooks.usePnl.mockReturnValue({ data: undefined, isLoading: false, isError: true })
+    renderFavourites({ holdingAccountIds: [3] })
+    expect(screen.getByText('common.error')).toBeInTheDocument()
+    expect(screen.queryByText('goals.noData')).not.toBeInTheDocument()
+  })
+
   it('renders a pinned loan as a negative figure in neutral ink', () => {
     hooks.useAccounts.mockReturnValue({
       data: [account(14, 'Mortgage', { dashboardPinned: true, type: 'LOAN', currentBalance: 200000, currentBalanceEur: 168400 })],

@@ -310,6 +310,25 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     mockStatusEndpoints()
   })
 
+  it('says its list may be short, not that there is no connection, when the accounts cannot be read', async () => {
+    banksFixture = []
+    trStatus = { ...trStatus, isActive: false, lastSyncStartedAt: null, lastSyncCompletedAt: null }
+    mockStatusEndpoints()
+    const answer = apiGet.getMockImplementation()!
+    apiGet.mockImplementation((url: string) => (
+      url === '/accounts' ? Promise.reject({ response: { status: 504 } }) : answer(url)
+    ))
+    renderModal()
+    const retry = await screen.findByRole('button', { name: 'common.retry' })
+    expect(screen.queryByText('sync.all.noConnections')).not.toBeInTheDocument()
+
+    // Nor while the retry is on its way.
+    apiGet.mockImplementation((url: string) => (url === '/accounts' ? new Promise(() => {}) : answer(url)))
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument())
+    expect(screen.queryByText('sync.all.noConnections')).not.toBeInTheDocument()
+  })
+
   it('reconnects an expired session with the PIN or password only, through /tr/auth/reconnect', async () => {
     trStatus = { ...TR_NO_SESSION, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED', maskedPhone: '+33 * ** ** ** 78' }
     apiPost.mockImplementation((url: string) => {

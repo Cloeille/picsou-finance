@@ -1,0 +1,1 @@
+- **A server error keeps you on the page.** On the home page, Accounts, an account and Analysis, figures that could not be loaded now offer a retry in place instead of opening the error page.

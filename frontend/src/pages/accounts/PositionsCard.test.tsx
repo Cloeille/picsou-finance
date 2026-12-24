@@ -347,9 +347,18 @@ describe('PositionsCard', () => {
     expect(holdingRow).not.toHaveTextContent(/\bAL\b/)
   })
 
+  it('keeps the lines already read when a refresh fails, beside a retry', () => {
+    const refetch = vi.fn()
+    setPortfolio([holding], { isError: true, error: new Error('boom'), refetch } as never)
+    render(<PositionsCard accountIds={ids(1)} />)
+    expect(screen.getByText(holding.name)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalled()
+  })
+
   it('says the positions could not be loaded rather than hiding the card, and retries', () => {
     const refetch = vi.fn()
-    setPortfolio([], { isError: true, error: new Error('boom'), refetch } as never)
+    setPortfolio([], { data: undefined, isError: true, error: new Error('boom'), refetch } as never)
 
     render(<PositionsCard accountIds={ids(1)} />)
 

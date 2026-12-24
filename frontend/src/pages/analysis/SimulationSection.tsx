@@ -12,6 +12,8 @@ import { Text } from '@astryxdesign/core/Text'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
 import { useDashboard } from '@/features/dashboard/hooks'
 import { useGoals } from '@/features/goals/hooks'
@@ -312,7 +314,8 @@ export function SimulationSection({
   const queries = [goals, projection, targets, dashboard]
   const loading = queries.some((q) => q.isLoading)
   // A failed query must not pass for an empty answer: no goals, no return, no expenses.
-  const failed = queries.filter((q) => q.isError)
+  const failed = queries.filter((q) => q.isError && !q.data)
+  const outdated = queries.filter((q) => q.isError && q.data)
 
   const defaults = useMemo<Assumptions>(() => ({
     annualReturnPercent:
@@ -432,8 +435,16 @@ export function SimulationSection({
           )}
 
           <div className="border-t border-border pt-4">
+            {failed.length === 0 && outdated.length > 0 && (
+              <div className="mb-4">
+                <RefreshFailed onRetry={() => Promise.all(outdated.map((q) => q.refetch()))} />
+              </div>
+            )}
             {loading ? (
-              <Skeleton height={56} />
+              <>
+                <SlowLoadingNotice />
+                <Skeleton height={56} />
+              </>
             ) : failed.length > 0 ? (
               <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
             ) : active == null ? (

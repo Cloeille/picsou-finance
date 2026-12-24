@@ -3,10 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SLOW_AFTER_MS } from '@/components/shared/SlowLoadingNotice'
 import { useAppStore } from '@/stores/app-store'
 import type { Account } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
+  useAccounts: vi.fn((): Record<string, unknown> => ({ data: [] })),
   useAccount: vi.fn(),
   useAccountHistory: vi.fn(),
   useHoldingsWithLivePrices: vi.fn(),
@@ -49,7 +51,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
   return {
     holdingToPortfolioLine: actual.holdingToPortfolioLine,
     useAccount: hooks.useAccount,
-    useAccounts: () => ({ data: [] }),
+    useAccounts: () => hooks.useAccounts(),
     useAccountDeletionImpact: () => ({ data: undefined }),
     useUpdateAccount: hooks.useUpdateAccount,
     useDeleteAccount: () => mutation(),
@@ -764,6 +766,75 @@ describe('AccountDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
     expect(screen.getByText('common.error')).toBeInTheDocument()
+  })
+
+  it('says the page is still loading beside its placeholders', () => {
+    vi.useFakeTimers()
+    try {
+      hooks.useAccount.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() })
+      renderDetail()
+      act(() => vi.advanceTimersByTime(SLOW_AFTER_MS))
+      expect(screen.getByText('common.slowLoading.slow')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the figures of a failed refresh and says so, with a retry', () => {
+    const refetch = vi.fn()
+    hooks.useAccount.mockReturnValue({ data: PER_ACCOUNT, isLoading: false, isError: true, refetch })
+    renderDetail()
+    expect(screen.getByText(PER_ACCOUNT.name)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the page, and the form open on it, when a refresh answers 404', () => {
+    hooks.useAccount.mockReturnValue({
+      data: PER_ACCOUNT, isLoading: false, isError: true, error: { response: { status: 404 } }, refetch: vi.fn(),
+    })
+    renderDetail()
+    expect(screen.getByText(PER_ACCOUNT.name)).toBeInTheDocument()
+    expect(screen.getByText('common.refreshFailed')).toBeInTheDocument()
+  })
+
+  it('says the accounts its edit form links a loan to are missing, whatever its type', () => {
+    const refetch = vi.fn()
+    hooks.useAccounts.mockReturnValue({ data: undefined, isError: true, refetch })
+    try {
+      renderDetail()
+      expect(screen.getByText(PER_ACCOUNT.name)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+      expect(refetch).toHaveBeenCalledTimes(1)
+    } finally {
+      hooks.useAccounts.mockReturnValue({ data: [] })
+    }
+  })
+
+  it('keeps the holdings of a failed refresh, and says so', () => {
+    const refetch = vi.fn()
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [], isError: true, refetch })
+    renderDetail()
+    expect(screen.getByText('common.refreshFailed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a retry when the history fails, rather than saying there is none', () => {
+    const refetch = vi.fn()
+    hooks.useHistory.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch })
+    renderDetail()
+    expect(screen.queryByText('dashboard.noHistoryForRange')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a retry when the holdings fail, instead of placeholders that never end', () => {
+    const refetch = vi.fn()
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: undefined, isError: true, refetch })
+    renderDetail()
+    fireEvent.click(screen.getByRole('button', { name: /common\.retry/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
   })
 
   it('says an account the server no longer has is missing, with no retry that could not bring it back', () => {

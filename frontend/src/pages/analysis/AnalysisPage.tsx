@@ -9,6 +9,8 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { useAllocationTargets, useDiversification, useWealthPyramid } from '@/features/analysis/hooks'
 import { PyramidSection } from './PyramidSection'
 import { DiversificationSection } from './DiversificationSection'
@@ -71,16 +73,20 @@ export function AnalysisPage() {
       />
 
       {pyramid.isLoading && (
-        <div className="flex flex-col gap-4" aria-busy="true">
-          <Skeleton height={120} index={0} />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Skeleton height={240} index={1} />
-            <Skeleton height={240} index={2} />
+        <div>
+          <SlowLoadingNotice />
+          <div className="flex flex-col gap-4" aria-busy="true">
+            <Skeleton height={120} index={0} />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Skeleton height={240} index={1} />
+              <Skeleton height={240} index={2} />
+            </div>
           </div>
         </div>
       )}
 
-      {pyramid.isError && (
+      {pyramid.isError && pyramid.data && <RefreshFailed onRetry={() => pyramid.refetch()} />}
+      {pyramid.isError && !pyramid.data && (
         <ErrorState
           title={t('analysis.error')}
           onRetry={() => void pyramid.refetch()}
@@ -124,12 +130,18 @@ export function AnalysisPage() {
             )}
 
             {activeTab === 'diversification' && (
-              diversification.isError ? (
+              diversification.isError && !diversification.data ? (
                 <ErrorState title={t('analysis.error')} onRetry={() => void diversification.refetch()} />
               ) : diversification.isLoading ? (
-                <Skeleton height={288} />
+                <div>
+                  <SlowLoadingNotice />
+                  <div aria-busy="true"><Skeleton height={288} /></div>
+                </div>
               ) : diversification.data ? (
-                <DiversificationSection data={diversification.data} />
+                <div className="flex flex-col gap-4">
+                  {diversification.isError && <RefreshFailed onRetry={() => diversification.refetch()} />}
+                  <DiversificationSection data={diversification.data} />
+                </div>
               ) : null
             )}
 

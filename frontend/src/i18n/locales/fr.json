@@ -2,6 +2,12 @@
   "common": {
     "actions": "Actions",
     "loading": "Chargement…",
+    "refreshFailed": "L'actualisation a échoué : ces chiffres peuvent dater.",
+    "slowLoading": {
+      "slow": "Chargement en cours…",
+      "long": "C'est plus long que d'habitude…",
+      "longAnswering": "C'est plus long que d'habitude, mais Picsou répond toujours."
+    },
     "add": "Ajouter",
     "save": "Enregistrer",
     "cancel": "Annuler",

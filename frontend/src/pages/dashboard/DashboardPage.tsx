@@ -11,6 +11,8 @@ import { useBankSyncStatus } from '@/features/sync/hooks'
 import { useRecurring, useUncategorized } from '@/features/budget/hooks'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { RefreshFailed } from '@/components/shared/RefreshFailed'
+import { SlowLoadingNotice } from '@/components/shared/SlowLoadingNotice'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
 import { AllocationCard } from './AllocationCard'
@@ -120,13 +122,16 @@ export function DashboardPage() {
     // The header does not wait for the figures, and the placeholders take the grid and about
     // the height of the cards they stand for, so little moves when the figures arrive.
     return (
-      <div className="@container space-y-6" aria-busy="true">
+      <div className="@container space-y-6">
         {header}
-        <div className={TOP_GRID}>
-          <div className={HERO_CELL}><Skeleton height={420} /></div>
-          <div className={SIDE_CELL}>
-            <Skeleton height={200} />
-            <Skeleton height={200} />
+        <div>
+          <SlowLoadingNotice />
+          <div className={TOP_GRID} aria-busy="true">
+            <div className={HERO_CELL}><Skeleton height={420} /></div>
+            <div className={SIDE_CELL}>
+              <Skeleton height={200} />
+              <Skeleton height={200} />
+            </div>
           </div>
         </div>
       </div>
@@ -156,7 +161,7 @@ export function DashboardPage() {
     <div className="@container space-y-6">
       {header}
 
-      {isError && <ErrorState title={t('common.error')} onRetry={() => void refetch()} />}
+      {isError && <RefreshFailed onRetry={() => refetch()} />}
 
       {/* First-account call to action for an empty space */}
       {hasNoAccounts && (

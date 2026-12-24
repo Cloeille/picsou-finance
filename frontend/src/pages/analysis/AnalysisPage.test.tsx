@@ -6,11 +6,12 @@ import type { WealthPyramid } from '@/types/api'
 
 const useWealthPyramid = vi.fn()
 const useAllocationTargets = vi.fn()
+const useDiversification = vi.fn<() => Record<string, unknown>>(() => ({ data: undefined }))
 
 vi.mock('@/features/analysis/hooks', () => ({
   useWealthPyramid: () => useWealthPyramid(),
   useAllocationTargets: () => useAllocationTargets(),
-  useDiversification: () => ({ data: undefined }),
+  useDiversification: () => useDiversification(),
   useProjection: () => ({ data: undefined }),
   // Stubbed identity: the chart is mocked out below, so only the hook's presence matters here.
   useProjectionDateLabel: () => (date: string) => ({ date, age: null }),
@@ -29,6 +30,8 @@ vi.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
+
+vi.mock('./DiversificationSection', () => ({ DiversificationSection: () => <div data-testid="diversification" /> }))
 
 const emptyPyramid: WealthPyramid = {
   totalAssetsEur: 0,
@@ -54,6 +57,20 @@ describe('AnalysisPage', () => {
     useWealthPyramid.mockReturnValue({ isLoading: false, isError: true, data: undefined, refetch: vi.fn() })
     render(<AnalysisPage />)
     expect(screen.getByText('analysis.error')).toBeInTheDocument()
+  })
+
+  it('keeps the diversification already read when its refresh fails, beside a retry', () => {
+    const refetch = vi.fn()
+    useDiversification.mockReturnValue({ data: {}, isError: true, refetch })
+    useWealthPyramid.mockReturnValue({
+      isLoading: false, isError: false, data: { ...emptyPyramid, totalAssetsEur: 1000, allocatableEur: 1000 },
+    })
+    render(<AnalysisPage />)
+    fireEvent.click(screen.getByRole('tab', { name: 'analysis.tabs.diversification' }))
+    expect(screen.getByTestId('diversification')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    useDiversification.mockReturnValue({ data: undefined })
   })
 
   it('shows an empty state rather than a zero score for a member with no accounts', () => {
