@@ -175,3 +175,4 @@
 175	179	recurring series edited	SQL	V179__recurring_series_edited.sql	-1763720129	t
 176	180	opening balance statements	SQL	V180__opening_balance_statements.sql	-318857086	t
 177	181	points a source gave	SQL	V181__points_a_source_gave.sql	959733244	t
+178	182	etrade sidecar session	SQL	V182__etrade_sidecar_session.sql	-1119976882	t

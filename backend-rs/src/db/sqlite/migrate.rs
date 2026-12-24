@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 /// The consolidated SQLite baseline schema matching PostgreSQL Flyway `V1..V155`.
@@ -71,6 +71,7 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
 const V29_ETRADE_SIDECAR_SESSION: &str = include_str!("migrations/V29__etrade_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -1478,8 +1479,7 @@ mod tests {
     fn v19_accepts_bricks_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let sessions =
-            "SELECT bank, session_state, skipped_accounts, region, last_successful_sync_at \
+        let sessions = "SELECT bank, session_state, skipped_accounts, region, last_successful_sync_at \
                         FROM sidecar_session ORDER BY id";
         type Stored = (
             String,
