@@ -995,6 +995,7 @@ mod tests {
                 |r| r.get(0),
             )?;
             assert_eq!(typed, 2);
+            drop(stmt);
             migrate_with(conn, &all)?;
             Ok(())
         })
