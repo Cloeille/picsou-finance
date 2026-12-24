@@ -1,1 +1,0 @@
-- **Bank login** asks you to start again immediately when the attempt expires during verification, instead of asking for a code you can no longer use.

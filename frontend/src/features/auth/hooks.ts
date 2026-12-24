@@ -5,6 +5,7 @@ import { authApi } from './api'
 import { SETUP_STATUS_KEY, SETUP_STATUS_STALE_TIME, fetchSetupStatus } from '@/features/setup/hooks'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
+import { ANY_PROFILE } from '@/features/family/profile-switch'
 import { resetClientState } from '@/lib/reset-client-state'
 import { SESSION_PROBE_GC_TIME, SESSION_PROBE_KEY } from '@/lib/constants'
 import { getErrorCode, getErrorStatus } from '@/lib/errors'
@@ -25,6 +26,7 @@ export function useLogout() {
   const { t } = useTranslation()
   return useMutation({
     mutationFn: () => authApi.logout(),
+    meta: ANY_PROFILE,
     // onSuccess only (not onSettled): if the server call fails, the session cookies
     // are still valid server-side, so the client must NOT pretend to be logged out --
     // RequireAuth's session-probe would otherwise silently resurrect it moments later.

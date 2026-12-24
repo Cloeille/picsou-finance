@@ -144,8 +144,12 @@ total. The sidecar verifies that the position rows match the securities summary
 and that securities plus cash match the total before returning this single
 snapshot. The separately fetched Equipment total is diagnostic only, because a
 normal market move between the two requests must not reject valid data. Public
-market data may not cover unlisted or provider-specific instruments, so Picsou
-keeps the broker total when not every Fortuneo holding can be priced externally.
+market data may not cover unlisted or provider-specific instruments. A fully
+quoted account follows its quotes. When some lines have no quote, Picsou starts
+from the broker total and moves it by how far each quoted line has gone from the
+EUR value Fortuneo reported for it: the account follows the market between syncs,
+and with no quote at all it is the broker total to the cent. A manual account
+keeps the broker total.
 
 Cash is accepted only when it can be derived from or checked against the same
 complete portfolio snapshot. Picsou does not default a securities account's
@@ -189,13 +193,36 @@ Operation labels map to Picsou transaction types as follows:
 | Cash purchase | `BUY` |
 | Cash sale | `SELL` |
 | Coupon or dividend payment | `DIVIDEND` |
-| Financial-transaction tax or custody fee | `FEE` |
-| Cash deposit or withdrawal | `DEPOSIT` or `WITHDRAWAL` from the amount sign |
+| Financial-transaction tax | `FEE` |
 | Dividend entitlement | ignored; the cash leg is imported |
 
 Cancellation rows retain the type of the operation they reverse and carry the
-provider's signed amount. Unsupported labels are preserved as `OTHER`; the
+provider's signed amount. Any other label is imported without a type; the
 connector does not invent accounting meaning.
+
+Operations that only move money or shares inside a PEA or CTO are stored
+**budget-neutral** (see [Budget](./budget.md)): they stay in the account's ledger
+but leave the budget and its list to categorise. The type decides
+(`writer::is_internal`):
+
+| Row of a PEA or CTO | In the budget |
+|---|---|
+| `BUY`, `SELL`, `FEE` (financial-transaction tax) | no |
+| Untyped, and it names an instrument, moves a quantity or has a zero amount (corporate action, exchange, compensation) | no |
+| `DIVIDEND`, `INTEREST` | yes, as income. A dividend's cancellation counts too, so the total nets to zero, but it is not filed under capital income automatically |
+| `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (a custody fee under a label the sidecar does not know would be one) | yes: it may be a cash transfer, and transfer pairing, which skips neutral rows, must be able to match it with the current account |
+
+Dividends must not be neutral: the dividend views read the type and would keep them,
+but the dividend classifier, which files them under capital income, skips neutral
+rows. This rule never marks a row of a current or savings account; the PayPal copies
+of a current account (see [Budget](./budget.md)) keep their own flag.
+
+Rows imported before this rule are corrected by the next sync that returns them with
+stable ids; no migration is needed. That correction never takes a row filed by hand out of the
+budget and never clears a flag the rule itself did not set; filing an operation already left out does not
+bring it back. Manual rows are never read. A row
+imported again (the id-less 90-day fallback, or a new provider id) is a new row: it gets the rule
+afresh and, as before, keeps only a dividend's category.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain

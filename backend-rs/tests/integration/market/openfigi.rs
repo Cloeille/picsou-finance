@@ -132,3 +132,42 @@ async fn a_failed_lookup_is_remembered_so_openfigi_is_asked_once() {
     }
     figi.verify().await;
 }
+
+#[tokio::test]
+async fn a_429_on_the_quote_probe_sends_no_yahoo_search_after_it() {
+    let figi = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"data": [
+            {"ticker": "AI", "exchCode": "FP", "name": "AIR LIQUIDE SA"}
+        ]}])))
+        .mount(&figi)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&yahoo)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"quotes": []})))
+        .expect(0)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .env("OPENFIGI_BASE_URL", figi.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+
+    app.state
+        .market
+        .openfigi()
+        .resolve_uncached("FR0000120073")
+        .await;
+
+    assert!(app.state.market.cooldown().active());
+    yahoo.verify().await;
+}

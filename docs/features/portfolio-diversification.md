@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-21
 
 ## Context
 
@@ -73,6 +73,25 @@ filter applies: an override to a non-equity tier removes it. An unlinked ISIN ha
 lands in the unclassified list. Hidden accounts are not filtered out, as for held lines.
 
 Per ticker, in order: manual override → ETF look-through → single-share profile → unclassified.
+
+**A line that follows another instrument's price** ([price alias](./price-alias.md), #1034) and
+is placed axis by axis: on the sector, and apart on the country, the line's own placement wins (an
+`OK` profile's key or positive slices of that kind); an axis it lacks (no profile, never looked
+up, `NO_DATA`, `FAILED`, or `OK` without that axis) is taken from the instrument it follows, when
+a provider placed that one there. One hop, as for prices. The aliases read are the account owner's, as for the
+valuation. A ticker held on several accounts is one line of the breakdown: if the viewer holds it
+on a visible account of their own, valued or not, their alias decides what it follows, else the first
+co-owner's. An alias of the viewer's that outlived their line is not applied to a co-owner's. An
+axis nothing gives keeps the line's own lookup state (`LOOKUP_FAILED`, `NO_PROFILE` or
+`NO_DATA`). The
+member's own override of the followed instrument is not carried over to the line. The
+classification editor reads the alias on equity accounts only, as the breakdown does. This is still Picsou's own inference: nothing is written to
+`holding_classification`, and the member's override keeps winning field by field. When the
+followed profile is not usable either, the line is reported unclassified with its own lookup
+state. The classification editor's `inferredSectorFrom` and `inferredCountryFrom` name the followed
+instrument on the axis it gave, whose hint reads "Detected automatically from <instrument>". A
+co-owner gets them only for a line the shared account holds, so the owner's other aliases cannot
+be probed.
 
 For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTRY`):
 
@@ -240,7 +259,9 @@ discipline as the `Others` remainder in the holding modal and `Valuation.anyPric
 ### Never fetching on the read path
 
 `security_profile` is a durable, global cache; `SchedulerService.refreshSecurityProfiles()` warms
-it weekly, over the held tickers and the [tracked fund](./tracked-fund.md) keys. The breakdown
+it weekly, over the held tickers, the [tracked fund](./tracked-fund.md) keys and the instruments
+[price aliases](./price-alias.md) follow (`profiles::refresh_tickers`, also used by the on-demand
+refresh): a followed instrument nobody holds directly would otherwise never get a profile. The breakdown
 reads rows and nothing else. See the [ADR](../decisions/2026-08-13-persisted-security-profiles.md).
 
 ### Correcting a line by hand
@@ -372,6 +393,10 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   merged with a held line, unclassified while unlinked, left out when overridden out of equity; a
   share held under its ISIN classified from its Yahoo listing, without a chart call; a share
   whose ticker Yahoo does not chart classified by its known ISIN
+- `tests/integration/accounts/price_alias_profile.rs` — a line without a usable profile placed
+  with the one of the instrument it follows, its own profile and the manual override winning,
+  the co-owner reading the owner's alias, the editor naming the source, a followed `NO_DATA`
+  profile leaving the line unclassified, the refresh sets including the followed instruments
 - `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
   know their ISIN, due at once and applied once
 - `DiversificationSection.test.tsx` — the sentence from the axis that leans hardest, the list as

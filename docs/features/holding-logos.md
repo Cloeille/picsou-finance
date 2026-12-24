@@ -176,10 +176,13 @@ after its requests, so a pass never holds SQLite's single writer across the netw
 
 A pass looks up at most 10 tickers that are:
 
-1. held in a live, non-`CRYPTO` account;
+1. held in a live, non-`CRYPTO` account, or followed by a [price alias](./price-alias.md);
 2. a Yahoo-quotable symbol (`YahooFinance::supports`) that the crypto registry does not claim,
    the same split the price service prices by, so coins, ISINs and contract addresses never cost
-   a request;
+   a request. An ISIN an alias follows is the exception: the pass resolves it to the symbol that
+   quotes it (`OpenFigi::resolve_uncached`, verified against Yahoo, never read from or written to the process cache the syncs use) and stores that symbol's mark
+   under the ISIN; without a symbol the ISIN is recorded `FAILED` and the pass goes on, unless the
+   Yahoo cooldown is armed, which stops the pass and records nothing;
 3. **priced at least once** (`price_snapshot` has a row). This is the request-free proof that
    the ticker is a real quoted symbol rather than a fund code or a cash line, and it is what ties
    the logo pass to the price pass: a new ticker becomes a candidate the moment the price pass
@@ -200,8 +203,9 @@ retried, which is what stops a ticker with no mark from being fetched on every p
 Yahoo had no 429 cooldown before this. `YahooCooldown` is that cooldown, deliberately
 asymmetric:
 
-- the **price path arms it** on a 429 (`market/yahoo.rs`) and never reads it, so prices behave
-  exactly as before;
+- the **price path arms it** on a 429 (`market/yahoo.rs`) and does not wait on it. Only the search
+  that finds the listing of an ISIN is not sent meanwhile, and the miss it leaves expires with the
+  pause ([ISIN pricing](./isin-pricing.md));
 - the **logo path reads it** before every lookup and arms it on a 429 or a 5xx.
 
 So a pass that meets a 429 stops, records nothing for that ticker (it was not really asked, so
@@ -218,6 +222,8 @@ a ticker at some point, the same exposure `security_profile` already has. No rat
 unlike the merchant-logo proxy: it reads one row and never reaches the network.
 
 `AccountService.logosFor` builds the URLs with one projection query that reads no image bytes.
+A line without a stored mark of its own takes the one of the instrument its price alias follows
+(one hop; the aliases are the account owner's), so a loyalty-bonus line shows the share's mark.
 Each URL carries `v={fetchedAt}`, so the response can be cached hard
 (`Cache-Control: max-age=2592000, private`) with an `ETag`, and a replaced mark would be a
 different URL. A missing dark variant falls back to the light one.
@@ -268,6 +274,9 @@ Every failure mode is decoration-only: `logoUrl` is null and the ticker stands.
   retry succeeds, the stored mark served by `GET /api/instrument-logos/{ticker}`. The hourly job:
   a ticker priced for the first time gets its logo in the same run, and nothing is asked with
   `INSTRUMENT_LOGOS_ENABLED=false`.
+- `tests/integration/accounts/price_alias_profile.rs`: a line shows the followed instrument's
+  mark, its own winning, in the account and batch holdings. `tests/integration/market/instrument_logos.rs`:
+  alias targets among the candidates, an ISIN target resolved and stored under the ISIN.
 - `tests/integration/accounts/holdings.rs`: the cache headers and ETag, a 304 on revalidation, the
   dark variant, 404, and the URLs a holding carries.
 - `V107InstrumentLogoMigrationTest` (Testcontainers): the migration applies on the full chain

@@ -394,6 +394,80 @@ async fn the_history_refresh_stores_yahoo_events_in_eur_with_nasdaqs_declared_di
     );
 }
 
+/// The member's request is written and not committed when the pass reads the credit, so the pass
+/// sees no category, then waits for the row.
+#[tokio::test]
+async fn a_credit_filed_by_hand_while_the_dividends_are_classified_keeps_its_category() {
+    let f = Fixture::new().await;
+    let cto = f.cto("CTO", Some("Fortuneo")).await;
+    f.holding(cto, "TTE.PA", "TotalEnergies", "10").await;
+    f.source(
+        "TTE.PA",
+        &[("2026-01-02", "0.79", Some("2026-01-06"), false)],
+    )
+    .await;
+    // The default categories are created on their first read, not in the middle of the race.
+    let categories = f.admin.get("/api/categories").send().await;
+    assert_eq!(categories.status, 200);
+    let gifts: i64 = picsou::db::query_scalar(
+        "INSERT INTO category (member_id, name, slug, kind, color, is_default, archived, sort_order) \
+         VALUES ($1, 'Gifts received', 'gifts-received', 'INCOME', '#000000', false, false, 0) \
+         RETURNING id",
+    )
+    .bind(f.member)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    let credit: i64 = picsou::db::query_scalar(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, created_at, is_manual) \
+         VALUES ($1, '2026-01-06', 'DIVIDENDE TOTALENERGIES', 7.90, 'EUR', now(), false) RETURNING id",
+    )
+    .bind(cto)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+
+    let mut by_hand = f.app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = $2, category_manual = true WHERE id = $1",
+    )
+    .bind(credit)
+    .bind(gifts)
+    .execute(&mut by_hand)
+    .await
+    .unwrap();
+    let classifier = f.app.state.ledger.dividends.clone();
+    let (classified, ()) = tokio::join!(
+        classifier.classify_recent(
+            &f.app.state.db,
+            f.member,
+            f.app.state.clock.today(),
+            f.app.state.clock.now(),
+        ),
+        async {
+            f.app.wait_for_blocked(1).await;
+            by_hand.commit().await.unwrap();
+        },
+    );
+
+    assert_eq!(classified.unwrap(), 0);
+    let (category, manual): (Option<i64>, bool) = picsou::db::query_as(
+        "SELECT category_id, category_manual FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(credit)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((category, manual), (Some(gifts), true));
+    let received = f
+        .admin
+        .get("/api/dividends/received?days=30")
+        .send()
+        .await
+        .json();
+    assert!(received.as_array().unwrap().is_empty(), "{received}");
+}
+
 #[tokio::test]
 async fn a_credit_that_does_not_fit_the_amount_is_left_alone() {
     let f = Fixture::new().await;
@@ -578,4 +652,256 @@ async fn global_upcoming_dividends_exclude_hidden_accounts_and_child_pockets() {
         .map(|row| row["ticker"].as_str().unwrap())
         .collect();
     assert_eq!(received_tickers, vec!["VIS.PA"]);
+}
+
+const LOYALTY: &str = "FR0014010OO5";
+const ORDINARY: &str = "FR0000120073";
+
+impl Fixture {
+    /// The admin's line `ticker` follows `target`'s price (#1034).
+    async fn follows(&self, ticker: &str, target: &str) {
+        picsou::db::query(
+            "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+             VALUES ($1, $2, $3, now(), now())",
+        )
+        .bind(self.member)
+        .bind(ticker)
+        .bind(target)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_line_without_a_history_is_forecast_with_the_dividend_of_the_instrument_it_follows() {
+    let f = Fixture::new().await;
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.holding(pea, "OWN.PA", "Own payer", "2").await;
+    f.follows(LOYALTY, ORDINARY).await;
+    // A line with a history of its own keeps it, whatever it follows.
+    f.follows("OWN.PA", ORDINARY).await;
+    let annual = [
+        ("2024-05-15", "2.92", None, false),
+        ("2025-05-14", "3.30", None, false),
+    ];
+    f.source(ORDINARY, &annual).await;
+    f.source(
+        "OWN.PA",
+        &[
+            ("2024-06-03", "1.00", None, false),
+            ("2025-06-02", "1.10", None, false),
+        ],
+    )
+    .await;
+
+    let lines = f.upcoming("?horizonDays=200").await;
+    let summary: Vec<(String, String, rust_decimal::Decimal)> = lines
+        .iter()
+        .map(|l| {
+            (
+                l["ticker"].as_str().unwrap().to_owned(),
+                l["expectedDate"].as_str().unwrap().to_owned(),
+                d(&l["amountEur"].to_string()),
+            )
+        })
+        .collect();
+    // One to one: the followed dividend per share times the line's own quantity.
+    assert_eq!(
+        summary,
+        [
+            (LOYALTY.to_owned(), "2026-05-14".to_owned(), d("33")),
+            ("OWN.PA".to_owned(), "2026-06-02".to_owned(), d("2.2")),
+        ]
+    );
+    assert_eq!(
+        lines[0]["id"],
+        format!("HOLDING:{pea}:{LOYALTY}:2026-05-14")
+    );
+    assert_eq!(
+        lines[0]["quantity"].to_string().parse::<f64>().unwrap(),
+        10.0
+    );
+}
+
+#[tokio::test]
+async fn the_history_pass_covers_alias_targets_and_asks_yahoo_for_an_isins_symbol() {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains(ORDINARY))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"data":[{"ticker":"AI","exchCode":"FP","name":"AIR LIQUIDE SA"}]}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    // A held ISIN nothing follows is asked as before, under the ISIN, never resolved.
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .and(body_string_contains(LOYALTY))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/AI.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"chart":{"result":[{"meta":{"currency":"EUR","regularMarketPrice":180.0},
+               "events":{"dividends":{"1":{"amount":3.3,"date":1747180800}}}}]}}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    // Kept under the ISIN the line follows; Yahoo knows no chart under the held ISIN.
+    let rows: Vec<(String, String, Option<String>)> = picsou::db::query_as(
+        "SELECT s.ticker, s.status, e.amount_eur::text FROM dividend_source s \
+         LEFT JOIN dividend_event e ON e.source_id = s.id ORDER BY s.ticker",
+    )
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                ORDINARY.to_owned(),
+                "OK".to_owned(),
+                Some("3.30000000".to_owned())
+            ),
+            (LOYALTY.to_owned(), "FAILED".to_owned(), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_429_while_resolving_a_followed_isin_stops_the_pass_and_records_nothing() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"warning":"No identifier found."}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    // The 429 is no verdict on the ISIN, and the pause holds the rest of the pass.
+    let sources: i64 = picsou::db::query_scalar("SELECT count(*) FROM dividend_source")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(sources, 0);
+    assert!(f.app.state.market.cooldown().active());
+}
+
+#[tokio::test]
+async fn a_resolved_symbol_yahoo_does_not_chart_keeps_the_followed_isins_events() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"[{"data":[{"ticker":"AI","exchCode":"FP","name":"AIR LIQUIDE SA"}]}]"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    // Yahoo charts nothing under OpenFIGI's pick, and its search finds nothing either.
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", server.uri())
+        .env("OPENFIGI_BASE_URL", server.uri())
+        .env("NASDAQ_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let f = Fixture {
+        member: picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap(),
+        app,
+        admin,
+    };
+    let pea = f.cto("PEA", None).await;
+    f.holding(pea, LOYALTY, "Air Liquide prime", "10").await;
+    f.follows(LOYALTY, ORDINARY).await;
+    f.source(ORDINARY, &[("2025-05-14", "3.30", None, false)])
+        .await;
+
+    picsou::jobs::scheduler::refresh_dividend_history_pass(&f.app.state)
+        .await
+        .unwrap();
+
+    let rows: Vec<(String, i64)> = picsou::db::query_as(
+        "SELECT s.status, (SELECT count(*) FROM dividend_event e WHERE e.source_id = s.id) \
+         FROM dividend_source s WHERE s.ticker = $1",
+    )
+    .bind(ORDINARY)
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("FAILED".to_owned(), 1)]);
 }

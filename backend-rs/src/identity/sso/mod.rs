@@ -30,7 +30,9 @@ use crate::config::SsoConfig;
 use crate::error::raw;
 use crate::http::client_ip::{ClientIp, RequestOrigin};
 use crate::http::rate_limit::policies;
-use crate::identity::common::{has_valid_proof, java_url_encode, log_safe, redirect};
+use crate::identity::common::{
+    has_valid_proof, java_url_encode, log_safe, redirect, request_error,
+};
 use crate::setup_auth::setup::{self, SetupState};
 use crate::single_flight::SingleFlight;
 
@@ -282,11 +284,11 @@ async fn discover(state: &AppState, issuer: &str) -> Result<Provider, String> {
         .timeout(IDP_TIMEOUT)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| request_error(&e))?;
     if !response.status().is_success() {
         return Err(format!("discovery answered {}", response.status()));
     }
-    let doc: DiscoveryDocument = response.json().await.map_err(|e| e.to_string())?;
+    let doc: DiscoveryDocument = response.json().await.map_err(|e| request_error(&e))?;
     if doc.issuer.as_deref() != Some(issuer) {
         return Err("the discovered issuer does not match the configured one".into());
     }
@@ -624,11 +626,11 @@ async fn jwks(state: &AppState, provider: &Provider, refresh: bool) -> Result<Jw
         .timeout(IDP_TIMEOUT)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| request_error(&e))?;
     if !response.status().is_success() {
         return Err(format!("jwks answered {}", response.status()));
     }
-    let set: JwkSet = response.json().await.map_err(|e| e.to_string())?;
+    let set: JwkSet = response.json().await.map_err(|e| request_error(&e))?;
     *cached = Some(set.clone());
     Ok(set)
 }
@@ -756,11 +758,11 @@ async fn exchange(
         .form(&form)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| request_error(&e))?;
     if !response.status().is_success() {
         return Err(format!("token endpoint answered {}", response.status()));
     }
-    let tokens: TokenResponse = response.json().await.map_err(|e| e.to_string())?;
+    let tokens: TokenResponse = response.json().await.map_err(|e| request_error(&e))?;
     let id_token = tokens.id_token.ok_or("no ID token")?;
     let mut claims = validate_id_token(state, provider, &id_token, &handshake.nonce).await?;
     let issuer = claims
@@ -786,11 +788,11 @@ async fn exchange(
             .timeout(IDP_TIMEOUT)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| request_error(&e))?;
         if !response.status().is_success() {
             return Err(format!("userinfo answered {}", response.status()));
         }
-        let info: Map<String, Value> = response.json().await.map_err(|e| e.to_string())?;
+        let info: Map<String, Value> = response.json().await.map_err(|e| request_error(&e))?;
         if info.get("sub").and_then(Value::as_str) != Some(subject.as_str()) {
             return Err("userinfo subject mismatch".into());
         }

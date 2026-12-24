@@ -1,6 +1,6 @@
 # AI categorization without a member switch
 
-- Status: accepted
+- Status: Active
 - Date: 2026-12-01
 - Supersedes: the `ai_categorization_enabled` master opt-in of
   [AI transaction categorization](./2026-06-26-ai-transaction-categorization.md)

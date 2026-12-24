@@ -75,6 +75,8 @@ pub mod policies {
         BANQUE_POPULAIRE_KEYPAD = "banquePopulaireKeypadBuckets": [5 / 15];
         REVOLUT_AUTH = "revolutAuthBuckets": [5 / 15];
         REVOLUT_WEBVIEW = "revolutWebviewBuckets": [10 / 15];
+        // The view socket reconnects by itself (5 s, doubling): a login needs a handful, a flood is refused.
+        REVOLUT_WEBVIEW_VIEW = "revolutWebviewViewBuckets": [30 / 15];
         BOURSE_DIRECT_AUTH = "bourseDirectAuthBuckets": [5 / 15];
         DEGIRO_AUTH = "degiroAuthBuckets": [5 / 15];
         AMUNDI_AUTH = "amundiAuthBuckets": [5 / 15];
@@ -84,6 +86,9 @@ pub mod policies {
         CMES_COMPLETE = "cmesCompleteBuckets": [10 / 15];
         NATIXIS_AUTH = "natixisAuthBuckets": [5 / 15];
         NATIXIS_COMPLETE = "natixisCompleteBuckets": [10 / 15];
+        LINXEA_AUTH = "linxeaAuthBuckets": [5 / 15];
+        LINXEA_COMPLETE = "linxeaCompleteBuckets": [10 / 15];
+        LINXEA_RELOGIN = "linxeaReloginBuckets": [5 / 15];
         CORUM_AUTH = "corumAuthBuckets": [5 / 15];
         CORUM_RELOGIN = "corumReloginBuckets": [5 / 15];
         LOUVE_AUTH = "louveAuthBuckets": [10 / 15];
@@ -218,6 +223,17 @@ impl RateLimiter {
     /// Takes one token from the key's bucket, creating it on first use.
     pub fn try_consume(&self, policy: &Policy, key: &str) -> bool {
         self.probe(policy, key) == Probe::Consumed
+    }
+
+    /// The wait before the key's bucket has a token for every limit again, taking none.
+    pub fn wait(&self, policy: &Policy, key: &str) -> Duration {
+        let now = self.clock.now();
+        let stores = self.stores.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut state) = stores.get(policy.name).and_then(|s| s.get(key)).cloned() else {
+            return Duration::ZERO;
+        };
+        state.refill(policy, now);
+        state.wait(policy, now)
     }
 
     pub fn probe(&self, policy: &Policy, key: &str) -> Probe {

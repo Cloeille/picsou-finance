@@ -180,6 +180,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "cic",
             "corum",
             "natixis",
+            "linxea",
             "caisse-epargne",
             "banque-populaire",
             "lbp",

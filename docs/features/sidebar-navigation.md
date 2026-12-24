@@ -39,7 +39,9 @@ anchor.
 - **Top bar** (Astryx `TopNav`, landmark "Quick access"): the wordmark and the privacy eye, on
   every page. It only exists below 1024 px (`useMediaQuery('(width < 1024px)')`, AppShell's
   own switch point), since the menu carries both above. The logo and the privacy button
-  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px.
+  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px, both plus the side safe
+  areas of a phone held sideways (#1444): AppShell adds them around the top bar, `AppLayout` to the page
+  column. The tab bar and the notices (`Toaster.tsx`) add them too.
 - **Tab bar** (`MobileBottomNav.tsx`, landmark "Main navigation", fixed, `z-40`): Home,
   Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
@@ -80,7 +82,7 @@ connections are part of Accounts, opened from its "More actions" menu
 
 ### Admin profile switching
 
-The admin switcher is backed by `profile-store.activeMemberId`. Selecting a managed profile calls `setActiveMember(member.id)` and invalidates TanStack Query so the current page refetches under the new `?memberId=` scope. Selecting the admin's own account clears the override with `setActiveMember(null)`.
+The admin switcher is backed by `profile-store.activeMemberId`. Selecting a managed profile calls `setActiveMember(member.id)` and drops what TanStack Query holds for the previous profile (`readAsNewProfile`), so the current page starts over under the new `?memberId=` scope. Selecting the admin's own account clears the override with `setActiveMember(null)`.
 
 The switcher loads family members through `useFamilyMembers({ enabled: canSwitchProfile })`, where `canSwitchProfile = !demoMode && user?.role === 'ADMIN'`. It must stay disabled for non-admin and demo sessions because `/family/members` is admin-only and a regular member would otherwise be redirected to the global 403 page.
 

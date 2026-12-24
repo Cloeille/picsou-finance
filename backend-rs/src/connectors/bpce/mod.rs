@@ -31,7 +31,7 @@ use super::sidecar::{
     SyncTemplate, session,
 };
 use crate::AppState;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::http::rate_limit::Policy;
 use crate::ledger::members;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
@@ -82,7 +82,9 @@ impl Bank {
     }
 
     fn template(&'static self) -> SyncTemplate<Strategy> {
-        SyncTemplate::new(self.codes, Strategy { bank: self }, false)
+        // The import files card settlements and loan rows after it wrote its rows, and that locks
+        // the member: taken first, it cannot wait for the transfer pairing, which does the same.
+        SyncTemplate::new(self.codes, Strategy { bank: self }, true)
     }
 }
 
@@ -427,9 +429,8 @@ pub async fn complete(
         return Err(connection_removed(bank).into());
     }
     let mut tx = state.db.begin().await?;
-    if members::find_by_id(&mut tx, member_id).await?.is_none() {
-        return Err(AppError::NotFound("Family member not found".to_owned()));
-    }
+    // Member first, then the session, as a sync does: the insert below checks the member too.
+    members::lock_or_throw(&mut tx, member_id).await?;
     if let Some(previous) = session::find_for_update(&mut tx, bank.codes, member_id).await? {
         session::delete(&mut tx, previous.id).await?;
     }

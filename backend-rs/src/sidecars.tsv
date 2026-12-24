@@ -19,6 +19,6 @@ fortuneo-auth	FORTUNEO_AUTH_URL	http://fortuneo-auth:8001	http://127.0.0.1:8005
 corum-auth	CORUM_AUTH_URL	http://corum-auth:8001	http://127.0.0.1:8006
 bricks-auth	BRICKS_AUTH_URL	http://bricks-auth:8001	http://127.0.0.1:8018
 premiere-brique-auth	PREMIERE_BRIQUE_AUTH_URL	http://premiere-brique-auth:8001	http://127.0.0.1:8019
-sofidy-auth	SOFIDY_AUTH_URL	http://sofidy-auth:8001	http://127.0.0.1:8007
+sofidy-auth	SOFIDY_AUTH_URL	native://sofidy-auth	native://sofidy-auth
 credit-agricole-auth	CREDIT_AGRICOLE_AUTH_URL	http://credit-agricole-auth:8001	http://127.0.0.1:8020
 sg-auth	SG_AUTH_URL	http://sg-auth:8001	http://127.0.0.1:8021

@@ -189,12 +189,9 @@ async fn a_410_maps_to_the_code_the_client_was_built_with() {
 
 #[tokio::test]
 async fn an_unreachable_sidecar_is_unavailable() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let uri = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
     let app = picsou::testing::TestApp::builder()
         .with_admin()
-        .env(URL, uri)
+        .env(URL, picsou::testing::UNREACHABLE)
         .spawn()
         .await;
     let (client, _) = admin(&app).await;

@@ -4,7 +4,7 @@ use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use serde::Serialize;
 
-use super::balances::AccountData;
+use super::balances::{self, AccountData};
 use super::connector::{self, FetchedBalances, InstitutionData, InstitutionQuery};
 use super::entries;
 use super::error::{self, EbError};
@@ -20,8 +20,8 @@ use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
-use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::ledger::{snapshots, transactions};
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
@@ -829,6 +829,21 @@ pub(super) struct AskedTransactions {
     pub(super) statements: Vec<entries::Statement>,
 }
 
+/// The account's currency after its write: the bank's when its balance resets the stored
+/// account's currency, the stored one otherwise, then EUR. Used before the write for a
+/// statement the bank sends without a currency, and by the write itself.
+fn account_currency_after_upsert(stored: Option<&Account>, data: &AccountData) -> String {
+    let stored_card = stored.is_some_and(|account| account.account_type == AccountType::CreditCard);
+    // A card never takes a positive balance: that leaves the currency too.
+    let resets = data
+        .balance
+        .is_some_and(|balance| !(stored_card && balance > Decimal::ZERO));
+    match stored {
+        Some(account) if !resets => account.currency.clone(),
+        _ => data.currency.clone().unwrap_or_else(|| "EUR".to_owned()),
+    }
+}
+
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
 /// transactions (None where there is nothing to import: no session, an account deleted here,
 /// a bank that refused) and the rates its balances convert at. Inside the transaction these
@@ -844,7 +859,7 @@ async fn ask_first(
     let mut needs = PriceNeeds::default();
     let mut asked = Vec::with_capacity(data.len());
     for d in data {
-        let since = match match_account(&mut conn, d, member_id).await? {
+        let (since, currency) = match match_account(&mut conn, d, member_id).await? {
             Stored::Deleted | Stored::Manual => {
                 asked.push(None);
                 continue;
@@ -864,33 +879,46 @@ async fn ask_first(
                 // date_from as the purchase date (Boursorama): ask back to the purchases of the
                 // statement debited then, never before the first sync's reach.
                 let reach = bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS);
-                match since.checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS)) {
+                let since = match since.checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS)) {
                     Some(back) if d.statement.is_none() && is_deferred_card(&account) => {
                         back.max(reach).min(since)
                     }
                     _ => since,
-                }
+                };
+                (since, account_currency_after_upsert(Some(&account), d))
             }
-            Stored::None => bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
+            Stored::None => (
+                bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
+                account_currency_after_upsert(None, d),
+            ),
         };
         needs.currency(d.currency.as_deref().unwrap_or("EUR"));
-        asked.push(ask_transactions(state, d, session_id, since).await);
+        asked.push(ask_transactions(state, d, session_id, since, &currency).await);
     }
     state.ledger.prices.prefetch(&needs, today).await;
     Ok(asked)
 }
 
 /// BankTransactionImportService.importFor's fetch: a provider failure logs and imports nothing.
+/// `account_currency` is the fallback for an entry the bank sends without one.
 async fn ask_transactions(
     state: &AppState,
     data: &AccountData,
     session_id: &str,
     since: NaiveDate,
+    account_currency: &str,
 ) -> Option<AskedTransactions> {
     if session_id.is_empty() {
         return None;
     }
-    match connector::fetch_transactions(state, &data.external_id, Some(since)).await {
+    match connector::fetch_transactions(
+        state,
+        &data.external_id,
+        Some(since),
+        Some(account_currency),
+    )
+    .await
+    {
         Ok(fetched) => Some(AskedTransactions {
             since,
             rows: fetched.rows,
@@ -926,7 +954,8 @@ async fn upsert_all(
     // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
     // card still stored as Checking is no current account. One whose rows the bank refused this
     // time still stands for it: the copies of the card's newest rows come with its next read.
-    let mut current_accounts = Vec::new();
+    // Each with its currency: a card is not drawn on an account known to be in another one.
+    let mut current_accounts: Vec<(i64, String)> = Vec::new();
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
@@ -974,11 +1003,10 @@ async fn upsert_all(
             }
             written.push(d.external_id.as_str());
         } else if is_deferred_card(&account)
-            // Rows without a currency take the account's: a card stored in another one imports
-            // none of them, so its statements are not what was imported.
-            && account.currency.eq_ignore_ascii_case("EUR")
             && let Some(asked) = transactions
         {
+            // The statement carries its operations' currency, and `tag_settlements` only matches
+            // a debit in that same currency, so a card debited in another one settles too.
             let card = statements::settled_of(&asked.statements, state.clock.today());
             one_resource_cards.push((
                 saved.len(),
@@ -988,7 +1016,7 @@ async fn upsert_all(
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
         {
-            current_accounts.push(account.id);
+            current_accounts.push((account.id, account.currency.clone()));
         }
         responses.push(response);
         saved.push(account);
@@ -998,19 +1026,22 @@ async fn upsert_all(
         .cards
         .iter()
         .filter(|card| written.contains(&card.latest_uid()))
-        .flat_map(|card| card.settled.iter().copied())
+        .flat_map(|card| card.settled.iter().cloned())
         .collect();
     let offset = settled.len();
     settled.extend(one_resource);
     let found =
         statements::tag_settlements(conn, &settled, req.id, req.member_id, &categories).await?;
     for (index, range) in one_resource_cards {
+        let account = &mut saved[index];
         let debited: Vec<_> = range
             .map(|i| i + offset)
             .filter(|i| found[*i])
-            .map(|i| settled[i])
+            // The due is shown in the card account's currency, and the bank sends no rate from the
+            // statement's: a statement in another currency cannot be its due.
+            .filter(|i| settled[*i].2.eq_ignore_ascii_case(&account.currency))
+            .map(|i| (settled[i].0, settled[i].1))
             .collect();
-        let account = &mut saved[index];
         if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited)
             && (account.payment_due_amount, account.payment_due_date) != (Some(amount), Some(date))
         {
@@ -1030,7 +1061,12 @@ async fn upsert_all(
     }
     for account in &saved {
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
-        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
+        let drawn_on: Vec<i64> = current_accounts
+            .iter()
+            .filter(|(_, currency)| balances::may_share_currency(currency, &account.currency))
+            .map(|(id, _)| *id)
+            .collect();
+        transactions::leave_card_copies_out_of_budget(conn, account, &drawn_on).await?;
     }
     Ok(responses)
 }
@@ -1104,7 +1140,6 @@ async fn upsert_account(
     categories: &CategorizationContext,
 ) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
-    let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
     // A card may carry the IBAN of the account it is debited from: never store it on the card.
     let iban = data.iban.as_deref().filter(|_| !is_card);
@@ -1129,6 +1164,10 @@ async fn upsert_account(
     let balance = data
         .balance
         .filter(|balance| !(stored_card && *balance > Decimal::ZERO));
+    let currency = account_currency_after_upsert(existing.as_ref(), data);
+    let balance_moved = existing.as_ref().is_none_or(|stored| {
+        balance != Some(stored.current_balance) || currency != stored.currency
+    });
     let now = state.clock.now();
     let created = existing.is_none();
     let account = match existing {
@@ -1203,8 +1242,12 @@ async fn upsert_account(
             today: state.clock.today(),
             now,
         };
-        valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, balance, ctx.today)
-            .await?;
+        valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, balance, ctx.today).await?;
+        // The same figure served again is taken to say nothing about what was booked since it moved,
+        // as with a closing balance. One that counts pending operations cannot be told apart.
+        if balance_moved {
+            snapshots::record_anew(&mut *conn, account.id, ctx.today, now).await?;
+        }
     }
     // Balances first, transactions after: the import is best-effort, so an ASPSP serving balances
     // but refusing /transactions still produces the sync the user asked for.

@@ -208,7 +208,8 @@ projection**:
      by the member with a strictly positive ownership share** (`member_id == member_id` and
      `share > 0`, never the broker's `CHECKING` account and never a co-owned account owned by
      another member, which `POST /api/goals` would refuse) by observed investment activity (direct
-     inflows, broker-cash transfers, and buy legs), then by broker-cash provider inflow, then by
+     inflows, broker-cash transfers, and buy legs, including the
+     budget-neutral purchases of a PEA or CTO, such as Fortuneo's and IBKR's), then by broker-cash provider inflow, then by
      pyramid value. `detectedMonthlyInflowEur` stays member-weighted for display and comparison;
      `detectedInflowPrefillAmountEur` unweights the median by the suggested account's ownership
      share (rounded to 10 €) so creating the recurring goal lets `projection::plans_for` apply the

@@ -161,6 +161,12 @@ export const trApi = {
   getSessionStatus: () =>
     api.get<TrSessionStatus>('/tr/status').then(r => r.data),
 
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getSessionStatusWithin: (timeoutMs: number) =>
+    api
+      .get<TrSessionStatus>('/tr/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
+
   importCsv: (file: File) => {
     const form = new FormData()
     form.append('file', file)
@@ -430,21 +436,24 @@ export const revolutApi = {
   getSessionStatus: () =>
     api.get<RevolutSessionStatus>('/revolut/status').then(r => r.data),
 
-  startSync: (body: { phoneNumber?: string; passcode?: string }) =>
-    api.post<SyncProgress>('/revolut/sync', body).then(r => r.data),
+  startSync: () =>
+    api.post<SyncProgress>('/revolut/sync').then(r => r.data),
 
   getSyncProgress: () =>
     api.get<SyncProgress>('/revolut/sync/progress').then(r => r.data),
 
-  confirmSync: (selectedExternalIds: string[], remember: boolean, voluntary: boolean) =>
-    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, remember, voluntary }).then(r => r.data),
+  confirmSync: (selectedExternalIds: string[], voluntary: boolean) =>
+    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, voluntary }).then(r => r.data),
 
   clearSession: () =>
     api.delete('/revolut/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on app.revolut.com. */
-  startWebview: () =>
-    api.post<RevolutWebviewStartResponse>('/revolut/webview/start').then(r => r.data),
+  /**
+   * Opens the interactive login: the native OS WebView on Picsou Desktop, the sidecar's remote
+   * browser elsewhere (the viewport sizes its screen).
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<RevolutWebviewStartResponse>('/revolut/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api

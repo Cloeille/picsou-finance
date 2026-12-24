@@ -111,6 +111,7 @@ column	app_user	updated_at	timestamptz
 column	app_user	username	varchar
 column	balance_snapshot	account_id	int8
 column	balance_snapshot	balance	numeric
+column	balance_snapshot	carried_back	bool
 column	balance_snapshot	created_at	timestamptz
 column	balance_snapshot	date	date
 column	balance_snapshot	id	int8
