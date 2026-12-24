@@ -142,7 +142,8 @@ pub fn kept_by_hand(account: &Account, provider: &str) -> bool {
     let kept = account.is_kept_by_hand();
     if kept {
         tracing::info!(
-            "{provider} left an account alone: the member keeps it by hand (member={}; account={})",
+            "{} left an account alone: the member keeps it by hand (member={}; account={})",
+            crate::identity::common::log_safe(provider),
             account.member_id,
             account.id
         );
