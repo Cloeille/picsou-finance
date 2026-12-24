@@ -3350,6 +3350,20 @@ async fn a_missing_rate_does_not_make_a_paid_series_due_again() {
     assert_eq!(all[0]["nextDueDate"], "2026-02-05", "{all}");
 }
 
+impl Ctx {
+    /// The one series of the member: its amount, its due date and the price it left, if any.
+    async fn only_series(&self) -> (Decimal, Value, Value) {
+        let all = self.get("/api/recurring").await;
+        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+        let series = &all[0];
+        (
+            d(&num(&series["expectedAmount"])),
+            series["nextDueDate"].clone(),
+            series["previousAmount"].clone(),
+        )
+    }
+}
+
 /// The bank takes back the rent of December: the next one is due again on 5 December. A payment in
 /// yens to someone else, which has no rate, has nothing to do with it.
 #[tokio::test]
