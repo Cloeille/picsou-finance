@@ -500,17 +500,17 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         .iter()
         .map(|(d, m, t, _)| (d.as_str(), *m, t.as_deref()))
         .collect();
-    // Each recognition restores once: the second identical credit stays plain.
+    // The stored dividend is one of the two identical credits: the other is new, and plain.
     assert_eq!(
         described,
         vec![
-            ("Kept by hand", true, None),
             ("DIVIDENDE", false, Some("DIVIDEND")),
+            ("Kept by hand", true, None),
             ("DIVIDENDE", false, None),
             ("Before the statement", false, None),
         ]
     );
-    assert_eq!(rows[1].3.as_deref(), Some("TTE.PA"));
+    assert_eq!(rows[0].3.as_deref(), Some("TTE.PA"));
     let linked: i64 = picsou::db::query_scalar(
         "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
     )
@@ -724,4 +724,59 @@ async fn a_loan_mapped_from_finary_keeps_its_schedule_before_the_imported_days()
         ],
         "{dates:?}"
     );
+}
+
+#[tokio::test]
+async fn a_category_chosen_by_hand_survives_a_second_file_import() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member = admin_member(&app).await;
+    let checking = manual_account(&app, member, "Current", AccountType::Checking).await;
+    let bytes = xlsx(&[
+        (
+            "Checkings",
+            vec![header(), account_row("Current", 1250.0, "EUR")],
+        ),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row(day(&app, -3).to_string(), "BAKERY", -50.0, "Current"),
+            ],
+        ),
+    ]);
+    let run = || async {
+        let body = preview(&client, &bytes).await.json();
+        let mut mapping = body["suggestedMappings"][0].clone();
+        mapping["action"] = json!("MAP_EXISTING");
+        mapping["targetAccountId"] = json!(checking);
+        let r = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapping]}),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    };
+    run().await;
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM \"transaction\"")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    let categories = client.get("/api/categories").send().await.json();
+    let chosen = categories[3]["id"].as_i64().unwrap();
+    let r = client
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": chosen}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+
+    run().await;
+
+    let after: Vec<(Option<i64>, bool)> =
+        picsou::db::query_as("SELECT category_id, category_manual FROM \"transaction\"")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(after, vec![(Some(chosen), true)]);
 }

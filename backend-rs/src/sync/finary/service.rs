@@ -15,14 +15,14 @@ use super::api::{
 };
 use super::client::{Failure, FinaryClient, OrgContext};
 use super::upstream::{FinaryAccount, Transaction};
-use super::{holdings, matcher, persistence, session};
+use super::{holdings, matcher, session};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::model::{Account, NewTransaction};
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::valuation;
-use crate::ledger::{manual_ledger, members, purchase_history};
+use crate::ledger::{manual_ledger, members, purchase_history, transactions};
 
 const ACCOUNT_CATEGORIES: [&str; 10] = [
     "checkings",
@@ -723,8 +723,8 @@ async fn execute_in(
             for tx in account_txs {
                 rows.push(transaction_row(&account, tx, finary)?);
             }
-            imported_count +=
-                persistence::import_transactions(&mut *conn, account.id, rows, now).await?;
+            transactions::replace_synced(&mut *conn, account.id, &rows, now).await?;
+            imported_count += rows.len();
             manual_ledger::reconstruct_snapshots_from_db(
                 &mut *conn,
                 &account,

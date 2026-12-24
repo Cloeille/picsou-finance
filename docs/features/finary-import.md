@@ -1,6 +1,6 @@
 # Feature: Finary Import
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -243,8 +243,9 @@ POST /api/finary/api-sync/auto
 - **A rebuilt snapshot holds the end-of-day balance.** Both reconstructions walk transactions newest first and record, under a day's date, the running balance before that day's transactions are subtracted (once per day). Subtracting first stored the balance before the day's movements, one day's transactions off on every rebuilt point.
 - **The snapshot rebuild reads the whole stored history.** Loading it from 2000-01-01 only hid older rows: a second import of a file with a transaction before 2000 failed on `UNIQUE (account_id, date)`, and a hand-entered statement before 2000 was neither skipped nor used as the oldest bound.
 - **TOTP must be disabled for background auto-sync**: `autoSync()` passes `null` for TOTP. If 2FA is enabled on the Finary account, auto-sync returns `TOTP_REQUIRED` and the session is flagged. The user must re-authenticate interactively (via the preview endpoint with TOTP). For interactive sync via the frontend button, the TOTP input is shown and the user retries through the preview flow.
-- **Manual transactions survive Finary re-syncs**: `FinaryPersistenceHelper.importTransactions()` calls `deleteByAccountIdAndIsManualFalse()` instead of `deleteByAccountId()`. Manually-added transactions are preserved across any number of re-syncs.
-- **A re-imported row keeps its recurring series**: both imports delete the synced rows and insert them again, so they put `recurring_series_id` back by date, amount and description (`transactions::SeriesLinks`). Without it the series of a visible account looked unlinked, or linked only to a hidden copy, until the next detection.
+- **Manual transactions survive Finary re-syncs**: `transactions::replace_synced` only reads and deletes the rows a sync stored. Manually-added transactions are preserved across any number of re-syncs.
+- **A row Finary still reports is never recreated**: Picsou stores no id for Finary's rows, so both imports find the stored one again by date, amount and label (`transactions::StoredByContent`) and update it in place. It keeps what Finary knows nothing of: its category, chosen by hand or by a rule, its recurring series, its dividend. A row Finary renamed or corrected is a new one, to categorize again.
+- **An import run from the Sync page ends like a sync**: `/execute` and `/auto` call `transfers::after_import` themselves. Since the rows are no longer recreated, the next sync finds nothing new in them and would only pair the transfers of the last 90 days; an account with a second factor has no next sync at all.
 - **TOTP is a query parameter**: The TOTP code is sent as `?totp={code}` on the POST preview request. This avoids body parsing complexity but means the code is visible in server access logs.
 - **Preview tokens expire quickly**: XLSX tokens expire after 30 minutes, API sync tokens after 10 minutes. Users must complete the mapping within that window or re-upload.
 - **A valid TOTP can still be refused with a 403 (#899, open)**: Finary turned on Clerk Protect (its public `GET /v1/environment` lists a `protect_config` loader), and clerk-js 6 knows a `protect_check_required` error, a check a browser passes by running Clerk's script. Picsou does not work around such a check. Whether it is the cause is not confirmed: the log now names Clerk's error codes for each refused step (never the body), and the status of a sign-in that ends without a session.

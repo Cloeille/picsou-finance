@@ -184,7 +184,7 @@ All existing holdings are loaded upfront (one query) to avoid N+1 lookups.
 
 ### Manual transactions survive re-syncs
 
-All sync services (`FinaryPersistenceHelper`, `BoursoSyncService`) now call `transactionRepository.deleteByAccountIdAndIsManualFalse(accountId)` instead of `deleteByAccountId(accountId)`. Manual transactions are preserved across any sync.
+A sync only updates or deletes the rows a sync stored (`is_manual = false`). Manual transactions are preserved across any sync.
 
 ### REST endpoints
 

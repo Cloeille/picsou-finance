@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 
 use super::model::{
     Account, NewTransaction, TRANSACTION_COLUMNS, TRANSACTION_RETURNING, Transaction,
@@ -489,42 +489,6 @@ pub async fn insert<'e>(
     Transaction::from_row(&row)
 }
 
-/// The recurring series of rows an import deletes and inserts again, by date, amount and description.
-/// Each link is restored once.
-pub struct SeriesLinks(HashMap<(NaiveDate, Decimal, String), VecDeque<i64>>);
-
-impl SeriesLinks {
-    pub fn of(deleted: &[Transaction]) -> Self {
-        let mut links: HashMap<_, VecDeque<i64>> = HashMap::new();
-        for row in deleted {
-            if let Some(series) = row.recurring_series_id {
-                links.entry(Self::key(row)).or_default().push_back(series);
-            }
-        }
-        Self(links)
-    }
-
-    pub async fn restore<'e>(
-        &mut self,
-        db: impl DbExec<'e>,
-        mut inserted: Transaction,
-    ) -> sqlx::Result<()> {
-        let series = self
-            .0
-            .get_mut(&Self::key(&inserted))
-            .and_then(VecDeque::pop_front);
-        if series.is_some() {
-            inserted.recurring_series_id = series;
-            update(db, &inserted).await?;
-        }
-        Ok(())
-    }
-
-    fn key(row: &Transaction) -> (NaiveDate, Decimal, String) {
-        (row.date, row.amount.normalize(), row.description.clone())
-    }
-}
-
 pub(crate) const INSERT_BATCH_SIZE: usize = 32;
 
 /// Importers already own the transaction and need no returned rows. Keep input order for
@@ -672,18 +636,84 @@ pub async fn leave_card_copies_out_of_budget(
     Ok(since)
 }
 
-/// Deletes the account's synced rows (all, or dated from a day on), keeping manual ones.
-pub async fn delete_synced_by_account<'e>(
-    db: impl DbExec<'e>,
+/// Stored rows found again by day, amount and label, for a source that names its operations by no id.
+/// A row it still reports is updated where it stands, never deleted and inserted again: its category,
+/// recurring series, recognised dividend or peer loan is the member's, or a later pass's, and the
+/// source knows nothing of it.
+pub struct StoredByContent {
+    rows: HashMap<(NaiveDate, Decimal, String), VecDeque<Transaction>>,
+}
+
+/// The amount is compared at the column's scale, as both engines round it when they store it.
+fn content(date: NaiveDate, amount: Decimal, label: &str) -> (NaiveDate, Decimal, String) {
+    let stored = amount.round_dp_with_strategy(8, RoundingStrategy::MidpointAwayFromZero);
+    (date, stored.normalize(), label.to_owned())
+}
+
+impl StoredByContent {
+    pub fn of(mut stored: Vec<Transaction>) -> Self {
+        // Of identical rows, the one that carries the most is found first: the source may report
+        // fewer of them than before.
+        stored.sort_by_key(|row| {
+            (
+                !row.category_manual,
+                row.tx_type.is_none(),
+                row.category_id.is_none(),
+                row.recurring_series_id.is_none(),
+                row.id,
+            )
+        });
+        let mut rows: HashMap<_, VecDeque<_>> = HashMap::new();
+        for row in stored {
+            rows.entry(content(row.date, row.amount, &row.description))
+                .or_default()
+                .push_back(row);
+        }
+        Self { rows }
+    }
+
+    /// The stored copy of a reported row. Each is taken once.
+    pub fn take(&mut self, date: NaiveDate, amount: Decimal, label: &str) -> Option<Transaction> {
+        self.rows
+            .get_mut(&content(date, amount, label))?
+            .pop_front()
+    }
+
+    /// The rows the source no longer reports.
+    pub fn left(self) -> Vec<Transaction> {
+        self.rows.into_values().flatten().collect()
+    }
+}
+
+/// Makes the account's synced rows those a source without ids reports, all of them: see
+/// [`StoredByContent`]. Manual rows stay.
+pub async fn replace_synced(
+    conn: &mut DbHandle<'_>,
     account_id: i64,
-    from: Option<NaiveDate>,
-) -> sqlx::Result<u64> {
-    Ok(crate::db::query(
-        "DELETE FROM \"transaction\" WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2)",
-    )
-    .bind(account_id)
-    .bind(from)
-    .execute(db)
-    .await?
-    .rows_affected())
+    reported: &[NewTransaction],
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let mut stored =
+        StoredByContent::of(find_synced_by_account(&mut *conn, account_id, None).await?);
+    for row in reported {
+        let Some(mut kept) = stored.take(row.date, row.amount, &row.description) else {
+            insert(&mut *conn, row, now).await?;
+            continue;
+        };
+        if kept.kind != row.kind
+            || kept.category != row.category
+            || kept.native_currency != row.native_currency
+        {
+            kept.kind.clone_from(&row.kind);
+            kept.category.clone_from(&row.category);
+            kept.native_currency.clone_from(&row.native_currency);
+            update_synced(&mut *conn, &kept, kept.category_id).await?;
+        }
+    }
+    let gone: Vec<i64> = stored.left().iter().map(|row| row.id).collect();
+    crate::db::query("DELETE FROM \"transaction\" WHERE id = ANY($1)")
+        .bind(&gone)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }

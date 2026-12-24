@@ -1,21 +1,17 @@
 //! The import part of FinaryPersistenceHelper: the balance history rebuilt from the file's
 //! transactions, and the account's synced transactions replaced by the file's.
 
-use std::collections::{HashMap, VecDeque};
-
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
 
 use super::java_equals_ignore_case;
 use super::parse::{ParsedAccount, ParsedTransaction};
 use crate::error::AppResult;
 use crate::ledger::manual_ledger::{plan_reconstruction, to_eur_or_fail};
-use crate::ledger::model::{NewTransaction, SnapshotSource, Transaction, TransactionType};
+use crate::ledger::model::{NewTransaction, SnapshotSource};
 use crate::ledger::prices::PriceRead;
 use crate::ledger::snapshots::{self, NewSnapshot};
-use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::transactions::{self, SeriesLinks};
+use crate::ledger::transactions;
 
 fn of_account<'a>(
     account: &'a ParsedAccount,
@@ -85,74 +81,25 @@ pub async fn reconstruct_snapshots(
     Ok(plan.inserts.len())
 }
 
-/// DividendReceiptService.Recognition: what a deleted row knew about a dividend.
-struct Recognition {
-    ticker: String,
-    name: Option<String>,
-    category_id: Option<i64>,
-    category_manual: bool,
-}
-
-type RowKey = (NaiveDate, Decimal, String);
-
-fn row_key(date: NaiveDate, amount: Decimal, description: &str) -> RowKey {
-    (date, amount.normalize(), description.to_owned())
-}
-
-/// Recognitions.of: the dividends among the rows about to be deleted, by date, amount and label.
-fn recognitions(deleted: &[Transaction]) -> HashMap<RowKey, VecDeque<Recognition>> {
-    let mut out: HashMap<RowKey, VecDeque<Recognition>> = HashMap::new();
-    for row in deleted {
-        let Some(ticker) = row.ticker.as_deref().filter(|t| !java_is_blank(t)) else {
-            continue;
-        };
-        if row.tx_type != Some(TransactionType::Dividend) {
-            continue;
-        }
-        out.entry(row_key(row.date, row.amount, &row.description))
-            .or_default()
-            .push_back(Recognition {
-                ticker: ticker.to_owned(),
-                name: row.name.clone(),
-                category_id: row.category_id,
-                category_manual: row.category_manual,
-            });
-    }
-    out
-}
-
-/// importTransactions: the account's synced rows are replaced by the file's; manual rows stay.
-/// A file row carries no type, ticker or category, so a recognition always applies in full.
+/// importTransactions: the account's synced rows become the file's; manual rows stay, and so does
+/// what a row the file still holds carried (its category, a recognised dividend).
 pub async fn import_transactions(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     finary: &ParsedAccount,
     all: &[ParsedTransaction],
     now: DateTime<Utc>,
-) -> AppResult<usize> {
-    let deleted = transactions::find_synced_by_account(&mut *conn, account_id, None).await?;
-    let mut recognised = recognitions(&deleted);
-    let mut links = SeriesLinks::of(&deleted);
-    transactions::delete_synced_by_account(&mut *conn, account_id, None).await?;
-    let mut count = 0;
-    for tx in of_account(finary, all) {
-        let mut row = NewTransaction::new(account_id, tx.date, tx.description.clone(), tx.amount);
-        row.kind = Some(tx.kind.clone());
-        row.category = Some(tx.category.clone());
-        row.native_currency = tx.currency.clone();
-        if let Some(previous) = recognised
-            .get_mut(&row_key(tx.date, tx.amount, &tx.description))
-            .and_then(VecDeque::pop_front)
-        {
-            row.tx_type = Some(TransactionType::Dividend);
-            row.ticker = Some(previous.ticker);
-            row.name = previous.name;
-            row.category_id = previous.category_id;
-            row.category_manual = previous.category_manual;
-        }
-        let inserted = transactions::insert(&mut *conn, &row, now).await?;
-        links.restore(&mut *conn, inserted).await?;
-        count += 1;
-    }
-    Ok(count)
+) -> sqlx::Result<usize> {
+    let rows: Vec<NewTransaction> = of_account(finary, all)
+        .map(|tx| {
+            let mut row =
+                NewTransaction::new(account_id, tx.date, tx.description.clone(), tx.amount);
+            row.kind = Some(tx.kind.clone());
+            row.category = Some(tx.category.clone());
+            row.native_currency = tx.currency.clone();
+            row
+        })
+        .collect();
+    transactions::replace_synced(&mut *conn, account_id, &rows, now).await?;
+    Ok(rows.len())
 }
