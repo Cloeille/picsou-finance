@@ -34,7 +34,7 @@ export function CicAccountSelection({ attempt }: { attempt: string }) {
 
   return (
     <Choices
-      key={JSON.stringify([data.bank, data.revision, data.accounts.map(a => a.id)])}
+      key={JSON.stringify([data.bank, data.revision])}
       data={data}
       busy={save.isPending}
       failed={save.isError}
@@ -55,13 +55,18 @@ interface ChoicesProps {
 function Choices({ data, busy, failed, onSave }: ChoicesProps) {
   const { t } = useTranslation()
   const money = useMoney()
-  const [checked, setChecked] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(data.accounts.map(a => [a.id, a.selected])))
-  const choices = data.accounts.map(({ id }) => ({ id, selected: checked[id] ?? false }))
+  const [edits, setEdits] = useState<Record<string, boolean>>({})
+  // Preview expiry removes proposals without changing the revision. Keep edits
+  // to the remaining accounts, but never reuse a removed proposal's approval.
+  const ids = new Set(data.accounts.map(a => a.id))
+  const pending = Object.entries(edits)
+  const retained = pending.filter(([id]) => ids.has(id))
+  if (retained.length !== pending.length) setEdits(Object.fromEntries(retained))
+  const choices = data.accounts.map(({ id, selected }) => ({ id, selected: edits[id] ?? selected }))
   // A pre-upgrade connection can opt in while keeping all of its current accounts.
   const firstSave = data.revision == null
   const beforeFirstImport = !data.accounts.length
-  const changed = firstSave || data.accounts.some(a => checked[a.id] !== a.selected)
+  const changed = firstSave || data.accounts.some(a => (edits[a.id] ?? a.selected) !== a.selected)
   const proposed = data.accounts.some(a => a.isNew)
 
   return (
@@ -90,9 +95,9 @@ function Choices({ data, busy, failed, onSave }: ChoicesProps) {
                   <CheckboxInput
                     label={account.name}
                     description={details || undefined}
-                    value={checked[account.id] ?? false}
+                    value={edits[account.id] ?? account.selected}
                     isDisabled={busy}
-                    onChange={value => setChecked(previous => ({ ...previous, [account.id]: value }))}
+                    onChange={value => setEdits(previous => ({ ...previous, [account.id]: value }))}
                   />
                 </div>
                 <Text weight="semibold" hasTabularNumbers className="ml-auto shrink-0">

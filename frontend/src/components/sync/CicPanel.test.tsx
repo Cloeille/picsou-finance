@@ -240,6 +240,48 @@ describe('CicPanel account selection', () => {
     }
   })
 
+  it('keeps unsaved pauses when a proposal expires and submits only the remaining accounts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      apiGet.mockImplementation(async (url: string) => url === '/cic/selection'
+        ? { data: { ...listing, previewExpiresInMs: 2000 } } : status(true))
+      renderPanel()
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Joint' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Livret' }))
+      await act(() => vi.advanceTimersByTimeAsync(2100))
+      expect(screen.queryByRole('checkbox', { name: 'Livret' })).not.toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: 'Joint' })).not.toBeChecked()
+      save()
+      await waitFor(() => expect(apiPut).toHaveBeenCalledWith('/cic/selection', {
+        bank: listing.bank, revision: listing.revision, accounts: [{ id: 'account-7', selected: false }],
+      }, { skipGlobalErrorRedirect: true }))
+      expect(apiPost).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('forgets removed approvals and resets edits when the bank or revision changes', async () => {
+    const client = new QueryClient()
+    renderPanel(vi.fn(), client)
+    const replace = (next: typeof listing) => act(() => {
+      client.setQueriesData({ queryKey: syncKeys.cicSelection() }, next)
+    })
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Joint' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Livret' }))
+    replace({ ...listing, accounts: listing.accounts.slice(0, 1) })
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(1))
+    replace(listing)
+    expect(await screen.findByRole('checkbox', { name: 'Livret' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Joint' })).not.toBeChecked()
+    replace({ ...listing, revision: 'v2' })
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Joint' })).toBeChecked())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Joint' }))
+    replace({ ...listing, bank: 'CIC', revision: 'v2' })
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Joint' })).toBeChecked())
+    expect(apiPut).not.toHaveBeenCalled()
+  })
+
   it('removes a preview immediately when another tab reports a failed sync', async () => {
     const client = new QueryClient()
     renderPanel(vi.fn(), client)

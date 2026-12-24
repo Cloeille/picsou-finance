@@ -2742,7 +2742,7 @@
         "save": "Enregistrer la sélection",
         "saved": "Sélection enregistrée.",
         "empty": "Aucun compte à sélectionner pour le moment. Lancez une synchronisation pour actualiser la liste.",
-        "changed": "La liste des comptes a changé ou a expiré. Rechargez-la pour vérifier votre sélection.",
+        "changed": "La liste a changé ou a expiré. Rechargez-la pour vérifier votre sélection. Si de nouveaux comptes manquent, relancez la synchronisation.",
         "loadError": "Impossible de charger la liste des comptes. Réessayez.",
         "saveError": "Impossible d’enregistrer votre sélection. Réessayez."
       },

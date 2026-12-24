@@ -2313,7 +2313,7 @@
         "save": "Guardar selección",
         "saved": "Selección guardada.",
         "empty": "Por ahora no hay cuentas para elegir. Sincroniza para actualizar la lista.",
-        "changed": "La lista de cuentas ha cambiado o ha caducado. Vuelve a cargarla para revisar tu selección.",
+        "changed": "La lista ha cambiado o ha caducado. Vuelve a cargarla para revisar tu selección. Si faltan cuentas nuevas, sincroniza de nuevo.",
         "loadError": "No se ha podido cargar la lista de cuentas. Inténtalo de nuevo.",
         "saveError": "No se ha podido guardar tu selección. Inténtalo de nuevo."
       },

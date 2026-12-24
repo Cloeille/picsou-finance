@@ -2742,7 +2742,7 @@
         "save": "Save selection",
         "saved": "Selection saved.",
         "empty": "No accounts to select right now. Sync to refresh the list.",
-        "changed": "The account list has changed or expired. Reload it to review your selection.",
+        "changed": "The account list has changed or expired. Reload it to review your selection. If new accounts are missing, sync again.",
         "loadError": "Could not load the account list. Try again.",
         "saveError": "Could not save your selection. Try again."
       },
