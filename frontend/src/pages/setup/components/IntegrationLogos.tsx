@@ -298,3 +298,13 @@ export const INTEGRATION_LOGOS: Record<IntegrationKey, ComponentType<LogoProps>>
   finary: FinaryLogo,
   crypto: BitcoinLogo,
 }
+
+/** E*TRADE — official arrow/asterisk mark, monochrome for the connector list. */
+export function EtradeLogo({ className }: LogoProps) {
+  return (
+    <svg viewBox="24 0 32 30" fill="currentColor" className={className} aria-hidden="true">
+      <polygon points="55.84 17.87 46.04 17.87 50.94 26.36 45.53 29.48 41.35 22.25 45.69 14.74 41.35 7.23 45.53 0 50.94 3.13 46.04 11.62 55.84 11.62 55.84 17.87" />
+      <polygon points="44.24 14.74 35.73 0 30.31 3.13 35.21 11.62 25.41 11.62 25.41 17.87 35.21 17.87 30.31 26.36 35.73 29.48 44.24 14.74" />
+    </svg>
+  )
+}

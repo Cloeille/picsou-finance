@@ -167,6 +167,11 @@ describe('providerLogoUrl', () => {
     expect(providerLogoUrl('Louve Invest')).toBe('/providers/louve-invest.png')
   })
 
+  it('resolves the provider string the E*TRADE connector writes', () => {
+    expect(providerLogoUrl('E*TRADE')).toBe('/providers/etrade.svg')
+    expect(providerLogoUrl('e*trade')).toBe('/providers/etrade.svg')
+  })
+
   it('resolves the exchange name the backend writes as provider', () => {
     expect(providerLogoUrl('MERIA')).toBe('/exchanges/meria.svg')
   })

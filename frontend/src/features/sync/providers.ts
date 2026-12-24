@@ -11,6 +11,7 @@ import {
   natixisApi,
   premiereBriqueApi,
   corumApi,
+  etradeApi,
   fortuneoApi,
   lbpApi,
   bnpApi,
@@ -24,6 +25,7 @@ import type {
   CorumSessionStatus,
   PremiereBriqueSessionStatus,
   AmexSessionStatus,
+  EtradeSessionStatus,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
 } from '@/types/api'
@@ -101,6 +103,9 @@ const neverInitiated: (vars: Credentials) => Promise<SidecarAuthInitResponse> = 
 
 const neverCompletedAmex: (vars: SecondFactor) => Promise<AmexSessionStatus> = () =>
   Promise.reject(new Error('American Express logs in through the remote browser only'))
+
+const neverCompletedEtrade: (vars: SecondFactor) => Promise<EtradeSessionStatus> = () =>
+  Promise.reject(new Error('E*TRADE logs in through the remote browser only'))
 
 const neverCompleted: (vars: SecondFactor) => Promise<CorumSessionStatus> = () =>
   Promise.reject(new Error('CORUM requires no second factor'))
@@ -222,6 +227,18 @@ export const sidecarProviders = {
     reconnect: () => cicApi.reconnect(),
   },
 
+  etrade: {
+    queryKey: syncKeys.etrade(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    getStatus: () => etradeApi.getStatus(),
+    initiate: neverInitiated,
+    complete: neverCompletedEtrade,
+    sync: () => etradeApi.sync(),
+    clear: () => etradeApi.clearSession(),
+    refreshOnClear: [],
+    settleMutations: true,
+  },
+
   amex: {
     queryKey: syncKeys.amex(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
@@ -336,6 +353,7 @@ export const panelFields = {
   natixis: { otp: [4, 12] },
   sofidy: { otp: [6, 6], loginDigits: 6 },
   amex: {},
+  etrade: {},
   corum: {},
   premiereBrique: {},
 } satisfies Record<PanelProviderId, { otp?: [number, number]; loginDigits?: number }>

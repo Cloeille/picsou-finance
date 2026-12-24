@@ -6,7 +6,7 @@
 
 Account cards on the Accounts page (`/accounts`) previously showed only a flat color swatch as the account's visual identity. Enable Banking's institution search already returns a real bank logo URL (`InstitutionData.logoUrl`) that was captured but never surfaced anywhere in the UI. This feature threads that logo through to the account and displays it as a circular avatar, falling back to the existing color when no logo is available.
 
-Connectors integrated by hand against a single provider have no catalog to ask for a logo, so a second, much smaller source was added: a map of brand assets that ship with the frontend, keyed by `Account.provider`. Meria, Amundi, BoursoBank, La Banque Postale, Trade Republic, CORUM, Natixis Interépargne and Louve Invest are the entries so far.
+Connectors integrated by hand against a single provider have no catalog to ask for a logo, so a second, much smaller source was added: a map of brand assets that ship with the frontend, keyed by `Account.provider`. Meria, Amundi, BoursoBank, La Banque Postale, Trade Republic, CORUM, Natixis Interépargne, Louve Invest, La Première Brique and E*TRADE are the entries so far.
 
 A manual account had neither source for a long while: nothing syncs it, so no connector could be asked, and its `provider` is a free-text field a user types — "Crédit Agricole" matched no bundled brand asset and the card fell back to its color circle. It now borrows the *first* source's catalog: the bank named in the account form can be picked from Enable Banking's institution list, and the server resolves that pick's logo onto the account exactly as it does for a real connection.
 
@@ -20,7 +20,7 @@ There are three logo sources, in priority order:
 
 1. **A bundled asset the account points at** (`Account.logoKey`). Only **on-chain wallets** carry one — the API lets a client swap that key, never attach one to an account that has none, so a crypto *exchange* account can't be given a wallet mark either. It wins over everything else because it is the only source a user chose by hand.
 2. **A provider-supplied URL on the account** (`Account.logoUrl`), from the institution catalog. Three paths write it, all server-side and all through `BankLogoResolver`: a **connected** account inherits it from the requisition it was created under, a **manual** account gets it from the bank named in its form (see [The bank a manual account names](#the-bank-a-manual-account-names)), and a **Banque Populaire** sidecar account gets it from its regional bank's name (see [Banque Populaire accounts](#banque-populaire-accounts)). Only **Enable Banking** supplies that catalog — it's the sole active `BankConnectorPort` implementation that returns logos (see [bank-sync.md](./bank-sync.md)). Powens (disabled, experimental) hardcodes `logoUrl = null`.
-3. **A bundled brand asset**, matched on `Account.provider` when neither of the above applies. Currently `MERIA`, Amundi, BoursoBank, La Banque Postale, Trade Republic, CORUM (its SCPI and CORUM Life accounts alike), Natixis Interépargne and Louve Invest.
+3. **A bundled brand asset**, matched on `Account.provider` when neither of the above applies. Currently `MERIA`, Amundi, BoursoBank, La Banque Postale, Trade Republic, CORUM (its SCPI and CORUM Life accounts alike), Natixis Interépargne, Louve Invest, La Première Brique and `E*TRADE`.
 
 Properties take none of the three: they have no `provider` to key on, no connector to ask, and no logo key of their own, so `AccountCard` marks them with the glyph for their `propertyKind` instead — see [accounts-overview.md](./accounts-overview.md#account-card-anatomy). The kind is picked in the property form, so that mark follows a user choice too, but it is chosen as a property attribute rather than from a logo picker.
 
@@ -93,7 +93,7 @@ The key is the exact string the backend writes as `provider`. For crypto exchang
 
 Assets live under `frontend/public/` (`exchanges/` for crypto, `providers/` otherwise) rather than being imported from `src/assets/` like the app's own logo: a missing file then degrades to the account's color circle — exactly what a logo-less account already shows — instead of failing the build. The trade-off is that a typo'd or missing path is invisible at runtime, so `provider-logos.test.ts` expands `import.meta.glob('../../public/**/*.{svg,png}')` and asserts every mapped path exists on disk.
 
-Nothing is written to the database and no backend change was needed: an existing Meria, Amundi, BoursoBank, Trade Republic, CORUM, Natixis Interépargne or Louve Invest account picks the logo up on the next render, and demo mode gets it for free.
+Nothing is written to the database and no backend change was needed: an existing Meria, Amundi, BoursoBank, Trade Republic, CORUM, Natixis Interépargne, Louve Invest, La Première Brique or E*TRADE account picks the logo up on the next render, and demo mode gets it for free.
 
 ### The wallet logo key
 
@@ -138,6 +138,7 @@ Nothing is written to the database and no backend change was needed: an existing
 - `frontend/public/providers/corum.svg` — CORUM's "R" monogram: the copper `R` path taken verbatim from the wordmark at `https://www.corum.fr/themes/custom/corum_v2/logo.svg` (the same glyph corum.fr ships as its favicon), colour unchanged, with a square `viewBox` padded ~15% around the glyph
 - `frontend/public/providers/natixis-interepargne.svg` — Natixis's brush emblem, the PNG embedded in the saver space's own logo SVG, centred in a padded square
 - `frontend/public/providers/louve-invest.png` — Louve Invest's "lo" mark: the 256px square favicon louveinvest.com ships (`Favicon_RVB 1.png`), unchanged; the white glyph sits well inside the blue square, so the circular avatar crops only background
+- `frontend/public/providers/etrade.svg` — E*TRADE's official wordmark from the E*TRADE logo, centered in a white square so the blue/purple mark stays legible on both themes; the connector catalog reuses the official arrow/asterisk mark in monochrome
 - `frontend/public/wallets/blockchain.svg`, `frontend/public/wallets/ledger.svg` — the two wallet marks
 
 ## Technical choices

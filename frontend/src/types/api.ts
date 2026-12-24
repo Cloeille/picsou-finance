@@ -1715,6 +1715,33 @@ export interface AmexWebviewCancelResponse {
   cancelled: boolean
 }
 
+export type EtradeErrorCode =
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'SESSION_EXPIRED'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+export type EtradeSessionStatus = SidecarSessionStatusOf<EtradeErrorCode>
+
+export interface EtradeWebviewStartResponse {
+  processId: string
+  status: 'WAITING_LOGIN'
+  remoteView?: boolean
+}
+
+export interface EtradeWebviewStatusResponse {
+  status: 'WAITING_LOGIN' | 'FETCHING' | 'SYNCING' | 'DONE' | 'CANCELLED' | 'FAILED'
+  errorCode?: EtradeErrorCode
+  session?: EtradeSessionStatus
+}
+
+export interface EtradeWebviewCancelResponse {
+  cancelled: boolean
+}
+
 export type SofidyErrorCode =
   | 'INVALID_CREDENTIALS'
   | 'MFA_INVALID'

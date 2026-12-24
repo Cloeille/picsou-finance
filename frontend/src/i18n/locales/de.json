@@ -1372,6 +1372,7 @@
       "amundi": "PEE, PEG, PERCO, PER bei Amundi",
       "natixis": "PEE, PERCO, PER bei Natixis Interépargne",
       "amex": "American Express Kreditkarte: Kontostand und Transaktionen",
+      "etrade": "E*TRADE Aktienplan: ESPP- und DRIP-Bestände in Euro bewertet",
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
       "premiereBrique": "Immobilien-Crowdlending bei La Première Brique: Darlehen, Projekte in der Finanzierung und Geldbörse",
@@ -2379,6 +2380,37 @@
         "waiting": "Melde dich im gerade geöffneten American Express-Fenster an…",
         "waitingHint": "Gib deine Zugangsdaten ein und schließe die zweistufige Bestätigung direkt auf der Website von American Express ab. Das Fenster schließt sich automatisch nach der Anmeldung.",
         "fetching": "Angemeldet — Konten werden abgerufen…"
+      }
+    },
+    "etrade": {
+      "title": "E*TRADE Aktienplan",
+      "connect": "Verbinden",
+      "connecting": "Verbindung wird hergestellt…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung in Warteschlange…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "E*TRADE Aktienplan synchronisiert.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre Bestände im E*TRADE-Aktienplan (ESPP- und DRIP-Lose), bewertet in Euro mit Live-Kursen. Die Anmeldung erfolgt über den entfernten Browser; Picsou speichert Ihr Passwort nie.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie.",
+        "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte melden Sie sich erneut an.",
+        "sessionExpired": "Die E*TRADE-Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
+        "portfolioIncomplete": "Der Plan enthält ein Produkt, das Picsou noch nicht importiert. Ihre vorhandenen Daten wurden beibehalten.",
+        "formatChanged": "Das Format des E*TRADE-Aktienplans hat sich geändert. Ihre vorhandenen Daten wurden beibehalten.",
+        "invalidData": "E*TRADE hat inkonsistente Plandaten zurückgegeben. Ihre vorhandenen Daten wurden beibehalten.",
+        "serverError": "E*TRADE ist nicht erreichbar. Bitte versuchen Sie es erneut."
+      },
+      "webview": {
+        "remoteWaiting": "Melden Sie sich im Browser unten an.",
+        "hint": "Melden Sie sich direkt auf dem offiziellen E*TRADE-Aktienplanportal in einem eigenen Fenster an. Picsou sieht Ihre Zugangsdaten nie.",
+        "connect": "Bei E*TRADE anmelden",
+        "reconnect": "E*TRADE erneut verbinden",
+        "waiting": "Melden Sie sich im gerade geöffneten E*TRADE-Fenster an…",
+        "waitingHint": "Geben Sie Ihre Zugangsdaten ein und schließen Sie die Bestätigung direkt auf der E*TRADE-Website ab. Das Fenster schließt sich nach der Anmeldung automatisch.",
+        "fetching": "Angemeldet — Ihr Aktienplan wird abgerufen…"
       }
     },
     "revolut": {

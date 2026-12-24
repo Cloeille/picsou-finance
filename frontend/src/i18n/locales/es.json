@@ -1372,6 +1372,7 @@
       "amundi": "PEE, PEG, PERCO, PER en Amundi",
       "natixis": "PEE, PERCO, PER en Natixis Interépargne",
       "amex": "Tarjeta de crédito American Express: saldo y transacciones",
+      "etrade": "Plan de acciones E*TRADE: posiciones ESPP y DRIP valoradas en euros",
       "corum": "SCPI y seguro de vida CORUM Life: participaciones, valoración y operaciones",
       "sofidy": "Participaciones de SCPI Sofidy, al precio de reembolso",
       "premiereBrique": "Crowdlending inmobiliario de La Première Brique: préstamos, proyectos en financiación y monedero",
@@ -2379,6 +2380,37 @@
         "waiting": "Inicia sesión en la ventana de American Express que se acaba de abrir…",
         "waitingHint": "Introduce tus credenciales y completa la verificación en dos pasos directamente en el sitio de American Express. La ventana se cerrará automáticamente al terminar.",
         "fetching": "Sesión iniciada — recuperando tus cuentas…"
+      }
+    },
+    "etrade": {
+      "title": "Plan de acciones E*TRADE",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Plan de acciones E*TRADE sincronizado.",
+      "clearSession": "Desconectar",
+      "noSession": "Sin sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus posiciones del plan de acciones E*TRADE (lotes ESPP y DRIP), valoradas en euros con precios en vivo. El inicio de sesión se realiza en el navegador remoto; Picsou nunca guarda su contraseña.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Por favor, espere.",
+        "authAttemptExpired": "El intento de inicio de sesión expiró. Vuelva a conectarse.",
+        "sessionExpired": "La sesión de E*TRADE ha expirado. Vuelva a conectarse.",
+        "portfolioIncomplete": "El plan contiene un producto que Picsou aún no importa. Sus datos existentes se han conservado.",
+        "formatChanged": "El formato del plan de acciones E*TRADE ha cambiado. Sus datos existentes se han conservado.",
+        "invalidData": "E*TRADE devolvió datos incoherentes. Sus datos existentes se han conservado.",
+        "serverError": "No se pudo conectar con E*TRADE. Inténtelo de nuevo."
+      },
+      "webview": {
+        "remoteWaiting": "Inicie sesión en el navegador de abajo.",
+        "hint": "Inicie sesión directamente en el portal oficial del plan de acciones E*TRADE en una ventana dedicada. Picsou nunca ve sus credenciales.",
+        "connect": "Iniciar sesión en E*TRADE",
+        "reconnect": "Reconectar E*TRADE",
+        "waiting": "Inicie sesión en la ventana de E*TRADE que acaba de abrirse…",
+        "waitingHint": "Introduzca sus credenciales y complete la verificación directamente en el sitio de E*TRADE. La ventana se cierra automáticamente al iniciar sesión.",
+        "fetching": "Sesión iniciada — obteniendo su plan…"
       }
     },
     "revolut": {

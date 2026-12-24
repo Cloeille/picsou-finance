@@ -32,6 +32,7 @@ import { AmundiPanel } from '@/components/sync/AmundiPanel'
 import { NatixisPanel } from '@/components/sync/NatixisPanel'
 import { FortuneoPanel } from '@/components/sync/FortuneoPanel'
 import { AmexPanel } from '@/components/sync/AmexPanel'
+import { EtradePanel } from '@/components/sync/EtradePanel'
 import { CorumPanel } from '@/components/sync/CorumPanel'
 import { SofidyPanel } from '@/components/sync/SofidyPanel'
 import { PremiereBriquePanel } from '@/components/sync/PremiereBriquePanel'
@@ -73,6 +74,7 @@ const PANEL_STEPS: Partial<Record<AddAccountSourceKey, ComponentType<{ onConnect
   natixis: NatixisPanel,
   fortuneo: FortuneoPanel,
   amex: AmexPanel,
+  etrade: EtradePanel,
   corum: CorumPanel,
   sofidy: SofidyPanel,
   premiereBrique: PremiereBriquePanel,

@@ -113,6 +113,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   CORUM: '/providers/corum.svg',
   'LOUVE INVEST': '/providers/louve-invest.png',
   'LA PREMIÈRE BRIQUE': '/providers/la-premiere-brique.svg',
+  'E*TRADE': '/providers/etrade.svg',
 }
 
 /**

@@ -2010,6 +2010,21 @@ handlers.set(key('GET', '/amex/webview/status/:processId'), () => ({
 handlers.set(key('POST', '/amex/webview/cancel/:processId'), () => ({
   cancelled: true,
 }))
+handlers.set(key('GET', '/etrade/status'), () => ({ ...demoIdleSidecar, webviewLoginSupported: true }))
+handlers.set(key('POST', '/etrade/sync'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/etrade/session'), () => null)
+handlers.set(key('POST', '/etrade/webview/start'), () => ({
+  processId: 'demo-etrade',
+  status: 'WAITING_LOGIN',
+  remoteView: true,
+}))
+handlers.set(key('GET', '/etrade/webview/status/:processId'), () => ({
+  status: 'SYNCING',
+  session: { ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', webviewLoginSupported: true },
+}))
+handlers.set(key('POST', '/etrade/webview/cancel/:processId'), () => ({
+  cancelled: true,
+}))
 handlers.set(key('GET', '/corum/status'), () => demoIdleSidecar)
 handlers.set(key('GET', '/sofidy/status'), () => demoIdleSidecar)
 // La Première Brique — one sign-in call, no second factor: Connect ends on an active session.
