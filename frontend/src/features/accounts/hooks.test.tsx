@@ -439,7 +439,7 @@ describe('usePortfolio', () => {
   }
 
   it('keeps the Groupama fund value in both views without sending its private code to market endpoints', async () => {
-    const ticker = 'GES-FIXTURE'
+    const ticker = 'GES-A1B2C3D4E5F6A1B2C3D4E5F6'
     const account = { ...brokerage, type: 'EMPLOYEE_SAVINGS' }
     const fund = { ticker, quantity: 0, currentPrice: null, currentValueEur: 30 }
     get.mockResolvedValue(account)

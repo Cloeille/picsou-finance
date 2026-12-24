@@ -15,6 +15,7 @@ import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
+import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { ASSET_GROUP_OF } from '@/features/accounts/asset-groups'
 import { GROUP_ICON } from './AccountRow'
 import { PlatformLoanSheet } from '@/components/crowdfunding/PlatformLoanSheet'
@@ -66,7 +67,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
     const query = searchable ? deferredSearch.trim().toLowerCase() : ''
     if (!query) return lines
     return lines.filter((line) =>
-      [line.nameKey ? t(line.nameKey) : line.name, line.ticker ?? '', line.accountName].some((text) =>
+      [line.nameKey ? t(line.nameKey) : line.name, displayTicker(line) ?? '', line.accountName].some((text) =>
         text.toLowerCase().includes(query),
       ),
     )
@@ -164,12 +165,16 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
  * The issuer's or the coin's mark when one is known. Otherwise, as an account without a logo, a
  * neutral disc with the kind of asset: a euro fund's guaranteed capital, or its account's family.
  */
+function displayTicker(line: PortfolioLine) {
+  return isGroupamaFund(line.ticker) ? null : line.ticker
+}
+
 function PositionMark({ line, name }: { line: PortfolioLine; name: string }) {
   const kind = line.isCash ? 'EURO_FUND' : ASSET_GROUP_OF[line.accountType]
   const Glyph = line.isCash ? PiggyBank : GROUP_ICON[ASSET_GROUP_OF[line.accountType]]
   const glyph = <Glyph className="size-5" aria-hidden data-position-mark={kind} />
-  // A euro fund has no issuer, so no mark to look up.
-  if (line.isCash) {
+  // Euro funds and private fund references have no public mark to look up.
+  if (line.isCash || isGroupamaFund(line.ticker)) {
     return (
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
         {glyph}
@@ -208,13 +213,14 @@ function PositionRow({ line, onOpen, loanGainPercent }: {
   const name = line.nameKey ? t(line.nameKey) : line.name
   const quantity = line.quantity > 0 ? money.quantity(formatQuantity(line.quantity)) : null
   // A coin is counted in its own unit ("0,032 BTC"); "0,032 shares" of Bitcoin meant nothing.
-  const inCoins = ASSET_GROUP_OF[line.accountType] === 'CRYPTO' && line.ticker != null
+  const ticker = displayTicker(line)
+  const inCoins = ASSET_GROUP_OF[line.accountType] === 'CRYPTO' && ticker != null
   // A crowdfunding platform's loan: its ticker is an internal key, and its gain is the loan's own
   // (the line's reads 0 by construction, worth the capital it still owes).
   const platformLoan = isPlatformLoanLine(line)
   const gainPercent = platformLoan ? loanGainPercent ?? null : line.pnlPercent
   const what = [
-    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${line.ticker}` : line.ticker,
+    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${ticker}` : ticker,
     line.accountName,
   ]
     .filter(Boolean)

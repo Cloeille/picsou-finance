@@ -143,10 +143,10 @@ describe('HoldingDetailSheet', () => {
   })
 
   it('shows the reported Groupama total without inventing units or looking up the internal identifier', async () => {
-    renderSheet(makeLine({ ticker: 'GES-FIXTURE', isin: null, accountType: 'EMPLOYEE_SAVINGS', quantity: 0, averageBuyIn: null }))
+    renderSheet(makeLine({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', isin: null, accountType: 'EMPLOYEE_SAVINGS', quantity: 0, averageBuyIn: null }))
     expect(await screen.findByText('holdings.totalValue')).toBeInTheDocument()
     expect(screen.queryByText('holdings.unitPrice')).not.toBeInTheDocument()
-    expect(screen.queryByText(/GES-FIXTURE/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/GES-A1B2C3D4E5F6A1B2C3D4E5F6/)).not.toBeInTheDocument()
     expect(screen.queryByText('holdings.chartShows')).not.toBeInTheDocument()
     expect(screen.getByText('holdings.quantity').closest('dt')?.nextElementSibling).toHaveTextContent(/^—$/)
     expect(priceHistory).not.toHaveBeenCalled()

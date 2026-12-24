@@ -79,10 +79,24 @@ function rowFor(ticker: string) {
 }
 
 describe('HoldingsTable sorting', () => {
+  it('keeps a regular symbol starting with GES editable and shows its units', async () => {
+    const ordinary = holding({ ticker: 'GES-ABC', name: 'Example', quantity: 3 })
+    const edit = vi.fn()
+    render(<HoldingsTable holdings={[ordinary]} onEdit={edit} />)
+    const row = rowFor('Example')
+    expect(row.getByText('GES-ABC')).toBeInTheDocument()
+    expect(row.getAllByRole('cell')[1]).toHaveTextContent(/^3$/)
+    const actions = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actions, { button: 0, ctrlKey: false })
+    fireEvent.click(actions)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(edit).toHaveBeenCalledWith(ordinary)
+  })
+
   it('distinguishes an unknown Groupama fund unit count from zero', () => {
-    render(<HoldingsTable holdings={[holding({ ticker: 'GES-FIXTURE', name: 'Fonds A', quantity: 0, currentValueEur: 30 })]} />)
+    render(<HoldingsTable holdings={[holding({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 })]} />)
     const cells = rowFor('Fonds A').getAllByRole('cell')
-    expect(screen.queryByText(/GES-FIXTURE|dashboard\.shares/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/GES-A1B2C3D4E5F6A1B2C3D4E5F6|dashboard\.shares/)).not.toBeInTheDocument()
     expect(cells[1]).toHaveTextContent(/^—$/)
     expect(cells[3]).toHaveTextContent(/^—$/)
     expect(cells[4]).toHaveTextContent(/^30,00 €$/)
