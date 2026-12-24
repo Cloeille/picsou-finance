@@ -155,6 +155,13 @@ class BankTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({a["externalId"] for a in snapshot["accounts"]}), 3)
         self.assertTrue(all(len(a["externalId"]) == 40 for a in snapshot["accounts"]))
 
+    async def test_a_life_insurance_is_listed_as_not_imported_and_the_accounts_still_sync(self):
+        self.fake.synthese_ep_html = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML
+        snapshot = await self.client.accounts(await self.login())
+
+        self.assertEqual([a["kind"] for a in snapshot["accounts"]], ["CURRENT_ACCOUNT", "LIVRET_A", "LEP"])
+        self.assertEqual([c["familyCode"] for c in snapshot["unsupported"]], ["ASSURANCE_VIE"])
+
     async def test_check_distinguishes_a_live_session_from_an_expired_one(self):
         state = await self.login()
         self.assertEqual(await self.client.check(state), bank.CHECK_EXPIRES_IN_SECONDS)
