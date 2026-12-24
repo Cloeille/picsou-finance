@@ -117,6 +117,7 @@ column	balance_snapshot	date	date
 column	balance_snapshot	id	int8
 column	balance_snapshot	invested_amount	numeric
 column	balance_snapshot	native_balance	numeric
+column	balance_snapshot	opening	varchar
 column	balance_snapshot	source	varchar
 column	balance_snapshot	statement_entered_at	timestamptz
 column	budget	category_id	int8

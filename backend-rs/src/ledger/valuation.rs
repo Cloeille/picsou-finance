@@ -1088,9 +1088,10 @@ async fn statement_invested(
     Ok(Some(kept.unwrap_or(balance_eur)))
 }
 
-/// [`upsert_snapshot_from_native`] for a balance a sync read. Without a EUR rate no point is
-/// stored: the amount would stand unconverted on the curve, and no history rebuild would agree with
-/// it, so the past would never be drawn. The next sync, or the daily job, writes the point.
+/// [`upsert_snapshot_from_native`] for a balance a sync read, or one typed on an account that keeps
+/// no statement (a property, a securities account). Without a EUR rate no point is stored: the
+/// amount would stand unconverted on the curve, and no history rebuild would agree with it, so the
+/// past would never be drawn. The next sync, or the daily job, writes the point.
 pub async fn upsert_synced_snapshot(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,

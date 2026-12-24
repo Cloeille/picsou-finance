@@ -2,10 +2,11 @@
 //! anchored on its latest hand-entered statement, and the balance history rebuilt from its
 //! transactions around those statements.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use http::StatusCode;
 use rust_decimal::Decimal;
 
@@ -36,6 +37,13 @@ fn canonical_currency(currency: &str) -> String {
     }
 }
 
+/// The answer to a figure that has to be kept in EUR while its currency has no rate.
+pub fn no_rate(currency: &str) -> AppError {
+    sync_error(format!(
+        "No EUR rate for {currency} -- cannot rebuild the balance history, try again once the rate is available"
+    ))
+}
+
 /// toEurOrFail: a native amount in EUR; a missing rate aborts rather than writing an
 /// unconverted amount as EUR.
 pub async fn to_eur_or_fail(
@@ -53,9 +61,7 @@ pub async fn to_eur_or_fail(
                 "{amount} {currency} is too large to convert to EUR"
             ))
         }),
-        _ => Err(sync_error(format!(
-            "No EUR rate for {currency} -- cannot rebuild the balance history, try again once the rate is available"
-        ))),
+        _ => Err(no_rate(currency)),
     }
 }
 
@@ -173,6 +179,28 @@ pub async fn compute_manual_ledger_balance(
     Ok(anchor_native + after)
 }
 
+/// The days whose rows a balance typed by the member already counts, and when it was typed: they are
+/// stored at that instant, or a file would move that balance a second time. That is the balance the
+/// account was added with, and any other typed on its own day, as the bank shows it at that moment.
+/// One typed for an earlier day may be the figure of that morning, so a file's rows still move it.
+pub async fn counted_days(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    zone: Tz,
+) -> sqlx::Result<HashMap<NaiveDate, DateTime<Utc>>> {
+    // A balance typed meanwhile would not know these rows, nor they it.
+    accounts::lock(&mut *conn, account_id).await?;
+    let stored = snapshots::find_by_account(conn, account_id).await?;
+    let counted = stored.into_iter().filter_map(|s| {
+        // None on a point a bank gave, which became a statement when its account was taken over.
+        let typed_at = s.statement_entered_at?;
+        let that_day = typed_at.with_timezone(&zone).date_naive() == s.date;
+        let counts = s.source == SnapshotSource::Manual && (s.opening.is_some() || that_day);
+        counts.then_some((s.date, typed_at))
+    });
+    Ok(counted.collect())
+}
+
 /// What a rebuild writes: the derived rows to delete, then the rows to insert in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reconstruction {
@@ -185,10 +213,15 @@ pub struct Reconstruction {
 /// (newest first) already in EUR. Each transaction day records its end-of-day balance; MANUAL
 /// rows are never touched, their dates are skipped, and no derived row predates the oldest
 /// statement reached by today (a future statement does not cut the past).
+///
+/// `opening` is the day of the balance the account was added with and what it held in EUR when that
+/// day began. The rows of the days before lead up to that figure, whatever was typed since, so it
+/// cuts nothing.
 pub fn plan_reconstruction(
     current_balance_eur: Decimal,
     ledger_newest_first: &[(NaiveDate, Decimal)],
     stored: &[BalanceSnapshot],
+    opening: Option<(NaiveDate, Decimal)>,
     today: NaiveDate,
 ) -> Reconstruction {
     let manual_dates: HashSet<NaiveDate> = stored
@@ -196,11 +229,20 @@ pub fn plan_reconstruction(
         .filter(|s| s.source == SnapshotSource::Manual)
         .map(|s| s.date)
         .collect();
-    let oldest_manual = manual_dates.iter().filter(|d| **d <= today).min().copied();
+    let oldest_manual = manual_dates
+        .iter()
+        .copied()
+        .filter(|date| *date <= today)
+        .min()
+        .filter(|date| opening.is_none_or(|(day, _)| day != *date));
 
     let mut by_day: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
     let mut running = current_balance_eur;
+    let mut opening = opening;
     for (date, amount_eur) in ledger_newest_first {
+        if let Some((_, held)) = opening.take_if(|(day, _)| *date < *day) {
+            running = held;
+        }
         by_day.entry(*date).or_insert(running);
         running -= *amount_eur;
     }
@@ -236,8 +278,8 @@ pub async fn reconstruct_snapshots_from_db(
     now: DateTime<Utc>,
 ) -> AppResult<usize> {
     accounts::lock(&mut *conn, account.id).await?;
-    let ledger = crate::db::query_as::<(NaiveDate, Decimal, String)>(
-        "SELECT date, amount, native_currency FROM \"transaction\" \
+    let ledger = crate::db::query_as::<(NaiveDate, Decimal, String, DateTime<Utc>)>(
+        "SELECT date, amount, native_currency, created_at FROM \"transaction\" \
          WHERE account_id = $1 ORDER BY date DESC, id DESC",
     )
     .bind(account.id)
@@ -246,11 +288,33 @@ pub async fn reconstruct_snapshots_from_db(
     let current = to_eur_or_fail(prices, account.current_balance, &account.currency).await?;
     let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
     let mut ledger_eur = Vec::with_capacity(ledger.len());
-    for (date, amount, currency) in ledger {
-        ledger_eur.push((date, to_eur_or_fail(prices, amount, &currency).await?));
+    let first = stored.iter().find(|s| s.opening.is_some());
+    // At today's rate, like the rows and the balance the other days are drawn from.
+    let mut opening = match first {
+        Some(first) => {
+            let native = first.native_balance.unwrap_or(account.current_balance);
+            Some((
+                first.date,
+                to_eur_or_fail(prices, native, &account.currency).await?,
+            ))
+        }
+        None => None,
+    };
+    for (date, amount, currency, created_at) in ledger {
+        let eur = to_eur_or_fail(prices, amount, &currency).await?;
+        // Typed again after a row of its day, the figure counts that row.
+        if let (Some(first), Some((day, held))) = (first, &mut opening)
+            && date == *day
+            && first
+                .statement_entered_at
+                .is_some_and(|at| created_at <= at)
+        {
+            *held -= eur;
+        }
+        ledger_eur.push((date, eur));
     }
 
-    let plan = plan_reconstruction(current, &ledger_eur, &stored, today);
+    let plan = plan_reconstruction(current, &ledger_eur, &stored, opening, today);
     if !plan.delete_ids.is_empty() {
         crate::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND id = ANY($2) AND source = 'DERIVED'")
             .bind(account.id)

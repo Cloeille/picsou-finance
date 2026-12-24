@@ -326,6 +326,92 @@ async fn v156_backfills_each_holding_with_the_isin_its_ticker_or_profile_knew() 
 }
 
 #[tokio::test]
+async fn v180_makes_the_balance_typed_with_an_account_its_first_statement() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v180 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == "V180__opening_balance_statements.sql")
+        .expect("V180 is embedded");
+    // Back to the shape before it, then replay the script over existing rows.
+    sqlx::raw_sql("ALTER TABLE balance_snapshot DROP COLUMN opening")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO family_member (id, display_name) VALUES (900, 'Doe');
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id, created_at) VALUES
+                 (1, 'Typed once', 'CHECKING', 'EUR', 1000, TRUE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (2, 'Typed twice', 'SAVINGS', 'EUR', 1200, TRUE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (3, 'Has a row', 'CHECKING', 'EUR', -50, TRUE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (4, 'Has a statement', 'CHECKING', 'EUR', 300, TRUE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (5, 'Loan', 'LOAN', 'EUR', 5000, TRUE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (6, 'From a file', 'CHECKING', 'EUR', 700, TRUE, 900, 'finary_1', '2026-01-02T08:00:00Z'),
+                 (7, 'Synced', 'CHECKING', 'EUR', 800, FALSE, 900, NULL, '2026-01-02T08:00:00Z'),
+                 (8, 'Taken over', 'CHECKING', 'EUR', 900, TRUE, 900, 'bank-1', '2026-01-02T08:00:00Z');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at, statement_entered_at) VALUES
+                 (8, '2026-01-03', 900, 900, 'MANUAL', '2026-01-03T07:00:00Z', '2026-01-03T07:00:00Z'),
+                 (8, '2026-01-04', 950, 950, 'MANUAL', '2026-01-04T07:00:00Z', '2026-01-04T09:00:00Z');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency) VALUES
+                 (3, '2026-01-04', 'Expense', -50, 'EUR');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) VALUES
+                 (1, '2026-01-02', 1000, 1000, 'DERIVED'),
+                 (1, '2026-01-03', 1000, 1000, 'DERIVED'),
+                 (2, '2026-01-02', 1000, 1000, 'DERIVED'),
+                 (2, '2026-01-03', 1200, 1200, 'DERIVED'),
+                 (2, '2026-01-04', 1200, 1200, 'DERIVED'),
+                 (3, '2026-01-04', -50, -50, 'DERIVED'),
+                 (4, '2026-01-02', 300, 300, 'DERIVED'),
+                 (4, '2026-01-03', 300, 300, 'MANUAL'),
+                 (5, '2026-01-02', 5000, 5000, 'DERIVED'),
+                 (6, '2026-01-02', 700, 700, 'DERIVED'),
+                 (7, '2026-01-02', 800, 800, 'DERIVED');"#,
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v180.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let statements: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT s.account_id, s.date::text, TRUNC(s.native_balance)::text FROM balance_snapshot s \
+         JOIN account a ON a.id = s.account_id \
+         WHERE s.source = 'MANUAL' AND s.opening = 'GIVEN' AND s.statement_entered_at = a.created_at \
+         ORDER BY s.account_id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    let statement = |id, date: &str, balance: &str| (id, date.to_owned(), balance.to_owned());
+    assert_eq!(
+        statements,
+        [
+            statement(1, "2026-01-02", "1000"),
+            statement(2, "2026-01-03", "1200"),
+        ]
+    );
+    // The bank gave the first at its sync, the member typed the second over it.
+    let typed: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT date::text, statement_entered_at IS NOT NULL FROM balance_snapshot \
+         WHERE account_id = 8 ORDER BY date",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        typed,
+        [
+            ("2026-01-03".to_owned(), false),
+            ("2026-01-04".to_owned(), true)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn v156_refuses_a_malformed_isin() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;

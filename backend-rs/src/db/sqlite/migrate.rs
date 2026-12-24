@@ -65,6 +65,9 @@ const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
 const V26_RECURRING_SERIES_EDITED: &str =
     include_str!("migrations/V26__recurring_series_edited.sql");
 
+const V27_OPENING_BALANCE_STATEMENTS: &str =
+    include_str!("migrations/V27__opening_balance_statements.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -310,6 +313,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "recurring series edited",
             sql: V26_RECURRING_SERIES_EDITED,
             checksum: sha256_checksum(V26_RECURRING_SERIES_EDITED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "27",
+            description: "opening balance statements",
+            sql: V27_OPENING_BALANCE_STATEMENTS,
+            checksum: sha256_checksum(V27_OPENING_BALANCE_STATEMENTS),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -921,6 +931,75 @@ mod tests {
         })
         .expect("v3 backfill");
         db.verify_schema().expect("schema parity after V3");
+    }
+
+    #[test]
+    fn v27_makes_the_balance_typed_with_an_account_its_first_statement() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..26])?, 26);
+            conn.execute_batch(
+                r#"INSERT INTO family_member (id, display_name, is_managed) VALUES (900, 'Doe', 0);
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id, created_at) VALUES
+                 (1, 'Typed once', 'CHECKING', 'EUR', '1000', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (2, 'Typed twice', 'SAVINGS', 'EUR', '1200', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (3, 'Has a row', 'CHECKING', 'EUR', '-50', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (4, 'Has a statement', 'CHECKING', 'EUR', '300', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (5, 'Loan', 'LOAN', 'EUR', '5000', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (6, 'From a file', 'CHECKING', 'EUR', '700', 1, 900, 'finary_1', '2026-01-02T08:00:00.000000Z'),
+                 (7, 'Synced', 'CHECKING', 'EUR', '800', 0, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (8, 'Taken over', 'CHECKING', 'EUR', '900', 1, 900, 'bank-1', '2026-01-02T08:00:00.000000Z');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at, statement_entered_at) VALUES
+                 (8, '2026-01-03', '900', '900', 'MANUAL', '2026-01-03T07:00:00.000000Z', '2026-01-03T07:00:00.000000Z'),
+                 (8, '2026-01-04', '950', '950', 'MANUAL', '2026-01-04T07:00:00.000000Z', '2026-01-04T09:00:00.000000Z');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency) VALUES
+                 (3, '2026-01-04', 'Expense', '-50', 'EUR');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) VALUES
+                 (1, '2026-01-02', '1000', '1000', 'DERIVED'),
+                 (1, '2026-01-03', '1000', '1000', 'DERIVED'),
+                 (2, '2026-01-02', '1000', '1000', 'DERIVED'),
+                 (2, '2026-01-03', '1200', '1200', 'DERIVED'),
+                 (2, '2026-01-04', '1200', '1200', 'DERIVED'),
+                 (3, '2026-01-04', '-50', '-50', 'DERIVED'),
+                 (4, '2026-01-02', '300', '300', 'DERIVED'),
+                 (4, '2026-01-03', '300', '300', 'MANUAL'),
+                 (5, '2026-01-02', '5000', '5000', 'DERIVED'),
+                 (6, '2026-01-02', '700', '700', 'DERIVED'),
+                 (7, '2026-01-02', '800', '800', 'DERIVED');"#,
+            )?;
+            assert_eq!(migrate_with(conn, &all[..27])?, 1);
+
+            let mut stmt = conn.prepare(
+                "SELECT s.account_id, s.date, s.native_balance FROM balance_snapshot s \
+                 JOIN account a ON a.id = s.account_id \
+                 WHERE s.source = 'MANUAL' AND s.opening = 'GIVEN' AND s.statement_entered_at = a.created_at \
+                 ORDER BY s.account_id",
+            )?;
+            let statements: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            let statement = |id, date: &str, balance: &str| (id, date.to_owned(), balance.to_owned());
+            assert_eq!(
+                statements,
+                [
+                    statement(1, "2026-01-02", "1000"),
+                    statement(2, "2026-01-03", "1200"),
+                ]
+            );
+            // The bank gave the first at its sync, the member typed the second over it.
+            let typed: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM balance_snapshot \
+                 WHERE account_id = 8 AND (statement_entered_at IS NOT NULL) = (date = '2026-01-04')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(typed, 2);
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v27 statements");
+        db.verify_schema().expect("schema parity after V27");
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::model::{Account, NewTransaction};
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::valuation;
-use crate::ledger::{manual_ledger, members, purchase_history, transactions};
+use crate::ledger::{manual_ledger, members, purchase_history, snapshots, transactions};
 
 const ACCOUNT_CATEGORIES: [&str; 10] = [
     "checkings",
@@ -711,6 +711,8 @@ async fn execute_in(
             account = accounts::update(&mut *conn, &account, now).await?;
         }
 
+        // The account shows Finary's balance now, not the one it was added with.
+        snapshots::forget_opening(&mut *conn, account.id, today).await?;
         let account_txs: Vec<&Transaction> = session
             .transactions
             .get(category)

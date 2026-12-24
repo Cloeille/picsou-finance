@@ -167,7 +167,8 @@
    "source": "DERIVED",
    "native_balance": null,
    "statement_entered_at": null,
-   "carried_back": false
+   "carried_back": false,
+   "opening": null
   }
  ],
  "debt": [
