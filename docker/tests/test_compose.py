@@ -295,6 +295,17 @@ class ImageSupplyChainTest(unittest.TestCase):
 
         self.assertEqual(len(bun_images), 1, f"Dockerfile and Dockerfile.demo bun pins drifted: {bun_images}")
 
+    def test_one_variable_picks_the_version_of_the_app_and_every_connector(self):
+        # The app and its connectors speak one version's protocol: a hard-coded tag would leave
+        # one of them behind when an install moves to another channel.
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            images = re.findall(
+                r"(?m)^    image:\s*(ghcr\.io/cloeille/picsou-finance\S*)$", compose_file.read_text(encoding="utf-8"))
+            self.assertGreater(len(images), 10, compose_file.name)
+            for image in images:
+                with self.subTest(file=compose_file.name, image=image):
+                    self.assertTrue(image.endswith(":${PICSOU_TAG:-latest}"))
+
     def test_compose_pins_every_third_party_image_by_version_and_digest(self):
         compose = COMPOSE_FILE.read_text(encoding="utf-8")
         third_party = [

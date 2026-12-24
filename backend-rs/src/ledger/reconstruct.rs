@@ -288,7 +288,7 @@ pub async fn has_drawn_days(
 
 /// A row a reconstruction wrote: DERIVED and written after its day. A sync's point of the day is
 /// DERIVED too, but written on that day.
-fn is_drawn(row: &super::model::BalanceSnapshot, zone: Tz) -> bool {
+pub(crate) fn is_drawn(row: &super::model::BalanceSnapshot, zone: Tz) -> bool {
     row.source == super::model::SnapshotSource::Derived
         && row.created_at.with_timezone(&zone).date_naive() > row.date
 }

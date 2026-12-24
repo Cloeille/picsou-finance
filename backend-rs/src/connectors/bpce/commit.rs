@@ -346,7 +346,8 @@ impl Write<'_> {
         if let Some(rows) = self.rows.get(account_external_id) {
             for id in changed {
                 if let Some(row) = rows.get(id) {
-                    transactions::update(&mut *conn, row).await?;
+                    // `tag` only files rows it read without a category.
+                    transactions::update_synced(&mut *conn, row, None).await?;
                 }
             }
         }
@@ -631,7 +632,7 @@ async fn upsert_transactions(
                 row.date = tx.date;
                 row.description.clone_from(&tx.label);
                 row.amount = tx.amount;
-                transactions::update(&mut *conn, &row).await?
+                transactions::update_synced(&mut *conn, &row, row.category_id).await?
             }
             None => {
                 let mut draft =

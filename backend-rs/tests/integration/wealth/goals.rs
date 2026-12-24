@@ -494,7 +494,7 @@ async fn a_property_carried_back_to_its_purchase_is_no_months_saving() {
     let saved = f
         .admin
         .put(&format!("/api/accounts/{home}/real-estate"))
-        .json(&json!({"purchasePrice": 240000, "purchaseDate": "2017-09-18"}))
+        .json(&json!({"purchasePrice": 240000, "purchaseDate": "2018-01-01"}))
         .send()
         .await;
     assert_eq!(saved.status, 200, "{}", saved.text());

@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -266,7 +266,7 @@ helm upgrade
   (PostgreSQL starts as root and sidecar images declare non-numeric users). The app, migration
   Job and `test-health` pod run as numeric non-root UIDs with `runAsNonRoot`,
   `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`, meeting `restricted` when
-  `postgresql.enabled=false`, `nativeSidecars=true` and browser sidecars are disabled; the app
+  `postgresql.enabled=false`, `nativeSidecars=true` (the default) and browser sidecars are disabled; the app
   pod sets `fsGroup: 1000` with `OnRootMismatch` for `/data`.
 - **Annotation values are quoted** in pod templates: `--set app.podAnnotations.x=1` would
   otherwise send a number, which the API server rejects.

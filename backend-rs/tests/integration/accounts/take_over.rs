@@ -353,6 +353,174 @@ async fn taking_over_a_synced_investment_account_returns_400() {
     );
 }
 
+/// An app where one zloty is worth 0.25 EUR. The server must outlive the test.
+async fn zloty_app() -> (TestApp, wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/PLNEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.25},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.25]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    (app, yahoo)
+}
+
+/// A current account synced on 15 January at 09:30, with the daily points `(date, EUR value)`,
+/// each recorded at 07:00.
+async fn synced_checking(
+    app: &TestApp,
+    uid: &str,
+    currency: &str,
+    held: u32,
+    points: &[(&str, &str)],
+) -> i64 {
+    let me = admin_member(app).await;
+    let req_id = enable_banking_requisition(app, me, &format!("req-{uid}")).await;
+    let id: i64 = picsou::db::query_scalar(&format!(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Compte', 'CHECKING', '{currency}', {held}, false, '#000000', $2, $3, \
+         '2026-01-15T09:30:00Z', '2026-01-01T08:00:00Z', now()) RETURNING id"
+    ))
+    .bind(me)
+    .bind(uid)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    for (date, eur) in points {
+        exec(
+            app,
+            &format!(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+                 VALUES ({id}, '{date}', {eur}, {eur}, '{date}T07:00:00Z', 'DERIVED')"
+            ),
+        )
+        .await;
+    }
+    id
+}
+
+async fn take_over(admin: &picsou::testing::Client, id: i64, currency: &str, held: u32) {
+    let r = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(
+            &json!({"name": "Compte", "type": "CHECKING", "currency": currency,
+                      "isManual": true, "currentBalance": held}),
+        )
+        .send()
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+}
+
+/// The bank sent a deposit and the balance that counts it while no provider gave the rate, so that
+/// day has no point. The day before must not become the statement of the new balance.
+#[tokio::test]
+async fn a_deposit_synced_without_a_rate_counts_once_after_a_take_over() {
+    let (app, _yahoo) = zloty_app().await;
+    let admin = app.login_admin().await;
+    let id = synced_checking(&app, "uid-pln", "PLN", 6000, &[("2026-01-14", "1250")]).await;
+    // Bound, as the app stores it: SQLite compares instants as text.
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) \
+         VALUES ($1, '2026-01-15', 'Virement', 1000, 'PLN', false, $2)",
+    )
+    .bind(id)
+    .bind("2026-01-15T09:30:00Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    take_over(&admin, id, "PLN", 6000).await;
+
+    assert_eq!(balance(&admin, id).await, d("6000"));
+}
+
+/// The case of issue #560 without a rate: the bank lists the account without its balance, so every
+/// sync moves `last_synced_at` alone, and the daily job left no point since 12 January. What the
+/// member entered since the balance was served is not in it.
+#[tokio::test]
+async fn a_deposit_entered_on_a_foreign_account_the_bank_no_longer_serves_counts() {
+    let (app, _yahoo) = zloty_app().await;
+    let admin = app.login_admin().await;
+    for (uid, held, eur, expected) in [
+        ("uid-stale", 5000, "1250", "6000"),
+        ("uid-never-served", 0, "0", "1000"),
+    ] {
+        let points = [("2026-01-10", eur), ("2026-01-11", eur)];
+        let id = synced_checking(&app, uid, "PLN", held, &points).await;
+        deposit(&admin, id, "2026-01-13", 1000).await;
+
+        take_over(&admin, id, "PLN", held).await;
+
+        assert_eq!(balance(&admin, id).await, d(expected), "{uid}");
+    }
+}
+
+/// A card the bank lists without what it owes (only the credit left), so no sync stores a balance
+/// or a point, and the daily job repeats the zero it started from. The member syncs, then switches
+/// the card to manual, before the daily job of that day. The rate is known all along.
+#[tokio::test]
+async fn a_foreign_card_switched_before_the_daily_job_keeps_its_payments() {
+    let (app, _yahoo) = zloty_app().await;
+    let admin = app.login_admin().await;
+    let points = [
+        ("2026-01-12", "0"),
+        ("2026-01-13", "0"),
+        ("2026-01-14", "0"),
+    ];
+    let id = synced_checking(&app, "uid-card", "PLN", 0, &points).await;
+    exec(
+        &app,
+        &format!("UPDATE account SET type = 'CREDIT_CARD' WHERE id = {id}"),
+    )
+    .await;
+    for (date, amount, stored_at) in [
+        ("2026-01-13", "-200", "2026-01-13T06:55:00Z"),
+        ("2026-01-15", "-50", "2026-01-15T09:30:00Z"),
+    ] {
+        picsou::db::query(&format!(
+            "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, is_manual, created_at) \
+             VALUES ($1, '{date}', 'Achat', $2, 'PLN', false, $3)"
+        ))
+        .bind(id)
+        .bind(d(amount))
+        .bind(
+            stored_at
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap(),
+        )
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let switched = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(
+            &json!({"name": "Carte", "type": "CREDIT_CARD", "currency": "PLN",
+                      "isManual": true, "currentBalance": 0}),
+        )
+        .send()
+        .await;
+    assert_eq!(switched.status, StatusCode::OK, "{}", switched.text());
+
+    assert_eq!(balance(&admin, id).await, d("-250"));
+}
+
 #[tokio::test]
 async fn take_over_without_snapshots_and_zero_balance_counts_prior_deposits() {
     let app = TestApp::with_admin().await;

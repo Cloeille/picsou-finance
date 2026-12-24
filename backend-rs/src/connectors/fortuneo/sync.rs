@@ -921,6 +921,7 @@ async fn reconcile_full_history(
                 upserts.push(Upsert::Insert(Box::new(row)));
             }
             Some(mut row) => {
+                let read_category = row.category_id;
                 let recognition = Recognition::of(&row);
                 let was_internal = writer::is_internal(account.account_type, &row);
                 row.date = tx.date;
@@ -944,7 +945,10 @@ async fn reconcile_full_history(
                 } else if was_internal {
                     row.budget_neutral = false;
                 }
-                upserts.push(Upsert::Update(Box::new(row)));
+                upserts.push(Upsert::Update {
+                    row: Box::new(row),
+                    read_category,
+                });
             }
         }
     }

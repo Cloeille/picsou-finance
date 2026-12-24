@@ -822,3 +822,94 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
 
     assert_left_alone(&app, "lbp_1001").await;
 }
+
+/// The member filed a row under the wrong category, and corrects it while a sync that has already
+/// read the row is rewriting the account.
+#[tokio::test]
+async fn a_category_corrected_by_hand_during_a_sync_is_kept() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([
+        tx("op-1", "2026-01-10", "-12.00", "SYNTHETIC SHOP"),
+        tx("op-2", "2026-01-09", "-50.00", "SYNTHETIC STORE"),
+    ]);
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let mut categories = Vec::new();
+    for name in ["Food", "Gifts"] {
+        let created = client
+            .post("/api/categories")
+            .json(&json!({"name": name, "kind": "EXPENSE"}))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+        categories.push(created.json()["id"].as_i64().unwrap());
+    }
+    let (food, gifts) = (categories[0], categories[1]);
+    let store: i64 = picsou::db::query_scalar(
+        "SELECT id FROM \"transaction\" WHERE description = 'SYNTHETIC STORE'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let path = format!("/api/transactions/{store}/category");
+    let filed = client
+        .put(&path)
+        .json(&json!({"categoryId": food}))
+        .send()
+        .await;
+    assert_eq!(filed.status, 204, "{}", filed.text());
+
+    // The sync has read both rows when it waits for the first one.
+    let mut busy = app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET description = description \
+         WHERE description = 'SYNTHETIC SHOP'",
+    )
+    .execute(&mut busy)
+    .await
+    .unwrap();
+    let sqlite = app.state.db.is_sqlite();
+    let corrected = tokio::sync::Notify::new();
+    let (synced, by_hand, ()) = tokio::join!(
+        sync(&app, &client),
+        async {
+            app.wait_for_blocked(1).await;
+            let response = client
+                .put(&path)
+                .json(&json!({"categoryId": gifts}))
+                .send()
+                .await;
+            corrected.notify_one();
+            response
+        },
+        async {
+            if sqlite {
+                // One writer: the member's request waits for this one too.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            } else {
+                corrected.notified().await;
+            }
+            busy.commit().await.unwrap();
+        },
+    );
+    assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
+    assert_eq!(by_hand.status, 204, "{}", by_hand.text());
+
+    let category: Option<i64> =
+        picsou::db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
+            .bind(store)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(category, Some(gifts), "the member's last choice");
+}

@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -217,8 +217,9 @@ modal lists no CMES row there.
 ## Deployment
 
 The `cmes-auth` image is built on `services/base` (target `python`) like the other browserless
-sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. Compose starts it with no
-published port; the backend reaches it at `CMES_AUTH_URL` (default `http://cmes-auth:8001`) with
+sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. It serves only with
+`APP_NATIVE_SIDECARS=false`: by default the app runs the connector itself. Compose starts it with no
+published port; the backend then reaches it at `http://cmes-auth:8001` with
 the shared `APP_SIDECAR_API_KEY`. See `docs/features/docker-deployment.md`.
 
 ## Not covered yet

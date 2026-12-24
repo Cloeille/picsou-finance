@@ -401,7 +401,7 @@ async fn upsert_account(
         account.cash_balance = saved.cash_balance;
     }
     let ctx = SnapshotContext { prices, today, now };
-    valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, data.balance, today).await?;
+    valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, data.balance, today).await?;
     let rows = to_transactions(&data.transactions, &account.currency);
     bank_import::import_provided(
         &mut *conn,

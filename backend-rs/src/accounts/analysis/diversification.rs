@@ -351,11 +351,23 @@ pub async fn diversification(
     };
 
     // A line without a profile of its own is classified like the instrument whose price it
-    // follows (#1034). Aliases are the owner's, as for the valuation, so a shared account reads
-    // its owner's.
+    // follows (#1034). On a ticker the viewer holds on a visible account of theirs, valued or
+    // not, their own alias decides; elsewhere the account owner's, as for the valuation.
+    let own_tickers: BTreeSet<String> = accounts
+        .iter()
+        .filter(|a| {
+            a.member_id == member_id && WealthTier::of(a.account_type) == WealthTier::Equity
+        })
+        .filter_map(|a| batch.holdings.get(&a.id))
+        .flatten()
+        .map(|h| h.ticker.to_uppercase())
+        .collect();
+    let mut own_aliases = price_alias::aliases_of(&mut *conn, member_id).await?;
+    own_aliases.retain(|ticker, _| own_tickers.contains(ticker));
     let mut aliases: HashMap<i64, HashMap<String, String>> = HashMap::new();
     for account in &accounts {
         if WealthTier::of(account.account_type) == WealthTier::Equity
+            && account.member_id != member_id
             && !aliases.contains_key(&account.member_id)
         {
             let owned = price_alias::aliases_of(&mut *conn, account.member_id).await?;
@@ -394,18 +406,14 @@ pub async fn diversification(
             ) {
                 continue;
             }
-            if let Some(target) = aliases
-                .get(&account.member_id)
-                .and_then(|owned| owned.get(&ticker))
-            {
-                // The viewer's own alias wins over a co-owner's, as in the editor of their line.
-                if account.member_id == member_id {
-                    followed.insert(ticker.clone(), target.clone());
-                } else {
-                    followed
-                        .entry(ticker.clone())
-                        .or_insert_with(|| target.clone());
-                }
+            if let Some(target) = own_aliases.get(&ticker).or_else(|| {
+                aliases
+                    .get(&account.member_id)
+                    .and_then(|owned| owned.get(&ticker))
+            }) {
+                followed
+                    .entry(ticker.clone())
+                    .or_insert_with(|| target.clone());
             }
             match value_by_ticker.iter_mut().find(|(t, _)| *t == ticker) {
                 Some((_, v)) => *v += value,

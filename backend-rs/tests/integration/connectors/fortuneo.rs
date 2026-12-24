@@ -2302,3 +2302,72 @@ async fn the_window_fallback_leaves_the_transfers_alone() {
 
     assert_eq!(transfers(&s).await.len(), 1);
 }
+
+/// Another bank's import ends, and pairs the transfers, while Fortuneo is being written. The
+/// transfer was paired long ago, so the pairing has nothing to change.
+#[tokio::test]
+async fn a_pairing_run_during_a_sync_does_not_deadlock_with_it() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let body = json!([
+        checking(
+            "100",
+            vec![
+                tx(Some("first"), &day(today, 1), "ACHAT", "-20"),
+                tx(Some("out"), &day(today, 3), "VIREMENT PEA", "-300"),
+            ]
+        ),
+        pea(
+            vec![],
+            "250",
+            "250",
+            vec![operation(
+                Some("in"),
+                &day(today, 2),
+                "VERSEMENT",
+                "300",
+                None
+            )]
+        )
+    ]);
+    assert_eq!(s.sync(body.clone()).await["syncStatus"], "SUCCESS");
+    let paired = count(
+        &s.app,
+        "SELECT COUNT(*) FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE c.kind = 'TRANSFER'",
+    )
+    .await;
+    assert_eq!(paired, 2, "the first import paired the transfer");
+
+    // Holds the sync, which has taken the member row, before it reaches the transfer.
+    let mut busy = s.app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET description = description WHERE description = 'ACHAT'",
+    )
+    .execute(&mut busy)
+    .await
+    .unwrap();
+    let (synced, pairing, ()) = tokio::join!(
+        s.sync(body),
+        async {
+            s.app.wait_for_blocked(1).await;
+            picsou::ledger::transfers::pair_all(
+                &s.app.state.db,
+                s.member_id,
+                today,
+                s.app.state.clock.now(),
+            )
+            .await
+        },
+        async {
+            s.app.wait_for_blocked(2).await;
+            // Past PostgreSQL's deadlock_timeout (1 s): the pairing has then done its only check,
+            // so the sync is the one PostgreSQL cancels.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            busy.commit().await.unwrap();
+        },
+    );
+
+    assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
+    assert_eq!(pairing.unwrap(), 0);
+}

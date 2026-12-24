@@ -46,6 +46,13 @@ export const CASH_ACCOUNT_TYPES: AccountType[] = [
   'CHECKING', 'SAVINGS', 'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
 ]
 
+/**
+ * A peer loan is kept in euros, so only a row in euros can fund or repay one: a bank can send a
+ * euro account a row in another currency, which the backend refuses.
+ */
+export const isEuroTransaction = (tx: { nativeCurrency?: string | null }): boolean =>
+  !tx.nativeCurrency || tx.nativeCurrency.toUpperCase() === 'EUR'
+
 /** Mirrors `AccountType::is_investment()` on the backend: accounts that accept manual BUY/SELL lines. */
 export const INVESTMENT_ACCOUNT_TYPES: AccountType[] = [
   'PEA', 'COMPTE_TITRES', 'CRYPTO', 'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE',

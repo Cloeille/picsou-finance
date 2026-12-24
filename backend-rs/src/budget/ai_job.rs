@@ -371,8 +371,9 @@ async fn apply_results(
             tx.ai_suggested_category_id = Some(category_id);
             tx.ai_confidence = Some(pct);
         }
-        repo::save_categorization(&state.db, &tx).await?;
-        out.insert(*id, auto);
+        if repo::save_automatic_categorization(&state.db, &tx).await? {
+            out.insert(*id, auto);
+        }
     }
     Ok(out)
 }

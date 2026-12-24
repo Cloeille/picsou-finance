@@ -4840,7 +4840,10 @@
       "install": "Installer",
       "installing": "Installation…",
       "checking": "Vérification…",
-      "checkFailed": "Impossible de vérifier les mises à jour."
+      "checkFailed": "Impossible de vérifier les mises à jour.",
+      "nightly": "Versions nightly",
+      "nightlyHint": "Recevez les nouveautés avant la version stable, avec plus de risques de bugs. Si vous désactivez cette option, Picsou garde sa version actuelle jusqu'à la prochaine version stable.",
+      "nightlyNotSaved": "Le choix n'a pas pu être enregistré."
     }
   }
 }

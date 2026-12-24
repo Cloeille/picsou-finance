@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::model::{AccountType, Debt, ValuationMode};
 use crate::ledger::prices::PriceNeeds;
-use crate::ledger::{access, accounts, liabilities, loans, purchase_history, valuation};
+use crate::ledger::{access, accounts, liabilities, loans, members, purchase_history, valuation};
 
 static ENERGY_CLASS: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new("^[A-G]$").expect("regex"));
@@ -177,8 +177,12 @@ pub async fn update_real_estate(
     }
     prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
+    // Only a first save inserts: a sync may hold a loan of this property, then want the member.
+    if real_estate_of(&mut tx, id).await?.is_none() {
+        members::lock_shared(&mut tx, auth.member_id).await?;
+    }
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     let existing = real_estate_of(&mut tx, id).await?;
     let address_changed = existing.as_ref().is_none_or(|m| {
         m.address != req.address || m.postal_code != req.postal_code || m.city != req.city
@@ -401,7 +405,11 @@ pub async fn update_debt(
     }
     prefetch_rate(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
-    let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+    // Only a first save inserts: a sync may hold the account of a known loan, then want the member.
+    if liabilities::debt_of_account(&mut tx, id).await?.is_none() {
+        members::lock_shared(&mut tx, auth.member_id).await?;
+    }
+    let account = super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     let existing = liabilities::debt_of_account(&mut tx, id).await?;
     // Member-scoped like every lookup here: a request-supplied id never escapes the member.
     let linked = match req.linked_account_id {

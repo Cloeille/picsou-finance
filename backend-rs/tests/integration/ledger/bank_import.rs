@@ -194,7 +194,9 @@ fn row(id: &str, description: Option<&str>) -> TransactionData {
 }
 
 fn stored_row(account: &Account, on: NaiveDate, description: &str, value: &str) -> NewTransaction {
-    NewTransaction::new(account.id, on, description, dec(value))
+    let mut tx = NewTransaction::new(account.id, on, description, dec(value));
+    tx.native_currency = account.currency.clone();
+    tx
 }
 
 fn eb_stored(
@@ -489,13 +491,14 @@ async fn import_for_keeps_a_re_described_copy_sent_with_the_exact_one_in_one_bat
 }
 
 #[tokio::test]
-async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
+async fn import_for_keeps_each_row_in_the_currency_the_bank_reported() {
     let f = Fixture::new().await;
-    for (account_currency, transaction_currency, expected) in [
-        ("EUR", Some("GBP"), 0),
-        ("GBP", None, 0),
-        ("GBP", Some("EUR"), 1),
-        ("EUR", Some("  "), 1),
+    for (account_currency, transaction_currency, expected_currency) in [
+        ("EUR", Some("GBP"), "GBP"),
+        ("GBP", None, "GBP"),
+        ("GBP", Some("EUR"), "EUR"),
+        ("EUR", Some("  "), "EUR"),
+        ("PLN", Some("PLN"), "PLN"),
     ] {
         let account = f
             .account(
@@ -514,14 +517,71 @@ async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
 
         assert_eq!(
             f.import_for(&account, &fetched).await,
-            expected,
+            1,
             "{account_currency}/{transaction_currency:?}"
         );
 
         let rows = f.rows(&account).await;
-        assert_eq!(rows.len(), expected);
-        assert!(rows.iter().all(|r| r.native_currency == "EUR"));
+        assert_eq!(rows.len(), 1, "{account_currency}/{transaction_currency:?}");
+        assert_eq!(
+            rows[0].native_currency, expected_currency,
+            "{account_currency}/{transaction_currency:?}"
+        );
     }
+}
+
+#[tokio::test]
+async fn import_for_matches_content_in_the_same_currency_when_currencies_differ() {
+    let f = Fixture::new().await;
+    for id in [None, Some("eb-currency")] {
+        let account = f.eb_account().await;
+        let usd = tx_data(id, date(), Some(DESCRIPTION), amount(), Some("USD"));
+        assert_eq!(f.import_for(&account, std::slice::from_ref(&usd)).await, 1);
+        let eur = tx_data(id, date(), Some(DESCRIPTION), amount(), Some("EUR"));
+        assert_eq!(f.import_for(&account, &[eur, usd]).await, 1);
+
+        let mut currencies: Vec<String> = f
+            .rows(&account)
+            .await
+            .into_iter()
+            .map(|r| r.native_currency)
+            .collect();
+        currencies.sort();
+        assert_eq!(currencies, ["EUR", "USD"], "{id:?}");
+    }
+}
+
+#[tokio::test]
+async fn import_for_does_not_match_a_re_described_row_in_another_currency() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let long = "PRLV SEPA MERCHANT 1111111111111/MERCHANT 1111111111111 RUM XXXXXXXX";
+    let short = "PRLV SEPA MERCHANT";
+    let usd = tx_data(
+        Some("eb-currency"),
+        date(),
+        Some(long),
+        amount(),
+        Some("USD"),
+    );
+    assert_eq!(f.import_for(&account, &[usd]).await, 1);
+
+    let eur = tx_data(
+        Some("eb-currency"),
+        date(),
+        Some(short),
+        amount(),
+        Some("EUR"),
+    );
+    assert_eq!(f.import_for(&account, &[eur]).await, 1);
+    let mut currencies: Vec<String> = f
+        .rows(&account)
+        .await
+        .into_iter()
+        .map(|r| r.native_currency)
+        .collect();
+    currencies.sort();
+    assert_eq!(currencies, ["EUR", "USD"]);
 }
 
 #[tokio::test]
@@ -546,13 +606,16 @@ async fn import_for_bounds_description_and_hashes_oversized_external_id_determin
     let rows = f.rows(&account).await;
     let inserted = &rows[0];
     let stored_key = inserted.external_transaction_id.clone().unwrap();
-    let expected_key = bank_import::dedup_key(&fetched);
+    let expected_key = bank_import::dedup_key(&fetched, &account.currency);
     assert_eq!(inserted.description, "\u{1FA99}".repeat(255));
     assert_eq!(inserted.description.chars().count(), 255);
     assert!(stored_key.chars().count() <= 128);
     assert!(stored_key.starts_with("id:"));
     assert_eq!(stored_key, expected_key);
-    assert_eq!(bank_import::dedup_key(&fetched), expected_key);
+    assert_eq!(
+        bank_import::dedup_key(&fetched, &account.currency),
+        expected_key
+    );
 
     assert_eq!(f.import_for(&account, &[fetched]).await, 0);
     assert_eq!(f.rows(&account).await.len(), 1);
@@ -891,9 +954,9 @@ fn dedup_key_amounts_equal_after_rounding_to8_decimals_share_the_fingerprint() {
         Some("USD"),
     );
 
-    let key = bank_import::dedup_key(&rounds_to_same);
+    let key = bank_import::dedup_key(&rounds_to_same, "USD");
     assert!(key.starts_with("fp:"));
-    assert_eq!(key, bank_import::dedup_key(&exact));
+    assert_eq!(key, bank_import::dedup_key(&exact, "USD"));
 }
 
 #[test]
@@ -902,8 +965,8 @@ fn dedup_key_amounts_differing_at_the8th_decimal_have_different_fingerprints() {
     let other = tx_data(None, day(), Some("Coffee"), dec("12.34000001"), Some("USD"));
 
     assert_ne!(
-        bank_import::dedup_key(&other),
-        bank_import::dedup_key(&exact)
+        bank_import::dedup_key(&other, "USD"),
+        bank_import::dedup_key(&exact, "USD")
     );
 }
 
@@ -913,8 +976,8 @@ fn dedup_key_negative_zero_shares_the_fingerprint_of_zero() {
     let negative_zero = tx_data(None, day(), Some("Coffee"), dec("-0.00"), Some("USD"));
 
     assert_eq!(
-        bank_import::dedup_key(&negative_zero),
-        bank_import::dedup_key(&zero)
+        bank_import::dedup_key(&negative_zero, "USD"),
+        bank_import::dedup_key(&zero, "USD")
     );
 }
 

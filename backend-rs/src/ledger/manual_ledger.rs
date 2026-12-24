@@ -9,6 +9,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use http::StatusCode;
 use rust_decimal::Decimal;
 
+use super::accounts;
 use super::decimal::{HALF_UP, divide};
 use super::model::{Account, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
@@ -234,6 +235,7 @@ pub async fn reconstruct_snapshots_from_db(
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> AppResult<usize> {
+    accounts::lock(&mut *conn, account.id).await?;
     let ledger = crate::db::query_as::<(NaiveDate, Decimal, String)>(
         "SELECT date, amount, native_currency FROM \"transaction\" \
          WHERE account_id = $1 ORDER BY date DESC, id DESC",
