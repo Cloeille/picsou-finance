@@ -1,6 +1,6 @@
 # Feature: Realized P&L on closed positions
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -17,6 +17,9 @@ order and maintains a **moving-average (PMP) cost basis** per ticker:
 - **BUY**: `costPool += qty·price + fees`, `qtyHeld += qty` (buy fees are part of the cost).
 - **SELL**: `avgCost = costPool / qtyHeld`; `proceeds = qty·price − fees`;
   `realized = proceeds − avgCost·qtySold`; then draw the pool down by `avgCost·qtySold`.
+  A SELL without a unit price has **unknown proceeds**: its quantity and cost still leave the
+  pool, but it emits no closed lot or gain and flags the ticker, instead of booking the full
+  cost as a fabricated loss (used by E*TRADE synthetic lot exits).
 
 This pass is **order-sensitive**: a same-day SELL walked before its BUY sees `held = 0`, costs the
 sale at zero, and reports the full proceeds as realized gain (plus a spurious over-sell warning).
@@ -65,6 +68,9 @@ See ADR [2026-07-11-realized-pnl-average-cost-on-the-fly](../decisions/2026-07-1
 - **`HoldingComputeService` deletes a holding when net qty ≤ 0.** Realized P&L reads the transaction
   stream, so it still computes for a position that no longer has a holding row — that is exactly the
   data this feature recovers.
+- **A synced SELL may carry no price.** E*TRADE records a disappearing or shrinking lot as a
+  synthetic SELL for the missing shares without proceeds; the quantity and cost leave the pool,
+  but the ticker gets a warning and no realized gain/loss is reported.
 - **Open PMP vs realized PMP can differ slightly.** Open holdings use a *global* VWAP over all buys
   (`HoldingComputeService`), while realized P&L uses a *moving* average recomputed at each sell. They
   coincide for a buy-then-sell sequence but diverge on interleaved buy→sell→buy. Accepted; documented
@@ -83,6 +89,8 @@ See ADR [2026-07-11-realized-pnl-average-cost-on-the-fly](../decisions/2026-07-1
   and asserts `findByAccountIdAndTxTypeInOrderByDateAscIdAsc` returns them in insertion order
   (`(date, id)`), consistently across repeated calls.
 - `RealizedPnlSection.test.tsx` — green/red total, hidden when no lots.
+- `a_sale_without_a_price_is_omitted_instead_of_booked_as_a_loss` (backend integration test) —
+  an unpriced SELL reduces the position without reporting a fabricated loss or lot.
 
 ## Links
 

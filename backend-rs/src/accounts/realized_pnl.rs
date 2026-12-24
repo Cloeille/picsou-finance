@@ -109,10 +109,10 @@ pub fn compute(currency: String, stream: &[Transaction]) -> RealizedPnlResponse 
         if let Some(name) = &tx.name {
             latest_name.insert(ticker, name.clone());
         }
-        let price = tx.price_per_unit.unwrap_or_default();
         let fees = tx.fees.unwrap_or_default();
 
         if tx.tx_type == Some(TransactionType::Buy) {
+            let price = tx.price_per_unit.unwrap_or_default();
             *pool.entry(ticker).or_default() += qty * price + fees;
             *held.entry(ticker).or_default() += qty;
             continue;
@@ -132,13 +132,20 @@ pub fn compute(currency: String, stream: &[Transaction]) -> RealizedPnlResponse 
             (true, true) => Decimal::ZERO,
         };
         let cost_out = scale(avg_cost * costed);
-        let proceeds = scale(qty * price - fees);
-        let realized = scale(proceeds - cost_out);
         if over_sell {
             warnings.insert(ticker);
         }
         held.insert(ticker, non_negative(held_qty - qty));
         pool.insert(ticker, non_negative(pool_value - cost_out));
+
+        // A sale without a price has unknown proceeds (E*TRADE's synthetic lot exit): it still
+        // closes the quantity and its cost, but must not be reported as a full-cost loss.
+        let Some(price) = tx.price_per_unit else {
+            warnings.insert(ticker);
+            continue;
+        };
+        let proceeds = scale(qty * price - fees);
+        let realized = scale(proceeds - cost_out);
 
         lots.push(ClosedLot {
             ticker: ticker.to_owned(),
