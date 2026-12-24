@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Gib einen der Wiederherstellungscodes ein, die du beim Aktivieren der Zwei-Faktor-Authentifizierung gespeichert hast.",
     "mfaBackToLogin": "Zurück zur Anmeldung"
   },
+  "christmas": {
+    "snowfall": "Schnee",
+    "stopSnow": "Schnee anhalten",
+    "startSnow": "Schneien lassen",
+    "mode": "Weihnachtsmodus",
+    "modeHint": "Schnee und Geschenke auf der Startseite, ein Tannenbaum im Menü, bis zum 6. Januar.",
+    "bigGift": "Großes Geschenk",
+    "smallGift": "Kleines Geschenk"
+  },
   "dashboard": {
     "title": "Start",
     "netWorth": "Nettovermögen",

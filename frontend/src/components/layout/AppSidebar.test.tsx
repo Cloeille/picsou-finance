@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { FamilyMemberItem } from '@/features/family/api'
 
@@ -281,5 +281,39 @@ describe('AppSidebar privacy toggle', () => {
 
     press(document.body)
     expect(useAppStore.getState().hideAmounts).toBe(false)
+  })
+})
+
+describe('AppSidebar Christmas tree', () => {
+  beforeEach(() => {
+    resetStores()
+    useAppStore.setState({ christmasMode: 'snowing', dismissedWhatsNewVersion: null })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 16, 10))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stands in the menu in season, and stays once the release card is closed', () => {
+    renderSidebar()
+    expect(screen.getByTestId('christmas-tree')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'whatsNew.dismiss' }))
+    expect(screen.getByTestId('christmas-tree')).toBeInTheDocument()
+  })
+
+  it('goes with the mode, which a reload keeps, and with the season', () => {
+    useAppStore.getState().setChristmasMode('off')
+    renderSidebar()
+    expect(screen.queryByTestId('christmas-tree')).not.toBeInTheDocument()
+    // `partialize` again: left out of it, the mode would come back with every reload.
+    expect(JSON.parse(localStorage.getItem('picsou-app') ?? '{}').state.christmasMode).toBe('off')
+
+    useAppStore.setState({ christmasMode: 'snowing' })
+    vi.setSystemTime(new Date(2027, 1, 10, 10))
+    renderSidebar()
+    expect(screen.queryByTestId('christmas-tree')).not.toBeInTheDocument()
   })
 })

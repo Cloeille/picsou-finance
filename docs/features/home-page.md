@@ -1,6 +1,6 @@
 # Feature: Home page
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -136,3 +136,5 @@ goalSummaries ─► GoalsCard          liabilities ─► LiabilitiesCard
 
 - Related ADR: [Astryx redesign](../decisions/2026-12-16-astryx-redesign.md)
 - Related: [dashboard-time-range-isolation.md](./dashboard-time-range-isolation.md)
+- Related: [christmas-mode.md](./christmas-mode.md) — the snow, its button in the header and the
+  presents, from 1 December to 6 January
