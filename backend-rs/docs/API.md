@@ -2773,6 +2773,9 @@ of new proposals. A server restart discards them. Existing choices persist.
 
 Return the bank, the revision if supplied and every offered id once with its selection. Treat ids
 as opaque and local to this listing. Saving does not contact the bank.
+If the first list has no accounts and no revision, send `"accounts": []` without a revision
+to require approval before the first successful import. The server verifies that the list is
+still empty and that approval has not already been enabled.
 
 ```json
 {

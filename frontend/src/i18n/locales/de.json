@@ -2305,6 +2305,8 @@
         "title": "Konten zur Synchronisierung",
         "hint": "Wählen Sie ein Konto ab, um es auszublenden und die Synchronisierung zu pausieren. Beim erneuten Auswählen bleibt sein Verlauf erhalten.",
         "firstSave": "Speichern Sie Ihre Auswahl, damit Picsou neue Konten nur mit Ihrer Zustimmung hinzufügt.",
+        "beforeFirstImport": "Aktivieren Sie vor der nächsten Synchronisierung die Kontoauswahl, um selbst zu entscheiden, welche Konten hinzugefügt werden.",
+        "enable": "Kontoauswahl aktivieren",
         "preview": "Nach der Synchronisierung haben Sie 10 Minuten Zeit, neue Konten auszuwählen.",
         "new": "Neu",
         "paused": "Pausiert",

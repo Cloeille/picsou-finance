@@ -2734,6 +2734,8 @@
         "title": "Comptes à synchroniser",
         "hint": "Décochez un compte pour le masquer et suspendre sa synchronisation. Vous pouvez le recocher sans perdre son historique.",
         "firstSave": "Enregistrez votre sélection pour que Picsou vous demande votre accord avant tout nouvel ajout.",
+        "beforeFirstImport": "Activez la sélection avant la prochaine synchronisation pour choisir les comptes à ajouter.",
+        "enable": "Activer la sélection",
         "preview": "Vous avez 10 minutes après la synchronisation pour cocher les nouveaux comptes à ajouter.",
         "new": "Nouveau",
         "paused": "En pause",

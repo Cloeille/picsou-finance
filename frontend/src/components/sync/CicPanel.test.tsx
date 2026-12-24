@@ -117,6 +117,25 @@ describe('CicPanel account selection', () => {
     expect(apiPost).not.toHaveBeenCalled()
   })
 
+  it('enables selection before the first successful listing without contacting the bank', async () => {
+    let enabled = false
+    apiGet.mockImplementation(async (url: string) => url === '/cic/selection'
+      ? { data: { bank: listing.bank, accounts: [], revision: enabled ? 'v1' : undefined } }
+      : status(true))
+    apiPut.mockImplementationOnce(async () => {
+      enabled = true
+      return { data: null }
+    })
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.cic.selection.enable' }))
+    expect(await screen.findByText('sync.cic.selection.empty')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.cic.selection.enable' })).not.toBeInTheDocument()
+    expect(apiPut).toHaveBeenCalledWith('/cic/selection', {
+      bank: listing.bank, accounts: [],
+    }, { skipGlobalErrorRedirect: true })
+    expect(apiPost).not.toHaveBeenCalled()
+  })
+
   it('lets an existing connection keep every current account while opting into confirmation', async () => {
     apiGet.mockImplementation(async (url: string) => url === '/cic/selection'
       ? { data: { bank: listing.bank, accounts: [

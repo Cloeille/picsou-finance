@@ -309,7 +309,11 @@ struct Decision {
 
 impl Validate for Selection {
     fn validate(&self, errors: &mut Errors) {
-        errors.not_empty("accounts", Some(&self.accounts));
+        // An existing connection can opt in before its first successful listing.
+        // Save checks the exact set of accounts under the session lock.
+        if self.revision.is_some() {
+            errors.not_empty("accounts", Some(&self.accounts));
+        }
         if Site::parse(Some(&self.bank)).is_none() {
             let message = errors.default_message("Unknown bank", "Banque inconnue");
             errors.add("bank", message);

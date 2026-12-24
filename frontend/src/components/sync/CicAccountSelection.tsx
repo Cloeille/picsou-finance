@@ -28,7 +28,9 @@ export function CicAccountSelection({ attempt }: { attempt: string }) {
     )
   }
   if (!data) return null
-  if (!data.accounts.length) return <ConnectorNote>{t('sync.cic.selection.empty')}</ConnectorNote>
+  if (!data.accounts.length && data.revision != null) {
+    return <ConnectorNote>{t('sync.cic.selection.empty')}</ConnectorNote>
+  }
 
   return (
     <Choices
@@ -58,6 +60,7 @@ function Choices({ data, busy, failed, onSave }: ChoicesProps) {
   const choices = data.accounts.map(({ id }) => ({ id, selected: checked[id] ?? false }))
   // A pre-upgrade connection can opt in while keeping all of its current accounts.
   const firstSave = data.revision == null
+  const beforeFirstImport = !data.accounts.length
   const changed = firstSave || data.accounts.some(a => checked[a.id] !== a.selected)
   const proposed = data.accounts.some(a => a.isNew)
 
@@ -67,37 +70,42 @@ function Choices({ data, busy, failed, onSave }: ChoicesProps) {
         <Text as="h3" weight="semibold">
           {t('sync.cic.selection.title')} · {data.bank === 'CREDIT_MUTUEL' ? 'Crédit Mutuel' : 'CIC'}
         </Text>
-        <ConnectorNote>{t('sync.cic.selection.hint')}</ConnectorNote>
-        {firstSave && <ConnectorNote>{t('sync.cic.selection.firstSave')}</ConnectorNote>}
+        <ConnectorNote>
+          {beforeFirstImport ? t('sync.cic.selection.beforeFirstImport') : t('sync.cic.selection.hint')}
+        </ConnectorNote>
+        {firstSave && !beforeFirstImport && <ConnectorNote>{t('sync.cic.selection.firstSave')}</ConnectorNote>}
         {proposed && <ConnectorNote>{t('sync.cic.selection.preview')}</ConnectorNote>}
       </div>
-      <ul className="flex flex-col divide-y divide-border">
-        {data.accounts.map(account => {
-          const suffix = account.lastFour && !money.hidden ? `••••\u00a0${account.lastFour}` : ''
-          const status = account.isNew
-            ? t('sync.cic.selection.new')
-            : !account.selected ? t('sync.cic.selection.paused') : ''
-          const details = [suffix, status].filter(Boolean).join(' · ')
-          return (
-            <li key={account.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
-              <div className="min-w-0 flex-1 basis-32 wrap-anywhere">
-                <CheckboxInput
-                  label={account.name}
-                  description={details || undefined}
-                  value={checked[account.id] ?? false}
-                  isDisabled={busy}
-                  onChange={value => setChecked(previous => ({ ...previous, [account.id]: value }))}
-                />
-              </div>
-              <Text weight="semibold" hasTabularNumbers className="ml-auto shrink-0">
-                {money.amount(account.balanceEur, 'EUR')}
-              </Text>
-            </li>
-          )
-        })}
-      </ul>
+      {!beforeFirstImport && (
+        <ul className="flex flex-col divide-y divide-border">
+          {data.accounts.map(account => {
+            const suffix = account.lastFour && !money.hidden ? `••••\u00a0${account.lastFour}` : ''
+            const status = account.isNew
+              ? t('sync.cic.selection.new')
+              : !account.selected ? t('sync.cic.selection.paused') : ''
+            const details = [suffix, status].filter(Boolean).join(' · ')
+            return (
+              <li key={account.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
+                <div className="min-w-0 flex-1 basis-32 wrap-anywhere">
+                  <CheckboxInput
+                    label={account.name}
+                    description={details || undefined}
+                    value={checked[account.id] ?? false}
+                    isDisabled={busy}
+                    onChange={value => setChecked(previous => ({ ...previous, [account.id]: value }))}
+                  />
+                </div>
+                <Text weight="semibold" hasTabularNumbers className="ml-auto shrink-0">
+                  {money.amount(account.balanceEur, 'EUR')}
+                </Text>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {failed && <FieldStatus type="error" variant="detached" message={t('sync.cic.selection.saveError')} />}
-      <Button type="button" variant="primary" label={t('sync.cic.selection.save')}
+      <Button type="button" variant="primary"
+        label={beforeFirstImport ? t('sync.cic.selection.enable') : t('sync.cic.selection.save')}
         isDisabled={!changed || busy} isLoading={busy} onClick={() => onSave(choices)} />
     </ConnectorSection>
   )

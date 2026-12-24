@@ -2734,6 +2734,8 @@
         "title": "Accounts to sync",
         "hint": "Uncheck an account to hide it and pause syncing. You can tick it again without losing its history.",
         "firstSave": "Save your selection to require approval before Picsou adds any new accounts.",
+        "beforeFirstImport": "Enable account selection before the next sync to choose which accounts to add.",
+        "enable": "Enable account selection",
         "preview": "After a sync you have 10 minutes to tick the new accounts you want to add.",
         "new": "New",
         "paused": "Paused",

@@ -57,6 +57,7 @@ async fn the_first_selection_omits_absent_fields_and_accepts_unchanged_accounts(
     let item = &view["accounts"][0];
     assert!(item.get("lastFour").is_none());
     assert_eq!(item["selected"], true);
+    conflict(&client, &json!({"bank":"CIC","accounts":[]})).await;
     let payload = json!({"bank":"CIC","accounts":[{"id":item["id"],"selected":true}]});
     assert_eq!(
         client.put(SELECTION).json(&payload).send().await.status,
@@ -66,6 +67,37 @@ async fn the_first_selection_omits_absent_fields_and_accepts_unchanged_accounts(
     conflict(&client, &payload).await;
     assert_eq!(saved(&app, id).await, before);
     assert!(bank.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_existing_connection_can_opt_in_after_a_failed_first_listing() {
+    let bank = MockServer::start().await;
+    let app = app_with_sidecar(URL, &bank).await;
+    let (client, id) = admin(&app).await;
+    store_with_credentials(&app, id, "s").await;
+    answer(&bank, "/accounts/listing", listing(vec![], &["CHECKING"])).await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["syncStatus"], "FAILED");
+
+    let view = choices(&client).await;
+    assert!(view.get("revision").is_none());
+    assert_eq!(view["accounts"], json!([]));
+    let payload = select(&view, &[]);
+    let requests = bank.received_requests().await.unwrap().len();
+    assert_eq!(
+        client.put(SELECTION).json(&payload).send().await.status,
+        204
+    );
+    conflict(&client, &payload).await;
+    assert_eq!(bank.received_requests().await.unwrap().len(), requests);
+
+    refresh(&bank, &app, &client, vec![current("12340001", "10")]).await;
+    let preview = choices(&client).await;
+    assert!(preview["revision"].is_string());
+    assert_eq!(preview["accounts"][0]["isNew"], true);
+    assert_eq!(preview["accounts"][0]["selected"], false);
+    assert!(saved(&app, id).await.is_empty());
 }
 
 #[tokio::test]

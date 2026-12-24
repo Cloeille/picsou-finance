@@ -227,6 +227,8 @@ The bank supplies the whole page. The choice controls what Picsou imports.
   The first successful listing offers new accounts unchecked. Check the ones to add
   and save. Their first snapshots use the listing date. No bank request is made on save.
 - Existing connections keep syncing as before until the first save or a new web login.
+  If the first listing failed and no accounts have been imported yet, enable account
+  selection on the bank tab before retrying. The next sync will offer accounts for review.
   Accounts already tracked are checked, including manually hidden ones. Saving the
   unchanged list also turns on approval for future additions. Reconnecting with stored
   credentials preserves the setting. Older API clients cannot turn it off.

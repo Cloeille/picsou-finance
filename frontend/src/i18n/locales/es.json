@@ -2305,6 +2305,8 @@
         "title": "Cuentas que se sincronizarán",
         "hint": "Desmarca una cuenta para ocultarla y pausar la sincronización. Puedes volver a marcarla sin perder el historial.",
         "firstSave": "Guarda tu selección para que Picsou te pida permiso antes de añadir cuentas nuevas.",
+        "beforeFirstImport": "Activa la selección antes de la próxima sincronización para elegir qué cuentas añadir.",
+        "enable": "Activar la selección",
         "preview": "Después de sincronizar tienes 10 minutos para marcar las cuentas nuevas que quieres añadir.",
         "new": "Nueva",
         "paused": "En pausa",
