@@ -435,6 +435,18 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"useradd -r -u 999 -g revoauth .*revoauth")
         self.assertRegex(dockerfile, r"(?m)^USER revoauth$")
 
+    def test_every_sidecar_is_probed_on_the_port_it_listens_on(self):
+        # The health check of the shared base probes 8001 unless the image sets SIDECAR_PORT.
+        dockerfiles = sorted(ROOT.glob("services/*-auth/Dockerfile"))
+        self.assertGreater(len(dockerfiles), 10)
+        for path in dockerfiles:
+            with self.subTest(sidecar=path.parent.name):
+                text = path.read_text(encoding="utf-8")
+                probed = re.search(r"\bSIDECAR_PORT=(\d+)", text)
+                # Without `--port`, the sidecar starts through entrypoint.sh, which reads SIDECAR_PORT.
+                listened = re.search(r'"--port", "(\d+)"', text) or probed
+                self.assertEqual(probed.group(1) if probed else "8001", listened.group(1) if listened else None)
+
     def test_camoufox_sidecars_also_run_on_a_native_arm64_runner(self):
         # A native runner proves the image contains an ARM Firefox binary; QEMU can
         # build the manifest but cannot provide this runtime guarantee.
