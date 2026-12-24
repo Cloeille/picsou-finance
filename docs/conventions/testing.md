@@ -78,6 +78,9 @@ shape. A golden only changes when the contract is meant to change.
 ## Frontend tests
 
 - **Tools:** Vitest with Testing Library (`frontend/vitest.config.ts`), and Playwright against demo mode (`frontend/playwright.config.ts`).
+- **Production build:** `frontend/e2e-build/` opens the bundle itself (`frontend/playwright.build.config.ts`),
+  and `make test-e2e` runs it after the main suite. That suite uses the dev server, so it cannot see
+  chunks that load in the wrong order.
 - **Page readiness:** `waitForURL` only confirms navigation. Lazy routes can still
   render nothing during the delayed `RouteFallback`, and data can still be loading.
   Use retrying assertions on the expected page content before reading the DOM.

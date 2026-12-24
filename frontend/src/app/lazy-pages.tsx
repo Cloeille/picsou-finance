@@ -8,7 +8,7 @@ import * as preloadable from './preloadable'
 // component declarations here — a file that exports only components — satisfies
 // react-refresh/only-export-components for both files.
 
-// A visitor without a session lands here first, so the form must not wait for the 300 ms React keeps
+// The first page of a visitor without a session, so the form must not wait for the 300 ms React keeps
 // a Suspense fallback on screen.
 export const LoginPage = preloadable.lazy(() =>
   import('@/pages/login/LoginPage').then((m) => ({ default: m.LoginPage }))

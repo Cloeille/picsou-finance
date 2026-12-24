@@ -145,10 +145,16 @@ Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `f
 
 - `vite.config.ts` puts everything the entry imports statically into one `initial` chunk; each lazy page
   keeps its own. Without it the build spreads those modules over about 145 files, which a browser fetches
-  six at a time over HTTP/1.1, the protocol of an install without a reverse proxy. Keep a single group:
-  separate groups for dependencies and app code import each other, and the page crashes at startup. The
-  cost: any change to that code makes a returning browser download the whole chunk again after an update.
-  `scripts/bundle-budget.mjs` caps the size of the first load and its number of files.
+  six at a time over HTTP/1.1, the protocol of an install without a reverse proxy.
+  - The cost comes after an update. The chunk changes with every release, and so does the name of each
+    lazy page that imports it: from 1.3.15 to 1.3.16, a returning browser downloads 853 kB again to open
+    the dashboard, against 417 kB with the scattered files. The sign-in form then shows sooner on a
+    local network, at the same time at 30 Mbit/s and about 0.2 s later at 10 Mbit/s.
+  - A separate group for the libraries does not lower that cost: tree shaking changes their file whenever
+    the app uses one more icon or component. Cutting a group with `maxSize` makes its pieces import each
+    other, and the page crashes at startup.
+  - `scripts/bundle-budget.mjs` caps the size of the first load and its number of files. `e2e-build/` opens
+    the production build in a browser: the other end-to-end tests use the dev server, which has no chunks.
 - The browser entry point imports `RouterProvider` from `react-router/dom`, which wires in `ReactDOM.flushSync`
   automatically. Use it instead of a custom callback adapter so synchronous router updates preserve the
   callback's return value required by v8.

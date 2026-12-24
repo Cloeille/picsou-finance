@@ -138,9 +138,11 @@ and Budget tabs. Hover, focus or touch can prepare a page without mounting it or
 financial data. Save-Data skips these preloads. The dashboard keeps its existing boot preload.
 Other top-level routes keep their normal React.lazy transitions.
 
-The sign-in page uses the same loader. A visitor without a session lands on it from a full page
-load, where React.lazy kept the fallback on screen for 300 ms after the code had arrived. The boot
-prefetch (`app/boot-prefetch.ts`) also requests its code while the session is being checked.
+The sign-in page uses the same loader: React.lazy kept the fallback on screen for 300 ms after the
+code had arrived. A visitor without a session gets there from any address, once the server has
+refused the session. The boot prefetch (`app/boot-prefetch.ts`) therefore requests the page's code
+while the session is being checked, whatever the address. A signed-in member who opens a new tab
+downloads it for nothing, about 30 kB once per release.
 
 `app/preloadable.tsx` shares one import per page. A prepared page renders on its first commit.
 On a direct visit, the page displays the delayed `RouteFallback` while the import resolves.

@@ -129,8 +129,10 @@ export default defineConfig(({ command }) => {
             // Every module the entry imports statically goes into one file. The default gives each
             // set of routes sharing a module its own chunk: about 145 small files, all needed
             // before the first paint, that a browser fetches six at a time over HTTP/1.1. Lazy
-            // routes keep their own chunks. Keep a single group: split into dependencies and app
-            // code, the two files import each other and the page crashes at startup.
+            // routes keep their own chunks. A second group for the libraries saves nothing after
+            // an update: tree shaking changes that file whenever the app uses one more icon or
+            // component. Never cut a group with `maxSize`: its pieces import each other and the
+            // page crashes at startup, which only e2e-build/ would notice.
             groups: [{ name: 'initial', tags: ['$initial'] }],
           },
         },
