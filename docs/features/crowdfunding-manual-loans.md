@@ -4,7 +4,7 @@
 
 ## Context
 
-A crowdfunding platform Picsou has no connector for (Maclear, 8lends, Mintos…) could only be a
+A crowdfunding platform Picsou has no connector for could only be a
 `CROWDFUNDING` account with a value typed by hand: its loans, rates and schedules had nowhere to go.
 A member now records each loan by hand in such an account; Picsou generates its schedule and the
 member marks the instalments paid. Agreed scope: issue #1495.
@@ -18,7 +18,7 @@ repayments read them like any other loan. No migration: `provider` carries no CH
 
 - **Only in an account no connector imports into**: a `CROWDFUNDING` account that is manual, has
   never been synced and holds no imported loan. Its `provider` is the platform's name as the
-  member typed it (`8lends`), not a connector: it is not checked. An import rewrites its account's
+  member typed it, not a connector: it is not checked. An import rewrites its account's
   lines and judges its loans `stale` by its last run, so the two never mix: the backend refuses a
   manual loan anywhere else (400), and refuses to edit, mark or delete an imported loan.
 - **Terms → schedule** (`ledger::crowdfunding_schedule`): name, amount invested, annual rate in
@@ -29,7 +29,7 @@ repayments read them like any other loan. No migration: `provider` carries no CH
     after the start, the last one at maturity (moved to it when the term is not whole months). The
     last instalment takes the capital left, so the capital always adds up to the amount invested.
     A term giving a single instalment is refused: it would read back as a bullet loan.
-  - `MONTHLY_INTEREST` (8lends, most consumer-loan platforms): the interest on the whole capital
+  - `MONTHLY_INTEREST` (most consumer-loan platforms): the interest on the whole capital
     every month (annual rate ÷ 12), on the same dates, and the capital with the last instalment.
   - The bonus is paid with the last instalment (`bonus_eur`), counted as interest as for any loan.
 - **Paid on its due date, without being marked**: the platform pays on its own, so every read
