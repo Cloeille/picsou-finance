@@ -197,6 +197,25 @@ async fn an_account_the_replay_does_not_draw_has_no_gap() {
     }
 }
 
+/// The past of an account a source outside Picsou writes (#1264) is what that source states: no
+/// rebuild draws it, so the same trades name no line.
+#[tokio::test]
+async fn a_pushed_account_has_no_gap() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = account_with_unpriced_lines(&app, alice).await;
+    let url = format!("/api/accounts/{cto}/history-gaps");
+    assert_eq!(gaps(&get_json(&client, &url).await).len(), 2);
+
+    sql(
+        &app,
+        &format!("UPDATE account SET external_account_id = 'ext_my-club_cto' WHERE id = {cto}"),
+    )
+    .await;
+
+    assert_eq!(get_json(&client, &url).await, json!([]));
+}
+
 #[tokio::test]
 async fn following_a_price_settles_the_gap_and_draws_the_days() {
     let app = TestApp::with_admin().await;
