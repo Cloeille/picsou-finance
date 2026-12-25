@@ -1824,12 +1824,21 @@ async fn resuming_and_closing_a_cash_account_updates_both_amounts_on_todays_stat
     .await
     .unwrap();
 
+    // A ticker kept from the manual account must not reprice a bank balance in EUR.
+    picsou::db::query("INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ($1, $2, $3)")
+        .bind("FIXTURE")
+        .bind(today)
+        .bind(d("2"))
+        .execute(db)
+        .await
+        .unwrap();
+
     // The form sends the balance even when the member changes only the type.
     let edited = client
         .put(&format!("/api/accounts/{id}"))
         .json(&json!({
             "name": "Cash", "type": "CHECKING", "currency": "EUR",
-            "currentBalance": n("7"), "isManual": true
+            "currentBalance": n("7"), "isManual": true, "ticker": "FIXTURE"
         }))
         .send()
         .await;
@@ -1858,7 +1867,15 @@ async fn resuming_and_closing_a_cash_account_updates_both_amounts_on_todays_stat
         assert_eq!(synced.id, statement.id);
         assert_eq!(synced.balance, d(expected));
         assert_eq!(synced.native_balance, Some(d(expected)));
+        assert_eq!(synced.invested_amount, d(expected));
     }
+    let ticker: Option<String> =
+        picsou::db::query_scalar("SELECT ticker FROM account WHERE id = $1")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(ticker, None);
     let previous = point(yesterday).await;
     assert_eq!(previous.balance, d("6"));
 }

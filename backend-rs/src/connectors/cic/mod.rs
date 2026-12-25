@@ -1010,7 +1010,9 @@ async fn upsert_account(
             account.currency = "EUR".to_owned();
             account.is_manual = false;
             account.current_balance = data.balance_eur;
-            // A livret or a current account has one number and no cash leg.
+            // The bank reports a cash balance in EUR. A ticker from a previous
+            // account type would multiply both its value and its cost basis.
+            account.ticker = None;
             account.cash_balance = None;
             account.last_synced_at = Some(synced_at);
             accounts::update(&mut *conn, &account, ctx.now).await?

@@ -195,7 +195,8 @@ login says which site it is for.
   a missing account to be closed at zero.
   If the member entered a balance earlier that day, resuming sync updates both the EUR
   and native amounts on the same statement. The same applies to a closure at zero.
-  Earlier snapshots and transactions stay in place.
+  A matching import clears a ticker left on a reclassified account so that its quote
+  cannot multiply the bank balance. Earlier snapshots and transactions stay in place.
 - **Existing history**. The first successful listing upgrades a matching legacy `cic_<number>`
   in place using its stored provider. The internal account id, transactions, ownership,
   preferences and historical snapshots stay attached. Other members, the other bank and
