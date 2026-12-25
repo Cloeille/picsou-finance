@@ -178,7 +178,8 @@ sync, and sold lines stay visible.
   V169, or covered a single business day, is asked and drawn once more for nothing, as the stored
   rows do not say whether its cash reaches its opening. A first import draws its days with the cash
   it stores. An account without `dateOpened` cannot be asked again (a warning says so, at each
-  sync). A day without any security priced is not drawn, cash or not.
+  sync). A day a held security has no price is not drawn, cash or not; one when everything
+  is sold is worth its cash.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
