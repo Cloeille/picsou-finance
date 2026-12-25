@@ -261,10 +261,8 @@ async fn gather(
         .then_with(|| a.id.cmp(&b.id))
     });
     let quotes = valuation::quotes_for(prices, &account, &stored, today).await;
-    let holdings = stored
-        .iter()
-        .map(|h| holding_row(&account, h, &quotes))
-        .collect();
+    let display = valuation::DisplayPrices::new(&account, &stored, &quotes, today);
+    let holdings = stored.iter().map(|h| holding_row(h, &display)).collect();
 
     let (real_estate, valuations) = if account.account_type == AccountType::RealEstate {
         let valuations: Vec<PropertyValuation> = crate::db::query_as(
@@ -457,12 +455,8 @@ async fn recurring_plans(conn: &mut DbHandle<'_>, member_id: i64) -> AppResult<V
 }
 
 /// AccountService.toHoldingResponse, without the logos the sheet does not print.
-fn holding_row(
-    account: &Account,
-    holding: &AccountHolding,
-    quotes: &HashMap<String, crate::ledger::prices::Quote>,
-) -> HoldingRow {
-    let valued = valuation::value_holding(account, holding, quotes);
+fn holding_row(holding: &AccountHolding, display: &valuation::DisplayPrices<'_>) -> HoldingRow {
+    let valued = display.holding(holding);
     HoldingRow {
         ticker: holding.ticker.clone(),
         name: holding.name.clone(),

@@ -865,22 +865,16 @@ pub async fn get_positions(
         return Ok(Vec::new());
     }
     let tickers: BTreeSet<String> = positions.iter().map(|(_, r)| r.ticker.clone()).collect();
-    let quotes = state
-        .ledger
-        .prices
-        .quotes(&tickers, true, state.clock.today())
-        .await;
+    let today = state.clock.today();
+    let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
+    let display = valuation::DisplayPrices::new(&account, by_ticker.values(), &quotes, today);
     let logos = state.sync.exchanges.logos.logo_urls(&tickers).await;
     Ok(positions
         .into_iter()
         .map(|(product, row)| {
             let key = row.ticker.to_uppercase();
             let holding = by_ticker.get(&row.ticker);
-            let quote = quotes
-                .get(&key)
-                .copied()
-                .or_else(|| holding.and_then(|h| valuation::exchange_quote(&account, h)));
-            let price = quote.map(|q| q.price);
+            let (price, price_as_of, price_stale) = display.position(&key, holding);
             let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued =
                 valuation::position_valuation(account_id, row.quantity, price, average_buy_in);
@@ -897,8 +891,8 @@ pub async fn get_positions(
                 cost_basis_eur: valued.cost_basis,
                 pnl_eur: valued.pnl,
                 pnl_percent: valued.pnl_percent,
-                price_as_of: quote.map(|q| q.as_of),
-                price_stale: quote.is_some_and(|q| !q.live),
+                price_as_of,
+                price_stale,
             }
         })
         .collect())

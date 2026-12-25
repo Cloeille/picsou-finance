@@ -15,7 +15,7 @@ use crate::auth::Auth;
 use crate::db::{self, DbFromRow};
 use crate::error::AppResult;
 use crate::http::json::Path;
-use crate::ledger::valuation::position_valuation;
+use crate::ledger::valuation::{self, position_valuation};
 use crate::ledger::{accounts, holdings};
 use crate::routes::Routes;
 
@@ -103,11 +103,9 @@ pub async fn positions(
     }
 
     let tickers: BTreeSet<String> = rows.iter().map(|p| p.ticker.clone()).collect();
-    let quotes = state
-        .ledger
-        .prices
-        .quotes(&tickers, true, state.clock.today())
-        .await;
+    let today = state.clock.today();
+    let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
+    let display = valuation::DisplayPrices::new(&account, by_ticker.values(), &quotes, today);
     let logos = state.accounts.crypto_logos.logo_urls(&tickers).await;
 
     let lines = rows
@@ -115,10 +113,7 @@ pub async fn positions(
         .map(|position| {
             let key = position.ticker.to_uppercase();
             let holding = by_ticker.get(&position.ticker);
-            let quote = quotes.get(&key).copied().or_else(|| {
-                holding.and_then(|h| crate::ledger::valuation::exchange_quote(&account, h))
-            });
-            let price = quote.map(|q| q.price);
+            let (price, price_as_of, price_stale) = display.position(&key, holding);
             let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued = position_valuation(id, position.quantity, price, average_buy_in);
             ExchangePositionResponse {
@@ -134,8 +129,8 @@ pub async fn positions(
                 cost_basis_eur: valued.cost_basis,
                 pnl_eur: valued.pnl,
                 pnl_percent: valued.pnl_percent,
-                price_as_of: quote.map(|q| q.as_of),
-                price_stale: quote.is_some_and(|q| !q.live),
+                price_as_of,
+                price_stale,
             }
         })
         .collect();

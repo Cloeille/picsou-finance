@@ -349,13 +349,7 @@ pub(crate) async fn valuation_with_quotes(
     // If a price used in the last import disappeared, show that import in full.
     // No new valuation was possible, so neither the daily job nor a cost edit may
     // persist a partial sum (e.g. only the euros left in the wallet).
-    if account.is_synced_bitvavo()
-        && holdings.iter().any(|h| {
-            h.current_price.is_some()
-                && !quotes.contains_key(&h.ticker)
-                && recent_exchange_quote(account, h, today).is_none()
-        })
-    {
+    if uses_saved_import(account, holdings, quotes, today) {
         return Valuation {
             live_eur: account.current_balance,
             invested_eur: holdings
@@ -569,6 +563,87 @@ pub struct ValuedHolding {
     pub price_stale: bool,
 }
 
+/// Decide once per wallet so an expired price doesn't mix two valuation dates
+/// across its balance, holdings, product breakdown and export.
+fn uses_saved_import<'h>(
+    account: &Account,
+    holdings: impl IntoIterator<Item = &'h AccountHolding>,
+    quotes: &HashMap<String, Quote>,
+    today: NaiveDate,
+) -> bool {
+    account.is_synced_bitvavo()
+        && holdings.into_iter().any(|h| {
+            h.current_price.is_some()
+                && !quotes.contains_key(&h.ticker)
+                && recent_exchange_quote(account, h, today).is_none()
+        })
+}
+
+/// An undated registry price saved on a holding is useful for display only.
+/// Never manufacture a quote or a date that a snapshot writer could reuse.
+pub(crate) struct DisplayPrices<'a> {
+    account: &'a Account,
+    quotes: Option<&'a HashMap<String, Quote>>,
+}
+
+impl<'a> DisplayPrices<'a> {
+    pub(crate) fn new<'h>(
+        account: &'a Account,
+        holdings: impl IntoIterator<Item = &'h AccountHolding>,
+        quotes: &'a HashMap<String, Quote>,
+        today: NaiveDate,
+    ) -> Self {
+        let saved = uses_saved_import(account, holdings, quotes, today);
+        Self {
+            account,
+            quotes: (!saved).then_some(quotes),
+        }
+    }
+
+    pub(crate) fn holding(&self, h: &AccountHolding) -> ValuedHolding {
+        if let Some(quotes) = self.quotes {
+            return value_holding(self.account, h, quotes);
+        }
+        let v = position_valuation(
+            self.account.id,
+            h.quantity,
+            h.current_price,
+            h.average_buy_in,
+        );
+        ValuedHolding {
+            current_price: h.current_price,
+            quote_currency: h.quote_currency.clone(),
+            current_value_eur: v.value,
+            cost_basis_eur: v.cost_basis,
+            pnl_eur: v.pnl,
+            pnl_percent: v.pnl_percent,
+            price_updated_at: h.last_synced_at,
+            price_as_of: h.provider_price_date,
+            price_stale: h.current_price.is_some(),
+        }
+    }
+
+    pub(crate) fn position(
+        &self,
+        key: &str,
+        holding: Option<&AccountHolding>,
+    ) -> (Option<Decimal>, Option<NaiveDate>, bool) {
+        if let Some(q) = self.quotes.and_then(|m| m.get(key)) {
+            return (Some(q.price), Some(q.as_of), !q.live);
+        }
+        if self.account.is_synced_bitvavo()
+            && let Some(h) = holding
+        {
+            return (
+                h.current_price,
+                h.provider_price_date,
+                h.current_price.is_some(),
+            );
+        }
+        (None, None, false)
+    }
+}
+
 /// Values one holding line against `quotes`, matching `AccountService.toHoldingResponse`.
 pub fn value_holding(
     account: &Account,
@@ -602,7 +677,7 @@ pub fn value_holding(
             price_stale = true;
         } else if let Some(q) = usable {
             current_price_eur = Some(q.price);
-            if insurer {
+            if insurer || account.is_synced_bitvavo() {
                 current_price = Some(q.price);
                 quote_currency = Some("EUR".to_owned());
             }
@@ -791,7 +866,7 @@ pub(crate) fn saved_value_eur(account: &Account, holding: &AccountHolding) -> Op
 }
 
 /// A synced exchange price stays local to the holding. Never put it in the ticker-wide cache.
-pub(crate) fn exchange_quote(account: &Account, holding: &AccountHolding) -> Option<Quote> {
+fn exchange_quote(account: &Account, holding: &AccountHolding) -> Option<Quote> {
     if !account.is_synced_bitvavo() {
         return None;
     }

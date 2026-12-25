@@ -23,7 +23,7 @@ use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::model::{
     Account, AccountHolding, HOLDING_COLUMNS, HOLDING_RETURNING, HoldingDraft, WealthTier,
 };
-use crate::ledger::prices::{PriceRead, Quote};
+use crate::ledger::prices::PriceRead;
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::{accounts, holdings, providers, valuation};
 use crate::routes::Routes;
@@ -101,10 +101,11 @@ pub async fn holdings_of(
 ) -> sqlx::Result<Vec<HoldingResponse>> {
     let lines = by_price_desc(&mut *conn, account.id).await?;
     let quotes = valuation::quotes_for(prices, account, &lines, today).await;
+    let display = valuation::DisplayPrices::new(account, &lines, &quotes, today);
     let logos = logos_for(&mut *conn, crypto_logos, account, &lines).await?;
     Ok(lines
         .iter()
-        .map(|h| to_response(account, h, &quotes, &logos))
+        .map(|h| to_response(account, h, &display, &logos))
         .collect())
 }
 
@@ -249,6 +250,7 @@ pub async fn owned_holdings_batch(
         } else {
             &non_crypto_quotes
         };
+        let display = valuation::DisplayPrices::new(account, lines, quotes, today);
         let logos = if account.uses_crypto_prices() {
             &crypto_logos_map
         } else {
@@ -258,7 +260,7 @@ pub async fn owned_holdings_batch(
             account.id,
             lines
                 .iter()
-                .map(|h| to_response(account, h, quotes, logos))
+                .map(|h| to_response(account, h, &display, logos))
                 .collect(),
         );
     }
@@ -362,10 +364,10 @@ async fn logos_for(
 fn to_response(
     account: &Account,
     holding: &AccountHolding,
-    quotes: &HashMap<String, Quote>,
+    display: &valuation::DisplayPrices<'_>,
     logos: &HashMap<String, LogoUrls>,
 ) -> HoldingResponse {
-    let valued = valuation::value_holding(account, holding, quotes);
+    let valued = display.holding(holding);
     let logo = (!java_is_blank(&holding.ticker))
         .then(|| holding.ticker.to_uppercase())
         .and_then(|k| logos.get(&k));
@@ -497,6 +499,12 @@ async fn update(
         invalidate_provider_valuation(&account, &mut draft);
         holdings::update(&mut tx, holding.id, &draft, now).await?
     };
+    // A missing price on another asset can determine this line's display price.
+    let wallet = if account.is_synced_bitvavo() {
+        Some(holdings::find_by_account(&mut tx, id).await?)
+    } else {
+        None
+    };
     tx.commit().await?;
     fix_holding(&mut saved);
     // Java answers with the entity it set, so the request's scale, not the column's.
@@ -506,12 +514,14 @@ async fn update(
     if let Some(buy_in) = request.average_buy_in {
         saved.average_buy_in = Some(buy_in);
     }
-    let lines = std::slice::from_ref(&saved);
+    let edited = std::slice::from_ref(&saved);
+    let lines = wallet.as_deref().unwrap_or(edited);
     let today = state.clock.today();
     let quotes = valuation::quotes_for(&*state.ledger.prices, &account, lines, today).await;
     let mut conn = state.db.pool_handle();
-    let logos = logos_for(&mut conn, &*state.accounts.crypto_logos, &account, lines).await?;
-    Ok(axum::Json(to_response(&account, &saved, &quotes, &logos)))
+    let logos = logos_for(&mut conn, &*state.accounts.crypto_logos, &account, edited).await?;
+    let display = valuation::DisplayPrices::new(&account, lines, &quotes, today);
+    Ok(axum::Json(to_response(&account, &saved, &display, &logos)))
 }
 
 async fn remove(

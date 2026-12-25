@@ -55,6 +55,23 @@ async fn check_allocation(eth_in_registry: bool) {
         .await
         .unwrap();
     let client = app.login_admin().await;
+    let lines = get(&client, &format!("/api/accounts/{id}/holdings")).await;
+    let batch = get(&client, &format!("/api/accounts/holdings?accountIds={id}")).await;
+    assert_eq!(lines, batch[id.to_string()]);
+    for line in lines.as_array().unwrap() {
+        assert_eq!(d(&line["currentValueEur"].to_string()), d("100"), "{line}");
+        assert_eq!(line["priceStale"], true);
+        let undated = eth_in_registry && line["ticker"] == "ETH";
+        assert_eq!(line["priceAsOf"].is_null(), undated, "{line}");
+    }
+    let edited = client
+        .put(&format!("/api/accounts/{id}/holdings/ETH"))
+        .json(&json!({"quantity": 1, "averageBuyIn": 80}))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    assert_eq!(d(&edited.json()["currentValueEur"].to_string()), d("100"));
+    assert_eq!(d(&edited.json()["pnlEur"].to_string()), d("20"));
     let pyramid = get(&client, "/api/analysis/pyramid").await;
     assert_eq!(d(&pyramid["totalAssetsEur"].to_string()), d("200"));
     for tier in ["EQUITY", "CRYPTO"] {

@@ -394,6 +394,50 @@ async fn bitvavo_daily_history_skips_the_day_when_a_registry_price_expires() {
         .find(|a| a["id"] == id)
         .unwrap();
     assert_eq!(d(&wallet["currentBalance"].to_string()), d("210"));
+
+    // Registry prices have no Bitvavo quote date. Keep the saved price visible
+    // on all products without creating a fictitious fresh quote or new snapshot.
+    let lines = get(&client, &format!("/api/accounts/{id}/holdings")).await;
+    let eth = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["ticker"] == "ETH")
+        .unwrap();
+    assert_eq!(d(&eth["currentValueEur"].to_string()), d("200"));
+    assert_eq!(eth["priceStale"], true);
+    assert!(eth["priceAsOf"].is_null());
+    let positions = get(&client, &format!("/api/accounts/{id}/positions")).await;
+    let direct = exchanges::get_positions(&app.state, id, admin_member(&app).await)
+        .await
+        .unwrap();
+    let positions = positions.as_array().unwrap();
+    assert_eq!(positions.len(), 3);
+    assert_eq!(direct.len(), positions.len());
+    for (line, row) in positions.iter().zip(direct) {
+        assert_eq!(line["ticker"], row.ticker);
+        assert_eq!(line["product"], row.product);
+        let expected = match line["ticker"].as_str().unwrap() {
+            "EUR" => "10",
+            "ETH" if line["product"] == "STAKING" => "25",
+            "ETH" => "175",
+            _ => panic!("unexpected position"),
+        };
+        assert_eq!(
+            d(&line["currentValueEur"].to_string()),
+            d(expected),
+            "{line}"
+        );
+        assert_eq!(line["priceStale"], true);
+        assert!(line["priceAsOf"].is_null());
+        assert_eq!(row.current_value_eur, Some(d(expected)));
+        assert!(row.price_stale && row.price_as_of.is_none());
+        assert_eq!(row.pnl_eur, Some(d("0")));
+    }
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        before
+    );
 }
 
 #[tokio::test]
