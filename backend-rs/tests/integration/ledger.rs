@@ -14,6 +14,7 @@ mod manual_transactions;
 mod merchants;
 mod paypal;
 mod peer_loans;
+mod price_basis;
 mod prices;
 mod reconstruct;
 mod sidecar;

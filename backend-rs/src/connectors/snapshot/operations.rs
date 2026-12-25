@@ -30,7 +30,7 @@ use crate::ledger::model::{
 };
 use crate::ledger::providers::UNLISTED_LINE_PREFIX;
 use crate::ledger::transfers::{self, MAX_DAY_GAP};
-use crate::ledger::{accounts, liabilities, providers, transactions};
+use crate::ledger::{accounts, liabilities, paypal, providers, transactions};
 
 /// What became of the operations of one account.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -423,7 +423,9 @@ async fn correct(
     // has is the one they chose before it became a trade.
     let was_trade = before.quantity.is_some();
     let has_merchant = before.merchant_label.is_some() || before.merchant_brand_id.is_some();
-    let merchant_by_hand = (!was_trade || has_merchant) && {
+    let merchant_by_hand = if was_trade {
+        has_merchant
+    } else {
         let mut automatic = before.clone();
         automatic.merchant_label = None;
         automatic.merchant_brand_id = None;
@@ -441,7 +443,14 @@ async fn correct(
     let moved = (before.date, before.amount) != (row.date, row.amount) || before.kind != row.kind;
     // A purchase left out because a PayPal account carries it too stays out, even relabelled. With
     // another amount or date it may be the copy of another one, or of none: `write::write` asks.
-    row.budget_neutral = if before.kind != row.kind || before.amount != row.amount {
+    // That pass reads PayPal's label alone. A copy that loses the label is settled here, once it is too
+    // far from its old day to follow the same purchase; nearer, it is that purchase under another name.
+    let days = (before.date - row.date).num_days().unsigned_abs();
+    let left_paypal = days > paypal::MAX_DAY_GAP
+        && paypal::is_paypal_label(&before.description)
+        && !paypal::is_paypal_label(&row.description);
+    let settled_anew = before.kind != row.kind || before.amount != row.amount || left_paypal;
+    row.budget_neutral = if settled_anew {
         meaning.budget_neutral
     } else {
         before.budget_neutral

@@ -306,6 +306,8 @@ pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
 pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 /// The externalAccountId prefix the Linxea sync writes.
 pub const LINXEA_EXTERNAL_ID_PREFIX: &str = "linxea_";
+/// The externalAccountId prefix the Société Générale sync writes.
+pub const SG_EXTERNAL_ID_PREFIX: &str = "sg_";
 pub(crate) const BITVAVO_EXTERNAL_ID: &str = "crypto_exchange_bitvavo";
 
 /// SQL counterpart of Account::uses_crypto_prices for market jobs. The account

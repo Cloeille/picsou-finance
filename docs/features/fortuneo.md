@@ -16,6 +16,7 @@ Supported data:
 
 - current accounts and savings accounts;
 - PEA, PEA-PME and CTO securities accounts;
+- life insurance and PER, with their funds when the contract page lists them (see [Life insurance and PER](#life-insurance-and-per));
 - current balances and securities positions;
 - cash-account transactions returned by Fortuneo;
 - securities operations from the legacy history page;
@@ -107,6 +108,8 @@ or multipart gaps invalidate the whole response.
 | PEA | `PEA` |
 | PEA-PME | `PEA` |
 | CTO | `COMPTE_TITRES` |
+| Life insurance | `ASSURANCE_VIE` |
+| PER | `PER` |
 
 PEA-PME intentionally shares Picsou's `PEA` type because the domain has no
 separate type. Its provider subtype remains available to select the correct
@@ -120,6 +123,35 @@ securities account later receives its cash from its own legacy portfolio page.
 Every provider account uses a stable external identifier. The backend upserts
 within the current member and provider scope and never matches accounts by
 display label alone.
+
+## Life insurance and PER
+
+Fortuneo reports both products through the Equipment query, with a balance and
+no cash leg. They are therefore stored with that balance, no cash balance
+(`NULL`) and the same colour as other balance-only products.
+
+**Life insurance funds.** The sidecar opens each contract's valuation page on
+`mabanque.fortuneo.fr` (`/mon-espace/patrimoine/assurance-vie/<webId>/valorisation`,
+keyed by the `webId` already returned by `Equipment`) and reads its valuation table
+by header name. A row with a share count and a net asset value is a fund in units
+(ISIN, quantity, price, value, gain). A row without them is a euro fund: a plain
+amount, modelled as a quantity equal to its amount at a price of 1, with no gain
+unless the page gives one. "Prix de revient" is read as a total when it equals the
+amount minus the gain and as a per-unit price when units times it does; otherwise
+it is ignored rather than guessed.
+
+The sidecar sends the funds only when their sum matches the contract balance
+(5 cents). Any failure, bounce to the login page or mismatch sends `positions: null`
+so previously imported holdings and their cost basis stay intact (or the account
+stays balance-only on first import). The backend re-checks the same 5-cent sum and
+rejects the snapshot with `PORTFOLIO_INCOMPLETE` when it fails. With funds, the
+invested amount is their cost basis; without them it is derived from the ledger
+(and any preserved holdings), as other balance-only connectors do.
+
+**PER.** No page is known for its funds or history: it stays a balance.
+
+**History.** Operations of both products are not imported: no source is
+established for them.
 
 ## Portfolio collection
 
@@ -309,10 +341,15 @@ unrelated operations on the same day cannot mix, and within each group only the
 unambiguous shape is read: exactly one movement whose quantity (signed negative
 exits take precedence when present, else positive unsigned quantities) is the
 whole position the trades hold in that ticker that day, and at least one
-movement with a positive quantity under another ticker. The same ticker out and
-in (a reverse split or share-form conversion) and an "out" that does not match
-the position (a restructuring the ledger only partly shows) are left as they
-were. Conversion detection does not consult today's live holdings, because later
+movement with a positive quantity under another ticker. An "out" that does not
+match the position (a restructuring the ledger only partly shows) is left as it
+was. A group of exactly two movements under the same ticker, one of them the
+whole position held that day and the other another count, is a split or a
+reverse split: the line takes its new count on that day and keeps what was paid
+for it. Left unread, the old shares would stay in the replay and the holdings
+anchor below would take them off every day of the line's history, the holdings
+sold long before included. The same count twice (a share-form conversion, or a
+movement the statement writes twice) changes nothing. Conversion detection does not consult today's live holdings, because later
 splits, transfers or anchors older than the last sync can legitimately diverge
 from a past conversion's quantities. A provider exchange label outside the
 recognised prefixes is left un-replayed (falling back to the holdings anchor),
@@ -332,6 +369,64 @@ position's average. The date of such a movement is unknown, so the history befor
 it understates rather than invents value. Shares held beyond the replay (a
 transfer in) are left alone, and an account that reports no holdings is replayed
 as before, unless its cash is known: none then means none.
+
+The prices the replay values a past day with are the stored ones, and the source
+restates them for every later split, reverse split and rights issue, without
+listing all of them, while the ledger keeps the shares and the prices as they
+were traded. The price paid is the proof of the basis: for a holding that is
+closed (the replayed shares back to zero, by a sale or a conversion, or a split
+replayed under the same ticker), each purchase or sale in
+euros with a stored price of its day gives a ratio, stored over paid
+(`ledger/price_basis.rs`). An order whose row carries its cash amount counts
+only when that amount is its shares at its unit price, within a quarter: a row
+may give the unit price in the currency of the listing, or in pence, without
+saying so, and its ratio would be an exchange rate. A line bought at 2.00
+on a day the source now shows at 50.00, because of a rights issue it never
+listed, gives 25; when the orders of the holding agree, its days are valued at
+the stored price divided by their median ratio (the mean of the two middle ones
+for an even count), so 100 shares are worth 200 that day, not 5,000. An order is
+compared with the middle ratios themselves, so two orders are compared with
+each other. The stored prices are not modified, and the invested amount,
+which never came from them, does not change.
+
+| Orders with a stored price of their day | Median ratio | Outcome |
+|---|---|---|
+| none | — | stored prices |
+| one | within 2/3 and 3/2 | stored prices |
+| one | beyond | stored prices divided by the ratio |
+| several | within 0.8 and 1.25, each order within 1.8 times | stored prices |
+| several | within 0.8 and 1.25, one order further | days left out |
+| several | outside, each order within 3/2 of it | stored prices divided by the median |
+| several | outside, one order further | days left out |
+
+With an even count whose two middle ratios are not both within 0.8 and 1.25, 3/2
+is the limit whatever their mean; when no order is further and the mean is within
+0.8 and 1.25, the stored prices stay. An order "further" counts when it is the
+first or the last of the holding: a basis that changed while the line was held
+leaves the orders of before on one side. Between two orders that agree, it is one
+price that is off, and it is ignored. A day left out is a day the replay does not draw: its orders contradict
+each other, most likely a split in the middle of the holding. A figure an earlier
+reconstruction drew on such a day stays, even through a rebuild, and the day is not
+listed among those a line without a price keeps undrawn
+([price alias](./price-alias.md)). The cash of the account does not depend on
+the basis: it is added once, to the corrected value, and a day left out follows
+the rules of a day without a price (below). A line whose orders contradict the
+instrument it follows, without any price of its own, is itself a line without a
+price. Two cases keep
+their stored prices: the holding still open (what is held is valued on today's
+basis, and a fraction of a share left is held), and an order in another
+currency (its ratio would mix in the exchange rate). The days before a split
+replayed under the line's own ticker are a closed holding like another, the
+orders of the day of the split included; without any order to go by (shares
+that came in by a conversion), they take the ratio of the split itself, the
+shares before over the shares after, times the ratio of the holding the split
+begins (another split without an order, a later rights issue), and are left out
+with it when its orders contradict each other. Apart from that, each
+holding is judged on its own orders: the ratio of another holding of the same
+line is not used, even when it has more orders to go by. A
+holding valued on another basis, or left out, is logged in one line with its
+ticker, dates and ratio, at info level by a rebuild and at debug level by the
+replay after a sync.
 
 What the replay cannot price joins the history at today's figure, so the history
 meets today's live point instead of stepping up to it on the sync day. A line
@@ -462,17 +557,17 @@ the securities history and returns it as `cashMovements`.
   was not known yet either, shows a gain or a loss: they may be the totals of a Finary import, which writes them all at once, cash
   included, and adding the cash would count it twice. Such a day keeps
   its figure when it cannot be drawn, or when shares it held have left since without a
-  trade (a reverse split) and the replay, which only knows today's count, values it
-  otherwise. No day is ever removed.
+  trade (a reverse split the replay does not read) and the replay, which only knows today's count, values it
+  otherwise, the basis of the prices apart. No day is ever removed.
 - **Kept days wait.** The cash stored for a day is the one its figure counts: a day kept
   is stored with the cash known before, so each sync finds the difference again and
-  retries it until its price is back. Days of ours written
+  retries it until its price is back (a day left out for contradicting orders waits the same way). Days of ours written
   together without any gain nor loss (no cost known, for instance) look like Finary totals:
-  they take today's replay too, and wait without a price or after a reverse split, instead of
+  they take today's replay too, and wait without a price or after such a reverse split, instead of
   moving by their cash at once. So does a day worth exactly its cost that the former Java
   backend drew, since it dated each row apart. Three cases are left out. A day whose cash is zero
   before and after, with a late trade or a Finary total and no price, shows no difference and
-  is not retried. After a reverse split a day keeps its figure as long as the replay does not
+  is not retried. After such a reverse split a day keeps its figure as long as the replay does not
   agree with it. A price alias changed meanwhile draws the day with the cash known before;
   the next sync completes it.
 
@@ -562,6 +657,8 @@ They must be deleted after diagnosis and must not be attached to public issues.
   orchestration and persistence.
 - `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
+- `backend-rs/src/ledger/price_basis.rs` — the basis of the
+  stored prices of a closed holding, from the prices it was traded at.
 - `frontend/src/components/sync/FortuneoPanel.tsx` — configures the shared
   `SidecarSessionPanel` with Fortuneo’s six-digit code and investor-profile guidance.
 - `frontend/src/pages/sync/FortuneoTab.tsx` — dedicated sync page.

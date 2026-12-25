@@ -80,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 18] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -98,6 +98,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
     ("bnp_", ConnectionKind::Bnp),
     ("bricks_", ConnectionKind::Bricks),
     ("premiere_brique_", ConnectionKind::PremiereBrique),
+    ("sg_", ConnectionKind::SocieteGenerale),
 ];
 
 fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
@@ -181,7 +182,15 @@ async fn has_other_live_account(
         .await?
         .iter()
         .filter(|other| other.id != deleted_id)
-        .any(|other| resolve(other, links).as_ref() == Some(connection)))
+        .any(|other| {
+            resolve(other, links).as_ref() == Some(connection)
+                || (connection.kind == ConnectionKind::SocieteGenerale
+                    && !other.is_manual
+                    && other
+                        .external_account_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("sg_")))
+        }))
 }
 
 async fn label(
@@ -231,6 +240,7 @@ async fn label(
         K::Bnp => "BNP Paribas".to_owned(),
         K::Bricks => "Bricks".to_owned(),
         K::PremiereBrique => "La Première Brique".to_owned(),
+        K::SocieteGenerale => "Société Générale".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
