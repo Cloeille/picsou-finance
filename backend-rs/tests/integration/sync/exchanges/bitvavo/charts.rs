@@ -3,7 +3,16 @@
 use super::*;
 
 #[tokio::test]
-async fn pyramid_uses_the_entire_last_import_when_one_bitvavo_quote_expires() {
+async fn pyramid_preserves_bitvavo_market_prices_when_one_quote_expires() {
+    check_allocation(false).await;
+}
+
+#[tokio::test]
+async fn pyramid_preserves_registry_prices_when_a_bitvavo_quote_expires() {
+    check_allocation(true).await;
+}
+
+async fn check_allocation(eth_in_registry: bool) {
     let server = MockServer::start().await;
     let spot = r#"[
         {"symbol":"ETH","available":"1","inOrder":"0"},
@@ -19,6 +28,9 @@ async fn pyramid_uses_the_entire_last_import_when_one_bitvavo_quote_expires() {
     )
     .await;
     let app = app_with(&server).await;
+    if eth_in_registry {
+        price(&app, "ETH", "100").await;
+    }
     let client = app.login_admin().await;
     let added = add(&client, credentials()).await;
     assert_eq!(added.status, 200, "{}", added.text());
@@ -34,8 +46,10 @@ async fn pyramid_uses_the_entire_last_import_when_one_bitvavo_quote_expires() {
     // EUR 200 total would create a fictitious EUR -100 crypto position.
     app.clock
         .advance(std::time::Duration::from_secs(8 * 86_400));
-    price(&app, "ETH", "300").await;
-    picsou::db::query("UPDATE price_snapshot SET date = $1 WHERE ticker = 'ETH'")
+    if !eth_in_registry {
+        price(&app, "ETH", "300").await;
+    }
+    picsou::db::query("UPDATE price_snapshot SET date = $1, price_eur = 300 WHERE ticker = 'ETH'")
         .bind(app.state.clock.today())
         .execute(&app.state.db)
         .await

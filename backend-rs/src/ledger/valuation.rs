@@ -781,6 +781,15 @@ pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> 
     (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
 }
 
+/// The line as imported, for display only. A registry price saved on a Bitvavo
+/// holding has no provider date and must never qualify as a new fallback quote.
+pub(crate) fn saved_value_eur(account: &Account, holding: &AccountHolding) -> Option<Decimal> {
+    match holding.provider_value_eur {
+        None if account.is_synced_bitvavo() => holding.quantity.checked_mul(holding.current_price?),
+        value => value,
+    }
+}
+
 /// A synced exchange price stays local to the holding. Never put it in the ticker-wide cache.
 pub(crate) fn exchange_quote(account: &Account, holding: &AccountHolding) -> Option<Quote> {
     if !account.is_synced_bitvavo() {
