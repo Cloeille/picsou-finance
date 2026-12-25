@@ -84,6 +84,68 @@ class AccountCardsTest(unittest.TestCase):
                 accounts = parsers.parse_account_cards(changed)
                 self.assertEqual([a["kind"] for a in accounts], ["LDDS", "LEP"])
 
+    def test_the_spelling_of_a_label_does_not_matter(self):
+        for label, kind in (
+            ("Plan &Eacute;pargne Logement&nbsp;", "PEL"),
+            ("Plan d'&Eacute;pargne Logement", "PEL"),
+            ("Plan d\u2019Epargne Logement", "PEL"),
+            ("Compte d'Epargne Logement", "CEL"),
+            ("LIVRET JEUNE.", "LIVRET_JEUNE"),
+            ("Plan_&Eacute;pargne_Logement", "PEL"),
+        ):
+            with self.subTest(label=label):
+                accounts = parsers.parse_account_cards(fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label))
+                self.assertEqual([a["kind"] for a in accounts], [kind, "LEP"])
+
+    def test_a_label_with_another_word_is_not_guessed(self):
+        for label in ("Livret A Exemple", "Plan d'Epargne Populaire", "Livret", "Livret A\u0153", "Livret A \u0416", "Livret A+"):
+            with self.subTest(label=label), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards(fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label))
+
+    def test_a_life_insurance_card_is_listed_and_not_imported(self):
+        page = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML
+        self.assertEqual([a["kind"] for a in parsers.parse_account_cards(page)], ["LIVRET_A", "LEP"])
+        contracts = parsers.parse_unsupported_contracts(page)
+        self.assertEqual([c["familyCode"] for c in contracts], ["ASSURANCE_VIE"])
+        self.assertNotIn("00000000009", contracts[0]["externalId"])
+        self.assertEqual(parsers.parse_unsupported_contracts(fixtures.SYNTHESE_EP_HTML), [])
+
+    def test_a_savings_page_with_only_a_life_insurance_has_no_account(self):
+        page = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML + "</ul></body></html>"
+        self.assertEqual(parsers.parse_account_cards(page), [])
+        self.assertEqual(len(parsers.parse_unsupported_contracts(page)), 1)
+
+    def test_an_incomplete_page_with_only_a_life_insurance_is_a_format_error(self):
+        cut = "<html><body><ul>" + fixtures.INSURANCE_CARD_HTML
+        unavailable = cut + "</ul><p>Service momentanement indisponible</p></body></html>"
+        for page in (cut, unavailable):
+            with self.subTest(page=page[-40:]), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards(page)
+
+    def test_an_unread_account_card_next_to_a_life_insurance_is_a_format_error(self):
+        renamed = '<li><div class="new-card"><a href="releve.ea?compte.numero=1111">Livret A</a></div></li>'
+        linkless = '<li><div class="new-card">Livret A <p class="amount-euro">1,00 &euro;</p></div></li>'
+        insurance = fixtures.INSURANCE_CARD_HTML
+        for cards in (insurance + renamed, renamed + insurance, insurance + linkless, insurance + linkless + insurance):
+            with self.subTest(cards=cards), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards("<html><body><ul>" + cards + "</ul></body></html>")
+        two = "<html><body><ul>" + insurance * 2 + "</ul></body></html>"
+        self.assertEqual(parsers.parse_account_cards(two), [])
+
+    def test_a_life_insurance_without_its_number_does_not_take_the_next_one(self):
+        insurance = fixtures.INSURANCE_CARD_HTML
+        unnumbered = insurance.replace("N&deg;&nbsp;00000000009", "") + "<li>N&deg;&nbsp;00000000008</li>"
+        page = "<html><body><ul>" + unnumbered + insurance + "</ul></body></html>"
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+        self.assertEqual(len(parsers.parse_unsupported_contracts(page)), 1)
+
+    def test_a_card_without_statement_link_still_fails_next_to_a_life_insurance(self):
+        page = fixtures.SYNTHESE_EP_WITH_INSURANCE_HTML
+        for old, new in (("nsi.identifiantContrat=", "other="), ("compte.numero=2222", "other=2222"), ("N&deg;&nbsp;00000000009", "")):
+            with self.subTest(old=old), self.assertRaises(parsers.FormatError):
+                parsers.parse_account_cards(page.replace(old, new))
+
     def test_an_unknown_product_label_is_a_format_error(self):
         changed = fixtures.SYNTHESE_CCP_HTML.replace("Compte Bancaire", "Produit inconnu")
         with self.assertRaises(parsers.FormatError):
