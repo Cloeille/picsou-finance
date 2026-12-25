@@ -376,6 +376,7 @@ pub async fn get_history(
 struct HoldingData {
     series: Option<(String, bool)>,
     quantity: Decimal,
+    cost_basis_eur: Option<Decimal>,
     provider_value_eur: Option<Decimal>,
     /// The line's value held flat over the 24 hours: an ISIN line has no hourly series (#702),
     /// and a never-market-priced account is never priced from market quotes.
@@ -520,21 +521,20 @@ pub async fn get_intraday(
             let flat_value_eur = flat_line
                 .then(|| valuation::value_holding(account, h, &quotes).current_value_eur)
                 .flatten();
-            let provider_cost = valuation::provider_cost_basis_eur(h);
-            if provider_cost.is_none() && h.average_buy_in.is_none() {
+            let cost_basis_eur = valuation::provider_cost_basis_eur(h)
+                .or_else(|| h.average_buy_in.map(|price| h.quantity * price));
+            if let Some(cost) = cost_basis_eur {
+                invested = add(invested, cost);
+            } else {
                 any_cost_unknown = true;
             }
-            invested = add(
-                invested,
-                provider_cost
-                    .unwrap_or_else(|| h.quantity * h.average_buy_in.unwrap_or(Decimal::ZERO)),
-            );
             if let Some(s) = &series {
                 all_series.insert(s.clone());
             }
             data.push(HoldingData {
                 series,
                 quantity: h.quantity,
+                cost_basis_eur,
                 // EUR (including amounts reserved for orders) has no hourly series.
                 // Keep the last synced line value when an hour has no price. A real
                 // hourly price still wins, and nothing goes into a shared cache.
@@ -654,11 +654,13 @@ pub async fn get_intraday(
                 }
             } else {
                 let mut market = Decimal::ZERO;
+                let pocket = cash.get(&id).copied().unwrap_or(Decimal::ZERO);
+                // Bitvavo keeps never-priced assets. Their cost enters the chart only
+                // with a value. An unknown basis still uses the account-level fallback.
+                let mut hourly_cost = (account.is_synced_bitvavo()
+                    && account.provider_invested_eur.is_none())
+                .then_some(pocket);
                 for line in lines {
-                    if let Some(v) = line.flat_value_eur {
-                        market = add(market, v);
-                        continue;
-                    }
                     let price = line
                         .series
                         .as_ref()
@@ -674,25 +676,26 @@ pub async fn get_intraday(
                             line.provider_value_eur,
                         )
                     };
-                    if let Some(p) = price.filter(|p| !overruled(*p)) {
-                        market = add(market, line.quantity * p);
-                    } else if let Some(v) = line.provider_value_eur {
-                        market = add(market, v);
+                    let value = line
+                        .flat_value_eur
+                        .or_else(|| price.filter(|p| !overruled(*p)).map(|p| line.quantity * p))
+                        .or(line.provider_value_eur);
+                    if let Some(value) = value {
+                        market = add(market, value);
+                        hourly_cost = hourly_cost
+                            .zip(line.cost_basis_eur)
+                            .map(|(sum, cost)| add(sum, cost));
                     }
                 }
-                let market = weigh(
-                    market + cash.get(&id).copied().unwrap_or(Decimal::ZERO),
-                    &shares,
-                    id,
-                );
+                let market = weigh(market + pocket, &shares, id);
                 if is_loan {
                     agg_total = sub(agg_total, market);
                 } else {
                     agg_total = add(agg_total, market);
-                    agg_invested = add(
-                        agg_invested,
-                        holdings_invested.get(&id).copied().unwrap_or(Decimal::ZERO),
-                    );
+                    let invested = hourly_cost
+                        .map(|cost| weigh(cost, &shares, id))
+                        .unwrap_or_else(|| holdings_invested[&id]);
+                    agg_invested = add(agg_invested, invested);
                 }
             }
         }

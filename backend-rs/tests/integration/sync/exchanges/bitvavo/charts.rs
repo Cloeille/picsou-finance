@@ -53,3 +53,61 @@ async fn pyramid_uses_the_entire_last_import_when_one_bitvavo_quote_expires() {
         assert_eq!(d(&row["valueEur"].to_string()), d("100"), "{tier}");
     }
 }
+
+#[tokio::test]
+async fn intraday_only_counts_an_edited_bitvavo_cost_from_the_first_hour_with_a_price() {
+    let server = MockServer::start().await;
+    let spot = r#"[
+        {"symbol":"EUR","available":"10","inOrder":"0"},
+        {"symbol":"BVTEST","available":"3","inOrder":"0"}
+    ]"#;
+    replies(&server, ok(spot), ok("[]")).await;
+    public_prices(&server, ok("[]")).await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("BITVAVO_BASE_URL", server.uri())
+        .env("COINGECKO_BASE_URL", server.uri())
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+    let added = add(&client, credentials()).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let id = added.json()["id"].as_i64().unwrap();
+    let edited = client
+        .put(&format!("/api/accounts/{id}/holdings/BVTEST"))
+        .json(&json!({"quantity": 3, "averageBuyIn": 2}))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+
+    picsou::db::query(
+        "INSERT INTO crypto_asset (ticker, coingecko_id, name, source, resolved_at) \
+         VALUES ('BVTEST', 'coin-bvtest', 'Test', 'CURATED', now())",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let at = (app.state.clock.now() - chrono::Duration::hours(12)).timestamp_millis();
+    Mock::given(method("GET"))
+        .and(path("/coins/coin-bvtest/market_chart/range"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"prices": [[at, 4]]})))
+        .mount(&server)
+        .await;
+
+    let chart = get(
+        &client,
+        &format!("/api/history/net-worth/intraday?accountIds={id}"),
+    )
+    .await;
+    let points = chart.as_array().unwrap();
+    assert_eq!(points.len(), 25);
+    for (hour, point) in points.iter().enumerate() {
+        let (total, invested) = if hour < 12 {
+            ("10", "10")
+        } else {
+            ("22", "16")
+        };
+        assert_eq!(d(&point["total"].to_string()), d(total), "{point}");
+        assert_eq!(d(&point["invested"].to_string()), d(invested), "{point}");
+    }
+}
