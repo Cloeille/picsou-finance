@@ -52,6 +52,22 @@ pub async fn lock_session<'e>(
     .await
 }
 
+/// The encrypted fields are replaced on every credential save. Compare the row
+/// under lock, ignoring status and sync timestamps which can change independently.
+pub(super) async fn lock_current<'e>(
+    db: impl DbExec<'e>,
+    expected: &SessionRow,
+) -> sqlx::Result<bool> {
+    let current = lock_session(db, expected.id, expected.member_id).await?;
+    Ok(current.is_some_and(|s| {
+        s.exchange_type == expected.exchange_type
+            && s.api_key == expected.api_key
+            && s.api_secret == expected.api_secret
+            && s.api_passphrase == expected.api_passphrase
+            && s.region == expected.region
+    }))
+}
+
 /// findByExchangeTypeAndMemberId.
 pub async fn session_by_type<'e>(
     db: impl DbExec<'e>,
@@ -135,14 +151,23 @@ pub async fn mark_connected<'e>(
     Ok(())
 }
 
-/// CryptoExchangeStatusWriter.markError: a session not committed or already gone is a no-op.
-pub async fn mark_error<'e>(db: impl DbExec<'e>, id: i64, now: DateTime<Utc>) -> sqlx::Result<()> {
-    db::query("UPDATE crypto_exchange_session SET status = 'ERROR', updated_at = $2 WHERE id = $1")
-        .bind(id)
+/// Failed work belongs to the credentials it read. A newer login stays connected.
+pub async fn mark_error(
+    db: &db::Db,
+    expected: &SessionRow,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    if lock_current(&mut tx, expected).await? {
+        db::query(
+            "UPDATE crypto_exchange_session SET status = 'ERROR', updated_at = $2 WHERE id = $1",
+        )
+        .bind(expected.id)
         .bind(now)
-        .execute(db)
+        .execute(&mut tx)
         .await?;
-    Ok(())
+    }
+    tx.commit().await
 }
 
 pub async fn delete_session<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {

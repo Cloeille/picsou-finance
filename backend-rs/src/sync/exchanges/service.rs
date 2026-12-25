@@ -150,6 +150,8 @@ pub async fn add_exchange(
     };
     let removals = &state.connectors.removals;
     let sign_in = removals.sign_in(exchange.as_str(), member_id);
+    // Capture the session before the first network call, including the credential probe.
+    let existing = store::session_by_type(&state.db, exchange.as_str(), member_id).await?;
     match adapter.test_connection(&credentials).await {
         Ok(true) => {}
         Ok(false) => return Err(connection_error(exchange)),
@@ -169,9 +171,6 @@ pub async fn add_exchange(
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;
-    let existing = store::session_by_type(&state.db, exchange.as_str(), member_id)
-        .await?
-        .map(|s| s.id);
     let api_key = state.crypto.encrypt(&credentials.api_key)?;
     let api_secret = encrypt(state, credentials.api_secret.as_deref())?;
     let api_passphrase = encrypt(state, credentials.api_passphrase.as_deref())?;
@@ -190,7 +189,7 @@ pub async fn add_exchange(
         member_id,
         &credentials,
         Target::Save {
-            existing,
+            existing: existing.as_ref(),
             draft,
             sign_in,
         },
@@ -223,7 +222,7 @@ pub async fn sync(state: &AppState, session_id: i64, member_id: i64) -> AppResul
         exchange,
         member_id,
         &credentials,
-        Target::Existing(session.id),
+        Target::Existing(&session),
     )
     .await?;
     respond(state, &account).await
@@ -250,9 +249,9 @@ async fn respond(state: &AppState, account: &Account) -> AppResult<Value> {
 /// Which session a sync writes: one already saved, or credentials to save in the same
 /// transaction (addExchange), unless the connection was removed since `sign_in`.
 enum Target<'a> {
-    Existing(i64),
+    Existing(&'a SessionRow),
     Save {
-        existing: Option<i64>,
+        existing: Option<&'a SessionRow>,
         draft: SessionDraft<'a>,
         sign_in: SignIn,
     },
@@ -299,18 +298,20 @@ fn removed(exchange: ExchangeType, during: &str) -> Failure {
     ))
 }
 
-/// Marks the session ERROR once the sync's transaction is over (a no-op for a session whose
-/// insert was rolled back) and turns the failure into its 422.
+/// The failure of a proposed replacement does not invalidate the saved credentials.
 async fn fail(
     state: &AppState,
     exchange: ExchangeType,
-    session_id: Option<i64>,
+    session: Option<&SessionRow>,
     failure: Failure,
 ) -> AppError {
-    if let Some(id) = session_id
-        && let Err(e) = store::mark_error(&state.db, id, state.clock.now()).await
+    if let Some(session) = session
+        && let Err(e) = store::mark_error(&state.db, session, state.clock.now()).await
     {
-        tracing::error!("Could not mark exchange session {id} as ERROR: {e}");
+        tracing::error!(
+            "Could not mark exchange session {} as ERROR: {e}",
+            session.id
+        );
     }
     match failure {
         Failure::Specific(message) => {
@@ -327,7 +328,7 @@ async fn fail(
                  Deleted accounts, then try again."
             );
             // Removing an exchange deletes its account too: connecting it again has no session yet.
-            if session_id.is_some() {
+            if session.is_some() {
                 message += &format!(" To stop syncing it, remove the {exchange} connection.");
             }
             sync_error(message)
@@ -349,13 +350,13 @@ async fn run_sync(
     credentials: &ExchangeCredentials,
     target: Target<'_>,
 ) -> AppResult<Account> {
-    let committed_id = match &target {
-        Target::Existing(id) => Some(*id),
-        Target::Save { existing, .. } => *existing,
+    let used_session = match &target {
+        Target::Existing(session) => Some(*session),
+        Target::Save { .. } => None,
     };
     let positions = match adapter.fetch_positions(credentials).await {
         Ok(positions) => positions,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     let now = state.clock.now();
     let today = state.clock.today();
@@ -364,7 +365,7 @@ async fn run_sync(
     let renamed = adapter.renamed_tickers();
     let valued = match value(state, exchange, &positions, renamed, today).await {
         Ok(valued) => valued,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     // The account is valued as stored too, with a ticker or a currency the member may have set.
     let stored = valuation::needs_of_external(
@@ -375,24 +376,37 @@ async fn run_sync(
     .await;
     match stored {
         Ok(needs) => state.ledger.prices.prefetch(&needs, today).await,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     }
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     // The session first, then its account: the order a removal takes them in.
     let outcome = async {
+        let (expected, operation) = match &target {
+            Target::Existing(session) => (Some(*session), "sync"),
+            Target::Save { existing, .. } => (*existing, "sign-in"),
+        };
+        let current = if let Some(session) = expected {
+            store::lock_current(&mut tx, session).await?
+        } else {
+            // No session row yet. Serialize competing first logins on the member.
+            members::lock_or_throw(&mut tx, member_id).await?;
+            store::session_by_type(&mut tx, exchange.as_str(), member_id)
+                .await?
+                .is_none()
+        };
+        if !current {
+            return Err(Failure::Specific(format!(
+                "The {exchange} connection changed or was removed during the {operation}."
+            )));
+        }
         let session_id = match &target {
-            Target::Existing(id) => {
-                store::lock_session(&mut tx, *id, member_id)
-                    .await?
-                    .ok_or_else(|| removed(exchange, "sync"))?
-                    .id
-            }
+            Target::Existing(session) => session.id,
             Target::Save {
                 existing, draft, ..
-            } => store::save_session(&mut tx, *existing, draft, now).await?,
+            } => store::save_session(&mut tx, existing.map(|s| s.id), draft, now).await?,
         };
         let account = apply(
             &mut tx.as_handle(),
@@ -441,7 +455,7 @@ async fn run_sync(
             }
         }
     };
-    Err(fail(state, exchange, committed_id, failure).await)
+    Err(fail(state, exchange, used_session, failure).await)
 }
 
 /// The positions, their sum per asset, the EUR price of each asset that has one, and the tickers
@@ -824,7 +838,7 @@ pub async fn get_status(
 
 /// The account's per-product breakdown at crypto prices (AccountController's
 /// GET /api/accounts/{id}/positions). Empty for a spot-only exchange, which keeps the flat
-/// holdings table and its edit and delete actions, and for any other account.
+/// holdings table, and for any other account.
 pub async fn get_positions(
     state: &AppState,
     account_id: i64,

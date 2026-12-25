@@ -5,6 +5,7 @@ use picsou::ledger::snapshots;
 use super::*;
 
 mod charts;
+mod credentials;
 mod ownership;
 
 const SPOT: &str = "/v2/balance";
