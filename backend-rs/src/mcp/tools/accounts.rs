@@ -384,7 +384,7 @@ pub async fn call(
             }
             let now = state.clock.now();
             let mut tx = state.db.begin().await?;
-            let account = accounts::get_or_throw(&mut tx, account_id, auth.member_id).await?;
+            let account = accounts::lock_or_throw(&mut tx, account_id, auth.member_id).await?;
             let existing =
                 holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker).await?;
             if account.is_synced_bitvavo() {

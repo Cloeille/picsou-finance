@@ -208,6 +208,29 @@ fn assert_line(
     }
 }
 
+/// A sync writes the account before saving holdings read with their old cost.
+/// Both edit routes must wait until the sync has finished that write.
+async fn edit_during_sync<T>(app: &TestApp, id: i64, edit: impl Future<Output = T>) -> T {
+    let mut sync = app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE account SET current_balance = current_balance WHERE id = $1")
+        .bind(id)
+        .execute(&mut sync)
+        .await
+        .unwrap();
+    let (answer, ()) = tokio::join!(edit, async {
+        app.wait_for_blocked(1).await;
+        picsou::db::query(
+            "UPDATE account_holding SET average_buy_in = 2 WHERE account_id = $1 AND ticker = 'BVTEST'",
+        )
+        .bind(id)
+        .execute(&mut sync)
+        .await
+        .unwrap();
+        sync.commit().await.unwrap();
+    });
+    answer
+}
+
 #[tokio::test]
 async fn an_mcp_cost_edit_cannot_supply_a_bitvavo_quote_during_an_outage() {
     let server = MockServer::start().await;
@@ -226,7 +249,8 @@ async fn an_mcp_cost_edit_cannot_supply_a_bitvavo_quote_during_an_outage() {
         "accountId": id, "ticker": "BVTEST", "name": "Test",
         "quantity": 30, "currentPriceEur": 20, "averageBuyIn": 1
     });
-    let (error, text) = mcp.call_tool(2, "upsert_holding", args.clone()).await;
+    let (error, text) =
+        edit_during_sync(&app, id, mcp.call_tool(2, "upsert_holding", args.clone())).await;
     assert!(!error, "{text}");
     let lines: Value = serde_json::from_str(&text).unwrap();
     assert_line(&lines, "BVTEST", None, 3, Some(d("2")));
@@ -410,11 +434,10 @@ async fn the_first_bitvavo_quote_seeds_the_buy_in_and_an_edit_keeps_the_quote() 
     assert_line(&priced, "BVTEST", None, 3, Some(d("2")));
     assert_eq!(d(&priced[0]["averageBuyIn"].to_string()), d("2"));
 
-    let edited = client
+    let edit = client
         .put(&format!("{url}/BVTEST"))
-        .json(&json!({"quantity": 3, "averageBuyIn": 1.5}))
-        .send()
-        .await;
+        .json(&json!({"quantity": 3, "averageBuyIn": 1.5}));
+    let edited = edit_during_sync(&app, id, edit.send()).await;
     assert_eq!(edited.status, 200, "{}", edited.text());
     let stored = get(&client, &url).await;
     // Without an hourly series, intraday history uses the saved EUR value after a cost edit.

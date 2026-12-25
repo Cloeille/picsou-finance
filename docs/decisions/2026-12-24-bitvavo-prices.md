@@ -42,6 +42,9 @@ an incomplete total for assets that have no price history at all.
 
 Signed balances and public prices are fetched before opening the transaction.
 Only a sync with missing prices reads the previous holdings for this check.
+The form and MCP take the account lock before editing a holding. A concurrent sync
+finishes writing its holdings before the edit or reads the new cost. Neither edit
+replaces a price, its date or the imported quantity.
 When a quote expires, the last successful import remains visible until pricing
 recovers or the asset leaves the wallet. A daily refresh cannot bypass that
 check and record a partial balance. The intraday chart can still show the last

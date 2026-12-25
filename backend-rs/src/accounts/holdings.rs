@@ -475,7 +475,7 @@ async fn update(
     Json(request): Json<HoldingRequest>,
 ) -> AppResult<axum::Json<HoldingResponse>> {
     let mut tx = state.db.begin().await?;
-    let account = accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
+    let account = accounts::lock_or_throw(&mut tx, id, auth.member_id).await?;
     let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
         .await?
         .ok_or_else(holding_not_found)?;
