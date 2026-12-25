@@ -1,20 +1,21 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-25
 
 ## Context
 
 PSD2 (Enable Banking) only returns a CIC customer's current account; the savings accounts — Livret A,
-LDDS, PEL… — never reach Picsou. The `cic-auth` sidecar reads them from the customer site
-(`www.cic.fr`) the way a browser does, and Picsou imports each current and savings account with its
+LDDS, PEL… — never reach Picsou. Picsou reads them from the customer site
+(`www.cic.fr`) the way a browser does, and imports each current and savings account with its
 balance.
 
 ## How it works
 
-- **Sidecar** (`services/cic-auth`, browserless): same platform as Crédit Mutuel Épargne Salariale, so
+- **Connector** (`backend-rs/src/native_sidecars/cic.rs`, served in-process, no browser; "the
+  sidecar" in this note): same platform as Crédit Mutuel Épargne Salariale, so
   their login, second-factor and session code lives in
-  `services/base/euro_information/client.py`. Each sidecar passes the shared client its own frozen
-  `Site`, while keeping its bank-specific routes and parsers. Login form `bloc_ident` on
+  `backend-rs/src/native_sidecars/euro_info.rs`. Each connector passes the shared client its own
+  site, while keeping its bank-specific routes and parsers. Login form `bloc_ident` on
   `/fr/authentification.html`; second factor on
   `/fr/banque/validation.aspx`, either a mobile confirmation (polled on
   `/fr/banque/async/otp/SOSD_OTP_GetTransactionState.htm`, woob's documented path, when the page
@@ -150,9 +151,6 @@ login says which site it is for.
   `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
   client per site, each with its own pending second factors: a confirmation started at one site
   cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
-- **Both connectors**: the in-process connector and the Python `cic-auth` container take the same
-  `bank` on every body and keep one set of pending second factors per site. `CREDIT_MUTUEL_BASE_URL`
-  overrides the Crédit Mutuel host in either, for tests.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection
   (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
@@ -194,8 +192,7 @@ new credentials after rejection. `SESSION_EXPIRED` also makes the session inacti
 credentials for reconnect, and so does an `ACTION_REQUIRED` answered to the stored password (see
 below). Other sync failures leave the session active for retry.
 
-**Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs` and the
-Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
+**Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs`). Every error banner of the refused page (`blocmsg err` or
 `blocmsg alerte`) is read, a notice above the refusal included, except a banner the login page
 already showed: a standing notice is not why this login was refused, and a "bloqué" in it must
 not make the backend forget a password. A banner that names a wrong password or a locked access
@@ -233,12 +230,12 @@ is), e-mail addresses and digits (a customer number) are masked; another name is
 holding a typed value shorter than four characters is withheld whole, since masking each place
 it occurs would show it. Visible text leaves out script and style bodies and comments, an
 unclosed one included, reads a `>` inside a quoted attribute value as part of the tag, and an
-apostrophe outside one (`alt=l'aide`) as a plain character. The Rust client decodes fewer named
-HTML entities than the Python one, so a typed value with an unusual accented letter echoed as an
-entity is masked by the sidecars only.
+apostrophe outside one (`alt=l'aide`) as a plain character. The client decodes few named
+HTML entities, so a typed value with an unusual accented letter echoed as an
+entity is not masked.
 
 Every `UPSTREAM_FORMAT_CHANGED` of the in-process connector logs its reason ("Euro-Information
-site format changed: …"), as the Python sidecars already did: the messages name a step, a status
+site format changed: …"): the messages name a step, a status
 or a row label, never the customer's data. Before, the desktop log only said the sync failed.
 
 Pending second factors hold plaintext credentials in memory for ten minutes. A task runs every
@@ -268,8 +265,7 @@ confirmation ended as expired too, so its daily sync may need a reconnection eve
 
 **Confirmation polling and closed connections**: the phone confirmation is polled every 2 s, and
 CIC closes a keep-alive connection after about 2 s idle, so a poll regularly goes out on a
-connection the bank is closing (hyper's `IncompleteMessage`; httpx, which the Python sidecar
-used, checks a pooled connection before reusing it). The in-process connector sends a failed poll,
+connection the bank is closing (hyper's `IncompleteMessage`). The in-process connector sends a failed poll,
 and the withdrawal, again once on a fresh connection (`euro_info::post_resending_once`), but not a
 timed-out one. A login or SMS-code submission is never sent twice; after the long idle of typing a
 code the closed connection is already out of the pool, so only the 2 s poll cadence races it.
@@ -279,30 +275,12 @@ two in Settings → Accounts.
 
 ## Regression coverage
 
-- Admin instance-status monitoring includes `cic-auth` when its session table has a row,
-  including an expired session, using `CIC_AUTH_URL` and expecting the `sidecar-python` base.
-  The unauthenticated `/health` endpoint, served by the shared `picsou_sidecar` app, echoes
-  `PICSOU_SIDECAR_BASE` when set; without it, the response remains `{"status":"ok"}`.
-  `InstanceStatusServiceTest` covers CIC's registry entry, URL and session-count supplier;
-  `test_sidecar_auth.py` runs the shared `SidecarAuthContract`, which covers both health
-  responses, and CI checks the built CIC image inherits `PICSOU_SIDECAR_BASE=sidecar-python`.
-- `services/cic-auth/test_accounts_parser.py` retains the contract-link, currency, class-token,
-  and hidden-markup cases alongside the restored completeness checks. It rejects truncated
-  documents and tables, orphan or unparsed account rows, and merged account rows. Cuts
-  before and throughout the savings-table opening, after its caption, inside a title class,
-  after a balance, and after the last table cannot certify a snapshot. Totals,
-  promotional amounts, and legal text outside tables or rows preserve all parsed accounts.
-  Title-only contracts with empty balance cells or currency codes in their names are skipped,
-  while visible balances after nested or malformed titles still fail the whole page.
-  Non-cell balance elements, uppercase layout prose that overlaps ISO codes, comments and
-  attributes containing fake script or style openings, and privacy of unknown-category error
-  messages have explicit regression cases.
-- `services/cic-auth/test_main.py` checks that incomplete and renamed tables return HTTP 502
-  before a snapshot or category evidence is certified. Unknown-category warnings from the shared
-  `euro-information` logger omit product names and balances. Complete checking-only pages remain
-  valid, and listing responses distinguish missing savings tables from empty ones. Both account
-  endpoints preserve accounts behind fake script openings and reject whole-number balances in
-  malformed titles or grouped amounts nested in closed titles before certifying a snapshot.
+- `backend-rs/tests/integration/native_sidecars_a.rs` checks the accounts parser: contract links,
+  currencies, class tokens and hidden markup, alongside the completeness checks (truncated
+  documents and tables, orphan, unparsed or merged account rows). An incomplete or renamed table
+  answers `UPSTREAM_FORMAT_CHANGED` before a snapshot or a category is certified, and its messages
+  omit product names and balances.
+- `native_sidecars_a/euro_info_login.rs` checks the login refusals and what their log lines mask.
 - `CicAdapterTest` preserves the format-change error across the sidecar boundary.
   `CicSyncServiceTest` checks that a failed fetch leaves existing balances and snapshots untouched.
   It also covers category-aware closure with explicit table reporting and legacy bare-list responses,

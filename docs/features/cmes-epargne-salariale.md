@@ -1,12 +1,12 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 
 ## Context
 
 Crédit Mutuel Épargne Salariale runs the saver's space for Crédit Mutuel and CIC employee
 savings (`www.creditmutuel-ere.fr`; CIC savers are sent there too). It has no public API and is
-not covered by PSD2. The `cmes-auth` sidecar reads it the way a saver's browser does, and Picsou
+not covered by PSD2. Picsou reads it the way a saver's browser does, and
 imports one `EMPLOYEE_SAVINGS` account per plan (PEE, PEG, PERCOL…), with each fund as a holding.
 
 Since November 2026 the site is "Crédit Mutuel Épargne et Retraite Entreprises": the login is
@@ -18,10 +18,11 @@ shows the employer and the saver number.
 
 ## How it works
 
-### Sidecar (`services/cmes-auth`, browserless)
+### Connector (`backend-rs/src/native_sidecars/cmes.rs`)
 
-The pages are server-rendered and the login is a plain form with no captcha, so the sidecar
-speaks HTTPS with `httpx`, on the shared `sidecar-python` base.
+The pages are server-rendered and the login is a plain form with no captcha, so the app speaks
+HTTPS to the site itself, with no browser and no container. "The sidecar" in this note means this
+module.
 
 1. **Login**: `POST /fr/identification/authentification.html`, form `bloc_ident` (`_cm_user`,
    `_cm_pwd`, `flag`, `_charset_`). The landing page tells a wrong password, a notice that only
@@ -199,14 +200,12 @@ modal lists no CMES row there.
 - **MCP**: `get_sync_status` reports a `cmes` line, with `INVALID_CREDENTIALS` read as
   `NEEDS_REAUTH` like `SESSION_EXPIRED` (the rejected password was cleared, only the saver can
   give it again). `trigger_broker_sync` includes `cmes`.
-- **Instance status**: `cmes-auth` is probed on the `sidecar-python` base whenever a CMES session
-  is stored; `/health` reports the base from `PICSOU_SIDECAR_BASE`.
 
 ## Key files
 
-- `services/cmes-auth/{main.py,situation_parser.py,fund_parser.py}` and their tests; shared
-  Euro-Information login and second-factor handling in
-  `services/base/euro_information/{client.py,forms.py}`.
+- `backend-rs/src/native_sidecars/cmes.rs` (login routes, situation and fund parsers), tested in
+  `backend-rs/tests/integration/native_sidecars_a.rs`; shared Euro-Information login and
+  second-factor handling in `backend-rs/src/native_sidecars/euro_info.rs`.
 - `SidecarBank.CMES`, `CmesAdapter.java`,
   `CmesSyncService.java`, `backend-rs/src/connectors/cmes/mod.rs`, `backend-rs/src/connectors/sidecar/session.rs`,
   `backend-rs/migrations/V117__cmes_session.sql`, `V120__cmes_session_invalid_otp.sql`.
@@ -216,11 +215,9 @@ modal lists no CMES row there.
 
 ## Deployment
 
-The `cmes-auth` image is built on `services/base` (target `python`) like the other browserless
-sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. It serves only with
-`APP_NATIVE_SIDECARS=false`: by default the app runs the connector itself. Compose starts it with no
-published port; the backend then reaches it at `http://cmes-auth:8001` with
-the shared `APP_SIDECAR_API_KEY`. See `docs/features/docker-deployment.md`.
+Nothing to deploy: the connector runs in the app on every install, without a container, a Compose
+profile or `APP_SIDECAR_API_KEY`. `CMES_AUTH_URL` still points it at a sidecar you run yourself. See
+`docs/features/docker-deployment.md` for an install that ran the former `cmes-auth` container.
 
 ## Not covered yet
 

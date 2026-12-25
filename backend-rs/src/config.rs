@@ -10,6 +10,7 @@ use chrono_tz::Tz;
 use regex::Regex;
 
 use crate::crypto::secrets;
+use crate::native_sidecars::is_native_url;
 
 /// Where configuration values come from: the process environment in production,
 /// an explicit map in tests.
@@ -509,9 +510,6 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS, true by default: the 5 pure-HTTP bank connectors run in-process
-    /// (`native://<service>`). `false` sends them back to their Python sidecars for one release.
-    pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
     pub mcp_enabled: bool,
@@ -679,16 +677,6 @@ pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Sidecars with built-in native Rust implementations, used unless `APP_NATIVE_SIDECARS=false`
-/// or an explicit `<BANK>_AUTH_URL` says otherwise.
-pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
-    "bourso-auth",
-    "cic-auth",
-    "cmes-auth",
-    "degiro-auth",
-    "natixis-auth",
-];
-
 /// Sidecars that exist only in-process (no container, no row in sidecars.tsv), with the URL
 /// variable that may still point them elsewhere (tests point it at a wiremock sidecar).
 pub const NATIVE_ONLY_SIDECAR_SERVICES: &[(&str, &str)] = &[("linxea-auth", "LINXEA_AUTH_URL")];
@@ -703,6 +691,64 @@ pub fn sidecars() -> impl Iterator<Item = [&'static str; 4]> {
             let mut columns = line.split('\t');
             std::array::from_fn(|_| columns.next().expect("sidecars.tsv has four columns"))
         })
+}
+
+/// Whether `url` names the container that `service` had before it moved into the backend, such as
+/// `http://bourso-auth:8001`. Only that exact host counts: any other URL is a sidecar the
+/// administrator runs somewhere, and it still wins.
+fn names_removed_container(service: &str, default_url: &str, url: &str) -> bool {
+    is_native_url(default_url)
+        && url::Url::parse(url.trim()).is_ok_and(|url| url.host_str() == Some(service))
+}
+
+/// What an upgraded install still sets for the containers that no longer exist, one message per
+/// setting. None of it may stop the startup or break a bank, so it is ignored, but never silently.
+fn removed_container_settings(env: &Env) -> Vec<String> {
+    let mut messages = Vec::new();
+    // `true` asked for what always happens now. Anything else, a typo included, did not. A Compose
+    // file from before 1.3.16 passes `false` by itself.
+    if let Some(value) = env.non_blank("APP_NATIVE_SIDECARS")
+        && !matches!(parse_bool("APP_NATIVE_SIDECARS", &value), Ok(true))
+    {
+        messages.push(
+            "APP_NATIVE_SIDECARS is ignored: BoursoBank, CIC, CMES, DEGIRO and Natixis always run \
+             inside the app, their Python containers were removed. Delete this setting, or update \
+             your Compose file if it sets it."
+                .to_owned(),
+        );
+    }
+    // The app reads COMPOSE_PROFILES because both Compose files pass it the whole docker/.env.
+    let profiles: Vec<&str> = env
+        .get("COMPOSE_PROFILES")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .collect();
+    let mut removed_profiles = Vec::new();
+    for [service, var, default_url, _] in sidecars() {
+        if env
+            .get(var)
+            .is_some_and(|url| names_removed_container(service, default_url, url))
+        {
+            messages.push(format!(
+                "{var} is ignored: it points at the {service} container, which was removed. This \
+                 bank runs inside the app. Delete this setting."
+            ));
+        }
+        let profile = service.trim_end_matches("-auth");
+        if is_native_url(default_url) && profiles.contains(&profile) {
+            removed_profiles.push(profile);
+        }
+    }
+    if !removed_profiles.is_empty() {
+        messages.push(format!(
+            "COMPOSE_PROFILES lists profiles that no longer exist: {}. These banks run inside the \
+             app. Delete these profiles, then remove the old containers by adding --remove-orphans \
+             to your usual `docker compose up -d` command.",
+            removed_profiles.join(", ")
+        ));
+    }
+    messages
 }
 
 /// Spring's relaxed boolean conversion: true/false, on/off, yes/no, 1/0.
@@ -823,6 +869,9 @@ impl Config {
     }
 
     pub fn load(env: &Env) -> Result<Self, ConfigError> {
+        for message in removed_container_settings(env) {
+            tracing::warn!("{message}");
+        }
         let secrets = secrets::bootstrap(env).map_err(|e| invalid(e.to_string()))?;
         Self::from_resolved(env, &secrets)
     }
@@ -903,17 +952,14 @@ impl Config {
             None => proxy_ip.map_or(TrustedProxies::None, TrustedProxies::Exact),
         };
 
-        let native_sidecars = bool_or(env, "APP_NATIVE_SIDECARS", true)?;
         let sidecars = sidecars()
             .map(|[name, var, prod, dev_url]| {
-                let value = match env.get(var) {
-                    Some(v) => v.to_owned(),
-                    None if native_sidecars && NATIVE_SIDECAR_SERVICES.contains(&name) => {
-                        format!("native://{name}")
-                    }
-                    None => (if dev { dev_url } else { prod }).to_owned(),
-                };
-                (name, value)
+                let default = if dev { dev_url } else { prod };
+                let value = env
+                    .get(var)
+                    .filter(|url| !names_removed_container(name, prod, url))
+                    .unwrap_or(default);
+                (name, value.to_owned())
             })
             .chain(NATIVE_ONLY_SIDECAR_SERVICES.iter().map(|(name, var)| {
                 let value = env
@@ -1052,7 +1098,6 @@ impl Config {
                     .to_owned(),
             },
             sidecars,
-            native_sidecars,
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
             mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))
@@ -1189,63 +1234,110 @@ mod tests {
         );
     }
 
+    /// The banks whose Python container was removed, with their URL variable.
+    const REMOVED_CONTAINERS: [(&str, &str); 6] = [
+        ("bourso-auth", "BOURSO_AUTH_URL"),
+        ("cic-auth", "CIC_AUTH_URL"),
+        ("cmes-auth", "CMES_AUTH_URL"),
+        ("degiro-auth", "DEGIRO_AUTH_URL"),
+        ("natixis-auth", "NATIXIS_AUTH_URL"),
+        ("sofidy-auth", "SOFIDY_AUTH_URL"),
+    ];
+
     #[test]
-    fn native_sidecars_default_on_and_opt_out_for_the_five_http_banks() {
-        let mut env = base_env();
-        env.set("APP_NATIVE_SIDECARS", "false");
-        let off = Config::load(&env).unwrap();
-        assert!(!off.native_sidecars);
-        assert_eq!(
-            off.sidecar_url("bourso-auth"),
-            Some("http://bourso-auth:8001")
-        );
-        assert_eq!(
-            off.sidecar_url("degiro-auth"),
-            Some("http://degiro-auth:8001")
-        );
-        assert_eq!(off.sidecar_url("tr-auth"), Some("http://tr-auth:8001"));
-
-        let mut env = base_env();
-        let on = Config::load(&env).unwrap();
-        assert!(on.native_sidecars);
-        for service in NATIVE_SIDECAR_SERVICES {
-            assert_eq!(
-                on.sidecar_url(service),
-                Some(format!("native://{service}").as_str()),
-                "{service}"
-            );
+    fn banks_without_a_container_run_in_process_in_both_profiles() {
+        for profile in ["prod", "dev"] {
+            let mut env = base_env();
+            env.set("SPRING_PROFILES_ACTIVE", profile);
+            assert_eq!(removed_container_settings(&env), Vec::<String>::new());
+            let config = Config::load(&env).unwrap();
+            for (service, _) in REMOVED_CONTAINERS {
+                assert_eq!(
+                    config.sidecar_url(service),
+                    Some(format!("native://{service}").as_str()),
+                    "{service} under {profile}"
+                );
+            }
         }
-        // Browser-based sidecars keep their HTTP defaults.
-        assert_eq!(on.sidecar_url("tr-auth"), Some("http://tr-auth:8001"));
-        assert_eq!(on.sidecar_url("bnp-auth"), Some("http://bnp-auth:8001"));
-
-        // An explicit per-bank URL wins over the default.
-        env.set("BOURSO_AUTH_URL", "http://127.0.0.1:8004");
-        let overridden = Config::load(&env).unwrap();
-        assert_eq!(
-            overridden.sidecar_url("bourso-auth"),
-            Some("http://127.0.0.1:8004")
-        );
-        assert_eq!(
-            overridden.sidecar_url("cic-auth"),
-            Some("native://cic-auth")
-        );
+        // The other sidecars keep their HTTP defaults.
+        let config = Config::load(&base_env()).unwrap();
+        assert_eq!(config.sidecar_url("tr-auth"), Some("http://tr-auth:8001"));
+        assert_eq!(config.sidecar_url("bnp-auth"), Some("http://bnp-auth:8001"));
     }
 
     #[test]
-    fn sofidy_runs_natively_unless_a_url_is_set() {
-        let default = Config::load(&base_env()).unwrap();
-        assert_eq!(
-            default.sidecar_url("sofidy-auth"),
-            Some("native://sofidy-auth")
-        );
+    fn the_removed_native_sidecars_setting_is_ignored_and_reported_unless_it_agrees() {
+        // A blank or misspelled value stopped the startup while the setting was read.
+        for (value, reported) in [
+            ("false", true),
+            ("0", true),
+            ("flase", true),
+            ("true", false),
+            ("", false),
+        ] {
+            let mut env = base_env();
+            env.set("APP_NATIVE_SIDECARS", value);
+            let config = Config::load(&env).unwrap();
+            assert_eq!(
+                config.sidecar_url("bourso-auth"),
+                Some("native://bourso-auth"),
+                "{value:?}"
+            );
+            let messages = removed_container_settings(&env);
+            assert_eq!(messages.len(), usize::from(reported), "{value:?}");
+            assert!(
+                messages
+                    .iter()
+                    .all(|m| m.starts_with("APP_NATIVE_SIDECARS is ignored"))
+            );
+        }
+    }
 
+    #[test]
+    fn a_url_that_names_a_removed_container_is_ignored_but_any_other_url_wins() {
+        for (service, var) in REMOVED_CONTAINERS {
+            let mut env = base_env();
+            env.set(var, format!("http://{service}:8001/"));
+            assert_eq!(
+                Config::load(&env).unwrap().sidecar_url(service),
+                Some(format!("native://{service}").as_str())
+            );
+            let messages = removed_container_settings(&env);
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            assert!(messages[0].starts_with(&format!("{var} is ignored")));
+
+            for url in ["http://127.0.0.1:8004", "http://bank.example.com:8001"] {
+                env.set(var, url);
+                assert_eq!(
+                    Config::load(&env).unwrap().sidecar_url(service),
+                    Some(url),
+                    "{service}"
+                );
+                assert_eq!(removed_container_settings(&env), Vec::<String>::new());
+            }
+        }
+
+        // A bank that still has its container is reached under that very name.
         let mut env = base_env();
-        env.set("SOFIDY_AUTH_URL", "http://sofidy-auth:8001");
+        env.set("TR_AUTH_URL", "http://tr-auth:9001");
         assert_eq!(
-            Config::load(&env).unwrap().sidecar_url("sofidy-auth"),
-            Some("http://sofidy-auth:8001")
+            Config::load(&env).unwrap().sidecar_url("tr-auth"),
+            Some("http://tr-auth:9001")
         );
+        assert_eq!(removed_container_settings(&env), Vec::<String>::new());
+    }
+
+    #[test]
+    fn removed_compose_profiles_are_reported_by_name() {
+        let mut env = base_env();
+        env.set("COMPOSE_PROFILES", "tr, degiro,bourso,all-connectors");
+        let messages = removed_container_settings(&env);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("no longer exist: bourso, degiro."));
+        assert!(messages[0].contains("--remove-orphans"));
+
+        env.set("COMPOSE_PROFILES", "tr,credit-agricole,all-connectors");
+        assert_eq!(removed_container_settings(&env), Vec::<String>::new());
     }
 
     #[test]

@@ -233,7 +233,6 @@ class ReviewRegressionsTest(unittest.TestCase):
             "--set", "postgresql.enabled=false",
             "--set", "externalDatabase.host=pg-rw",
             "--set", "secrets.existingSecret=picsou",
-            "--set", "nativeSidecars=true",
         )
         pod_specs = {
             "app": next(

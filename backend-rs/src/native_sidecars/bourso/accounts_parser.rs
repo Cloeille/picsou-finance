@@ -1,8 +1,7 @@
 //! Turns BoursoBank's dashboard HTML, trading JSON, assurance-vie/PER pages,
 //! RIB pages, and movement pages into the sidecar contract.
 //!
-//! Faithful port of `services/bourso-auth/accounts_parser.py`. Nothing is ever
-//! coerced to zero and no row is skipped to "recover".
+//! Nothing is ever coerced to zero and no row is skipped to "recover".
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
@@ -1104,7 +1103,7 @@ pub fn parse_trading_summary(
         })
         .collect();
 
-    // Pick the first list with maximum length (matches Python's `max(position_lists, key=len)`).
+    // Pick the first list with maximum length.
     let mut raw_count: usize = 0;
     let mut positions: Vec<PositionPayload> = Vec::new();
     if let Some(richest) = position_lists

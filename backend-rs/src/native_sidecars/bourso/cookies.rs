@@ -1,6 +1,6 @@
 //! Per-session cookie jar preserving each cookie's domain and path across
-//! `clients.boursobank.com` and `api.boursobank.com`, wire-compatible with
-//! `services/bourso-auth`'s `{"cookies":[...]}` sessionState JSON.
+//! `clients.boursobank.com` and `api.boursobank.com`. Its `{"cookies":[...]}` JSON is what the
+//! database holds as sessionState, sessions saved by the former Python sidecar included.
 
 use std::net::IpAddr;
 use std::sync::RwLock;

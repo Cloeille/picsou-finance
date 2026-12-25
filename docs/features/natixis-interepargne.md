@@ -1,11 +1,11 @@
 # Feature: Natixis Interépargne sync
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-25
 
 ## Context
 
 Natixis Interépargne keeps the employee savings (PEE, PERCO/PERECO) of many French
-employers. Open banking cannot reach those plans. The `natixis-auth` sidecar logs
+employers. Open banking cannot reach those plans. Picsou logs
 into the saver space once with a code sent by SMS, voice call or e-mail. From then
 on, it syncs in the background with the refresh token Natixis issues, until Natixis
 ends the session.
@@ -14,14 +14,11 @@ ends the session.
 
 ### Key files
 
-- `services/natixis-auth/main.py`: FastAPI and httpx sidecar. It runs the login
-  (`/initiate`, `/complete`), refreshes the token and reads the positions
-  (`/positions`).
-- `services/natixis-auth/savings_parser.py`: maps `savings` and `products` to plans
-  and fund lines, and reconciles them.
-- `services/natixis-auth/fixtures.py` and `op_fixtures.py`: synthetic responses
-  shaped after the real API, with no value from a real account.
-- `backend-rs/src/native_sidecars/natixis/mod.rs` implements the same protocol in Rust.
+- `backend-rs/src/native_sidecars/natixis/mod.rs`: the connector, served in-process ("the
+  sidecar" in this note). It runs the login (`/initiate`, `/complete`), refreshes the token and
+  reads the positions (`/positions`).
+- `backend-rs/src/native_sidecars/natixis/savings_parser.rs`: maps `savings` and `products` to
+  plans and fund lines, and reconciles them. `operations_parser.rs` maps the operations.
 - `backend-rs/src/connectors/sidecar/template.rs` saves renewed sessions before import.
 - `backend-rs/src/connectors/natixis/mod.rs` handles jobs, reconciliation,
   account writes, `resync_reporting` and the routes under `/api/natixis` including
@@ -94,11 +91,9 @@ the operation type (`investmentDemands` or `paymentDemands`) and the link's last
 segment, which must be plain characters (`[0-9A-Za-z_-]`). A link to another host,
 another saver or another collection, or one with `..`, an encoded character, a query,
 a fragment, whitespace or a control character, is a format change: the history is
-dropped and the saver's token is never sent there. As a last guard, `_api_get` only
-calls a path that matches one of the shapes the sidecar reads, whole (`_API_PATH`).
-The first failed detail cancels the other reads at once. They are read with
-`asyncio.wait`, not a `TaskGroup`: on Python 3.12 a failed `TaskGroup` child leaves
-the request task cancelling, and the route deadline would then escape as a raw 500.
+dropped and the saver's token is never sent there. As a last guard, the sidecar only
+calls a path that matches one of the shapes it reads, whole.
+The first failed detail cancels the other reads at once.
 
 **Sales of units older than the window.** A PEE or PERCO release often sells units
 bought more than five years ago, so their `BUY` is outside the history. The `SELL`
@@ -119,7 +114,7 @@ spending. The rows stay visible on the account page and in exports.
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| httpx, no browser | The login has no captcha and no script challenge; the keypad digits travel in clear | A Playwright sidecar like Amundi's |
+| Plain HTTP, no browser | The login has no captcha and no script challenge; the keypad digits travel in clear | A Playwright sidecar like Amundi's |
 | Keep only the refresh token | Every login asks for a code, so a stored password could never log in unattended | Stored credentials with re-login, as CMES does |
 | Valuations from Natixis | FCPE have no ISIN and no market quote | Price providers or OpenFIGI |
 | Plans reconciled twice | `products` is computed separately from `savings`, so a partial answer cannot pass for the whole | Trusting `savings` alone |
@@ -216,15 +211,14 @@ spending. The rows stay visible on the account page and in exports.
   (`AUTH_ATTEMPT_EXPIRED`), well before Natixis would lock the account.
 - **Multi-company e-mail (`PASSWORD_COMPANY_NUMBER`, #637):** when an e-mail address is linked
   to more than one employer at Natixis Interépargne, `POST /auth/v1/authenticationModes/search`
-  answers `{"items": [{"mode": "PASSWORD_COMPANY_NUMBER"}]}` instead of `"PASSWORD"`. Both
-  sidecars then repeat the same endpoint with `{"emailOrServerCode": email, "companyNumber": <int>}`
+  answers `{"items": [{"mode": "PASSWORD_COMPANY_NUMBER"}]}` instead of `"PASSWORD"`. The
+  sidecar then repeats the same endpoint with `{"emailOrServerCode": email, "companyNumber": <int>}`
   (strict JSON integer, never logged) to reach `"PASSWORD"` and continue the normal password +
   SMS/e-mail/voice code flow. If no `companyNumber` was supplied (or Natixis rejects it), the
-  sidecars answer `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
-  is absent, the backend omits it from the sidecar payload so older external sidecar containers keep
-  working unchanged.
+  sidecar answers `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
+  is absent, the backend omits it from the sidecar payload.
 - **Caisse d’Épargne partner portal:** the generic portal returns `REDIRECT` during
-  login-mode discovery for some accounts. Both sidecars restart OAuth/SAML once when
+  login-mode discovery for some accounts. The sidecar restarts OAuth/SAML once when
   Natixis names the exact Caisse d’Épargne portal. The retry starts with fresh cookies,
   CSRF state and PKCE parameters. The partner redirect URI is kept through code exchange.
   Other destinations and redirect loops fail before password submission.
@@ -264,28 +258,17 @@ spending. The rows stay visible on the account page and in exports.
 - **Disconnecting during the second factor** cancels the login on the sidecar (`/cancel`,
   best effort, 10 s). When this happens through an account deletion, the call runs inside
   that deletion's transaction.
-- **Dev port: 8015** (`application-dev.yml`).
-- **In-process Rust sidecar (`backend-rs/src/native_sidecars/natixis/mod.rs`):** used by the
-  desktop app (and when `APP_NATIVE_SIDECARS=true`). When the profile check answers `403`
-  `WEBAUTHN_REGISTRATION_REQUIRED`, it puts off the passkey registration
-  (`POST /auth/v1/profiles/me/webauthnRegistrations/CURRENT/skip`, `SHORT` / `BY_USER`) and
-  retries the profile check once, like the Python sidecar.
 - **Diagnostic error codes on login rejections:** when a login step rejects an unexpected HTTP
-  status, both sidecars append up to 5 sanitized upstream `errors[].code` values
+  status, the sidecar appends up to 5 sanitized upstream `errors[].code` values
   (`[A-Za-z0-9_]{1,64}`) to the warning log (`codes=[...]`), without logging bodies/messages or
   changing the `{"detail": CODE}` response.
 
 ## Tests
 
-- `services/natixis-auth/test_main.py`: the whole login and positions flow against
-  a fake Natixis; every error code, the route deadline after a failed detail
-  included; the API-path guard, which sends nothing outside `_API_PATH`; a log test
-  proving that no credential, code, token, CSRF or SAML value is ever logged.
-- `services/natixis-auth/test_parsers.py`: mapping and reconciliation on the
-  synthetic fixtures.
-- `services/natixis-auth/test_sidecar_auth.py`: the shared sidecar-key contract.
-- `services/natixis-auth/test_operations.py`: the operations mapping and the
-  detail-link guard (traversal, encoded characters, another host or saver).
+- `backend-rs/tests/integration/native_sidecars_b/natixis.rs`: the whole login and positions flow
+  against a fake Natixis, on synthetic responses with no value from a real account: every error
+  code, the deadlines, the API-path and detail-link guards, the mapping and reconciliation of plans
+  and operations, and a log test proving that no credential, code or token is ever logged.
 - `NatixisSyncServiceTest`, `NatixisSyncRecoveryTest` and `NatixisControllerTest`; the NATIXIS rows of
   `SidecarContractTest` and `SidecarBankCodesTest`.
 - `frontend/src/demo/natixis.test.ts` and `NatixisPanel.test.tsx`.

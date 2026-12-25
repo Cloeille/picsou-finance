@@ -298,12 +298,8 @@ sidecarDefaults:
   tolerations: []
   affinity: {}
 
-# The app talks to 5 banks itself (bourso-auth, cic-auth, cmes-auth, degiro-auth,
-# natixis-auth), so their Python sidecar pods are not deployed. false deploys and uses
-# these pods again; the next release removes them. Explicit app.env.<BANK>_AUTH_URL
-# overrides still take precedence. Sofidy always runs in the app.
-nativeSidecars: true
-
+# The banks that have their own pod. The app itself serves BoursoBank, CIC, CMES, DEGIRO,
+# Natixis and Sofidy: an entry for one of them kept from an older values file renders nothing.
 sidecars:
   tr-auth:
     enabled: true
@@ -334,10 +330,6 @@ sidecars:
       accessModes:
         - ReadWriteOnce
       size: 1Gi
-  bourso-auth:
-    enabled: true
-    urlEnv: BOURSO_AUTH_URL
-    port: 8001
   banque-populaire-auth:
     enabled: true
     urlEnv: BANQUE_POPULAIRE_AUTH_URL
@@ -434,22 +426,6 @@ sidecars:
       accessModes:
         - ReadWriteOnce
       size: 1Gi
-  degiro-auth:
-    enabled: true
-    urlEnv: DEGIRO_AUTH_URL
-    port: 8001
-  cmes-auth:
-    enabled: true
-    urlEnv: CMES_AUTH_URL
-    port: 8001
-  natixis-auth:
-    enabled: true
-    urlEnv: NATIXIS_AUTH_URL
-    port: 8001
-  cic-auth:
-    enabled: true
-    urlEnv: CIC_AUTH_URL
-    port: 8001
   # Off until the backend connector lands (docs/features/credit-agricole.md): nothing calls it yet.
   credit-agricole-auth:
     enabled: false

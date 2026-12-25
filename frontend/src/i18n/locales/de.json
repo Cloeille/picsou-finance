@@ -3509,7 +3509,7 @@
         },
         "boursobank": {
           "title": "BoursoBank",
-          "description": "Direkte Synchronisierung über den mitgelieferten bourso-auth-Container. Kein externes Konto nötig."
+          "description": "Synchronisiere deine Girokonten, Sparkonten und Depots bei BoursoBank direkt."
         },
         "boursedirect": {
           "title": "Bourse Direct",
@@ -3635,12 +3635,11 @@
     },
     "bourso": {
       "title": "BoursoBank",
-      "body": "Picsou liest deine BoursoBank-Konten über einen eigenen Konnektor. Zuerst prüft es, ob er antwortet.",
+      "body": "Picsou liest deine BoursoBank-Konten selbst. Zuerst prüft es, ob sein Konnektor antwortet.",
       "pinging": "Konnektor wird geprüft…",
       "ok": "Der BoursoBank-Konnektor antwortet.",
       "downTitle": "Der BoursoBank-Konnektor antwortet nicht",
-      "downHint": "Prüfe, ob der Dienst bourso-auth in deiner Docker-Konfiguration läuft, und versuche es dann erneut.",
-      "downHintDesktop": "BoursoBank läuft nativ in Picsou Desktop. Prüfe deine Internetverbindung und versuche es erneut.",
+      "downHint": "Picsou verbindet sich selbst mit BoursoBank, ohne eigenen Dienst. Prüfe deine Verbindung und versuche es erneut.",
       "retry": "Erneut versuchen",
       "continue": "Weiter",
       "skip": "Vorerst überspringen"

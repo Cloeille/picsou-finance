@@ -59,21 +59,20 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
 {{/*
-Service name of a sidecar. Call with (dict "ctx" $ "name" "bourso-auth").
+Service name of a sidecar. Call with (dict "ctx" $ "name" "tr-auth").
 */}}
 {{- define "picsou.sidecarName" -}}
 {{- printf "%s-%s" (include "picsou.fullname" .ctx) .name | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
-True when nativeSidecars is enabled and this sidecar is one of the 5 pure-HTTP
-connectors compiled natively into the Rust app binary.
+True when the app serves this bank itself. Call with the sidecar name.
+These have no image left: an entry kept from an older values file must render nothing,
+neither a pod that cannot be pulled nor a URL that would send the app to it.
 */}}
 {{- define "picsou.sidecar.isNative" -}}
-{{- $native := list "bourso-auth" "cic-auth" "cmes-auth" "degiro-auth" "natixis-auth" -}}
-{{- /* Sofidy has no sidecar image left: a sidecars.sofidy-auth entry kept from an older values file renders nothing. */}}
-{{- $inProcess := list "sofidy-auth" -}}
-{{- if or (has .name $inProcess) (and .ctx.Values.nativeSidecars (has .name $native)) -}}true{{- end -}}
+{{- $native := list "bourso-auth" "cic-auth" "cmes-auth" "degiro-auth" "natixis-auth" "sofidy-auth" -}}
+{{- if has . $native -}}true{{- end -}}
 {{- end }}
 
 {{/*
@@ -242,10 +241,8 @@ Image reference. Call with (dict "ctx" $ "image" .Values.app.image).
       name: {{ $secret }}
       key: sso-client-secret
       optional: true
-- name: APP_NATIVE_SIDECARS
-  value: {{ .Values.nativeSidecars | quote }}
 {{- range $name, $sc := .Values.sidecars }}
-{{- if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name)) }}
+{{- if not (include "picsou.sidecar.isNative" $name) }}
 - name: {{ $sc.urlEnv }}
 {{- if $sc.enabled }}
   value: {{ printf "http://%s:%v" (include "picsou.sidecarName" (dict "ctx" $ "name" $name)) $sc.port | quote }}

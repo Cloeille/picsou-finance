@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-25
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -72,8 +72,7 @@ follow the public Woob Boursorama connector, which reads livrets through
 the same history page as current accounts. The RIB page answers on the untyped
 `/compte/<id>/rib` only: the card's typed form, `/compte/cav/<id>/rib` or
 `/compte/epargne/csl/<id>/rib`, answers 404, though `/mouvements` accepts it. Until
-#772 the sidecar, and its in-process port the desktop app runs
-(`backend-rs/src/native_sidecars/bourso`), asked the typed form, so no account ever
+#772 the connector asked the typed form, so no account ever
 got an IBAN. An IBAN the sidecar cannot read (failed request, or no IBAN on the page) leaves the field empty
 and logs the fixed code `IBAN_UNAVAILABLE`, one line per account, with no URL or
 page content. New operation fixtures are explicitly
@@ -155,8 +154,8 @@ BoursoPanel (Sync tab + Add-account modal)
   → /api/bourso/*  → BoursoController → BoursoSyncService ──(executor)──▶ job
                                               │
                                         BoursoAdapter
-                                              │ HTTP :8001
-                                        bourso-auth  (FastAPI + httpx, no browser)
+                                              │ in-process
+                                        native_sidecars/bourso  (Rust, no browser)
                                               │ HTTPS
                                         clients.boursobank.com + BRS_CONFIG.API_URL
 ```
@@ -201,7 +200,7 @@ politely.
 Ten buttons each carry a three-letter `data-matrix-key` that rotates per session
 **and** an `<img src="data:image/svg+xml;base64,…">`. The digit is only
 recoverable from the image — that is the whole point of the design. The ten SVGs
-are fixed, so `virtual_pad.py` holds the SHA-256 of each one's base64 payload and
+are fixed, so `virtual_pad.rs` holds the SHA-256 of each one's base64 payload and
 maps it back to its digit; the password is submitted as those key codes joined by
 `|`.
 
@@ -463,7 +462,7 @@ boot by `SidecarSyncRecovery`. Upstream I/O happens outside any transaction; one
 short transaction then replaces every account's holdings and writes the daily
 snapshot. The daily scheduler queues active sessions through the shared import template.
 
-Both the native and Python connectors check the home page's HTTP status
+The connector checks the home page's HTTP status
 before looking for the sign-in marker. A 408, 429 or 5xx response reports
 `UPSTREAM_UNAVAILABLE` and keeps the session active. A scheduled read can
 retry once after five seconds for a 502, 503 or 504 without `Retry-After`.
@@ -482,13 +481,12 @@ origin only and never requests the logout page: a redirect there, from any page,
 
 ## Key files
 
-- `services/bourso-auth/main.py` — FastAPI + httpx sidecar: `/initiate`,
-  `/complete`, `/accounts`, `/health`
-- `services/bourso-auth/virtual_pad.py` — the SVG→digit table and password encoding
-- `services/bourso-auth/accounts_parser.py` — dashboard and trading-board parsing
-  plus reconciliation, kept free of FastAPI and httpx so the rules that silently
-  break are unit-testable
-- `services/bourso-auth/fixtures.py` — the real SVGs and a real captured dashboard
+- `backend-rs/src/native_sidecars/bourso/mod.rs` — the connector, served in-process:
+  `/initiate`, `/complete`, `/accounts`, `/health`. "The sidecar" in this note means this module
+- `backend-rs/src/native_sidecars/bourso/virtual_pad.rs` — the SVG→digit table and password encoding
+- `backend-rs/src/native_sidecars/bourso/accounts_parser.rs` — dashboard and trading-board parsing
+  plus reconciliation, kept free of HTTP so the rules that silently break are unit-testable
+- `backend-rs/tests/integration/native_sidecars_b/bourso.rs` — its tests, on synthetic fixtures
 - `backend-rs/src/ledger/sidecar.rs`, `backend-rs/src/ledger/sidecar.rs`
 - `backend-rs/src/connectors/bourso/sync.rs` — 45 s auth / 150 s validation / 90 s accounts
 - `backend-rs/src/connectors/bourso/sync.rs` — job state machine, validation, atomic persistence
@@ -511,7 +509,7 @@ Reuses: `CryptoEncryption`, `AccountService.upsertSnapshot`,
 
 | Choice | Why | Rejected alternative |
 |---|---|---|
-| `httpx` sidecar, no Playwright | `__brs_mit` is handed out by the server and echoed back; there is no JavaScript challenge to execute | Playwright, like Bourse Direct and Amundi — a browser for nothing |
+| Plain HTTP, no browser | `__brs_mit` is handed out by the server and echoed back; there is no JavaScript challenge to execute | Playwright, like Bourse Direct and Amundi — a browser for nothing |
 | Decode the pad by SVG digest | The digit exists only as an image, and the buttons are shuffled per session | Assuming DOM order is 0–9 — what the previous attempt did, and always wrong |
 | App push only | It is the only second factor proven upstream | Best-effort SMS/e-mail — untestable, and each failed attempt counts toward a lockout |
 | Store cookies only, re-read `BRS_CONFIG` each sync | Nothing persisted can go stale; the session blob stays opaque to Java | Persisting `API_URL`/`USER_HASH` alongside |
@@ -519,14 +517,11 @@ Reuses: `CryptoEncryption`, `AccountService.upsertSnapshot`,
 | ISIN failure is non-fatal, provider valuation covers it | Each position ships its own `isin`, but a missing or unresolvable one only costs the Yahoo quote — the line keeps BoursoBank's symbol as its ticker and the account is still valued | Failing the sync, or dropping the line |
 | Reconcile in both sidecar and service | A total that disagrees with its lines means a partial read | Trusting the payload |
 
-See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md).
+See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md), and
+[the one](../decisions/2026-12-23-native-banks-by-default.md) that moved the connector into the app.
 
 ## Gotchas / Pitfalls
 
-- **The sidecar requires `APP_SIDECAR_API_KEY`.** It refuses to start without
-  it and answers every route except `/health` with a 401 `Picsou-Sidecar-Key`
-  challenge unless the backend presents it. That 401 is not a bank rejection;
-  see [docker-deployment.md](./docker-deployment.md#sidecar-shared-secret--app_sidecar_api_key).
 - **The pad digit is an image, not text.** `<button data-matrix-key="XYZ">` wraps
   an `<img src="data:image/svg+xml;base64,…">`. Do not "simplify" the digest
   lookup back into reading the button's text — there is no text.
@@ -551,7 +546,7 @@ See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md).
 - **`describe_payload` fires only when an account is funded but reports no
   line**, and prints key names and collection sizes — never a value. It is what
   located the split above; keep it that way rather than dumping the response.
-- **Single replica.** Pending app-push validations live in the sidecar's process
+- **Single replica.** Pending app-push validations live in the app's
   memory with a 600 s TTL, exactly as for Bourse Direct and Amundi.
 - **`V78` drops and recreates `bourso_session`.** The V23 table held a
   `session_cookies` column that no longer exists, for a connector that never
@@ -568,21 +563,16 @@ See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md).
   see "Several identities on one access". Never follow a business identity's
   switch link to "get past" the selector: that would sync a business's accounts
   as personal wealth.
-- **`AccountPayload.type` is `accounts_parser.AccountKind`, not its own list.**
-  A kind the parser emits but the contract omits is not a type quibble: pydantic
-  rejects that account and `_collect_accounts` fails the *entire* sync, so one
-  unrecognised passbook loses the whole portfolio. That is how the regulated
-  passbooks first shipped — `_SAVINGS_PATTERNS` learned `LDDS` while the model
-  still allowed five kinds. The alias is single-sourced in the parser and
-  `test_every_kind_the_parser_emits_is_in_the_sidecar_contract` asserts the two
-  agree, because CI runs the tests but no type checker.
+- **A kind that the parser emits must be one that `connectors/bourso/sync.rs` reads.** An unknown
+  one refuses the *entire* sync (`INVALID_DATA`), so one unrecognised passbook loses the whole
+  portfolio. That is how the regulated passbooks first shipped: the parser learned `LDDS` before
+  its reader did.
 
 ## Verification boundaries
 
-`services/bourso-auth` — 183 tests run inside the built image in CI, including the
-9 movement-parser tests of `test_transactions.py`: pad decoding
-against the real SVGs (and its refusal on an unknown one), password encoding, the
-dashboard parsed from a real captured page including the third-party filter and
+`backend-rs/tests/integration/native_sidecars_b/bourso.rs` runs the connector against a
+fake BoursoBank: pad decoding (and its refusal on an unknown image), password encoding, the
+dashboard including the third-party filter and
 the loan exclusion, a card that stops parsing failing the sync, reconciliation
 accepted and refused either side of the tolerance, the ISIN read off the position and its
 absent/malformed fallbacks, the account and positions found in either section,
@@ -662,7 +652,7 @@ the imported list against the BoursoBank dashboard after the first sync.
 
 - ADR: [2026-08-11 — BoursoBank via a browserless sidecar](../decisions/2026-08-11-boursobank-httpx-sidecar.md)
 - Related: [bourse-direct.md](./bourse-direct.md) — the fail-closed discipline this follows
-- Related: [degiro-sync.md](./degiro-sync.md) — the other `httpx`-only sidecar
+- Related: [degiro-sync.md](./degiro-sync.md) — another connector without a browser
 - Related: [encryption-at-rest.md](./encryption-at-rest.md)
 - Upstream reference: [azerpas/bourso-api](https://github.com/azerpas/bourso-api)
 
@@ -783,7 +773,7 @@ are not:
 | `ACCOUNT_UNREADABLE` | same codes, for a PEA, a securities account or an assurance vie | `bourso_<id>` |
 | `THIRD_PARTY` | `OUT_OF_SCOPE` | none |
 
-- Both sidecars (Python and the native port) answer `POST /accounts` with
+- The sidecar answers `POST /accounts` with
   `{accounts, skipped}`, never an amount or a label. The backend still accepts the bare account
   list of an older sidecar image, read as nothing skipped.
 - A response whose only account is an unreadable one is a successful sync: that account keeps its

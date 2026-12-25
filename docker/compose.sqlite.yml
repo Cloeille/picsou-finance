@@ -5,12 +5,11 @@
 #   - `/data/.secrets/`  (auto-generated JWT_SECRET and CRYPTO_ENCRYPTION_KEY)
 #   - `/data/keys/`      (Enable Banking private key, if configured)
 #
-# Quick start (single container — runs the 6 pure-HTTP connectors in-process):
+# Quick start (single container — BoursoBank, CIC, CMES, DEGIRO, Natixis and Sofidy run in it):
 #   docker compose -f docker/compose.sqlite.yml pull
 #   docker compose -f docker/compose.sqlite.yml up -d
 #
-# Browser-based connectors (Chromium and Camoufox, plus the Firefox AMEX one, including Trade
-# Republic) are not covered by `APP_NATIVE_SIDECARS=true` and are opt-in via Compose profiles.
+# The other banks need a connector container of their own, opt-in via Compose profiles.
 # Set `COMPOSE_PROFILES` (e.g. `tr` or `all-connectors`) and `APP_SIDECAR_API_KEY`
 # in `docker/.env`, then pull and start as above.
 #
@@ -42,10 +41,6 @@ services:
       APP_TELEMETRY_DSN: ${APP_TELEMETRY_DSN:-}
       APP_TELEMETRY_ENVIRONMENT: ${APP_TELEMETRY_ENVIRONMENT:-production}
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
-      # Run the 5 pure-HTTP bank connectors (bourso, cic, cmes, degiro, natixis)
-      # natively in-process with zero extra containers. Browser-based connectors
-      # (Chromium and Camoufox, including Trade Republic) are opt-in via Compose profiles below.
-      APP_NATIVE_SIDECARS: ${APP_NATIVE_SIDECARS:-true}
     healthcheck:
       test: ["CMD", "/usr/local/bin/picsou", "healthcheck"]
       interval: 30s
@@ -62,7 +57,7 @@ services:
   # published sidecars. `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:${PICSOU_TAG:-latest}
-    profiles: ["amex", "bourso", "cic", "cmes", "credit-agricole", "degiro", "natixis", "revolut", "all-connectors"]
+    profiles: ["amex", "credit-agricole", "revolut", "all-connectors"]
     build:
       context: ../services/base
       target: python

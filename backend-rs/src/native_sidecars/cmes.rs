@@ -1,4 +1,4 @@
-//! Native Rust port of `services/cmes-auth/` (Crédit Mutuel Épargne Salariale).
+//! Crédit Mutuel Épargne Salariale (CMES), served in-process.
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -375,7 +375,7 @@ pub fn legacy_external_ids(name: &str, plan_kind: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-// ─── Situation parser (services/cmes-auth/situation_parser.py) ──────────────
+// ─── Situation parser ───────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct SituationFormatError {
@@ -648,7 +648,7 @@ pub fn parse_situation(page: &str) -> Result<Vec<SituationPlan>, SituationFormat
     Ok(plans)
 }
 
-// ─── Fund parser (services/cmes-auth/fund_parser.py) ────────────────────────
+// ─── Fund parser ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FundSavingsDetails {

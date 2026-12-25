@@ -1,6 +1,6 @@
-//! Native Rust port of `services/natixis-auth`.
+//! Natixis Interépargne authentication and positions, served in-process.
 //!
-//! Read-only Natixis Interépargne authentication and positions sidecar over plain HTTPS:
+//! Read-only, over plain HTTPS:
 //! - `GET /health`
 //! - `POST /initiate`  (`{email, password}` -> `{processId, mfaRequired: true, mfaType}`)
 //! - `POST /complete`  (`{processId, code}` -> `{sessionState}`)
@@ -391,7 +391,7 @@ impl Drop for PendingSlotGuard<'_> {
     }
 }
 
-/// In-process native Rust implementation of `services/natixis-auth`.
+/// The in-process Natixis Interépargne sidecar.
 #[derive(Debug, Clone)]
 pub struct NativeNatixis {
     inner: Arc<Inner>,

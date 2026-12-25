@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::error::AppResult;
-use crate::setup_auth::settings;
 use crate::single_flight::SingleFlight;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -32,21 +31,13 @@ enum Sessions {
     Table(&'static str),
 }
 
-/// The sidecar registry: name, expected base image, where its sessions live.
+/// The sidecar registry: name, expected base image, where its sessions live. A bank that the
+/// backend serves in-process has no entry: there is no container to probe.
 const SIDECARS: &[(&str, &str, Sessions)] = &[
-    ("bourso-auth", BASE_PYTHON, Sessions::Bank("BOURSO")),
     (
         "premiere-brique-auth",
         BASE_CAMOUFOX,
         Sessions::Bank("PREMIERE_BRIQUE"),
-    ),
-    ("cmes-auth", BASE_PYTHON, Sessions::Bank("CMES")),
-    ("cic-auth", BASE_PYTHON, Sessions::Bank("CIC")),
-    ("natixis-auth", BASE_PYTHON, Sessions::Bank("NATIXIS")),
-    (
-        "degiro-auth",
-        BASE_PYTHON,
-        Sessions::Table("degiro_session"),
     ),
     ("tr-auth", BASE_CHROMIUM, Sessions::Bank("TRADE_REPUBLIC")),
     (
@@ -235,19 +226,6 @@ async fn session_count(state: &AppState, sessions: Sessions) -> i64 {
     })
 }
 
-async fn sidecar_url(state: &AppState, name: &str) -> String {
-    let configured = state.config.sidecars.get(name).cloned().unwrap_or_default();
-    if name == "bourso-auth" {
-        return settings::read(state, settings::BOURSO_AUTH_URL)
-            .await
-            .ok()
-            .flatten()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or(configured);
-    }
-    configured
-}
-
 fn is_desktop_runtime(config: &crate::config::Config) -> bool {
     config.desktop_mode || config.desktop.trim().eq_ignore_ascii_case("true")
 }
@@ -288,15 +266,15 @@ async fn probe(
         sidecar: name,
         expected_base: Some(expected),
     };
-    let url = sidecar_url(state, name).await;
+    let url = state.config.sidecar_url(name).unwrap_or_default();
     if url.trim().is_empty() {
         return Some(issue(IssueCode::SidecarUnreachable));
     }
-    if crate::native_sidecars::is_native_url(&url) {
+    if crate::native_sidecars::is_native_url(url) {
         return state
             .connectors
             .native
-            .resolve(name, &url)
+            .resolve(name, url)
             .is_none()
             .then(|| issue(IssueCode::SidecarUnreachable));
     }

@@ -724,17 +724,12 @@ pub async fn bourso_health(
         return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
     }
     require_not_complete(&state).await?;
-    let url = match settings::read(&state, settings::BOURSO_AUTH_URL)
-        .await?
-        .filter(|v| !v.trim().is_empty())
-    {
-        Some(url) => url,
-        None => state
-            .config
-            .sidecar_url("bourso-auth")
-            .unwrap_or_default()
-            .to_owned(),
-    };
+    // In-process unless the administrator points BOURSO_AUTH_URL at a sidecar of their own.
+    let url = state
+        .config
+        .sidecar_url("bourso-auth")
+        .unwrap_or_default()
+        .to_owned();
     let reached = if crate::native_sidecars::is_native_url(&url) {
         state
             .connectors
@@ -768,7 +763,7 @@ pub async fn bourso_health(
     } else {
         tracing::info!("setup.integration.boursobank.health_failed url={url}");
         let hint = format!(
-            "Sidecar at {url} did not respond within {}s. Make sure the bourso-auth container is running, or override the URL below.",
+            "Sidecar at {url} did not respond within {}s. Check the sidecar that BOURSO_AUTH_URL points at, or delete this setting: BoursoBank then runs inside the app.",
             BOURSO_TIMEOUT.as_secs()
         );
         BoursoHealthResponse {

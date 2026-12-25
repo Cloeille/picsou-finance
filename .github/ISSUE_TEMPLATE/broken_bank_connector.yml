@@ -17,7 +17,7 @@ body:
     attributes:
       label: Bank / connector name
       description: Which connector and bank are affected (for example `BoursoBank`, `Trade Republic`, `BNP Paribas`, `Revolut`, `SimpleFIN`, or `Enable Banking — <bank name>`).
-      placeholder: "BoursoBank (bourso-auth)"
+      placeholder: "BoursoBank"
     validations:
       required: true
 

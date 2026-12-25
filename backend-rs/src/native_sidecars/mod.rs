@@ -1,14 +1,10 @@
-//! Native in-process Rust implementations of Picsou's 5 pure-HTTP bank sidecars
-//! (DEGIRO, CMES, CIC, Natixis Interépargne, and BoursoBank).
+//! The banks that the backend talks to itself, without a sidecar container: BoursoBank, CIC and
+//! Crédit Mutuel, CMES, DEGIRO, Natixis Interépargne, Sofidy and Linxea.
 //!
-//! Each sidecar implements [`NativeSidecar`], matching the exact HTTP routes, JSON payloads,
-//! status codes, and `{"detail": "..."}` error contract of its Python FastAPI counterpart.
-//! When `<BANK>_AUTH_URL` is configured as `"native"` or `"native://<service>"`,
-//! [`crate::connectors::sidecar::SidecarHttp`] dispatches directly in-process with zero
-//! network hop.
-//!
-//! Sofidy (`sofidy-auth`) and Linxea (`linxea-auth`) are native only: they have no Python
-//! counterpart and are always registered.
+//! Each one implements [`NativeSidecar`] and speaks the contract of the Python sidecars in
+//! `services/`: the same HTTP routes, JSON payloads, status codes and `{"detail": "..."}` errors.
+//! [`crate::connectors::sidecar::SidecarHttp`] dispatches in-process when the bank's URL is
+//! `"native"` or `"native://<service>"`, which is their default in `sidecars.tsv`.
 
 pub mod bourso;
 pub mod cic;
@@ -213,7 +209,7 @@ impl NativeSidecars {
             )),
         );
         registry.register("natixis-auth", Arc::new(natixis::NativeNatixis::new()));
-        // Linxea has no Python sidecar: it is always served in-process.
+        // Linxea never had a container, so it has no row in sidecars.tsv.
         registry.register("linxea-auth", Arc::new(linxea::NativeLinxea::default()));
         registry.register(
             "bourso-auth",

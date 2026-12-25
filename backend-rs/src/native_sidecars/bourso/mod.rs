@@ -1,4 +1,4 @@
-//! Native Rust port of `services/bourso-auth` (BoursoBank authentication and accounts sidecar).
+//! BoursoBank authentication and accounts, served in-process.
 //!
 //! Speaks BoursoBank's web front end and trading-board JSON API directly over HTTPS
 //! using an isolated per-request / per-attempt `SessionCookieJar`.

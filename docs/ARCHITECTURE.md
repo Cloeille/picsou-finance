@@ -52,8 +52,8 @@ backend-rs/
 │   ├── market/          prices, FX, metals, instrument data providers
 │   ├── sync/            Enable Banking, exchanges, wallets, IBKR, SimpleFIN, Wise, Louve, Finary
 │   ├── connectors/      one module per sidecar bank, and sidecar/, the generic sidecar client
-│   ├── native_sidecars/ the pure-HTTP banks served in-process (BoursoBank, CIC, CMES, DEGIRO,
-│   │                    Natixis Interépargne; Sofidy and Linxea, which have no Python sidecar)
+│   ├── native_sidecars/ the banks served in-process, without a sidecar (BoursoBank, CIC, CMES, DEGIRO,
+│   │                    Natixis Interépargne, Sofidy, Linxea)
 │   ├── transfer/        imports and exports: CSV, Actual Budget, HomeBank, Finary, the XLSX
 │   │                    workbook, the member export
 │   ├── ai/              AI transaction categorization
@@ -303,7 +303,7 @@ and the [ADR](./decisions/2026-11-04-sso-login-alongside-passwords.md).
 | Bourse Direct | PEA/CTO sync via internal Python sidecar | `BOURSE_DIRECT_AUTH_URL` |
 | Amundi Épargne Salariale | PEE/PEG/PERCO/PER sync via internal Python sidecar | `AMUNDI_AUTH_URL` |
 | Fortuneo | Current accounts, PEA/PEA-PME/CTO and transaction history via internal Python sidecar | `FORTUNEO_AUTH_URL` |
-| BoursoBank | Current accounts, livrets and PEA/CTO sync via internal Python sidecar | `BOURSO_AUTH_URL` |
+| BoursoBank | Current accounts, livrets and PEA/CTO sync, in-process (`native_sidecars/bourso`) | No config |
 | CORUM | SCPI shares and CORUM Life (assurance-vie) contracts via internal Python sidecar (`corum-auth`) | `CORUM_AUTH_URL` |
 | Bricks.co | Real-estate crowdfunding contracts and wallet via internal Camoufox sidecar (`bricks-auth`); e-mail, password and e-mailed code; one `CROWDFUNDING` account per contract and a `CHECKING` wallet | `BRICKS_AUTH_URL` |
 | La Première Brique | Real-estate crowdlending loans, instalments, wallet balance and operations via internal Camoufox sidecar (`premiere-brique-auth`); e-mail and password, the app's own exports; one `CROWDFUNDING` account with a line per project or subscription still collecting, the wallet as `CHECKING` | `PREMIERE_BRIQUE_AUTH_URL` |
@@ -311,8 +311,8 @@ and the [ADR](./decisions/2026-11-04-sso-login-alongside-passwords.md).
 | Banque Populaire | Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares (no cards) and PER via internal Python sidecar sharing the BPCE code with Caisse d'Epargne; region + keypad + Sécur'Pass login, scheduled imports with an active session | `BANQUE_POPULAIRE_AUTH_URL` |
 | La Banque Postale | Current account and livrets (Livret A, LDDS, LEP) via internal Chromium login sidecar, on demand | `LBP_AUTH_URL` |
 | BNP Paribas / Hello bank! | Current accounts, savings, PEA/CTO, life insurance, PER and loans, and transaction history via internal Camoufox sidecar (`bnp-auth`); customer number, keypad clicked in the member's browser, then app approval or SMS code, on demand | `BNP_AUTH_URL` |
-| Natixis Interépargne | PEE and PER employee-savings plans and their operations history via internal Python sidecar (`natixis-auth`); SMS, voice or e-mail code once, then the refresh token | `NATIXIS_AUTH_URL` |
-| DEGIRO | Compte-titres sync via internal Python sidecar (`degiro-auth` in `docker/docker-compose.yml`) | `DEGIRO_AUTH_URL` |
+| Natixis Interépargne | PEE and PER employee-savings plans and their operations history, in-process (`native_sidecars/natixis`); SMS, voice or e-mail code once, then the refresh token | No config |
+| DEGIRO | Compte-titres sync, in-process (`native_sidecars/degiro.rs`) | No config |
 | Binance | Crypto exchange balances | Via CryptoExchangePort |
 | Meria | Crypto exchange balances (wallets + staking + lending) | Via CryptoExchangePort |
 | CoinGecko | Crypto prices (free) | No config |

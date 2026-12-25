@@ -39,6 +39,11 @@ uninstall. If you render this chart with `helm template` (Argo CD, Flux with
 post-rendering, …), set secrets.existingSecret instead: `lookup` is not
 available there and the values would change on every render.
 {{- end }}
+{{- if and (hasKey .Values "nativeSidecars") (not .Values.nativeSidecars) }}
+
+nativeSidecars: false is ignored, delete it from your values: BoursoBank, CIC, CMES,
+DEGIRO and Natixis run inside the app, their Python sidecars were removed.
+{{- end }}
 
 Back up the {{ include "picsou.fullname" . }}-data volume: unless you provided
 crypto-encryption-key, it holds the key that decrypts the stored API secrets
