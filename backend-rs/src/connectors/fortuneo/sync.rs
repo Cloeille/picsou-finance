@@ -253,7 +253,10 @@ impl SyncStrategy for Strategy {
                 .find(|data| data.external_id == *external_id && data.account_type.is_investment())
             {
                 let read = data.cash_movements.as_deref();
-                cash.insert(*id, data.cash_balance.zip(read).map(|(c, m)| cash::by_day(c, m)));
+                cash.insert(
+                    *id,
+                    data.cash_balance.zip(read).map(|(c, m)| cash::by_day(c, m)),
+                );
             }
         }
         let account_ids: Vec<i64> = accounts.iter().map(|(id, _)| *id).collect();
