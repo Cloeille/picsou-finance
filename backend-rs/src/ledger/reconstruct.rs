@@ -393,7 +393,10 @@ pub async fn rebuild_securities_history(
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| {
-        !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+        !a.is_manual
+            && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+            // The trades of a pushed snapshot may start halfway: no past day is drawn from them.
+            && !super::providers::is_pushed(a)
     }) {
         let mut savepoint = tx.begin().await?;
         let outcome: AppResult<usize> = async {
@@ -503,8 +506,11 @@ pub(crate) fn is_reconstructable_type(account_type: AccountType) -> bool {
         || (account_type.is_ledger() && !account_type.is_liability())
 }
 
+/// Never a pushed account: its past is what its source states.
 fn is_reconstructable_account(account: &Account) -> bool {
-    !account.is_manual && is_reconstructable_type(account.account_type)
+    !account.is_manual
+        && !super::providers::is_pushed(account)
+        && is_reconstructable_type(account.account_type)
 }
 
 /// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of

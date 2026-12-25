@@ -1142,7 +1142,9 @@ async fn statement_invested(
     // A day a history rebuild drew after the fact leaves the cash out of its value and its invested
     // amount (IBKR aside), while the balance entered counts it: keeping that amount would claim the
     // cash as a gain.
-    let drawn = |s: &BalanceSnapshot| reconstruct::is_drawn(s, zone);
+    // The past days of a pushed account are written after the fact too, but stated by its source.
+    let pushed = super::providers::is_pushed(account);
+    let drawn = |s: &BalanceSnapshot| !pushed && reconstruct::is_drawn(s, zone);
     let at = rows.partition_point(|s| s.date < date);
     let same_day = rows.get(at).filter(|s| s.date == date);
     let after = rows.get(at + usize::from(same_day.is_some()));

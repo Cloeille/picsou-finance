@@ -13,11 +13,13 @@ use crate::connectors::snapshot::{self, ExternalSource, Snapshot, Written};
 use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::json::StrictJson;
+use crate::ledger::transfers;
 
 pub const PATH: &str = "/mcp/hooks/snapshots";
 /// The largest body read: a snapshot of a few thousand positions is well under it.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const SCOPE: &str = "accounts:write";
+const OPERATIONS_SCOPE: &str = "transactions:write";
 
 crate::strict_body! {
     /// The envelope of a pushed snapshot: who it comes from, then the snapshot as any sender
@@ -59,6 +61,17 @@ pub async fn push(
             "Missing required scope: {SCOPE}"
         )));
     }
+    // Operations are booked under their own scope, as through the MCP tools.
+    let carries_operations = req
+        .snapshot
+        .accounts
+        .iter()
+        .any(|a| a.transactions.is_some());
+    if carries_operations && !auth.has_scope(OPERATIONS_SCOPE) {
+        return Err(AppError::Forbidden(format!(
+            "Missing required scope: {OPERATIONS_SCOPE}"
+        )));
+    }
     let source = ExternalSource::new(&req.source, &req.provider)?;
     let checked = snapshot::validate(&req.snapshot)?;
     // A balance in another currency is converted inside the write: its rate is asked first, so
@@ -70,6 +83,9 @@ pub async fn push(
         .prices
         .prefetch(&rates, state.clock.today())
         .await;
+    // Read before the first row is written: the pairing that follows looks back as far as the
+    // oldest operation this snapshot books.
+    let started = state.clock.now();
     let mut tx = state.db.begin().await?;
     let written = snapshot::write(
         &state,
@@ -89,6 +105,21 @@ pub async fn push(
             return Err(error.into());
         }
     };
+    // What follows an import, once it is committed: dividends, then transfer pairing.
+    if accounts
+        .iter()
+        .any(|a| a.transactions.as_ref().is_some_and(|t| t.changed()))
+    {
+        transfers::after_import(
+            &state.db,
+            &*state.ledger.dividends,
+            auth.member_id,
+            started,
+            state.clock.today(),
+            state.clock.now(),
+        )
+        .await;
+    }
     tracing::info!(
         "Snapshot of {}: {} account(s) (member={})",
         req.source,
