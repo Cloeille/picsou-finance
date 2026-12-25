@@ -1567,6 +1567,36 @@ describe('CaisseEpargneTab', () => {
         expect(names()).toEqual([before[1], before[2]])
       })
 
+      it('drops the removed last connection when the status turns inactive before the list answers', async () => {
+        let removed = false
+        let answerList: (rows: unknown[]) => void = () => undefined
+        apiGet.mockImplementation((url: string) => {
+          if (!url.endsWith('/sessions')) {
+            return Promise.resolve({ data: removed ? DISCONNECTED : { ...CONNECTED, remembered: false } })
+          }
+          return removed
+            ? new Promise((resolve) => {
+                answerList = (list) => resolve({ data: list })
+              })
+            : Promise.resolve({ data: [{ ...CONNECTED, id: 1, identifierHint: '123' }] })
+        })
+        apiDelete.mockImplementation(() => {
+          removed = true
+          return Promise.resolve({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        })
+        renderTab()
+
+        fireEvent.click(await screen.findByLabelText(/sync\.caisseEpargne\.disconnectRow/))
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
+
+        // The status answers first: no connection is active and none has a sync state.
+        await waitFor(() => expect(screen.queryByText(/connectionLabel.*123/)).not.toBeInTheDocument())
+        await act(async () => {
+          answerList([])
+        })
+        expect(screen.queryByText(/connectionLabel.*123/)).not.toBeInTheDocument()
+      })
+
       it('keeps the list retry when the aggregate status is FAILED but the list could not be read', async () => {
         let listing: 'failing' | 'working' = 'failing'
         apiGet.mockImplementation((url: string) => {

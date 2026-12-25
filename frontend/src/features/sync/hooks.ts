@@ -378,7 +378,9 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
     queryKey: [...entryOf(id).queryKey, 'sessions', statusReadAt],
     queryFn: () => (listSessions ? listSessions() : Promise.resolve([] as T[])),
     enabled: enabled && listSessions !== undefined,
-    placeholderData: keepPreviousData,
+    // A disabled list shows nothing: the rows kept from the previous key would be the ones a
+    // final removal just deleted, and the old key's late answer never reaches the new one.
+    placeholderData: enabled ? keepPreviousData : undefined,
   })
   const seenRef = useRef<{ provider: SidecarProviderId; rows: Map<number, ConnectionSync> } | null>(null)
 
