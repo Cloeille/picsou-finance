@@ -208,6 +208,11 @@ def _positions(plan: dict, codes: dict[int, str | None]) -> list[dict]:
     return list(merged.values())
 
 
+def _at_zero(product: dict) -> bool:
+    amounts = product.get("amounts")
+    return isinstance(amounts, dict) and _amount(amounts, "total", "Product total", required=False) == 0
+
+
 def parse_plans(savings: dict, products: dict, employee_id: str, codes: dict[int, str | None]) -> list[dict]:
     plans = []
     for plan in _items(savings, "savings"):
@@ -253,8 +258,16 @@ def parse_plans(savings: dict, products: dict, employee_id: str, codes: dict[int
         item for item in _items(products, "products")
         if isinstance(item, dict) and item.get("internalAccount") is True
     ]
-    if len(natixis_products) != len(plans):
-        raise SavingsFormatError(PORTFOLIO_INCOMPLETE, "Plans and products list a different number of plans")
+    missing = len(natixis_products) - len(plans)
+    if missing != 0:
+        # `savings` may leave out a plan at 0 that `products` still lists (#1541). Any other gap,
+        # a plan at 0 it does list included, is a partial answer.
+        left_out = sum(map(_at_zero, natixis_products)) - sum(p["balanceEur"] == 0 for p in plans)
+        if not 0 < missing <= left_out:
+            raise SavingsFormatError(
+                PORTFOLIO_INCOMPLETE,
+                f"Plans and products list a different number of plans ({len(plans)} and {len(natixis_products)})",
+            )
     plans_total = sum((p["balanceEur"] for p in plans), Decimal(0))
     if not money_close(plans_total, products_total):
         raise SavingsFormatError(PORTFOLIO_INCOMPLETE, "Plans do not add up to the products total")

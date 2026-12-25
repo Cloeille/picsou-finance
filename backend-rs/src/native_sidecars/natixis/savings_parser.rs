@@ -466,6 +466,14 @@ fn is_truthy_json(v: &Value) -> bool {
     }
 }
 
+fn is_at_zero(product: &Map<String, Value>) -> Result<bool, SavingsFormatError> {
+    let Some(amounts) = product.get("amounts").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    let total = parse_amount_opt(amounts, "total", "Product total", false)?;
+    Ok(total.is_some_and(|t| t.is_zero()))
+}
+
 pub fn parse_plans(
     savings: &Value,
     products: &Value,
@@ -551,20 +559,31 @@ pub fn parse_plans(
 
     // Totals alone let a small plan go missing inside the tolerance, and the backend
     // closes a plan it no longer sees: the plan count must match too.
-    let natixis_products = items(products, "products")?
+    let natixis_products: Vec<&Map<String, Value>> = items(products, "products")?
         .iter()
-        .filter(|item| {
-            item.as_object()
-                .and_then(|o| o.get("internalAccount"))
-                .and_then(Value::as_bool)
-                == Some(true)
-        })
-        .count();
-    if natixis_products != plans.len() {
-        return Err(SavingsFormatError::new(
-            PORTFOLIO_INCOMPLETE,
-            "Plans and products list a different number of plans",
-        ));
+        .filter_map(Value::as_object)
+        .filter(|o| o.get("internalAccount").and_then(Value::as_bool) == Some(true))
+        .collect();
+    if natixis_products.len() != plans.len() {
+        // `savings` may leave out a plan at 0 that `products` still lists (#1541). Any other gap,
+        // a plan at 0 it does list included, is a partial answer.
+        let mut products_at_zero = 0;
+        for product in &natixis_products {
+            products_at_zero += usize::from(is_at_zero(product)?);
+        }
+        let plans_at_zero = plans.iter().filter(|p| p.balance_eur.is_zero()).count();
+        let left_out = products_at_zero.saturating_sub(plans_at_zero);
+        let expected = natixis_products.len().saturating_sub(left_out)..natixis_products.len();
+        if !expected.contains(&plans.len()) {
+            return Err(SavingsFormatError::new(
+                PORTFOLIO_INCOMPLETE,
+                format!(
+                    "Plans and products list a different number of plans ({} and {})",
+                    plans.len(),
+                    natixis_products.len()
+                ),
+            ));
+        }
     }
     let plans_total = plans
         .iter()
