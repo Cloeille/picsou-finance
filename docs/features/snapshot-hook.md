@@ -52,6 +52,18 @@ the stored key of each account, `ext_<source>_<account id>`, and `provider` is t
 them. `snapshot` is the contract itself, the same whoever sends it: its fields and its rules
 are in [the contract's note](./snapshot-contract.md).
 
+### Existing Bitvavo senders
+
+The built-in connector reserves `Bitvavo` even when no native wallet is connected.
+If you previously sent this label, change only `provider` to a distinct name such
+as `Wallet export` before your next import. Keep `source`, every account `id`
+and the owning member unchanged. The next accepted snapshot then updates the
+original rows and preserves their history. A rejected request writes nothing.
+
+The [native Bitvavo connector](./crypto-tracking.md#bitvavo-adapter) has its own
+account key. It cannot adopt an external account. Check for duplicate balances
+before including both accounts in net worth.
+
 ### What is written
 
 Everything is checked first (the contract's checks, then those that need the stored accounts),

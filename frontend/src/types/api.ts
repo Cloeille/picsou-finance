@@ -420,6 +420,10 @@ export interface Account {
   canTakeOver?: boolean
   /** The bank connection determines the provider. Omitted when editable. */
   providerLocked?: boolean
+  /** Only the source can remove holdings. Omitted when false. */
+  holdingDeletionLocked?: boolean
+  /** The connector requires crypto-only quotes even when the member changes the account type. */
+  cryptoPricesOnly?: boolean
 }
 
 /**
@@ -999,13 +1003,12 @@ export interface SecurityInsight {
 /**
  * Crypto exchanges, in the order the pickers show them.
  *
- * Mirrors the backend `com.picsou.model.ExchangeType` enum *and* its `CryptoExchangePort` beans —
- * there is no codegen between them, so adding an exchange means editing both sides in the same
- * change. The credential flags and region codes mirror the adapter's requirements.
- * `CryptoExchangeSyncService` returns 400 for missing or unexpected credentials.
+ * Keep these names in sync with the backend `ExchangeType` enum and each adapter's credential
+ * and region requirements. The API returns 400 for missing or unexpected credentials.
  */
 export const SUPPORTED_EXCHANGES = [
   { type: 'BINANCE', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },
+  { type: 'BITVAVO', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },
   { type: 'KRAKEN', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },
   { type: 'MERIA', requiresApiSecret: false, requiresApiPassphrase: false, regions: [] as readonly string[] },
   { type: 'OKX', requiresApiSecret: true, requiresApiPassphrase: true, regions: ['GLOBAL', 'EEA', 'US'] as readonly string[] },

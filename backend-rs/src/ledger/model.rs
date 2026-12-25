@@ -308,6 +308,12 @@ pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 pub const LINXEA_EXTERNAL_ID_PREFIX: &str = "linxea_";
 /// The externalAccountId prefix the Société Générale sync writes.
 pub const SG_EXTERNAL_ID_PREFIX: &str = "sg_";
+pub(crate) const BITVAVO_EXTERNAL_ID: &str = "crypto_exchange_bitvavo";
+
+/// SQL counterpart of Account::uses_crypto_prices for market jobs. The account
+/// alias is a, $1 is the requested account type and $2 is BITVAVO_EXTERNAL_ID.
+pub(crate) const PRICE_TYPE_SQL: &str =
+    "CASE WHEN a.is_manual = false AND a.external_account_id = $2 THEN 'CRYPTO' ELSE a.type END";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -362,6 +368,25 @@ impl Account {
                 .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
     }
 
+    /// This stable key survives a rename, reclassification or manual takeover.
+    fn is_bitvavo_wallet(&self) -> bool {
+        self.external_account_id.as_deref() == Some(BITVAVO_EXTERNAL_ID)
+    }
+
+    pub fn is_synced_bitvavo(&self) -> bool {
+        !self.is_manual && self.is_bitvavo_wallet()
+    }
+
+    /// The last imported split cannot describe quantities edited by the member.
+    pub(crate) fn has_archived_exchange_positions(&self) -> bool {
+        self.is_manual && self.is_bitvavo_wallet()
+    }
+
+    /// Reclassifying Bitvavo must not switch a coin to the stock with the same symbol.
+    pub fn uses_crypto_prices(&self) -> bool {
+        self.account_type == AccountType::Crypto || self.is_synced_bitvavo()
+    }
+
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.
     pub fn is_synced_corum_life(&self) -> bool {
         !self.is_manual
@@ -389,9 +414,12 @@ impl Account {
     /// An account the member converted to a type no bank connector feeds, an SCPI or a peer loan
     /// (`PUT /api/accounts/{id}` makes it manual): theirs from then on, whatever its bank lists.
     /// `is_manual` alone does not tell: accounts synced for years can carry it from versions whose
-    /// form sent it, and skipping those would freeze them.
+    /// form sent it, and skipping those would freeze them. Bitvavo postdates that form.
+    /// Its manual flag stays authoritative even after a second category change.
     pub fn is_kept_by_hand(&self) -> bool {
-        self.is_manual && matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
+        self.is_manual
+            && (matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
+                || self.is_bitvavo_wallet())
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).

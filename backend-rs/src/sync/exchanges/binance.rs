@@ -4,10 +4,8 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hmac::{Hmac, KeyInit, Mac};
 use rust_decimal::Decimal;
 use serde_json::Value;
-use sha2::Sha256;
 
 use super::model::{ExchangeCredentials, ExchangePosition, ExchangeType};
 use super::port::{
@@ -46,7 +44,7 @@ impl<'a> Binance<'a> {
             FetchError::Unexpected("HMAC-SHA256 signing failed: no API secret".into())
         })?;
         let query = format!("timestamp={}", self.clock.now().timestamp_millis());
-        let signature = sign(secret, &query);
+        let signature = super::sign_sha256_hex(secret, &query);
         let url = format!(
             "{}{ACCOUNT_PATH}?{query}&signature={signature}",
             self.base_url.trim_end_matches('/')
@@ -86,14 +84,6 @@ impl<'a> Binance<'a> {
             .map(Some)
             .map_err(|_| FetchError::Unexpected(format!("unreadable body from GET {ACCOUNT_PATH}")))
     }
-}
-
-/// HMAC-SHA256 of data under the secret, lower-case hex.
-pub fn sign(secret: &str, data: &str) -> String {
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
-    mac.update(data.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
 }
 
 /// JsonNode.asText(default): a missing or null node reads as the default, a container as "".

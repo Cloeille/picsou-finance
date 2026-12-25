@@ -8,6 +8,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
+import { EXCHANGE_KEYWORDS } from '@/features/sync/crypto-names'
 import { IntegrationCard } from './components/IntegrationCard'
 import { SetupHeader } from './components/SetupHeader'
 import {
@@ -109,7 +110,7 @@ const CATALOG: CatalogEntry[] = [
     category: 'wealth',
     icon: BitcoinLogo,
     route: '/setup/integrations/crypto',
-    keywords: 'binance meria okx bitcoin ethereum exchange api',
+    keywords: `${EXCHANGE_KEYWORDS} bitcoin ethereum exchange api`,
   },
 ]
 

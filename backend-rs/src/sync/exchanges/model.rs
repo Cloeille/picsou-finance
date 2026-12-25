@@ -20,11 +20,19 @@ pub enum ExchangeType {
     Meria,
     #[serde(rename = "OKX")]
     Okx,
+    #[serde(rename = "BITVAVO")]
+    Bitvavo,
 }
 
 impl ExchangeType {
     /// In declaration order: Jackson also reads an enum from its ordinal.
-    pub const ALL: [ExchangeType; 4] = [Self::Binance, Self::Kraken, Self::Meria, Self::Okx];
+    pub const ALL: [ExchangeType; 5] = [
+        Self::Binance,
+        Self::Kraken,
+        Self::Meria,
+        Self::Okx,
+        Self::Bitvavo,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -32,6 +40,7 @@ impl ExchangeType {
             Self::Kraken => "KRAKEN",
             Self::Meria => "MERIA",
             Self::Okx => "OKX",
+            Self::Bitvavo => "BITVAVO",
         }
     }
 
@@ -143,6 +152,7 @@ pub struct SessionRow {
     pub region: Option<String>,
     pub status: String,
     pub last_synced_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// A crypto_exchange_position row.

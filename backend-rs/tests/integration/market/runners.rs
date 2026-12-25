@@ -2,6 +2,7 @@
 //! raw-ISIN manual-transaction repair pass (IsinTickerRepairRunner).
 
 use picsou::ledger::accounts::{self, NewAccount};
+use picsou::ledger::holdings;
 use picsou::ledger::model::AccountType;
 use picsou::market::runners::{
     AppSettings, SqlAppSettings, isin_ticker_repair, price_backfill, price_fx_cleanup,
@@ -153,6 +154,26 @@ async fn isin_repair_rewrites_transactions_drops_orphan_holdings_and_preserves_u
     .await
     .unwrap();
 
+    // A manual trade on a synced wallet may resolve to an already imported ticker.
+    let mut wallet = NewAccount::new(member, "Exchange", AccountType::Crypto);
+    wallet.is_manual = false;
+    wallet.provider = Some("BITVAVO".into());
+    wallet.external_account_id = Some("crypto_exchange_bitvavo".into());
+    let wallet = accounts::insert(&app.state.db, &wallet, app.state.clock.now())
+        .await
+        .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, created_at, updated_at) VALUES \
+         ($1, 'MWRD.PA', 3, 7, now(), now()), ($1, 'IE000BI8OT95', 2, 1, now(), now())",
+    )
+    .bind(wallet.id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let imported = holdings::find_by_account(&app.state.db, wallet.id)
+        .await
+        .unwrap();
+
     // Two manual BUY rows on PEA (one unnamed, one with user-typed name), plus a stray row on
     // checking (must repair ticker without deriving holdings) and a non-ISIN 12-char ticker.
     picsou::db::query(
@@ -160,10 +181,12 @@ async fn isin_repair_rewrites_transactions_drops_orphan_holdings_and_preserves_u
          ($1, '2026-01-05', -1000, 'BUY', true, 'IE000BI8OT95', NULL, 8, 125, now()), \
          ($1, '2026-01-10', -500, 'BUY', true, 'IE000BI8OT95', 'Mon ETF Monde', 4, 125, now()), \
          ($2, '2026-01-10', -100, 'BUY', true, 'IE000BI8OT95', NULL, 1, 100, now()), \
+         ($3, '2026-01-10', -100, 'BUY', true, 'IE000BI8OT95', NULL, 1, 100, now()), \
          ($1, '2026-01-10', -100, 'BUY', true, '123456789012', NULL, 1, 100, now())",
     )
     .bind(pea.id)
     .bind(checking.id)
+    .bind(wallet.id)
     .execute(&app.state.db)
     .await
     .unwrap();
@@ -176,7 +199,14 @@ async fn isin_repair_rewrites_transactions_drops_orphan_holdings_and_preserves_u
     .unwrap();
 
     let settings = SqlAppSettings(app.state.db.clone());
-    assert_eq!(isin_ticker_repair(&app.state, &settings).await.unwrap(), 3);
+    assert_eq!(isin_ticker_repair(&app.state, &settings).await.unwrap(), 4);
+    // Neither the old ticker nor the newly resolved one can be rewritten or pruned.
+    assert_eq!(
+        holdings::find_by_account(&app.state.db, wallet.id)
+            .await
+            .unwrap(),
+        imported
+    );
 
     // PEA transactions now carry MWRD.PA; unnamed got OpenFIGI's name, named kept user's name.
     let names: Vec<(String, Option<String>)> = picsou::db::query_as(

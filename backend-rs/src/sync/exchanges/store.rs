@@ -6,7 +6,7 @@ use super::model::{ExchangePosition, PositionRow, SessionRow};
 use crate::db::{self, DbExec, DbHandle};
 
 const SESSION_COLUMNS: &str = "id, member_id, exchange_type, api_key, api_secret, api_passphrase, region, status, \
-    last_synced_at";
+    last_synced_at, updated_at";
 
 /// findAllByMemberId, in creation order.
 pub async fn sessions_of_member<'e>(
@@ -50,6 +50,23 @@ pub async fn lock_session<'e>(
     .bind(member_id)
     .fetch_optional(db)
     .await
+}
+
+/// The encrypted fields identify the credentials. The write timestamp also
+/// distinguishes successive imports made with the same key. Check both under lock.
+pub(super) async fn lock_current<'e>(
+    db: impl DbExec<'e>,
+    expected: &SessionRow,
+) -> sqlx::Result<bool> {
+    let current = lock_session(db, expected.id, expected.member_id).await?;
+    Ok(current.is_some_and(|s| {
+        s.updated_at == expected.updated_at
+            && s.exchange_type == expected.exchange_type
+            && s.api_key == expected.api_key
+            && s.api_secret == expected.api_secret
+            && s.api_passphrase == expected.api_passphrase
+            && s.region == expected.region
+    }))
 }
 
 /// findByExchangeTypeAndMemberId.
@@ -118,31 +135,57 @@ pub async fn save_session<'e>(
     }
 }
 
+/// Keep the session's internal write timestamp strictly increasing at the
+/// microsecond precision shared by PostgreSQL and SQLite, even for a frozen or
+/// adjusted clock. The displayed sync time and the snapshot date stay unchanged.
+fn write_time(previous: Option<&SessionRow>, now: DateTime<Utc>) -> sqlx::Result<DateTime<Utc>> {
+    if let Some(row) = previous
+        && row.updated_at.timestamp_micros() >= now.timestamp_micros()
+    {
+        return row
+            .updated_at
+            .checked_add_signed(chrono::TimeDelta::microseconds(1))
+            .ok_or_else(|| sqlx::Error::Protocol("Exchange session timestamp overflow".into()));
+    }
+    Ok(now)
+}
+
 /// The last write of a successful sync.
 pub async fn mark_connected<'e>(
     db: impl DbExec<'e>,
     id: i64,
+    previous: Option<&SessionRow>,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     db::query(
-        "UPDATE crypto_exchange_session SET status = 'CONNECTED', last_synced_at = $2, updated_at = $2 \
+        "UPDATE crypto_exchange_session SET status = 'CONNECTED', last_synced_at = $2, updated_at = $3 \
          WHERE id = $1",
     )
     .bind(id)
     .bind(now)
+    .bind(write_time(previous, now)?)
     .execute(db)
     .await?;
     Ok(())
 }
 
-/// CryptoExchangeStatusWriter.markError: a session not committed or already gone is a no-op.
-pub async fn mark_error<'e>(db: impl DbExec<'e>, id: i64, now: DateTime<Utc>) -> sqlx::Result<()> {
-    db::query("UPDATE crypto_exchange_session SET status = 'ERROR', updated_at = $2 WHERE id = $1")
-        .bind(id)
-        .bind(now)
-        .execute(db)
+/// A delayed failure must never mark a newer login or successful refresh as failed.
+pub async fn mark_error(
+    db: &db::Db,
+    expected: &SessionRow,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    if lock_current(&mut tx, expected).await? {
+        db::query(
+            "UPDATE crypto_exchange_session SET status = 'ERROR', updated_at = $2 WHERE id = $1",
+        )
+        .bind(expected.id)
+        .bind(write_time(Some(expected), now)?)
+        .execute(&mut tx)
         .await?;
-    Ok(())
+    }
+    tx.commit().await
 }
 
 pub async fn delete_session<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {

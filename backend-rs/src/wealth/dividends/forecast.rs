@@ -148,7 +148,7 @@ async fn holding_lines(
     let investment: HashMap<i64, &Account> = accounts
         .iter()
         .filter(|a| {
-            a.account_type != AccountType::Crypto
+            !a.uses_crypto_prices()
                 && (a.account_type.is_investment()
                     || a.account_type == AccountType::EmployeeSavings)
         })

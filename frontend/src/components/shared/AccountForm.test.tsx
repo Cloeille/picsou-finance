@@ -119,6 +119,25 @@ describe('AccountForm bank field', () => {
     })
   })
 
+  it('keeps investment and manual handoff choices but excludes debts for a synced wallet', async () => {
+    institutionSearch.current = { data: undefined }
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        defaultValues={{ name: 'Wallet', type: 'CRYPTO', isManual: false }}
+        allowLiabilities={false}
+      />,
+    )
+    const list = await openSelector(typeSelector)
+    const labels = within(list).getAllByRole('option').map((option) => option.textContent)
+    expect(labels).toContain('accountTypes.brokerage')
+    expect(labels).toContain('accountTypes.peerLoan')
+    expect(labels).not.toContain('accountTypes.loan')
+    expect(labels).not.toContain('accountTypes.creditCard')
+  })
+
   it('offers Livret A among the account types, under the savings books', async () => {
     institutionSearch.current = { data: undefined }
     render(<AccountForm open onOpenChange={vi.fn()} onSubmit={vi.fn()} />)

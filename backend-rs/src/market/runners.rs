@@ -14,7 +14,7 @@ use super::openfigi::is_isin;
 use crate::AppState;
 use crate::error::AppResult;
 use crate::ledger::instrument::TickerResult;
-use crate::ledger::model::AccountType;
+use crate::ledger::model::{AccountType, BITVAVO_EXTERNAL_ID, PRICE_TYPE_SQL};
 use crate::ledger::{accounts, holding_compute, holdings, prices, snapshots, valuation};
 
 /// The app_setting reads and writes the runners need (AppSettingRepository, track T1's).
@@ -476,9 +476,11 @@ async fn apply_repair(
     );
 
     let affected_accounts = accounts::find_by_ids(&mut tx, &account_ids).await?;
+    // A manually entered trade can belong to a synced account. Repair its ticker,
+    // but only manual accounts derive their positions from the transaction ledger.
     let investment_ids: Vec<i64> = affected_accounts
         .iter()
-        .filter(|a| a.account_type.is_investment())
+        .filter(|a| a.is_manual && a.account_type.is_investment())
         .map(|a| a.id)
         .collect();
 
@@ -487,7 +489,7 @@ async fn apply_repair(
     // account, and resolved to a ticker other than itself.
     let held_as_security = affected_accounts
         .iter()
-        .any(|a| a.account_type.is_investment() && a.account_type != AccountType::Crypto);
+        .any(|a| a.account_type.is_investment() && !a.uses_crypto_prices());
     if let Some(isin) = crate::ledger::instrument::normalize_isin(isin)
         .filter(|i| !i.starts_with("XF000") && *i != resolved.ticker.to_uppercase())
         && held_as_security
@@ -559,11 +561,12 @@ pub async fn rewrite_isin_history(
     let lines: Vec<IsinLine> = crate::db::query_as(&format!(
         "SELECT h.account_id, h.ticker, h.isin, h.quantity FROM account_holding h \
          JOIN account a ON a.id = h.account_id \
-         WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND a.type <> $1::account_type \
+         WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND {PRICE_TYPE_SQL} <> $1::account_type \
          AND {positive} AND TRIM(h.ticker) <> '' AND UPPER(TRIM(h.ticker)) <> h.isin \
          ORDER BY h.account_id, h.id"
     ))
     .bind(AccountType::Crypto)
+    .bind(BITVAVO_EXTERNAL_ID)
     .fetch_all(&state.db)
     .await?;
     let mut by_account: BTreeMap<i64, Vec<IsinLine>> = BTreeMap::new();

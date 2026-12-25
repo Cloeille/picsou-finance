@@ -3,6 +3,7 @@ import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
+import { SUPPORTED_EXCHANGES } from '@/types/api'
 import {
   ADD_ACCOUNT_GROUPS,
   ADD_ACCOUNT_SOURCES,
@@ -50,6 +51,14 @@ describe('connector-catalog', () => {
     expect(missing).toEqual([])
   })
 
+  it.each(Object.entries(LOCALES))('lists every exchange and explains Bitvavo access in %s', (_locale, tree) => {
+    for (const { type } of SUPPORTED_EXCHANGES) {
+      expect(tree.addAccount.desc.exchanges.toUpperCase()).toContain(type)
+      expect(tree.setup.integrations.cards.crypto.description.toUpperCase()).toContain(type)
+    }
+    expect(tree.sync.exchanges.bitvavoKeyHelp).toContain('View access')
+  })
+
   it('keeps search text identical between SyncPage and AddAccountModal for shared connectors', () => {
     const byAddKey = new Map(ADD_ACCOUNT_SOURCES.map((s) => [s.key, s]))
 
@@ -80,6 +89,7 @@ describe('connector-catalog', () => {
     ['transferwise', 'wise', 'wise'],
     ['amex', 'amex', 'amex'],
     ['lbp', 'lbp', 'lbp'],
+    ['Bitvavo', 'exchanges', 'exchanges'],
   ])('matches alias keyword "%s" in both catalogs', (query, syncId, modalKey) => {
     const syncEntry = CONNECTOR_CATALOG.find((c) => c.id === syncId)!
     const modalEntry = ADD_ACCOUNT_SOURCES.find((s) => s.key === modalKey)!

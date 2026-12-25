@@ -4,7 +4,10 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
-use super::model::{ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, CardNature};
+use super::model::{
+    ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, BITVAVO_EXTERNAL_ID, CardNature,
+    PRICE_TYPE_SQL,
+};
 use crate::db::{DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 
@@ -134,6 +137,23 @@ pub async fn find_by_external_id_and_member<'e>(
         .bind(member_id)
         .fetch_optional(db)
         .await
+}
+
+/// Lock before deciding whether a sync may update or remove a live account.
+/// A concurrent manual conversion keeps the external id and changes its owner.
+pub(crate) async fn lock_by_external_id_and_member<'e>(
+    db: impl DbExec<'e>,
+    external_account_id: &str,
+    member_id: i64,
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} FOR NO KEY UPDATE",
+        select("a.external_account_id = $1 AND a.member_id = $2")
+    ))
+    .bind(external_account_id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// The first live account carrying any of the given external ids (a source whose stored ids
@@ -646,10 +666,11 @@ pub async fn distinct_tickers_by_type<'e>(
 ) -> sqlx::Result<Vec<String>> {
     let op = if exclude { "<>" } else { "=" };
     crate::db::query_scalar(&format!(
-        "SELECT DISTINCT ticker FROM account WHERE ticker IS NOT NULL AND length(trim(ticker)) > 0 \
-         AND deleted_at IS NULL AND type {op} $1::account_type ORDER BY ticker"
+        "SELECT DISTINCT ticker FROM account a WHERE ticker IS NOT NULL AND length(trim(ticker)) > 0 \
+         AND deleted_at IS NULL AND {PRICE_TYPE_SQL} {op} $1::account_type ORDER BY ticker"
     ))
     .bind(account_type)
+    .bind(BITVAVO_EXTERNAL_ID)
     .fetch_all(db)
     .await
 }

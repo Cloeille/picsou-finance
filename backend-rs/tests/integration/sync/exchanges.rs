@@ -1,5 +1,6 @@
 //! Crypto exchanges: CryptoExchangeController over HTTP, exchanges stubbed with wiremock.
 
+mod bitvavo;
 mod okx;
 
 use crate::connectors::support::{assert_left_alone, keep_by_hand};
@@ -23,6 +24,7 @@ fn d(value: &str) -> Decimal {
 async fn app_with(server: &MockServer) -> TestApp {
     TestApp::builder()
         .env("BINANCE_BASE_URL", server.uri())
+        .env("BITVAVO_BASE_URL", server.uri())
         .env("MERIA_BASE_URL", server.uri())
         .env("KRAKEN_BASE_URL", server.uri())
         .with_admin()
@@ -964,6 +966,11 @@ async fn credentials_are_checked_before_any_network_call_and_never_echoed() {
             json!({"type": "BINANCE", "apiKey": KEY}),
             400,
             "BINANCE requires an API secret as well as an API key.",
+        ),
+        (
+            json!({"type": "BITVAVO", "apiKey": KEY}),
+            400,
+            "BITVAVO requires an API secret as well as an API key.",
         ),
         (
             json!({"type": "MERIA", "apiKey": KEY, "apiSecret": SECRET}),

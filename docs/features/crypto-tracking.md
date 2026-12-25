@@ -1,10 +1,10 @@
 # Feature: Crypto Tracking
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-25
 
 ## Context
 
-Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Kraken, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). All crypto balances are converted to EUR via the `PriceService`.
+Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Bitvavo, Kraken, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). Picsou looks up crypto prices in EUR through `PriceService` first.
 
 ## How it works
 
@@ -42,6 +42,82 @@ address is sent without the spaces or line break a paste brings.
 ### Binance adapter
 
 `BinanceAdapter` implements `CryptoExchangePort`. It calls the Binance REST API (`GET /api/v3/account`) with HMAC-SHA256 signed requests. Returns one `SPOT` `ExchangePosition` per asset with a non-zero balance (free + locked) — it reads `/api/v3/account`, which does not cover Binance Earn. The `testConnection()` method validates credentials before saving.
+
+### Bitvavo adapter
+
+Already importing Bitvavo via the [snapshot hook](snapshot-hook.md#existing-bitvavo-senders)?
+Change only the provider label on that sender. The native connection creates its
+own account and does not transfer external history.
+
+Create an [API key](https://docs.bitvavo.com/docs/get-started/) with **View access** only.
+Leave trading and withdrawals disabled. In **Add account**, open **Exchanges**, choose **Bitvavo** and enter
+the key and secret. Picsou needs neither a region nor a passphrase.
+
+The [snapshot hook](snapshot-hook.md) reserves the Bitvavo name for this connector.
+An external source cannot use it, even with different casing or surrounding spaces.
+
+Each sync reads two [signed GETs](https://docs.bitvavo.com/docs/rest-api/introduction/).
+The raw secret signs the millisecond timestamp followed by `GET` and the path with HMAC-SHA256.
+The client sends the lowercase hex signature, key and timestamp in `Bitvavo-Access-*` headers.
+It never follows redirects. Tests override `BITVAVO_BASE_URL` (default `https://api.bitvavo.com`).
+
+- [`/v2/balance`](https://docs.bitvavo.com/docs/rest-api/get-account-balance/) reports
+  `SPOT` as `available + inOrder` per asset, including EUR reserved for orders.
+- [`/v2/stakingBalance`](https://docs.bitvavo.com/docs/rest-api/get-staking-balance/) reports
+  only funds locked in fixed staking. Each `amount` becomes a separate `STAKING` position.
+
+The two replies have no shared snapshot identifier. If funds move between spot and fixed
+staking during a sync, check both quantities again after the transfer settles. A coin can
+legitimately appear in both products, so Picsou cannot infer a transfer from its symbol.
+
+The connection check reads both endpoints before saving credentials. A late reply from a
+replaced key cannot overwrite the current wallet or set the new connection to an error.
+An invalid or incomplete response, a negative amount or a duplicate asset within one
+product fails the sync and preserves the previous holdings. Both lists may be empty.
+Picsou reads balances without trade history.
+
+If the price service lacks a quote, Picsou fetches the [public ticker prices](https://docs.bitvavo.com/docs/rest-api/get-ticker-prices/)
+once for all markets. This unsigned request sends neither credentials nor a list of holdings.
+Only a unique, positive `<symbol>-EUR` price that fits the eight-decimal storage precision
+can fill a gap. The dated price belongs to this holding alone. It never enters the shared cache.
+The first available quote seeds the editable cost basis. The holdings form and the
+[MCP tool](mcp-server.md) update that cost independently of the quantity, price and quote date.
+Only a successful sync can remove a Bitvavo holding. The background ISIN repair updates
+manual trades without rebuilding imported positions. Changing a synced wallet's type or
+label keeps these protections and the crypto price source. A synced wallet can be
+classified as a brokerage account. Loan and credit card categories would count
+the balance as debt, so they are unavailable while the wallet is synced.
+A manual account stays editable.
+A conversion to a hand-managed account takes precedence over a waiting refresh.
+Later category changes keep it manual. Removing the connection leaves the
+converted account and its history visible. After a manual takeover, the holdings
+table shows your quantities. The former product split remains in storage because
+it describes the last import only.
+
+During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
+to seven days. It keeps the original quote date and applies the price to the new quantity.
+If an asset is still held and had a price but no usable quote remains, the sync fails
+before changing balances, positions or daily history. A sale still removes the position.
+The daily job also skips that day. The dashboard total, allocation by tier, holdings,
+product breakdown and account export use the last complete import. If the saved price
+has no quote date, the interface labels it as the last imported price.
+On the 24-hour chart, a missing hourly price uses the
+saved line value, including reserved euros. Actual hourly prices take priority. Each
+point includes the cost of a position only when it also includes that position's value.
+See the [Bitvavo pricing decision](../decisions/2026-12-24-bitvavo-prices.md).
+
+An asset that has never been priced stays visible with its quantity and contributes
+nothing to the total. If no asset can be priced on the first sync, Picsou skips the
+daily snapshot. On later syncs, if no held asset has a usable price even after the
+fallback, the previous account remains intact.
+
+**Before a downgrade**, stop all writers, including scheduled jobs. Keep a backup of
+the current database and its matching encryption keys. A backend without Bitvavo support
+cannot refresh the connection and its daily job may record values past the seven-day
+limit. Prefer a compatible build. If you must return to the older version, restore a
+matching pre-Bitvavo backup and keys in a separate instance and verify the history
+before switching. That backup excludes later changes. Removing the connection or
+syncing again today cannot repair an earlier snapshot.
 
 ### Kraken adapter
 
@@ -232,6 +308,7 @@ The on-chain adapters (EVM, Solana) validate the JSON-RPC envelope through `Json
 - `backend-rs/src/sync/wallets/` -- On-chain wallet management, balance sync
 - `backend-rs/src/crypto/encryption.rs` -- AES-256-GCM encrypt/decrypt for API secrets
 - `backend-rs/src/sync/exchanges/binance.rs` -- Binance REST API with HMAC-SHA256
+- `backend-rs/src/sync/exchanges/bitvavo.rs` -- signed balances and public EUR prices
 - `backend-rs/src/sync/exchanges/meria.rs` -- Meria REST API, single `API-KEY` header, wallets + stakings + lendings
 - `backend-rs/src/sync/exchanges/okx.rs` -- OKX v5 signed reads and position aggregation
 - `frontend/src/components/sync/CryptoExchangeForm.tsx` -- shared credential form with OKX region guidance
@@ -361,6 +438,9 @@ Upsert Account (type=CRYPTO, no ticker)
 - `CryptoExchangePositionRepositoryTest` -- the delete-then-reinsert rewrite against the real `uq_crypto_exchange_position`, the exact quantities it leaves behind, a product no longer held disappearing, and — with a second seeded account — that the bulk delete filters by account rather than emptying the table
 - `MeriaAdapterTest` -- aggregation across wallets/stakings/lendings per currency, staking counted as `amount` with accrued interest **not** added on top, a contract with no reward fields at all, a reward above the quantity or below zero reported with no decomposition at all (and a merge with one such contract staying undecomposed), symbols upper-cased under a forced Turkish locale, zero/blank entries dropped; and the all-or-nothing contract: every endpoint × {401, 403, 404, 429, 500} throws, as do `success:false` on HTTP 200, a reactor-wrapped timeout and a non-JSON (Cloudflare) body — while `data: []` **and an empty body on a 2xx** both yield an empty list without throwing. Also pins that only an `API-KEY` header is sent (no `Authorization`, no `X-MBX-APIKEY`, no `signature` query), that the secret argument is ignored, and that no message or log line contains the API key
 - `MeriaAdapterWiringTest` -- Spring picks the production constructor with and without `app.meria.base-url` set, and the production client reads a staking payload larger than the framework's default buffer (served over a real socket — the `ExchangeFunction` fixtures decode with the stub's strategies and cannot see that configuration)
+- `backend-rs/tests/integration/sync/exchanges/bitvavo.rs` checks both signatures, EUR totals,
+  unsigned EUR prices, missing and restored quotes, edited cost, redirects, rejected keys and
+  preservation of the previous snapshot after a failed read or an out-of-range valuation.
 - `backend-rs/src/sync/exchanges/okx.rs` tests signing with a fixed clock, strict parsing,
   aggregation, receipt reconciliation and the three production hosts in region order.
 - `backend-rs/tests/integration/sync/exchanges/okx.rs` uses synthetic fixtures in

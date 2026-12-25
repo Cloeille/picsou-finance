@@ -15,7 +15,7 @@ use crate::auth::Auth;
 use crate::db::{self, DbFromRow};
 use crate::error::AppResult;
 use crate::http::json::Path;
-use crate::ledger::valuation::position_valuation;
+use crate::ledger::valuation::{self, position_valuation};
 use crate::ledger::{accounts, holdings};
 use crate::routes::Routes;
 
@@ -83,15 +83,17 @@ pub async fn positions(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> AppResult<axum::Json<Vec<ExchangePositionResponse>>> {
-    accounts::get_or_throw(&state.db, id, auth.member_id).await?;
+    let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
+    if account.has_archived_exchange_positions() {
+        return Ok(axum::Json(Vec::new()));
+    }
     // Cost is tracked per asset on the holding, not per product: each line reuses the asset's
     // unit cost, so the lines still add up to the holding's cost and P&L.
-    let mut unit_cost: HashMap<String, Decimal> = HashMap::new();
-    for holding in holdings::find_by_account(&state.db, id).await? {
-        if let Some(average) = holding.average_buy_in {
-            unit_cost.entry(holding.ticker).or_insert(average);
-        }
-    }
+    let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, id)
+        .await?
+        .into_iter()
+        .map(|h| (h.ticker.clone(), h))
+        .collect();
     let rows: Vec<PositionRow> = db::query_as(
         "SELECT product, ticker, quantity, principal, interest FROM crypto_exchange_position \
          WHERE account_id = $1 ORDER BY product, ticker",
@@ -104,20 +106,18 @@ pub async fn positions(
     }
 
     let tickers: BTreeSet<String> = rows.iter().map(|p| p.ticker.clone()).collect();
-    let quotes = state
-        .ledger
-        .prices
-        .quotes(&tickers, true, state.clock.today())
-        .await;
+    let today = state.clock.today();
+    let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
+    let display = valuation::DisplayPrices::new(&account, by_ticker.values(), &quotes, today);
     let logos = state.accounts.crypto_logos.logo_urls(&tickers).await;
 
     let lines = rows
         .into_iter()
         .map(|position| {
             let key = position.ticker.to_uppercase();
-            let quote = quotes.get(&key);
-            let price = quote.map(|q| q.price);
-            let average_buy_in = unit_cost.get(&position.ticker).copied();
+            let holding = by_ticker.get(&position.ticker);
+            let (price, price_as_of, price_stale) = display.position(&key, holding);
+            let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued = position_valuation(id, position.quantity, price, average_buy_in);
             ExchangePositionResponse {
                 logo_url: logos.get(&key).cloned(),
@@ -132,8 +132,8 @@ pub async fn positions(
                 cost_basis_eur: valued.cost_basis,
                 pnl_eur: valued.pnl,
                 pnl_percent: valued.pnl_percent,
-                price_as_of: quote.map(|q| q.as_of),
-                price_stale: quote.is_some_and(|q| !q.live),
+                price_as_of,
+                price_stale,
             }
         })
         .collect();

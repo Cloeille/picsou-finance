@@ -2125,14 +2125,10 @@ handlers.set(key('POST', '/crypto/exchange'), (config) => {
   })
 })
 
-// Crypto exchange - sync (one route per mockExchangeStatuses entry: an unmapped route resolves
-// `{}` and the row's buttons silently misbehave)
-handlers.set(key('POST', '/crypto/exchange/1/sync'), () => [])
-handlers.set(key('POST', '/crypto/exchange/2/sync'), () => [])
-
-// Crypto exchange - remove
-handlers.set(key('DELETE', '/crypto/exchange/1'), () => null)
-handlers.set(key('DELETE', '/crypto/exchange/2'), () => null)
+for (const { id } of mockExchangeStatuses) {
+  handlers.set(key('POST', `/crypto/exchange/${id}/sync`), () => [])
+  handlers.set(key('DELETE', `/crypto/exchange/${id}`), () => null)
+}
 
 // Crypto wallet - add
 handlers.set(key('POST', '/crypto/wallet'), () => addDemoAccount({

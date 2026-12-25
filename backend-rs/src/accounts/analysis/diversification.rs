@@ -387,10 +387,11 @@ pub async fn diversification(
         };
         let share = shares.get(&account.id).copied().unwrap_or_default();
         let quotes = valuation::quotes_for(prices, account, raw_lines, today).await;
+        let display = valuation::DisplayPrices::new(account, raw_lines, &quotes, today);
         let mut lines: Vec<&AccountHolding> = raw_lines.iter().collect();
         sort_by_price_desc(&mut lines);
         for holding in lines {
-            let valued = valuation::value_holding(account, holding, &quotes);
+            let valued = display.holding(holding);
             let Some(current) = valued.current_value_eur else {
                 continue;
             };

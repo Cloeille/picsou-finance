@@ -21,9 +21,9 @@ use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::model::{
-    Account, AccountHolding, AccountType, HOLDING_COLUMNS, HoldingDraft, WealthTier,
+    Account, AccountHolding, HOLDING_COLUMNS, HOLDING_RETURNING, HoldingDraft, WealthTier,
 };
-use crate::ledger::prices::{PriceRead, Quote};
+use crate::ledger::prices::PriceRead;
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::{accounts, holdings, providers, valuation};
 use crate::routes::Routes;
@@ -101,10 +101,11 @@ pub async fn holdings_of(
 ) -> sqlx::Result<Vec<HoldingResponse>> {
     let lines = by_price_desc(&mut *conn, account.id).await?;
     let quotes = valuation::quotes_for(prices, account, &lines, today).await;
+    let display = valuation::DisplayPrices::new(account, &lines, &quotes, today);
     let logos = logos_for(&mut *conn, crypto_logos, account, &lines).await?;
     Ok(lines
         .iter()
-        .map(|h| to_response(account, h, &quotes, &logos))
+        .map(|h| to_response(account, h, &display, &logos))
         .collect())
 }
 
@@ -155,7 +156,7 @@ pub async fn owned_holdings_batch(
         let Some(lines) = lines_by_account.get(&account.id) else {
             continue;
         };
-        let is_crypto = account.account_type == AccountType::Crypto;
+        let is_crypto = account.uses_crypto_prices();
         if is_crypto {
             crypto_logo_tickers.extend(valuation::tickers_of(lines));
         } else {
@@ -244,12 +245,13 @@ pub async fn owned_holdings_batch(
             .unwrap_or(&[]);
         let quotes = if providers::is_never_market_priced(account) {
             &empty_quotes
-        } else if account.account_type == AccountType::Crypto {
+        } else if account.uses_crypto_prices() {
             &crypto_quotes
         } else {
             &non_crypto_quotes
         };
-        let logos = if account.account_type == AccountType::Crypto {
+        let display = valuation::DisplayPrices::new(account, lines, quotes, today);
+        let logos = if account.uses_crypto_prices() {
             &crypto_logos_map
         } else {
             &non_crypto_logos
@@ -258,7 +260,7 @@ pub async fn owned_holdings_batch(
             account.id,
             lines
                 .iter()
-                .map(|h| to_response(account, h, quotes, logos))
+                .map(|h| to_response(account, h, &display, logos))
                 .collect(),
         );
     }
@@ -338,7 +340,7 @@ async fn logos_for(
     if tickers.is_empty() {
         return Ok(HashMap::new());
     }
-    if account.account_type != AccountType::Crypto {
+    if !account.uses_crypto_prices() {
         let followed = price_alias::aliases_of(&mut *conn, account.member_id).await?;
         return instrument_logo::stored_urls_following(conn, &tickers, &followed).await;
     }
@@ -362,16 +364,16 @@ async fn logos_for(
 fn to_response(
     account: &Account,
     holding: &AccountHolding,
-    quotes: &HashMap<String, Quote>,
+    display: &valuation::DisplayPrices<'_>,
     logos: &HashMap<String, LogoUrls>,
 ) -> HoldingResponse {
-    let valued = valuation::value_holding(account, holding, quotes);
+    let valued = display.holding(holding);
     let logo = (!java_is_blank(&holding.ticker))
         .then(|| holding.ticker.to_uppercase())
         .and_then(|k| logos.get(&k));
     HoldingResponse {
         ticker: holding.ticker.clone(),
-        isin: (account.account_type != AccountType::Crypto)
+        isin: (!account.uses_crypto_prices())
             .then(|| holding.isin.clone())
             .flatten(),
         name: holding.name.clone(),
@@ -431,7 +433,7 @@ async fn list(
 
 /// A member's edit of a line invalidates the broker's value and P&L as a pair, except where the
 /// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
-/// never-market-priced account): the P&L is then recomputed from the edited cost basis.
+/// never-market-priced account). The P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
     if !account.is_synced_corum_life()
         && !account.is_synced_yomoni_life()
@@ -447,6 +449,26 @@ fn holding_not_found() -> AppError {
     AppError::NotFound("Holding not found".to_owned())
 }
 
+/// A Bitvavo quote and its date are used together for the next snapshot. Write only the
+/// member's cost, so a concurrent sync cannot have its quantity or price overwritten.
+pub(crate) async fn edit_exchange_cost<'e>(
+    db: impl DbExec<'e>,
+    holding_id: i64,
+    buy_in: Decimal,
+    now: DateTime<Utc>,
+) -> AppResult<AccountHolding> {
+    db::query_as(&format!(
+        "UPDATE account_holding SET average_buy_in = $2, provider_pnl_eur = NULL, updated_at = $3 \
+         WHERE id = $1 RETURNING {HOLDING_RETURNING}"
+    ))
+    .bind(holding_id)
+    .bind(buy_in)
+    .bind(now)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(holding_not_found)
+}
+
 async fn update(
     State(state): State<AppState>,
     auth: Auth,
@@ -454,21 +476,35 @@ async fn update(
     Json(request): Json<HoldingRequest>,
 ) -> AppResult<axum::Json<HoldingResponse>> {
     let mut tx = state.db.begin().await?;
-    let account = accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
+    let account = accounts::lock_or_throw(&mut tx, id, auth.member_id).await?;
     let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
         .await?
         .ok_or_else(holding_not_found)?;
-    let mut draft = HoldingDraft::from(&holding);
     // A synced account owns its quantity: the chain or the exchange reports it.
     let quantity = request.quantity.filter(|_| account.is_manual);
-    if let Some(q) = quantity {
-        draft.quantity = q;
-    }
-    if let Some(buy_in) = request.average_buy_in {
-        draft.average_buy_in = Some(buy_in);
-    }
-    invalidate_provider_valuation(&account, &mut draft);
-    let mut saved = holdings::update(&mut tx, holding.id, &draft, state.clock.now()).await?;
+    let now = state.clock.now();
+    let mut saved = if account.is_synced_bitvavo() {
+        match request.average_buy_in {
+            Some(cost) => edit_exchange_cost(&mut tx, holding.id, cost, now).await?,
+            None => holding,
+        }
+    } else {
+        let mut draft = HoldingDraft::from(&holding);
+        if let Some(q) = quantity {
+            draft.quantity = q;
+        }
+        if let Some(buy_in) = request.average_buy_in {
+            draft.average_buy_in = Some(buy_in);
+        }
+        invalidate_provider_valuation(&account, &mut draft);
+        holdings::update(&mut tx, holding.id, &draft, now).await?
+    };
+    // A missing price on another asset can determine this line's display price.
+    let wallet = if account.is_synced_bitvavo() {
+        Some(holdings::find_by_account(&mut tx, id).await?)
+    } else {
+        None
+    };
     tx.commit().await?;
     fix_holding(&mut saved);
     // Java answers with the entity it set, so the request's scale, not the column's.
@@ -478,12 +514,14 @@ async fn update(
     if let Some(buy_in) = request.average_buy_in {
         saved.average_buy_in = Some(buy_in);
     }
-    let lines = std::slice::from_ref(&saved);
+    let edited = std::slice::from_ref(&saved);
+    let lines = wallet.as_deref().unwrap_or(edited);
     let today = state.clock.today();
     let quotes = valuation::quotes_for(&*state.ledger.prices, &account, lines, today).await;
     let mut conn = state.db.pool_handle();
-    let logos = logos_for(&mut conn, &*state.accounts.crypto_logos, &account, lines).await?;
-    Ok(axum::Json(to_response(&account, &saved, &quotes, &logos)))
+    let logos = logos_for(&mut conn, &*state.accounts.crypto_logos, &account, edited).await?;
+    let display = valuation::DisplayPrices::new(&account, lines, &quotes, today);
+    Ok(axum::Json(to_response(&account, &saved, &display, &logos)))
 }
 
 async fn remove(
@@ -491,9 +529,25 @@ async fn remove(
     auth: Auth,
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<StatusCode> {
+    remove_holding(&state, id, auth.member_id, &ticker).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP and MCP must both preserve the price and cost used by the next exchange sync.
+pub(crate) async fn remove_holding(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+    ticker: &str,
+) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
-    let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
+    let account = accounts::lock_or_throw(&mut tx, id, member_id).await?;
+    if account.is_synced_bitvavo() {
+        return Err(AppError::BadRequest(
+            "A synced Bitvavo position can only be removed by the exchange.".to_owned(),
+        ));
+    }
+    let holding = holdings::find_by_account_and_ticker(&mut tx, id, ticker)
         .await?
         .ok_or_else(holding_not_found)?;
     db::query("DELETE FROM account_holding WHERE id = $1")
@@ -501,7 +555,7 @@ async fn remove(
         .execute(&mut tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]

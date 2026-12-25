@@ -205,6 +205,13 @@ the form cannot. A blank string, or a quantity, price or cost basis of 10^12 or 
 `NUMERIC(20, 8)` columns), is rejected before anything is written. On an account a connector
 syncs, the next sync rewrites its lines, cost basis included.
 
+For a [synced Bitvavo wallet](crypto-tracking.md#bitvavo-adapter), `upsert_holding`
+requires an existing ticker and an explicit `averageBuyIn`. The usual quantity and price
+fields are still required by the tool schema but do not change the imported position.
+The cost survives subsequent syncs. A price entered in the tool can never be reused
+as an exchange quote when a market is unavailable. `delete_holding` rejects a synced
+Bitvavo position, even after the member reclassifies the account.
+
 `set_scpi_position` is to a SCPI account what `upsert_holding` is to a brokerage account: it
 records the share count and the prices of the one fund the account holds. It calls
 `ScpiPositionService.save`, the method behind `PUT /api/accounts/{id}/scpi`, so the balance

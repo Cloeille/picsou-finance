@@ -97,8 +97,29 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(exchangeTrigger()).toHaveTextContent('Binance')
     const list = await openSelector(exchangeTrigger)
     expect(within(list).getAllByRole('option').map(option => option.textContent)).toEqual([
-      'Binance', 'Kraken', 'Meria', 'OKX',
+      'Binance', 'Bitvavo', 'Kraken', 'Meria', 'OKX',
     ])
+  })
+
+  it('describes read-only access and submits only the API key and secret for Bitvavo', async () => {
+    await openAddForm()
+    expect(screen.queryByText('sync.exchanges.bitvavoKeyHelp')).not.toBeInTheDocument()
+    await chooseExchange('Bitvavo')
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    const secret = screen.getByLabelText('sync.exchanges.apiSecret')
+    expect(key).toBeRequired()
+    expect(key).toHaveAccessibleDescription('sync.exchanges.bitvavoKeyHelp')
+    expect(secret).toBeRequired()
+    expect(secret).toHaveAttribute('type', 'password')
+    expect(screen.queryByLabelText('sync.exchanges.apiPassphrase')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'sync.exchanges.region' })).not.toBeInTheDocument()
+
+    fireEvent.change(key, { target: { value: 'test-key' } })
+    fireEvent.change(secret, { target: { value: 'test-secret' } })
+    fireEvent.click(screen.getByText('sync.exchanges.connect'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/crypto/exchange', {
+      type: 'BITVAVO', apiKey: 'test-key', apiSecret: 'test-secret',
+    }))
   })
 
   it('asks for a secret for Binance and hides it for Meria', async () => {
@@ -134,7 +155,7 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(body).not.toHaveProperty('region')
   })
 
-  it('drops a secret typed before switching to a single-key exchange', async () => {
+  it('clears the key and secret when switching exchanges', async () => {
     // Otherwise the leftover value would be posted and rejected with a 400 the user never
     // caused on purpose.
     await openAddForm()
@@ -151,6 +172,9 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(screen.getByLabelText('sync.exchanges.apiSecret')).toHaveValue('')
 
     await chooseExchange('Meria')
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    expect(key).toHaveValue('')
+    fireEvent.change(key, { target: { value: 'meria-key' } })
     fireEvent.click(screen.getByText('sync.exchanges.connect'))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalled())

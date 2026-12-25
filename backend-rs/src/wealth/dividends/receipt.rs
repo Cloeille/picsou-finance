@@ -427,7 +427,7 @@ pub async fn classify_recent(
         .into_iter()
         .filter(|h| h.quantity > Decimal::ZERO && !h.ticker.trim().is_empty())
         .filter_map(|h| by_id.get(&h.account_id).map(|a| (*a, h)))
-        .filter(|(a, _)| a.account_type != AccountType::Crypto)
+        .filter(|(a, _)| !a.uses_crypto_prices())
         .collect();
     if lines.is_empty() {
         return Ok(0);

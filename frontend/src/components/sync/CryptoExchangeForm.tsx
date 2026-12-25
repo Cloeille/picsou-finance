@@ -59,9 +59,11 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
   const needsRegion = requiresRegion && !regions.includes(region)
 
   function selectExchange(type: ExchangeType) {
+    if (type === exchangeType) return
     setExchangeType(type)
-    // A credential typed for one exchange is never posted for another: Meria refuses a stray
-    // secret with a 400 the member did not cause on purpose.
+    // Never submit credentials entered for one exchange to a different provider.
+    setApiKey('')
+    apiKeyCheck.clear()
     setApiSecret('')
     setApiPassphrase('')
     setRegion('')
@@ -122,7 +124,7 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       {error && <ConnectorErrorCard message={error} />}
 
-      {/* A list rather than segments: four names do not fit side by side on a phone, and the
+      {/* A list rather than segments: the names do not fit side by side on a phone, and the
           list takes the next exchange without a redesign. */}
       <Selector
         id="exchange-type"
@@ -160,7 +162,9 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
         {...apiKeyCheck.fieldProps}
         id="exchange-api-key"
         label={t('sync.exchanges.apiKey')}
-        description={!requiresSecret && !requiresPassphrase ? t('sync.exchanges.apiKeyOnly') : undefined}
+        description={exchangeType === 'BITVAVO'
+          ? t('sync.exchanges.bitvavoKeyHelp')
+          : !requiresSecret && !requiresPassphrase ? t('sync.exchanges.apiKeyOnly') : undefined}
         status={apiKeyCheck.message ? { type: 'error', message: apiKeyCheck.message } : undefined}
         value={apiKey}
         onChange={(value) => {

@@ -150,6 +150,8 @@ pub async fn add_exchange(
     };
     let removals = &state.connectors.removals;
     let sign_in = removals.sign_in(exchange.as_str(), member_id);
+    // Capture the session before the first network call, including the credential probe.
+    let existing = store::session_by_type(&state.db, exchange.as_str(), member_id).await?;
     match adapter.test_connection(&credentials).await {
         Ok(true) => {}
         Ok(false) => return Err(connection_error(exchange)),
@@ -169,9 +171,6 @@ pub async fn add_exchange(
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;
-    let existing = store::session_by_type(&state.db, exchange.as_str(), member_id)
-        .await?
-        .map(|s| s.id);
     let api_key = state.crypto.encrypt(&credentials.api_key)?;
     let api_secret = encrypt(state, credentials.api_secret.as_deref())?;
     let api_passphrase = encrypt(state, credentials.api_passphrase.as_deref())?;
@@ -190,7 +189,7 @@ pub async fn add_exchange(
         member_id,
         &credentials,
         Target::Save {
-            existing,
+            existing: existing.as_ref(),
             draft,
             sign_in,
         },
@@ -223,7 +222,7 @@ pub async fn sync(state: &AppState, session_id: i64, member_id: i64) -> AppResul
         exchange,
         member_id,
         &credentials,
-        Target::Existing(session.id),
+        Target::Existing(&session),
     )
     .await?;
     respond(state, &account).await
@@ -250,9 +249,9 @@ async fn respond(state: &AppState, account: &Account) -> AppResult<Value> {
 /// Which session a sync writes: one already saved, or credentials to save in the same
 /// transaction (addExchange), unless the connection was removed since `sign_in`.
 enum Target<'a> {
-    Existing(i64),
+    Existing(&'a SessionRow),
     Save {
-        existing: Option<i64>,
+        existing: Option<&'a SessionRow>,
         draft: SessionDraft<'a>,
         sign_in: SignIn,
     },
@@ -299,18 +298,20 @@ fn removed(exchange: ExchangeType, during: &str) -> Failure {
     ))
 }
 
-/// Marks the session ERROR once the sync's transaction is over (a no-op for a session whose
-/// insert was rolled back) and turns the failure into its 422.
+/// The failure of a proposed replacement does not invalidate the saved credentials.
 async fn fail(
     state: &AppState,
     exchange: ExchangeType,
-    session_id: Option<i64>,
+    session: Option<&SessionRow>,
     failure: Failure,
 ) -> AppError {
-    if let Some(id) = session_id
-        && let Err(e) = store::mark_error(&state.db, id, state.clock.now()).await
+    if let Some(session) = session
+        && let Err(e) = store::mark_error(&state.db, session, state.clock.now()).await
     {
-        tracing::error!("Could not mark exchange session {id} as ERROR: {e}");
+        tracing::error!(
+            "Could not mark exchange session {} as ERROR: {e}",
+            session.id
+        );
     }
     match failure {
         Failure::Specific(message) => {
@@ -327,7 +328,7 @@ async fn fail(
                  Deleted accounts, then try again."
             );
             // Removing an exchange deletes its account too: connecting it again has no session yet.
-            if session_id.is_some() {
+            if session.is_some() {
                 message += &format!(" To stop syncing it, remove the {exchange} connection.");
             }
             sync_error(message)
@@ -349,13 +350,13 @@ async fn run_sync(
     credentials: &ExchangeCredentials,
     target: Target<'_>,
 ) -> AppResult<Account> {
-    let committed_id = match &target {
-        Target::Existing(id) => Some(*id),
-        Target::Save { existing, .. } => *existing,
+    let used_session = match &target {
+        Target::Existing(session) => Some(*session),
+        Target::Save { .. } => None,
     };
     let positions = match adapter.fetch_positions(credentials).await {
         Ok(positions) => positions,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     let now = state.clock.now();
     let today = state.clock.today();
@@ -364,7 +365,7 @@ async fn run_sync(
     let renamed = adapter.renamed_tickers();
     let valued = match value(state, exchange, &positions, renamed, today).await {
         Ok(valued) => valued,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     // The account is valued as stored too, with a ticker or a currency the member may have set.
     let stored = valuation::needs_of_external(
@@ -375,36 +376,49 @@ async fn run_sync(
     .await;
     match stored {
         Ok(needs) => state.ledger.prices.prefetch(&needs, today).await,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     }
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
-        Err(e) => return Err(fail(state, exchange, committed_id, e.into()).await),
+        Err(e) => return Err(fail(state, exchange, used_session, e.into()).await),
     };
     // The session first, then its account: the order a removal takes them in.
     let outcome = async {
+        let (expected, operation) = match &target {
+            Target::Existing(session) => (Some(*session), "sync"),
+            Target::Save { existing, .. } => (*existing, "sign-in"),
+        };
+        let current = if let Some(session) = expected {
+            store::lock_current(&mut tx, session).await?
+        } else {
+            // No session row yet. Serialize competing first logins on the member.
+            members::lock_or_throw(&mut tx, member_id).await?;
+            store::session_by_type(&mut tx, exchange.as_str(), member_id)
+                .await?
+                .is_none()
+        };
+        if !current {
+            return Err(Failure::Specific(format!(
+                "The {exchange} connection changed or was removed during the {operation}."
+            )));
+        }
         let session_id = match &target {
-            Target::Existing(id) => {
-                store::lock_session(&mut tx, *id, member_id)
-                    .await?
-                    .ok_or_else(|| removed(exchange, "sync"))?
-                    .id
-            }
+            Target::Existing(session) => session.id,
             Target::Save {
                 existing, draft, ..
-            } => store::save_session(&mut tx, *existing, draft, now).await?,
+            } => store::save_session(&mut tx, existing.map(|s| s.id), draft, now).await?,
         };
         let account = apply(
             &mut tx.as_handle(),
             state,
             exchange,
             member_id,
-            &valued,
+            valued,
             now,
             today,
         )
         .await?;
-        store::mark_connected(&mut tx, session_id, now).await?;
+        store::mark_connected(&mut tx, session_id, expected, now).await?;
         Ok::<_, Failure>(account)
     }
     .await;
@@ -441,7 +455,7 @@ async fn run_sync(
             }
         }
     };
-    Err(fail(state, exchange, committed_id, failure).await)
+    Err(fail(state, exchange, used_session, failure).await)
 }
 
 /// The positions, their sum per asset, the EUR price of each asset that has one, and the tickers
@@ -450,8 +464,42 @@ struct Valued<'a> {
     positions: &'a [ExchangePosition],
     renamed: &'static [(&'static str, &'static str)],
     quantities: BTreeMap<String, Decimal>,
-    prices: HashMap<String, Decimal>,
+    prices: HashMap<String, AssetQuote>,
     total: Decimal,
+}
+
+struct AssetQuote {
+    unit: Decimal,
+    // Only the exchange's own quote is stored on the holding. Keep its original date.
+    provider: Option<(Decimal, NaiveDate)>,
+}
+
+fn valuation_out_of_range(exchange: ExchangeType) -> FetchError {
+    port::invalid_response(
+        exchange,
+        "The EUR valuation is outside the supported range.",
+    )
+}
+
+fn add_line(
+    total: &mut Decimal,
+    exchange: ExchangeType,
+    quantity: Decimal,
+    unit: Decimal,
+    provider_date: Option<NaiveDate>,
+) -> Result<AssetQuote, FetchError> {
+    let overflow = || valuation_out_of_range(exchange);
+    let line = quantity.checked_mul(unit).ok_or_else(overflow)?;
+    if provider_date.is_some() && !port::fits_numeric_20_8(line) {
+        return Err(overflow());
+    }
+    *total = total
+        .checked_add(set_scale(line, 2, HALF_UP))
+        .ok_or_else(overflow)?;
+    Ok(AssetQuote {
+        unit,
+        provider: provider_date.map(|date| (set_scale(line, 8, HALF_UP), date)),
+    })
 }
 
 async fn value<'a>(
@@ -465,33 +513,29 @@ async fn value<'a>(
     // Crypto-only: an unmapped coin must never be valued as the equity under the same symbol.
     let tickers: BTreeSet<String> = quantities.keys().cloned().collect();
     let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
-    let prices: HashMap<String, Decimal> = quotes
-        .into_iter()
-        .filter(|(ticker, _)| quantities.contains_key(ticker))
-        .map(|(ticker, quote)| (ticker, quote.price))
-        .collect();
-    let mut total = Decimal::ZERO;
-    let valuation_out_of_range = || {
-        port::invalid_response(
-            exchange,
-            "The EUR valuation is outside the supported range.",
-        )
+    // Keep Bitvavo quotes on this account. A stock can use the very same ticker.
+    let markets = if exchange == ExchangeType::Bitvavo
+        && tickers.iter().any(|ticker| !quotes.contains_key(ticker))
+    {
+        super::bitvavo::euro_prices(state).await.unwrap_or_default()
+    } else {
+        HashMap::new()
     };
+    let mut prices = HashMap::new();
+    let mut total = Decimal::ZERO;
     for (ticker, quantity) in &quantities {
-        match prices.get(ticker) {
-            Some(&price) => {
-                let line = quantity
-                    .checked_mul(price)
-                    .ok_or_else(valuation_out_of_range)?;
-                total = total
-                    .checked_add(set_scale(line, 2, HALF_UP))
-                    .ok_or_else(valuation_out_of_range)?;
-            }
-            None => tracing::warn!("No EUR price for {ticker} -- skipping in total"),
-        }
+        let (price, date) = if let Some(quote) = quotes.get(ticker) {
+            (quote.price, None)
+        } else if let Some(price) = markets.get(ticker) {
+            (*price, Some(today))
+        } else {
+            continue;
+        };
+        let quote = add_line(&mut total, exchange, *quantity, price, date)?;
+        prices.insert(ticker.clone(), quote);
     }
     if !port::fits_numeric_20_8(total) {
-        return Err(valuation_out_of_range());
+        return Err(valuation_out_of_range(exchange));
     }
     Ok(Valued {
         positions,
@@ -502,6 +546,44 @@ async fn value<'a>(
     })
 }
 
+/// The session is locked. Only this account's previous quotes can fill gaps. A missing
+/// market on a coin we still own must not turn a partial price outage into a loss.
+async fn fill_bitvavo_gaps(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    valued: &mut Valued<'_>,
+    today: NaiveDate,
+) -> Result<(), Failure> {
+    if valued.prices.len() == valued.quantities.len() {
+        return Ok(());
+    }
+    for holding in holdings::find_by_account(&mut *conn, account.id).await? {
+        let Some(&quantity) = valued.quantities.get(&holding.ticker) else {
+            continue; // Sold or withdrawn.
+        };
+        if holding.current_price.is_none() || valued.prices.contains_key(&holding.ticker) {
+            continue;
+        }
+        let Some(quote) = valuation::recent_exchange_quote(account, &holding, today) else {
+            return Err(Failure::Specific(
+                "A Bitvavo asset has no recent EUR price. The previous balance was kept. Try again later.".into(),
+            ));
+        };
+        let line = add_line(
+            &mut valued.total,
+            ExchangeType::Bitvavo,
+            quantity,
+            quote.price,
+            Some(quote.as_of),
+        )?;
+        valued.prices.insert(holding.ticker, line);
+    }
+    if !port::fits_numeric_20_8(valued.total) {
+        return Err(valuation_out_of_range(ExchangeType::Bitvavo).into());
+    }
+    Ok(())
+}
+
 /// Writes the account, its holdings (summed per asset), the per-product breakdown and today's
 /// snapshot.
 async fn apply(
@@ -509,27 +591,35 @@ async fn apply(
     state: &AppState,
     exchange: ExchangeType,
     member_id: i64,
-    valued: &Valued<'_>,
+    mut valued: Valued<'_>,
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<Account, Failure> {
+    let external_id = exchange.external_id();
+
+    let existing =
+        accounts::lock_by_external_id_and_member(&mut *conn, &external_id, member_id).await?;
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, exchange.as_str())
+    {
+        return Ok(account.clone());
+    }
+    if exchange == ExchangeType::Bitvavo
+        && let Some(account) = &existing
+    {
+        fill_bitvavo_gaps(conn, account, &mut valued, today).await?;
+    }
     let Valued {
         positions,
         renamed,
         quantities,
         prices,
         total,
-    } = valued;
+    } = &valued;
     let total = *total;
     let nothing_priced = !quantities.is_empty() && prices.is_empty();
-    let external_id = exchange.external_id();
-
-    let existing =
-        accounts::find_by_external_id_and_member(&mut *conn, &external_id, member_id).await?;
-    if let Some(account) = &existing
-        && accounts::kept_by_hand(account, exchange.as_str())
-    {
-        return Ok(account.clone());
+    if prices.len() < quantities.len() {
+        tracing::warn!("No EUR price for an exchange holding -- skipping in total");
     }
     // Nothing valued: refuse when there is a balance to overwrite (a zero snapshot is never
     // revisited); on the first sync create the account unvalued and write no snapshot.
@@ -602,18 +692,33 @@ async fn apply(
     }
 
     for (ticker, quantity) in quantities {
-        if let Some(price) = prices.get(ticker) {
-            holdings::upsert_holding(
+        let quote = prices.get(ticker);
+        let price = quote.map(|q| q.unit);
+        if price.is_some() || exchange == ExchangeType::Bitvavo {
+            let holding = holdings::upsert_holding(
                 &mut *conn,
                 account.id,
                 member_id,
                 ticker,
                 Some(ticker),
                 *quantity,
-                Some(*price),
+                price,
                 now,
             )
             .await?;
+            let value = quote.and_then(|q| q.provider);
+            if exchange == ExchangeType::Bitvavo
+                && (value.is_some()
+                    || holding.provider_price_date.is_some()
+                    || (holding.average_buy_in.is_none() && price.is_some()))
+            {
+                let mut draft = HoldingDraft::from(&holding);
+                // The first import may have had a quantity but no price to seed the cost.
+                draft.average_buy_in = draft.average_buy_in.or(price);
+                draft.provider_value_eur = value.map(|(amount, _)| amount);
+                draft.provider_price_date = value.map(|(_, date)| date);
+                holdings::update(&mut *conn, holding.id, &draft, now).await?;
+            }
         }
     }
     // A coin sold or withdrawn is absent from the answer, and upsert never removes anything.
@@ -631,8 +736,8 @@ async fn apply(
     Ok(account)
 }
 
-/// Removes the session and soft-deletes its account: balance_snapshot cascades on account, so
-/// a row delete would erase the exchange's whole net-worth history.
+/// Remove the session and soft-delete the account only while the exchange
+/// still owns it. A hard delete would cascade to the member's balance history.
 pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) -> AppResult<()> {
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -654,13 +759,14 @@ pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) 
         ExchangeType::external_id,
     );
     if let Some(account) =
-        accounts::find_by_external_id_and_member(&mut tx, &external_id, member_id).await?
+        accounts::lock_by_external_id_and_member(&mut tx, &external_id, member_id).await?
+        && !account.is_kept_by_hand()
     {
         store::soft_delete_account(&mut tx, account.id, now).await?;
     }
     store::delete_session(&mut tx, session.id).await?;
     tx.commit().await?;
-    tracing::info!("Removed exchange session {session_id} and soft-deleted its account");
+    tracing::info!("Removed exchange session {session_id}");
     Ok(())
 }
 
@@ -733,20 +839,22 @@ pub async fn get_status(
 
 /// The account's per-product breakdown at crypto prices (AccountController's
 /// GET /api/accounts/{id}/positions). Empty for a spot-only exchange, which keeps the flat
-/// holdings table and its edit and delete actions, and for any other account.
+/// holdings table, and for any other account.
 pub async fn get_positions(
     state: &AppState,
     account_id: i64,
     member_id: i64,
 ) -> AppResult<Vec<ExchangePositionResponse>> {
-    accounts::get_or_throw(&state.db, account_id, member_id).await?;
-    // Cost is tracked per asset: each line reuses the asset's unit cost on its own quantity.
-    let mut unit_cost: HashMap<String, Decimal> = HashMap::new();
-    for holding in holdings::find_by_account(&state.db, account_id).await? {
-        if let Some(average) = holding.average_buy_in {
-            unit_cost.entry(holding.ticker).or_insert(average);
-        }
+    let account = accounts::get_or_throw(&state.db, account_id, member_id).await?;
+    if account.has_archived_exchange_positions() {
+        return Ok(Vec::new());
     }
+    // Cost is tracked per asset: each line reuses the asset's unit cost on its own quantity.
+    let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, account_id)
+        .await?
+        .into_iter()
+        .map(|h| (h.ticker.clone(), h))
+        .collect();
     let rows = store::positions_of_account(&state.db, account_id).await?;
     let mut positions = Vec::with_capacity(rows.len());
     for row in rows {
@@ -761,19 +869,17 @@ pub async fn get_positions(
         return Ok(Vec::new());
     }
     let tickers: BTreeSet<String> = positions.iter().map(|(_, r)| r.ticker.clone()).collect();
-    let quotes = state
-        .ledger
-        .prices
-        .quotes(&tickers, true, state.clock.today())
-        .await;
+    let today = state.clock.today();
+    let quotes = state.ledger.prices.quotes(&tickers, true, today).await;
+    let display = valuation::DisplayPrices::new(&account, by_ticker.values(), &quotes, today);
     let logos = state.sync.exchanges.logos.logo_urls(&tickers).await;
     Ok(positions
         .into_iter()
         .map(|(product, row)| {
             let key = row.ticker.to_uppercase();
-            let quote = quotes.get(&key);
-            let price = quote.map(|q| q.price);
-            let average_buy_in = unit_cost.get(&row.ticker).copied();
+            let holding = by_ticker.get(&row.ticker);
+            let (price, price_as_of, price_stale) = display.position(&key, holding);
+            let average_buy_in = holding.and_then(|h| h.average_buy_in);
             let valued =
                 valuation::position_valuation(account_id, row.quantity, price, average_buy_in);
             ExchangePositionResponse {
@@ -789,8 +895,8 @@ pub async fn get_positions(
                 cost_basis_eur: valued.cost_basis,
                 pnl_eur: valued.pnl,
                 pnl_percent: valued.pnl_percent,
-                price_as_of: quote.map(|q| q.as_of),
-                price_stale: quote.is_some_and(|q| !q.live),
+                price_as_of,
+                price_stale,
             }
         })
         .collect())

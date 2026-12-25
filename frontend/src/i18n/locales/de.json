@@ -306,6 +306,7 @@
     "quantityCoins": "Münzen",
     "assetNamePlaceholder": "z. B. iShares Core MSCI World",
     "priceLive": "Live-Kurs",
+    "lastImportedPrice": "Zuletzt importierter Kurs",
     "priceStale": "Kurs aktualisiert {{time}}",
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
     "syncedSince": "Synchronisiert {{time}}",
@@ -1366,7 +1367,7 @@
     "searchPlaceholder": "Institut suchen",
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
-      "exchanges": "Binance, Kraken, Meria, OKX",
+      "exchanges": "Binance, Bitvavo, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana…",
       "tr": "Trade Republic",
       "bourso": "Girokonten, Sparkonten, PEA und Wertpapierdepots bei BoursoBank",
@@ -1671,6 +1672,7 @@
         "EEA": "Europäischer Wirtschaftsraum",
         "US": "Vereinigte Staaten"
       },
+      "bitvavoKeyHelp": "Aktiviere bei Bitvavo nur „View access“ (Lesezugriff). Lass Handel und Auszahlungen deaktiviert. Picsou synchronisiert dein Spot-Guthaben einschließlich der für offene Orders reservierten Beträge sowie dein Guthaben im Fixed Staking.",
       "apiKeyOnly": "Meria verbindet sich mit einem einzigen schreibgeschützten API-Key — kein Secret nötig.",
       "okxRegionHelp": "Wähle Global für okx.com, Europäischer Wirtschaftsraum für my.okx.com oder Vereinigte Staaten für app.okx.com.",
       "okxRegionMismatch": "Wähle die Region, in der du deinen OKX-API-Key erstellt hast.",
@@ -3584,7 +3586,7 @@
         },
         "crypto": {
           "title": "Krypto-Exchanges",
-          "description": "Verfolge Binance, Kraken, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
+          "description": "Verfolge Binance, Bitvavo, Kraken, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
         },
         "revolut": {
           "title": "Revolut",

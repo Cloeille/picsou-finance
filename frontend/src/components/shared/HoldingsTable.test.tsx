@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
 import { useAppStore } from '@/stores/app-store'
@@ -77,6 +78,33 @@ function rowFor(ticker: string) {
   if (!row) throw new Error(`no row for ${ticker}`)
   return within(row)
 }
+
+describe('HoldingsTable price freshness', () => {
+  const importedAt = '2026-08-19T12:00:00Z'
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(importedAt))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('does not call an absent quote live after a sync', () => {
+    const unknown = holding({ ticker: 'UNKNOWN', currentPrice: null, priceUpdatedAt: importedAt })
+    render(<TooltipProvider><HoldingsTable holdings={[unknown]} /></TooltipProvider>)
+    expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
+    expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+  })
+
+  it('does not present an undated saved price as live after a recent sync', () => {
+    const saved = { ...BTC, priceStale: true, priceAsOf: null, priceUpdatedAt: importedAt }
+    render(<TooltipProvider><HoldingsTable holdings={[saved]} /></TooltipProvider>)
+    expect(screen.getByLabelText('accounts.lastImportedPrice')).toBeInTheDocument()
+    expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+  })
+})
 
 describe('HoldingsTable unlisted line', () => {
   it('prints its name and never its internal code', () => {

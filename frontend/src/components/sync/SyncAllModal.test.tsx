@@ -1251,6 +1251,20 @@ describe('SyncAllModal session providers', () => {
 })
 
 describe('SyncAllModal exchange sync', () => {
+  beforeEach(resetFixtures)
+
+  it('includes Bitvavo in Sync all using the connection ID', async () => {
+    mockStatusEndpoints([{ id: 8, exchangeType: 'BITVAVO', status: 'CONNECTED' }])
+    apiPost.mockReset().mockResolvedValue({ data: [] })
+    renderModal()
+
+    await screen.findByText('BITVAVO')
+    const syncAll = screen.getByRole('button', { name: /sync\.all\.syncAll/ })
+    await waitFor(() => expect(syncAll).toBeEnabled())
+    fireEvent.click(syncAll)
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/crypto/exchange/8/sync'))
+  })
+
   it('translates the region mismatch on the OKX row', async () => {
     mockStatusEndpoints([{ id: 7, exchangeType: 'OKX', status: 'CONNECTED', region: 'EEA' }])
     apiPost.mockReset().mockRejectedValueOnce({

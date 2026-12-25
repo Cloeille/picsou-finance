@@ -533,6 +533,13 @@ pub async fn update(
     let mut tx = state.db.begin().await?;
     let mut account =
         super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
+    // A connected wallet is an asset. Loan valuation would bypass its holdings
+    // and both liability categories would reverse the balance sign.
+    if account.is_synced_bitvavo() && kind.is_liability() {
+        return Err(AppError::BadRequest(
+            "A synced Bitvavo wallet cannot be a loan or credit card".to_owned(),
+        ));
+    }
     let name_changed = req.name() != account.name;
     let previous_type = account.account_type;
     let had_a_statement = account.opens_with_a_statement();
@@ -1412,14 +1419,15 @@ pub(crate) async fn prefetch_entry_prices(
         .map(|r| r.ticker.as_str())
         .or(req.ticker.as_deref())
     {
-        needs.ticker(ticker);
+        if account.as_ref().is_some_and(|a| a.uses_crypto_prices()) {
+            needs.crypto_ticker(ticker);
+        } else {
+            needs.ticker(ticker);
+        }
     }
     // A trade entered by ISIN on a non-crypto account is priced by it (#703): ask for it before
     // the write opens. Crypto accounts are never priced by ISIN.
-    if account
-        .as_ref()
-        .is_some_and(|a| a.account_type != AccountType::Crypto)
-    {
+    if account.as_ref().is_some_and(|a| !a.uses_crypto_prices()) {
         needs.isin(req.ticker.as_deref());
     }
     state

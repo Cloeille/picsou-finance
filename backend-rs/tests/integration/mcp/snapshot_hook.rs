@@ -774,12 +774,50 @@ async fn a_field_the_contract_does_not_know_is_refused_by_name() {
 }
 
 #[tokio::test]
+async fn an_existing_bitvavo_sender_can_change_only_its_label_and_keep_the_same_history() {
+    let f = fixture().await;
+    let mut request = envelope(json!([{
+        "id":"wallet","name":"Exchange balance","type":"CHECKING","currency":"EUR","balance":"31"
+    }]));
+    request["source"] = json!("bitvavo-export");
+    request["provider"] = json!("Wallet export");
+    let (status, first) = push(&f.app, &f.key, &request).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let id = first["accounts"][0]["accountId"].as_i64().unwrap();
+    // Model a row written before the built-in name was reserved.
+    picsou::db::query("UPDATE account SET provider = 'Bitvavo' WHERE id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    f.app.clock.advance(std::time::Duration::from_secs(86_400));
+    request["snapshot"]["accounts"][0]["balance"] = json!("42");
+    request["provider"] = json!("Bitvavo");
+    assert_eq!(
+        push(&f.app, &f.key, &request).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(points(&f.app, id).await, [(d("31"), d("31"))]);
+    request["provider"] = json!("Wallet export");
+    let (status, next) = push(&f.app, &f.key, &request).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(next["accounts"][0]["status"], "UPDATED");
+    assert_eq!(next["accounts"][0]["accountId"], id);
+    assert_eq!(accounts_of(&f.app, f.member_id).await.len(), 1);
+    assert_eq!(
+        points(&f.app, id).await,
+        [(d("31"), d("31")), (d("42"), d("42"))]
+    );
+}
+
+#[tokio::test]
 async fn a_snapshot_outside_the_contract_names_every_broken_field() {
     let f = fixture().await;
     let portfolio = "/snapshot/accounts/0";
     let cases = [
         (club_with("/source", json!("My_Club")), "source"),
         // A built-in connector finds its accounts by this name.
+        (club_with("/provider", json!(" BitVaVo ")), "provider"),
         (club_with("/provider", json!("fortuneo")), "provider"),
         (
             club_with("/snapshot/contractVersion", json!(2)),

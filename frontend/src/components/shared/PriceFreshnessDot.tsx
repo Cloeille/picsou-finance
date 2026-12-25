@@ -15,6 +15,8 @@ interface PriceFreshnessDotProps {
    * untouched account read as an 85% loss because its largest positions had no price.
    */
   staleAsOf?: string | null
+  /** A price can be stale even when the import carried no quote date. */
+  stale?: boolean
 }
 
 // Strictly greater than the holdings/portfolio refetchInterval (2 min) plus
@@ -90,7 +92,7 @@ function LiveFreshnessDot({ priceUpdatedAt }: { priceUpdatedAt: string }) {
   return <Dot live={false} label={t('accounts.priceStale', { time: formatSince(priceUpdatedAt, t) })} />
 }
 
-export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null }: PriceFreshnessDotProps) {
+export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null, stale = false }: PriceFreshnessDotProps) {
   const { t } = useTranslation()
 
   // Checked first, and independently of priceUpdatedAt: those are different facts. The latter
@@ -100,6 +102,7 @@ export function PriceFreshnessDot({ priceUpdatedAt, staleAsOf = null }: PriceFre
     return <Dot live={false} label={t('accounts.priceAsOf', { date: formatDate(staleAsOf) })} />
   }
 
+  if (stale) return <Dot live={false} label={t('accounts.lastImportedPrice')} />
   if (!priceUpdatedAt) return null
 
   return <LiveFreshnessDot priceUpdatedAt={priceUpdatedAt} />

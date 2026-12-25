@@ -268,7 +268,7 @@ async fn remember_isin(
     };
     // Only a security line can carry it. An ISIN OpenFIGI could not resolve stays the ticker,
     // and is recorded against itself so the line still takes it (as V156 does).
-    if account.account_type == AccountType::Crypto || !account.account_type.is_investment() {
+    if account.uses_crypto_prices() || !account.account_type.is_investment() {
         return Ok(());
     }
     holdings::record_ticker_isin(&mut *conn, &resolved.ticker, isin, now).await

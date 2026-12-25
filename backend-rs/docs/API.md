@@ -51,7 +51,7 @@ by the role they play in a portfolio.
 
 ### ExchangeType
 
-`BINANCE` · `KRAKEN` · `MERIA` · `OKX`
+`BINANCE` · `KRAKEN` · `MERIA` · `OKX` · `BITVAVO`
 
 ### FinaryMappingAction
 
@@ -445,6 +445,17 @@ Errors redirect with `ssoError={CODE}` to the page the flow came from: `/login` 
   }
 ]
 ```
+
+When `cryptoPricesOnly` is true, the connector owns the choice of price source.
+Keep the server's quote even if the account type changes or a stock shares the ticker.
+
+`holdingDeletionLocked` is present and true when only a sync can remove positions.
+For a synced Bitvavo account, `DELETE /api/accounts/{id}/holdings/{ticker}` returns 400.
+The cost remains editable. These rules follow the connection across account type changes.
+Changing a synced Bitvavo wallet to `LOAN` or `CREDIT_CARD` returns 400.
+Reclassifying it as `BROKERAGE` preserves crypto valuation.
+After manual takeover, `GET /api/accounts/{id}/positions` returns an empty list.
+Use the holdings endpoint for current quantities. The stored import stays intact.
 
 `providerLocked` is present and true when the bank connection determines the provider.
 The account editor shows that bank read-only. Converting to an SCPI or a peer loan
@@ -1793,9 +1804,9 @@ rate limiting returns `429`.
 **Request body:**
 | Field | Type | Description |
 |-------|------|-------------|
-| `type` | `ExchangeType` | `BINANCE` · `KRAKEN` · `MERIA` · `OKX` |
+| `type` | `ExchangeType` | `BINANCE` · `KRAKEN` · `MERIA` · `OKX` · `BITVAVO` |
 | `apiKey` | `string` | Exchange API key (required, max 200 chars) |
-| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE`, `KRAKEN` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
+| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE`, `BITVAVO`, `KRAKEN` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
 | `apiPassphrase` | `string?` | Exchange API passphrase (max 200 characters and 347 UTF-8 bytes). **Required** for `OKX`. Omit for other exchanges. |
 | `region` | `string?` | Region code (max 20 characters), trimmed and upper-cased. **Required** for `OKX`: `GLOBAL`, `EEA` or `US`, the entity where the API key was created. Omit for other exchanges. |
 
@@ -1820,6 +1831,14 @@ rate limiting returns `429`.
 **Errors:** `422` when the sync fails. For OKX, the response `code` is `OKX_REGION_MISMATCH` for
 error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or
 `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn.
+
+A sync or sign-in superseded by a new exchange login returns `422`. The current
+credentials, connection status, positions and history stay intact.
+
+For Bitvavo, an asset that has never had a price can appear without a valuation.
+If a previously priced asset is still held and neither a current quote nor an eligible
+fallback is available, the sync returns `422` and keeps the previous account, positions
+and snapshots. A Bitvavo fallback retains its original date and expires after seven days.
 
 ---
 

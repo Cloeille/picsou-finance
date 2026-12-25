@@ -32,6 +32,7 @@ export interface PortfolioLine {
   accountId: number
   accountName: string
   accountType: Account['type']
+  cryptoPricesOnly?: boolean
   accountColor: string
   valueEur: number
   costBasisEur: number | null
@@ -100,15 +101,15 @@ function recomputeWithLivePrice(
 // The backend prices a CRYPTO account crypto-only (AccountService.quotesFor). The generic /prices
 // route hands a symbol CoinGecko does not map to Yahoo Finance, so its quote would revalue a token
 // at the share price of the stock trading under the same symbol.
-function takesGenericQuotes(accountType: Account['type']): boolean {
-  return accountType !== 'CRYPTO'
+function takesGenericQuotes(line: Pick<PortfolioLine, 'accountType' | 'cryptoPricesOnly'>): boolean {
+  return line.accountType !== 'CRYPTO' && !line.cryptoPricesOnly
 }
 
 // Whether a line is repriced through its ticker's generic quote. A non-crypto line with an ISIN
 // never is (#706): its ticker may be another listing of the same fund (#683), so the backend's
 // ISIN or bank value stands. Mirrors the backend rule in ledger::valuation.
-function isPricedByTicker(line: { accountType: Account['type']; ticker?: string | null; isin?: string | null }): boolean {
-  return takesGenericQuotes(line.accountType)
+function isPricedByTicker(line: Pick<PortfolioLine, 'accountType' | 'cryptoPricesOnly' | 'ticker' | 'isin'>): boolean {
+  return takesGenericQuotes(line)
     && !line.isin
     && line.ticker != null
     && line.ticker !== 'EUR'
@@ -225,6 +226,7 @@ export function usePortfolio() {
               accountId: account.id,
               accountName: account.name,
               accountType: account.type,
+              cryptoPricesOnly: account.cryptoPricesOnly,
               accountColor: account.color,
               valueEur: h.currentValueEur ?? 0,
               costBasisEur: h.costBasisEur,
@@ -462,7 +464,9 @@ export function useHoldingsWithLivePrices(id: number, enabled = true) {
         accountsApi.holdings(id),
         queryClient.ensureQueryData({ queryKey: ['accounts', id], queryFn: () => accountsApi.get(id) }),
       ])
-      const pricedByTicker = (h: HoldingResponse) => isPricedByTicker({ accountType: account.type, ...h })
+      const pricedByTicker = (h: HoldingResponse) => isPricedByTicker({
+        ...h, accountType: account.type, cryptoPricesOnly: account.cryptoPricesOnly,
+      })
       const tickers = [...new Set(holdings.filter(pricedByTicker).map(h => h.ticker))]
       if (tickers.length === 0) return holdings
 

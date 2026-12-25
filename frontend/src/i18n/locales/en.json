@@ -318,6 +318,7 @@
     "quantityCoins": "Coins",
     "assetNamePlaceholder": "Example: iShares Core MSCI World",
     "priceLive": "Live price",
+    "lastImportedPrice": "Last imported price",
     "priceStale": "Price updated {{time}}",
     "priceAsOf": "Price from {{date}} — the price provider did not respond",
     "manual": "Manual",
@@ -1751,7 +1752,7 @@
     "searchPlaceholder": "Search for an institution",
     "desc": {
       "banks": "Connect your banks via OAuth",
-      "exchanges": "Binance, Kraken, Meria, OKX",
+      "exchanges": "Binance, Bitvavo, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana…",
       "tr": "Trade Republic",
       "revolut": "Sign in through a Revolut browser window",
@@ -2100,6 +2101,7 @@
         "EEA": "European Economic Area",
         "US": "United States"
       },
+      "bitvavoKeyHelp": "On Bitvavo, select only “View access”. Leave trading and withdrawals disabled. Picsou syncs your spot balances, including funds reserved for open orders, and your fixed staking balances.",
       "apiKeyOnly": "Meria connects with a single read-only API key — no secret needed.",
       "okxRegionHelp": "Choose Global for okx.com, European Economic Area for my.okx.com, or United States for app.okx.com.",
       "okxRegionMismatch": "Choose the region where you created your OKX API key.",
@@ -4007,7 +4009,7 @@
         },
         "crypto": {
           "title": "Crypto exchanges",
-          "description": "Track Binance, Kraken, Meria and OKX with read-only API keys encrypted at rest."
+          "description": "Track Binance, Bitvavo, Kraken, Meria and OKX with read-only API keys encrypted at rest."
         },
         "bnp": {
           "title": "BNP Paribas / Hello bank!",

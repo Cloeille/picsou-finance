@@ -336,14 +336,19 @@ describe('AddAccountModal exchange wizard', () => {
     pickSource('sync.exchanges.title')
   }
 
+  const exchangeTrigger = () => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ })
+
   it('asks Meria for an API key only, and posts no secret', async () => {
     // The backend rejects a stray secret for a single-key exchange with a 400, so hiding the
     // field is what keeps that error unreachable.
     openExchangeWizard()
-
-    fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
+    await chooseSelectorOption(exchangeTrigger, 'Bitvavo')
+    const key = screen.getByLabelText('sync.exchanges.apiKey')
+    fireEvent.change(key, { target: { value: 'bitvavo-key' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
-    await chooseSelectorOption(() => screen.getByRole('combobox', { name: /^sync\.exchanges\.type/ }), 'Meria')
+    await chooseSelectorOption(exchangeTrigger, 'Meria')
+    expect(key).toHaveValue('')
+    fireEvent.change(key, { target: { value: 'k' } })
 
     expect(screen.queryByLabelText('sync.exchanges.apiSecret')).not.toBeInTheDocument()
 
@@ -355,15 +360,16 @@ describe('AddAccountModal exchange wizard', () => {
     )
   })
 
-  it('still sends both credentials for Binance', () => {
+  it.each(['Binance', 'Bitvavo', 'Kraken'])('sends both credentials for %s', async (name) => {
     openExchangeWizard()
+    if (name !== 'Binance') await chooseSelectorOption(exchangeTrigger, name)
 
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiKey'), { target: { value: 'k' } })
     fireEvent.change(screen.getByLabelText('sync.exchanges.apiSecret'), { target: { value: 's' } })
     fireEvent.click(screen.getByRole('button', { name: 'sync.exchanges.connect' }))
 
     expect(addCryptoExchange).toHaveBeenCalledWith(
-      { type: 'BINANCE', apiKey: 'k', apiSecret: 's' },
+      { type: name.toUpperCase(), apiKey: 'k', apiSecret: 's' },
       expect.any(Object),
     )
   })

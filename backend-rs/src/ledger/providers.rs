@@ -145,6 +145,7 @@ const BUILT_IN_NAMES: &[&str] = &[
     "American Express",
     "Amex",
     "Binance",
+    "Bitvavo",
     "Boursorama",
     "Boursorama Banque",
     "CORUM",

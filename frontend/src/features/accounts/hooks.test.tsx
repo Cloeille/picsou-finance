@@ -175,8 +175,11 @@ describe('useHoldingsWithLivePrices', () => {
     expect(result.current.data?.[0].currentValueEur).toBe(352.8)
   })
 
-  it('keeps the backend crypto-only valuation of a token sharing a stock symbol', async () => {
-    get.mockResolvedValue({ id: 42, name: 'Finary wallet', type: 'CRYPTO' })
+  it.each([
+    { name: 'Finary wallet', type: 'CRYPTO' },
+    { name: 'Reclassified wallet', type: 'BROKERAGE', cryptoPricesOnly: true },
+  ])('keeps the crypto-only valuation when a stock shares a symbol with $name', async wallet => {
+    get.mockResolvedValue({ id: 42, ...wallet })
     holdings.mockResolvedValue([{
       ticker: 'REG',
       name: 'RealToken',
@@ -436,8 +439,11 @@ describe('usePortfolio', () => {
     currentBalanceEur: 1000,
   }
 
-  it('quotes a stock live but keeps the crypto-only value of a token with the same symbol', async () => {
-    const wallet = { id: 2, name: 'Finary wallet', type: 'CRYPTO', color: '#000', currentBalanceEur: 10 }
+  it.each([
+    { name: 'Finary wallet', type: 'CRYPTO' },
+    { name: 'Reclassified wallet', type: 'BROKERAGE', cryptoPricesOnly: true },
+  ])('quotes a stock live without repricing a token with the same symbol on $name', async account => {
+    const wallet = { id: 2, ...account, color: '#000', currentBalanceEur: 10 }
     list.mockResolvedValue([brokerage, wallet])
     const line = (name: string, price: number, quantity: number) => ({
       ticker: 'REG',

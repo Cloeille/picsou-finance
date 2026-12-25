@@ -18,7 +18,7 @@ use super::model::{
     Account, AccountHolding, AccountType, BalanceSnapshot, Debt, PeerLoanRepayment, PeerLoanTerms,
     SnapshotSource,
 };
-use super::prices::{PriceNeeds, PriceRead, Quote, log_unconverted};
+use super::prices::{MAX_FALLBACK_AGE_DAYS, PriceNeeds, PriceRead, Quote, log_unconverted};
 use super::sync_values::java_is_blank;
 use super::{
     accounts, holdings, loans, peer_loans, providers, reconstruct, snapshots, transactions,
@@ -40,7 +40,8 @@ pub struct Valuation {
     /// False when at least one held asset had no price of any age.
     pub all_priced: bool,
     /// False when the account holds assets and none could be valued, or when its balance has no
-    /// EUR rate and stands here unconverted: callers that persist a valuation must then refuse.
+    /// EUR rate and stands here unconverted, or when we show the last complete balance instead
+    /// of using a partial set of prices. Callers must never persist these display fallbacks.
     pub any_priced: bool,
     /// True when at least one price or line value is a recorded fallback.
     pub any_stale: bool,
@@ -208,7 +209,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
         if providers::is_never_market_priced(account) {
             continue;
         }
-        let crypto = account.account_type == AccountType::Crypto;
+        let crypto = account.uses_crypto_prices();
         for h in lines {
             match (crypto, h.isin.as_deref()) {
                 (false, Some(isin)) => {
@@ -332,7 +333,7 @@ async fn valuation_with_holdings(
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
-    valuation_with_quotes(prices, account, holdings, &quotes).await
+    valuation_with_quotes(prices, account, holdings, &quotes, today).await
 }
 
 /// Computes an account's valuation from already-fetched quotes for its non-empty `holdings`,
@@ -342,8 +343,25 @@ pub(crate) async fn valuation_with_quotes(
     account: &Account,
     holdings: &[AccountHolding],
     quotes: &HashMap<String, Quote>,
+    today: NaiveDate,
 ) -> Valuation {
     debug_assert!(!holdings.is_empty());
+    // If a price used in the last import disappeared, show that import in full.
+    // No new valuation was possible, so neither the daily job nor a cost edit may
+    // persist a partial sum (e.g. only the euros left in the wallet).
+    if uses_saved_import(account, holdings, quotes, today) {
+        return Valuation {
+            live_eur: account.current_balance,
+            invested_eur: holdings
+                .iter()
+                .filter(|h| h.current_price.is_some())
+                .map(cost_basis_of)
+                .sum(),
+            all_priced: false,
+            any_priced: false,
+            any_stale: true,
+        };
+    }
     let currency = account.currency.as_str();
     let mut value = value_holdings(account, holdings, quotes);
     if value.any_cost_basis_unknown {
@@ -545,6 +563,87 @@ pub struct ValuedHolding {
     pub price_stale: bool,
 }
 
+/// Decide once per wallet so an expired price doesn't mix two valuation dates
+/// across its balance, holdings, product breakdown and export.
+fn uses_saved_import<'h>(
+    account: &Account,
+    holdings: impl IntoIterator<Item = &'h AccountHolding>,
+    quotes: &HashMap<String, Quote>,
+    today: NaiveDate,
+) -> bool {
+    account.is_synced_bitvavo()
+        && holdings.into_iter().any(|h| {
+            h.current_price.is_some()
+                && !quotes.contains_key(&h.ticker)
+                && recent_exchange_quote(account, h, today).is_none()
+        })
+}
+
+/// An undated registry price saved on a holding is useful for display only.
+/// Never manufacture a quote or a date that a snapshot writer could reuse.
+pub(crate) struct DisplayPrices<'a> {
+    account: &'a Account,
+    quotes: Option<&'a HashMap<String, Quote>>,
+}
+
+impl<'a> DisplayPrices<'a> {
+    pub(crate) fn new<'h>(
+        account: &'a Account,
+        holdings: impl IntoIterator<Item = &'h AccountHolding>,
+        quotes: &'a HashMap<String, Quote>,
+        today: NaiveDate,
+    ) -> Self {
+        let saved = uses_saved_import(account, holdings, quotes, today);
+        Self {
+            account,
+            quotes: (!saved).then_some(quotes),
+        }
+    }
+
+    pub(crate) fn holding(&self, h: &AccountHolding) -> ValuedHolding {
+        if let Some(quotes) = self.quotes {
+            return value_holding(self.account, h, quotes);
+        }
+        let v = position_valuation(
+            self.account.id,
+            h.quantity,
+            h.current_price,
+            h.average_buy_in,
+        );
+        ValuedHolding {
+            current_price: h.current_price,
+            quote_currency: h.quote_currency.clone(),
+            current_value_eur: v.value,
+            cost_basis_eur: v.cost_basis,
+            pnl_eur: v.pnl,
+            pnl_percent: v.pnl_percent,
+            price_updated_at: h.last_synced_at,
+            price_as_of: h.provider_price_date,
+            price_stale: h.current_price.is_some(),
+        }
+    }
+
+    pub(crate) fn position(
+        &self,
+        key: &str,
+        holding: Option<&AccountHolding>,
+    ) -> (Option<Decimal>, Option<NaiveDate>, bool) {
+        if let Some(q) = self.quotes.and_then(|m| m.get(key)) {
+            return (Some(q.price), Some(q.as_of), !q.live);
+        }
+        if self.account.is_synced_bitvavo()
+            && let Some(h) = holding
+        {
+            return (
+                h.current_price,
+                h.provider_price_date,
+                h.current_price.is_some(),
+            );
+        }
+        (None, None, false)
+    }
+}
+
 /// Values one holding line against `quotes`, matching `AccountService.toHoldingResponse`.
 pub fn value_holding(
     account: &Account,
@@ -578,7 +677,7 @@ pub fn value_holding(
             price_stale = true;
         } else if let Some(q) = usable {
             current_price_eur = Some(q.price);
-            if insurer {
+            if insurer || account.is_synced_bitvavo() {
                 current_price = Some(q.price);
                 quote_currency = Some("EUR".to_owned());
             }
@@ -749,7 +848,7 @@ pub fn tickers_of(holdings: &[AccountHolding]) -> BTreeSet<String> {
 /// The primary key a line's quote is read under in [`quotes_for`]: its ISIN when it has one,
 /// else its upper-cased ticker. None for a line with neither. A crypto account keeps its tickers.
 pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> {
-    if account.account_type != AccountType::Crypto
+    if !account.uses_crypto_prices()
         && let Some(isin) = &holding.isin
     {
         return Some(isin.clone());
@@ -757,16 +856,54 @@ pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> 
     (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
 }
 
+/// The line as imported, for display only. A registry price saved on a Bitvavo
+/// holding has no provider date and must never qualify as a new fallback quote.
+pub(crate) fn saved_value_eur(account: &Account, holding: &AccountHolding) -> Option<Decimal> {
+    match holding.provider_value_eur {
+        None if account.is_synced_bitvavo() => holding.quantity.checked_mul(holding.current_price?),
+        value => value,
+    }
+}
+
+/// A synced exchange price stays local to the holding. Never put it in the ticker-wide cache.
+fn exchange_quote(account: &Account, holding: &AccountHolding) -> Option<Quote> {
+    if !account.is_synced_bitvavo() {
+        return None;
+    }
+    Some(Quote {
+        price: holding.current_price?,
+        as_of: holding.provider_price_date?,
+        live: false,
+    })
+}
+
+/// A stale price can stay visible on a line long after it stops qualifying for a new snapshot.
+pub(crate) fn recent_exchange_quote(
+    account: &Account,
+    holding: &AccountHolding,
+    today: NaiveDate,
+) -> Option<Quote> {
+    let oldest = today
+        .checked_sub_days(chrono::Days::new(MAX_FALLBACK_AGE_DAYS))
+        .unwrap_or(today);
+    exchange_quote(account, holding)
+        .filter(|q| q.price > Decimal::ZERO && (oldest..=today).contains(&q.as_of))
+}
+
 /// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. A line with an ISIN
 /// on a non-crypto account is read under its ISIN only: its ticker is never a price source
 /// (#706), so a miss leaves it to the bank's value, else unpriced.
-fn quote_for<'a>(
+fn quote_for(
     account: &Account,
     holding: &AccountHolding,
-    quotes: &'a HashMap<String, Quote>,
-) -> (Option<String>, Option<&'a Quote>) {
+    quotes: &HashMap<String, Quote>,
+) -> (Option<String>, Option<Quote>) {
     let key = price_key(account, holding);
-    let quote = key.as_ref().and_then(|k| quotes.get(k));
+    let quote = key
+        .as_ref()
+        .and_then(|k| quotes.get(k))
+        .copied()
+        .or_else(|| exchange_quote(account, holding));
     (key, quote)
 }
 
@@ -783,7 +920,7 @@ pub async fn quotes_for(
     if providers::is_never_market_priced(account) {
         return Default::default();
     }
-    let crypto = account.account_type == AccountType::Crypto;
+    let crypto = account.uses_crypto_prices();
     let mut tickers = BTreeSet::new();
     let mut isins = BTreeSet::new();
     for h in holdings {
