@@ -25,6 +25,7 @@ use crate::ledger::providers;
 
 use super::cooldown::YahooCooldown;
 use super::num::{self, json_double, json_i64};
+use super::splits::{self, SplitReading};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The symbol-catalog calls run on write paths, where a verification is worth less than a price.
@@ -944,6 +945,17 @@ impl YahooFinance {
         from: NaiveDate,
         to: NaiveDate,
     ) -> Vec<(NaiveDate, Decimal)> {
+        self.historical_series_eur(ticker, from, to).await.0
+    }
+
+    /// [`Self::historical_prices_eur`] with the splits the same answer lists: None when Yahoo did
+    /// not answer or the window stops before today, which says nothing about later splits.
+    pub async fn historical_series_eur(
+        &self,
+        ticker: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> (Vec<(NaiveDate, Decimal)>, Option<SplitReading>) {
         self.closes_eur(ticker, None, from, to)
             .await
             .unwrap_or_default()
@@ -958,7 +970,9 @@ impl YahooFinance {
         from: NaiveDate,
         to: NaiveDate,
     ) -> Option<Vec<(NaiveDate, Decimal)>> {
-        self.closes_eur(symbol, Some(reference), from, to).await
+        self.closes_eur(symbol, Some(reference), from, to)
+            .await
+            .map(|(closes, _)| closes)
     }
 
     async fn closes_eur(
@@ -967,9 +981,9 @@ impl YahooFinance {
         reference: Option<&str>,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Option<Vec<(NaiveDate, Decimal)>> {
+    ) -> Option<(Vec<(NaiveDate, Decimal)>, Option<SplitReading>)> {
         if !Self::supports(ticker) {
-            return Some(Vec::new());
+            return Some((Vec::new(), None));
         }
         let days = (to - from).num_days() + 1;
         let window = match days {
@@ -990,7 +1004,11 @@ impl YahooFinance {
             }
         };
         match self
-            .fetch_chart(ticker, &format!("{window}&interval=1d"), SERIES_TIMEOUT)
+            .fetch_chart(
+                ticker,
+                &format!("{window}&interval=1d&events=split"),
+                SERIES_TIMEOUT,
+            )
             .await
         {
             Ok(chart) => {
@@ -1009,29 +1027,93 @@ impl YahooFinance {
                     }
                 }
                 let zone = self.clock.zone();
-                let closes = self
-                    .close_series_eur(
-                        chart,
-                        ticker,
-                        "historical",
-                        |epoch| {
-                            DateTime::from_timestamp(epoch, 0)
-                                .map(|t| t.with_timezone(&zone).date_naive())
-                        },
-                        |date| *date >= from && *date <= to,
-                    )
+                // Before the exchange rate is awaited: the answer is evidence of this day.
+                let read_at = self.clock.now();
+                let day_of = |epoch| {
+                    DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&zone).date_naive())
+                };
+                // A chart without a single bar vouches for nothing. Nor does it for the days before
+                // its first one: a named range, or a share listed later. The first day is not
+                // vouched for: an exchange ahead of this zone may have opened before the window did.
+                let reading = chart
+                    .as_ref()
+                    .filter(|_| to >= self.clock.today())
+                    .and_then(|c| {
+                        let first = first_covered(c).and_then(day_of)?;
+                        Some(SplitReading {
+                            from: first.max(from) + chrono::Days::new(1),
+                            read_at,
+                            splits: splits::parse(c, read_at)?,
+                        })
+                    })
+                    .filter(|reading| reading.from <= self.clock.today());
+                let series = self
+                    .close_series_eur(chart, ticker, "historical", day_of, |date| {
+                        *date >= from && *date <= to
+                    })
                     .await;
-                Some(closes)
+                Some((series, reading))
             }
             Err(e) => {
                 tracing::warn!(
                     "Yahoo historical price fetch failed for {}: {e}",
                     safe(ticker)
                 );
-                Some(Vec::new())
+                Some((Vec::new(), None))
             }
         }
     }
+
+    /// The splits of `ticker` from the month of `from`, or from its first trade when it is listed
+    /// later, up to today, in one light monthly chart.
+    /// A 429 arms the cooldown; a chart without a bar is an error, never "no split".
+    pub async fn split_history(
+        &self,
+        ticker: &str,
+        from: NaiveDate,
+    ) -> Result<SplitReading, YahooError> {
+        let zone = self.clock.zone();
+        // The month boundary: the exact day of a first trade stays here. One day more, for an
+        // exchange ahead of this zone, which opens before the day starts here.
+        let from = super::history_request_start(from);
+        let query = format!(
+            "period1={}&period2={}&interval=1mo&events=split",
+            super::coingecko::local_start_of_day_epoch(zone, from - chrono::Days::new(1)),
+            super::coingecko::local_start_of_day_epoch(
+                zone,
+                self.clock.today() + chrono::Days::new(1)
+            )
+        );
+        match self.fetch_chart(ticker, &query, SERIES_TIMEOUT).await {
+            Ok(chart) => chart
+                .and_then(|chart| {
+                    let first = DateTime::from_timestamp(first_covered(&chart)?, 0)?;
+                    let read_at = self.clock.now();
+                    Some(SplitReading {
+                        from: first.with_timezone(&zone).date_naive().max(from),
+                        read_at,
+                        splits: splits::parse(&chart, read_at)?,
+                    })
+                })
+                .ok_or_else(|| YahooError::Transport("empty or unreadable chart".to_owned())),
+            Err(e) => {
+                if let YahooError::Status { retry_after, .. } = &e
+                    && e.is_rate_limited()
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The epoch a chart covers from: its first bar, or the first trade when the share was listed after
+/// it (a monthly bar is stamped on the 1st). None without a bar.
+fn first_covered(chart: &Value) -> Option<i64> {
+    let bar = chart.pointer("/timestamp/0").and_then(json_i64)?;
+    let listed = chart.pointer("/meta/firstTradeDate").and_then(json_i64);
+    Some(listed.map_or(bar, |listed| listed.max(bar)))
 }
 
 /// meta.regularMarketPrice as BigDecimal.valueOf(double); Jackson's primitive default is 0.
