@@ -4,8 +4,8 @@
 mod identity;
 mod sync;
 
-pub(crate) use identity::owns_session;
 use identity::{Binding, Choice, LegacyAccount, legacy_accounts};
+pub(crate) use identity::{PlanRemovals, owns_session};
 use sync::GroupamaImport;
 
 use std::sync::LazyLock;
@@ -119,15 +119,38 @@ fn expired() -> SyncError {
 }
 
 /// Caller holds the local write lock. Drop it before contacting the browser service.
-pub(crate) fn forget_attempts(state: &AppState, member_id: i64) -> Vec<String> {
+fn forget_attempts(state: &AppState, member_id: i64) -> Vec<String> {
     let attempts = &state.connectors.groupama_es_logins;
     let ids = attempts.member_process_ids(member_id);
     attempts.forget_member(member_id);
     ids
 }
 
+/// Called after commit, still under the Groupama write lock. Invalidate only the
+/// removed login. A response on its way back will check the same revision.
+pub(crate) fn plan_removed(state: &AppState, member_id: i64, owner: String, account_id: i64) {
+    let attempts = &state.connectors.groupama_es_logins;
+    let plans = &state.connectors.groupama_es_removals;
+    let before = plans.version(member_id);
+    plans.record(member_id, owner, account_id);
+    let mut dropped = Vec::new();
+    for id in attempts.member_process_ids(member_id) {
+        if let Some(p) = attempts.get(&id)
+            && Binding::resume(&p.login)
+                .is_ok_and(|binding| plans.removed_since(member_id, before, &binding))
+        {
+            attempts.remove(&id);
+            dropped.push(id);
+        }
+    }
+    if !dropped.is_empty() {
+        let state = state.clone();
+        tokio::spawn(async move { cancel_attempts(&state, dropped).await });
+    }
+}
+
 /// A failed cleanup only costs a browser slot until expiry. Never log the challenge.
-pub(crate) async fn cancel_attempts(state: &AppState, ids: Vec<String>) {
+async fn cancel_attempts(state: &AppState, ids: Vec<String>) {
     for id in ids {
         let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
         let reply = http
@@ -156,6 +179,8 @@ async fn initiate(
     // The account lookup can wait behind a write. A disconnect during that read must
     // invalidate this request before it opens a browser or replaces a newer challenge.
     let started = attempts.generation(member_id);
+    let plans = &state.connectors.groupama_es_removals;
+    let version = plans.version(member_id);
     let sign_in = template().sign_in(&state, member_id);
     login.login = login.login.map(|raw| raw.trim().to_owned());
     let binding = Binding::for_login(
@@ -165,17 +190,18 @@ async fn initiate(
         &login.choices,
     )
     .await?;
+    let removed = || plans.removed_since(member_id, version, &binding);
     // Free this member's slot first. Another member may be using the second one.
     let (generation, replaced) = {
         let _write = attempts.write_lock().await;
-        if attempts.generation(member_id) != started {
+        if attempts.generation(member_id) != started || removed() {
             return Err(expired().into());
         }
         let replaced = forget_attempts(&state, member_id);
         (attempts.generation(member_id), replaced)
     };
     cancel_attempts(&state, replaced).await;
-    if attempts.generation(member_id) != generation {
+    if attempts.generation(member_id) != generation || removed() {
         return Err(expired().into());
     }
     let response: SidecarInitiate =
@@ -192,7 +218,7 @@ async fn initiate(
 
     // Serialize only the local write with disconnect and last-account removal.
     let _write = attempts.write_lock().await;
-    let stale = attempts.generation(member_id) != generation;
+    let stale = attempts.generation(member_id) != generation || removed();
     let unsupported = response.mfa_required && response.mfa_type.as_deref() != Some("SMS");
     if stale || unsupported {
         // Only a challenge nobody else owns may be released here.
@@ -251,7 +277,8 @@ async fn complete(
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
     let id = request.process_id.as_deref().unwrap_or_default();
-    let pending = {
+    let plans = &state.connectors.groupama_es_removals;
+    let (pending, version) = {
         let _write = attempts.write_lock().await;
         let pending = attempts
             .get(id)
@@ -263,8 +290,9 @@ async fn complete(
             cancel_attempts(&state, vec![id.to_owned()]).await;
             return Err(expired().into());
         }
-        pending
+        (pending, plans.version(member_id))
     };
+    let binding = Binding::resume(&pending.login)?;
     let sign_in = template().resume_sign_in(&state, member_id, id);
     let result: Result<SidecarSessionState, _> =
         SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
@@ -278,6 +306,7 @@ async fn complete(
             .await;
     let _write = attempts.write_lock().await;
     if attempts.generation(member_id) != pending.generation
+        || plans.removed_since(member_id, version, &binding)
         || pending.expires_at <= state.clock.now()
     {
         // An invalid code may have parked the browser again while disconnect ran.
@@ -285,7 +314,6 @@ async fn complete(
         cancel_attempts(&state, vec![id.to_owned()]).await;
         return Err(expired().into());
     }
-    let binding = Binding::resume(&pending.login)?;
     let response = result.inspect_err(|e| {
         if e.code() == Some(SidecarErrorCode::InvalidOtp.as_str()) {
             attempts.put(id.to_owned(), pending);

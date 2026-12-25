@@ -79,6 +79,7 @@ pub struct Connectors {
     pub cic_logins: PendingLogins,
     /// Groupama and Natixis logins waiting for their code (no credentials are kept).
     pub groupama_es_logins: PendingLogins,
+    pub(crate) groupama_es_removals: groupama_es::PlanRemovals,
     pub natixis_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
     pub trade_republic: trade_republic::Runtime,
@@ -113,6 +114,7 @@ impl Connectors {
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             groupama_es_logins: PendingLogins::default(),
+            groupama_es_removals: groupama_es::PlanRemovals::default(),
             natixis_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),

@@ -35,7 +35,9 @@ first import. Manual and [scheduled syncs](scheduler-catch-up.md) each use the
 stored session once. When the portal ends it, the member signs in again.
 Disconnecting invalidates pending challenges and removes the session. Previously
 imported accounts remain visible. Deleting the current login's last account
-disconnects it, even when accounts from earlier logins remain.
+disconnects it, even when accounts from earlier logins remain. Deleting a
+login's last account cancels only that login's pending SMS. A challenge for
+another customer number can still finish, even if its code is already being checked.
 
 ## Valuation and identity
 

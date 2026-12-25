@@ -393,16 +393,9 @@ pub async fn delete_account_with_impact(
     let mut after_commit: Option<Box<dyn FnOnce() + Send>> = None;
     if let Some(connection) = connection
         && !has_other_live_account(&mut tx.as_handle(), &connection, id, member_id, &links).await?
-        && state
-            .accounts
-            .connections
-            .owns_session(&mut tx.as_handle(), &connection, member_id)
-            .await?
     {
-        tracing::info!(
-            "Removing {:?} connection -- its last account was deleted",
-            connection.kind
-        );
+        // The stored session and the pending sign-in may have different owners.
+        // Let the connector check both while the write and session locks are held.
         let connection_label = label(&mut tx, &connection, &account, member_id).await?;
         let removed = if connection.kind == ConnectionKind::EnableBanking {
             if let Ok(requisition) = connection.discriminator.parse::<i64>() {
@@ -420,12 +413,22 @@ pub async fn delete_account_with_impact(
             let outcome = state
                 .accounts
                 .connections
-                .remove(&mut tx.as_handle(), &connection, member_id, &removal_lock)
+                .remove(
+                    &mut tx.as_handle(),
+                    &connection,
+                    member_id,
+                    id,
+                    &removal_lock,
+                )
                 .await?;
             after_commit = outcome.after_commit;
             outcome.removed
         };
         if removed {
+            tracing::info!(
+                "Removed {:?} connection after deleting its last account",
+                connection.kind
+            );
             impact = DeletionImpact {
                 removes_connection: true,
                 connection_label: Some(connection_label),
@@ -433,10 +436,12 @@ pub async fn delete_account_with_impact(
         }
     }
     tx.commit().await?;
-    drop(removal_lock);
     if let Some(run) = after_commit {
+        // Apply in-memory revocations before a waiting sign-in can store its result.
+        // Remote cancellation runs on a separate task.
         run();
     }
+    drop(removal_lock);
     crate::budget::detection::refresh(state, member_id).await;
     Ok(impact)
 }

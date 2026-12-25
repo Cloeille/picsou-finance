@@ -683,6 +683,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        account_id: i64,
         lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         use ConnectionKind as K;
@@ -726,21 +727,21 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::GroupamaEs => {
                 debug_assert!(lock.covers(K::GroupamaEs));
-                let removed =
-                    delete_sidecar(&state, &mut *conn, SidecarBank::GroupamaEs, member_id).await?;
-                let dropped = connectors::groupama_es::forget_attempts(&state, member_id);
-                if !dropped.is_empty() {
-                    let release = state.clone();
-                    return Ok(RemovedConnection {
-                        removed,
-                        after_commit: Some(Box::new(move || {
-                            tokio::spawn(async move {
-                                connectors::groupama_es::cancel_attempts(&release, dropped).await;
-                            });
-                        })),
-                    });
-                }
-                removed
+                // The global sidecar removal marker is reserved for explicit disconnects.
+                // Here the Groupama write lock and per-login marker guard delayed replies.
+                let owner = connection.discriminator.clone();
+                let removed = self.owns_session(conn, connection, member_id).await?
+                    && session::delete_of_member(&mut *conn, SidecarBank::GroupamaEs, member_id)
+                        .await?;
+                let release = state.clone();
+                return Ok(RemovedConnection {
+                    removed,
+                    after_commit: Some(Box::new(move || {
+                        connectors::groupama_es::plan_removed(
+                            &release, member_id, owner, account_id,
+                        );
+                    })),
+                });
             }
             K::Natixis => {
                 debug_assert!(lock.covers(K::Natixis));

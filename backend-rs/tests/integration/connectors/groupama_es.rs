@@ -1,5 +1,7 @@
 //! Synthetic Groupama browser sessions and PEE snapshots, through the real routes.
 
+mod removal;
+
 use std::time::Duration;
 
 use picsou::ledger::{providers, sidecar::SidecarBank};

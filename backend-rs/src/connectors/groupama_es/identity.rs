@@ -1,6 +1,9 @@
 //! The portal identifies a plan by label only. Scope that label to the signed-in customer
 //! without retaining the customer number. Older imports require an explicit owner decision.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -207,6 +210,50 @@ impl BrowserSession {
         }
         self.binding.claims.clear();
         Ok(true)
+    }
+}
+
+/// An SMS or a sign-in still in flight can refer to a different customer from
+/// the stored session. A full disconnect revokes all of them. A plan deletion
+/// only invalidates requests for the corresponding owner or confirmed legacy id.
+#[derive(Default)]
+pub(crate) struct PlanRemovals(Mutex<HashMap<i64, RemovedPlans>>);
+
+#[derive(Default)]
+struct RemovedPlans {
+    version: u64,
+    owners: HashMap<String, u64>,
+    legacy: HashMap<i64, u64>,
+}
+
+impl PlanRemovals {
+    fn by_member(&self) -> MutexGuard<'_, HashMap<i64, RemovedPlans>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn version(&self, member_id: i64) -> u64 {
+        self.by_member().get(&member_id).map_or(0, |p| p.version)
+    }
+
+    pub(super) fn removed_since(&self, member_id: i64, version: u64, binding: &Binding) -> bool {
+        self.by_member().get(&member_id).is_some_and(|p| {
+            p.owners.get(&binding.owner).is_some_and(|v| *v > version)
+                || binding
+                    .claims
+                    .iter()
+                    .any(|c| p.legacy.get(&c.id).is_some_and(|v| *v > version))
+        })
+    }
+
+    pub(super) fn record(&self, member_id: i64, owner: String, account_id: i64) {
+        let mut members = self.by_member();
+        let plans = members.entry(member_id).or_default();
+        plans.version += 1;
+        if owner.is_empty() {
+            plans.legacy.insert(account_id, plans.version);
+        } else {
+            plans.owners.insert(owner, plans.version);
+        }
     }
 }
 

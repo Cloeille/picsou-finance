@@ -41,9 +41,12 @@ The session row lock already serializes writes against disconnect and account
 removal. The shared savings writer can preserve an existing row and honour a
 prior deletion once it has the right external id. The same owner check in
 deletion preview and removal prevents an older account from keeping or
-removing a different login's session. Replacing a challenge frees its browser
-outside the write lock. Removal releases the browser after the transaction
-commits. A late reply cannot restore a cancelled session.
+removing a different login's session. A pending sign-in can target a different
+customer from the stored session. When the transaction commits, record the
+removed customer's reference or the confirmed legacy plan id under the same
+write lock. This lets a delayed reply detect a matching deletion, even while
+its browser is outside the pending store. Release matching browsers asynchronously.
+An explicit disconnect still invalidates every attempt by the member.
 
 ## Trade-offs accepted
 

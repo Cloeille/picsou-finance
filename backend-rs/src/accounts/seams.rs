@@ -253,6 +253,7 @@ pub trait ConnectionRemoval: Send + Sync {
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        account_id: i64,
         lock: &RemovalLock,
     ) -> AppResult<RemovedConnection>;
 }
@@ -267,6 +268,7 @@ impl ConnectionRemoval for NoSyncConnections {
         _conn: &mut DbHandle<'_>,
         _connection: &ConnectionRef,
         _member_id: i64,
+        _account_id: i64,
         _lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         Ok(RemovedConnection::simple(false))
