@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 import type { HoldingResponse } from '@/types/api'
 
 vi.mock('react-i18next', () => ({
@@ -14,6 +16,10 @@ function holding(): HoldingResponse {
 }
 
 describe('EditHoldingModal', () => {
+  afterEach(() => {
+    act(() => useAppStore.setState({ hideAmounts: false }))
+  })
+
   it('derives total invested and average buy-in from each other via the quantity', () => {
     render(<EditHoldingModal open holding={holding()} onSubmit={vi.fn()} onOpenChange={() => {}} />)
 
@@ -54,6 +60,19 @@ describe('EditHoldingModal', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /holdings\.avgBuyIn/ }), { target: { value: '8' } })
     fireEvent.click(screen.getByText('common.save'))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(ticker, 3, 8))
+  })
+
+  it('masks a saved private fund price on reopening without changing the saved cost', async () => {
+    const ticker = 'GES-A1B2C3D4E5F6A1B2C3D4E5F6'
+    const fund = { ...holding(), name: 'Fonds A', ticker, quantity: 3, averageBuyIn: 7 }
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    useAppStore.setState({ hideAmounts: true })
+    render(<EditHoldingModal open holding={fund} onSubmit={onSubmit} onOpenChange={() => {}} />)
+
+    expect(screen.getByRole('textbox', { name: /holdings\.avgBuyIn/ })).toHaveValue(AMOUNT_MASK)
+    expect(screen.queryByDisplayValue('7')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('common.save'))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(ticker, 3, 7))
   })
 
   it('submits the unchanged synced quantity with the edited cost basis', async () => {

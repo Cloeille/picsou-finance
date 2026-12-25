@@ -69,7 +69,8 @@ import rechecks ownership under the account lock before writing its statement.
 In a manual account that lists holdings, the owner can edit the number of
 units and the average buy-in. A recorded quantity appears in the table and
 fund details. The internal code stays hidden, including on narrow screens.
-Privacy mode masks prices entered for these funds.
+Privacy mode masks saved prices for these funds, including when you reopen the edit form.
+Use the eye beside the field to reveal a price. Saving leaves a masked price unchanged.
 
 A member can retain accounts from several Groupama customer numbers. Only
 the latest login refreshes. The [account key](../decisions/2026-12-24-groupama-session-and-plan-identity.md)
