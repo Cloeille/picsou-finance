@@ -6,21 +6,22 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde::Serialize;
 
-use super::connection::SESSION_MAX;
+use super::connection::{Attempts, SESSION_MAX};
 use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
 use crate::clock::AppClock;
-use crate::config::ExternalConnectorConfig;
+use crate::config::{ExternalConnectorConfig, external_connector_key_var};
 use crate::connectors::sidecar::client::API_KEY_HEADER;
-use crate::connectors::sidecar::{Owner, base_url, session};
+use crate::connectors::sidecar::{Owner, SidecarClient, SidecarHttp, base_url, session};
 use crate::connectors::snapshot::{CONTRACT_VERSION, EXPERIMENTAL, REVISION};
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::json::parse_strict;
+use crate::ledger::sidecar::SidecarErrorCode;
 
 /// Says which contract this Picsou speaks, on every call: a connector reads it before answering.
 pub const VERSION_HEADER: &str = "X-Picsou-Contract-Version";
@@ -42,6 +43,7 @@ pub struct Declared {
     /// Its validated base URL, without a trailing slash.
     pub base: String,
     key: String,
+    key_variable: &'static str,
     /// `base`, written one way: what a session is bound to. Two connectors may share a host, so
     /// the path counts.
     address: String,
@@ -110,6 +112,8 @@ pub struct Registry {
     manifests: Mutex<HashMap<String, Kept>>,
     /// Held while a connector's manifest is read: whoever comes meanwhile waits for that read.
     reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sign-ins waiting for their second factor.
+    pub(super) attempts: Attempts,
 }
 
 impl Registry {
@@ -155,6 +159,7 @@ impl Registry {
                 id,
                 base,
                 key: connector.key.clone(),
+                key_variable: forever(external_connector_key_var(id)),
                 address,
                 owner: Owner::connector(
                     id,
@@ -172,6 +177,7 @@ impl Registry {
             http,
             manifests: Mutex::default(),
             reading: Mutex::default(),
+            attempts: Attempts::default(),
         })
     }
 
@@ -198,6 +204,34 @@ impl Registry {
             .header(API_KEY_HEADER, key)
             .header(VERSION_HEADER, CONTRACT_VERSION)
             .header(REVISION_HEADER, REVISION)
+    }
+
+    /// The client of a connector's sign-in calls, with the contract headers on each.
+    /// `attempt_expired` is what a bare 410 means for the call, `max_response` the most it answers.
+    pub fn client(
+        &self,
+        connector: &Declared,
+        attempt_expired: SidecarErrorCode,
+        max_response: usize,
+    ) -> SidecarClient {
+        let mut headers = http::HeaderMap::new();
+        for (name, value) in [
+            (VERSION_HEADER, CONTRACT_VERSION),
+            (REVISION_HEADER, REVISION),
+        ] {
+            let name = http::HeaderName::from_bytes(name.as_bytes()).expect("a header name");
+            headers.insert(name, value.into());
+        }
+        let http = SidecarHttp::external(
+            self.http.clone(),
+            connector.base.clone(),
+            connector.key.clone(),
+            connector.key_variable,
+            connector.owner.label(),
+            headers,
+            max_response,
+        );
+        SidecarClient::external(http, connector.owner.label(), attempt_expired)
     }
 
     fn reading(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -428,7 +462,7 @@ pub async fn admin_list(
         listed.push(entry);
     }
     // A connector taken out of the declaration keeps its members' sessions, which nothing uses:
-    // shown under the name they were opened with.
+    // shown under the name they were opened with, until the administrator removes them.
     for (id, name, connections) in connected {
         if registry.find(&id).is_none() {
             listed.push(AdminConnector {
@@ -443,6 +477,22 @@ pub async fn admin_list(
         }
     }
     Ok(axum::Json(listed))
+}
+
+/// DELETE /api/admin/external-connectors/{id}/sessions: forgets the sessions left by a connector
+/// that is no longer declared. Those of a declared one are each member's to remove.
+pub async fn admin_forget(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    if state.connectors.external.find(&id).is_some() {
+        return Err(AppError::status(
+            StatusCode::CONFLICT,
+            "The connector is still declared",
+        ));
+    }
+    session::delete_external(&state.db, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

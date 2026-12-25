@@ -483,6 +483,16 @@ pub async fn external_connections<'e>(
     .await
 }
 
+/// Forgets every member's session with one external connector; how many there were.
+pub async fn delete_external<'e>(db: impl DbExec<'e>, connector_id: &str) -> sqlx::Result<u64> {
+    let deleted =
+        db::query("DELETE FROM sidecar_session WHERE bank = 'EXTERNAL' AND connector_id = $1")
+            .bind(connector_id)
+            .execute(db)
+            .await?;
+    Ok(deleted.rows_affected())
+}
+
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     db::query("DELETE FROM sidecar_session WHERE id = $1")
         .bind(id)

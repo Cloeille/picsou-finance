@@ -14,6 +14,11 @@ pub use registry::{ManifestState, Registry};
 use crate::routes::Routes;
 
 pub fn register(routes: &mut Routes) {
-    routes.get("/api/admin/external-connectors", registry::admin_list);
+    routes
+        .get("/api/admin/external-connectors", registry::admin_list)
+        .delete(
+            "/api/admin/external-connectors/{id}/sessions",
+            registry::admin_forget,
+        );
     connection::register(routes);
 }

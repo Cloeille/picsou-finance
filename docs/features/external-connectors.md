@@ -15,8 +15,8 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-Declaring a connector, the administrator's list and the members' own list exist. Signing in and
-the sync come next: no connection can be opened yet.
+Declaring a connector, the administrator's list and a member's connection (signing in, its
+status, removing it) exist. The sync comes next: a connection writes no account yet.
 
 ## How it works
 
@@ -106,7 +106,7 @@ connector that is not ready, or sent no logo, answers 404. The list of connector
 | `UNAUTHORIZED` | the connector answered 401: it refused its key | give both sides the same key |
 | `INCOMPATIBLE` | it speaks another `contractVersion` | update the connector or Picsou |
 | `MANIFEST_INVALID` | its manifest breaks the contract; `errors` names each field | fix the connector |
-| `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again |
+| `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again, or remove what it left (below) |
 
 Each entry also says how many members hold a connection to the connector (`connections`). A
 connector that is not `READY` and has connections carries `name` too: the one those connections
@@ -117,13 +117,47 @@ is read again after 10 minutes, a failure after 30 seconds.
 
 Taking a connector out of the declaration deletes nothing: its members' connections are kept,
 unused, and their accounts stay as they are. Declared again at the same address and under the
-same name, it finds them.
+same name, it finds them. `DELETE /api/admin/external-connectors/{id}/sessions` forgets them
+(`204`); it answers `409` for a connector that is still declared, whose connections are each
+member's to remove.
 
-### What a session is bound to
+### What Picsou asks of a connector
 
-A member's session with a connector is stored encrypted, and remembers the connector it was
-opened with: its URL (path included, and which holds no credential) and its name. When either is no longer the one declared, the session is set aside (`isActive: false`,
-`SESSION_EXPIRED`) before anything reads it.
+Each call is a `POST` with a JSON body, the key and the contract's two headers. An unknown field of a
+body is to be ignored. A failure is `{"detail": "<CODE>"}`, a code of [the table below](#the-api-the-app-builds-on)
+but the two Picsou alone answers, `CONNECTOR_UNAVAILABLE` and `SIDECAR_UNAUTHORIZED`,
+with any 4xx or 5xx status; text beside it is never shown.
+
+| Call | Body | Answer |
+|---|---|---|
+| `/initiate` | `{"fields": {"<id>": "<value>"}, "locale": "fr"}` | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<id of a second factor>"}`, a `processId` of at most 200 bytes |
+| `/complete` | `{"processId": "…", "code": "…"}`, `code` absent for an `app` factor | `{"sessionState": "…"}` |
+| `/logout` | `{"sessionState": "…"}` | any 2xx, within 10 seconds, past which a new sign-in no longer waits for it; asked only with `capabilities.logout` |
+
+### What is kept of a sign-in, and what is not
+
+- What a member types in the form goes to the connector in the body of one call and nowhere
+  else: it is neither stored nor logged, and nothing signs in again by itself. A connection
+  whose session ended waits for its member.
+- The session the connector opens is an opaque string of at most 256 KB, stored encrypted with
+  the key every session is, and sent back to that connector only.
+- A session remembers the connector it was opened with: its URL (path included, and which
+  holds no credential) and its name. When either is no longer the one declared, the
+  session is set aside (`isActive: false`, `SESSION_EXPIRED`) before anything reads it, and is
+  never sent to what took the connector's place, not even to sign out. A new name is seen when the
+  manifest is read again, 10 minutes later at most: an operator who puts another connector at
+  the same URL gives it another key, which it then has to accept.
+- A session opened while its connection was being removed is signed out at the connector, when it
+  says it can. One that a newer sign-in took the place of is only forgotten: a connector may
+  answer the same session to both. For the same reason no sign-out is sent once the member
+  started to sign in again, even when that sign-in then fails: the session removed ends by itself
+  at the provider. A new sign-in waits for a sign-out on its way, 10 seconds at most.
+- No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
+  of the contract's codes, worded by Picsou. A connector that repeats a password in an error
+  reaches neither a log nor the app.
+- The id of a sign-in in progress (`processId`) is Picsou's own; the connector's never leaves
+  the backend. It is kept in memory for 15 minutes, for the member who started it alone: a
+  restart ends the sign-ins in progress.
 
 ### The API the app builds on
 
@@ -176,12 +210,66 @@ show it, and the member's own connection.
 - `login.secondFactors[].type` is `code` (a field of `length` characters, digits only when
   `numeric`) or `app` (nothing to type: the member approves on their phone).
 - `completeSeconds` is how long a second factor may take (the connector's own limit, 120 by
-  default, 300 at most).
+  default, 300 at most): see `auth/complete`.
 - `capabilities.unattendedSync: false` means the scheduled sync skips this connector: it syncs
   only when the member asks. The app says so; the sync button works as for any other.
 - `capabilities.logout` changes nothing for the app: removing the connection is always allowed.
 - `session` is the object of `GET …/status` below; a member who never connected has
   `{"connected": false, "isActive": false, "syncStatus": "IDLE"}`.
+
+**`POST /api/external-connectors/{id}/auth`**: signs in with the values of the form.
+
+```json
+{ "fields": { "email": "ada@example.org", "password": "…" } }
+```
+
+- Every value of `fields` is a JSON string, a `numeric` field and a `select` (the `value` of the
+  chosen option) included. Values are sent as typed, not trimmed.
+- An optional field left empty is left out; `""` reads the same. A required one that is missing
+  or `""`, a value outside `minLength`/`maxLength` or a `select` value that is not one of its
+  options is a 422 whose `errors` key is `fields.<id>`. An id the form does not have is reported on
+  `fields`, without its name.
+- A `select` has 1 to 30 options and no default: the app starts on an empty choice.
+- A new `POST …/auth` replaces the member's sign-in in progress with this connector: the earlier
+  `processId` then answers `AUTH_ATTEMPT_EXPIRED`, and an earlier call still waiting for the
+  connector stores nothing when it ends. Abandoning one needs no call.
+- Each `POST …/auth` sent to the connector counts in the sign-in budget (3 in 15 minutes per
+  address and connector), whether it replaces an attempt or not; a form that is refused does not; `auth/complete` has a budget of its own (10 in 15
+  minutes).
+
+It answers `200` with either
+
+```json
+{ "mfaRequired": false }
+```
+
+(the connection is stored), or
+
+```json
+{ "mfaRequired": true, "processId": "b7c0…", "mfaType": "OTP" }
+```
+
+where `mfaType` is the `id` of one of `login.secondFactors`: the app shows that step.
+
+**`POST /api/external-connectors/{id}/auth/complete`**: finishes a sign-in that asked for a
+second factor.
+
+```json
+{ "processId": "b7c0…", "code": "123456" }
+```
+
+`code` is left out for an `app` factor: the call then stays open until the member approves, up
+to `completeSeconds`. It answers `200` with the status below.
+
+- A `code` is 1 to 64 characters. When the factor gives a `length`, the app asks for exactly
+  that many; without one it asks for 1 to 12. `numeric` is false unless the factor says true.
+  Whether the code is the right one is the connector's answer (`INVALID_OTP`).
+- The sign-in is finished on the server whether or not the app is still listening, up to 5 seconds
+  after `completeSeconds`. If the request is lost (a phone that slept), the app polls the status:
+  an `isActive` that turns true says the member is signed in. It says nothing when it was true
+  before, and neither does `connected`, true for a session that is over.
+- One call at a time: a second one while the connector is being asked answers `RATE_LIMITED` and
+  changes nothing.
 
 **`GET /api/external-connectors/{id}/status`** answers for any declared connector, `READY` or
 not: it reads what is stored.
@@ -200,13 +288,41 @@ not: it reads what is stored.
 
 `connected` says a connection is stored, usable or not; `isActive` that it can be used.
 `syncStatus` is `IDLE`, `QUEUED`, `RUNNING`, `SUCCESS` or `FAILED`; `lastSyncError` is present
-only with `FAILED`, and is one of the sixteen codes `sidecar_session` accepts for `EXTERNAL`
-(`SidecarBank::External`). `connected: true` with `isActive: false`
+only with `FAILED`, and is one of the codes below. `connected: true` with `isActive: false`
 means "connect again": the session ended (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`), or the
 connector is no longer the one it was opened with (another URL, another name). Nothing signs in
 by itself, since a login is never stored.
 
-An id that is not declared is a 404.
+**`DELETE /api/external-connectors/{id}/session`** forgets the connection and answers `204`,
+whether or not one existed, whatever the connector's `status` and whether or not it declares
+`logout`. The accounts stay, like those of any removed connection.
+
+**Errors** are the usual problem body. One with a `code` is to be translated by the app, with
+the connector's `name` in the sentence; `detail` is an English diagnostic, never text from the
+connector.
+
+```json
+{ "type": "about:blank", "title": "Unprocessable Entity", "status": 422, "code": "INVALID_OTP",
+  "detail": "The connector's provider rejected the verification code" }
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 404 | | the id is not declared |
+| 422 | `errors` map, no code | a value of `fields` breaks the form (`errors["fields.email"]`), or a required one is missing |
+| 422 | `CONNECTOR_UNAVAILABLE` | the connector is not `READY` |
+| 422 | `INVALID_CREDENTIALS` | the provider refused the login: back to the form |
+| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again, as after `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE` and `INTERNAL_ERROR`; any other refusal ends the attempt |
+| 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old, or the connection was removed while the sign-in was on its way: back to the form |
+| 422 | `APP_VALIDATION_TIMEOUT`, `APP_VALIDATION_CANCELLED` | nobody approved in the app, or it was refused |
+| 422 | `MFA_TYPE_UNSUPPORTED` | the provider asked for a second factor the connector cannot drive |
+| 422 | `ACTION_REQUIRED` | something only the member can accept on the provider's site |
+| 422 | `CAPTCHA_BLOCKED`, `RATE_LIMITED` | the provider refused for now: do not retry by itself |
+| 422 | `SESSION_EXPIRED`, `INVALID_SESSION_STATE` | the stored connection is no longer usable: connect again |
+| 422 | `PORTFOLIO_INCOMPLETE`, `UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA` | the provider changed, or the connector's answer cannot be trusted |
+| 422 | `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR` | the provider or the connector is down: try later |
+| 422 | `SIDECAR_UNAUTHORIZED` | a deployment fault (the key): tell the administrator |
+| 429 | | too many sign-ins or completions; `Retry-After` gives the seconds to wait |
 
 ### Key files
 
@@ -214,9 +330,11 @@ An id that is not declared is a 404.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
   manifest, the administrator's list.
-- `backend-rs/src/connectors/external/connection.rs`: the member's list, the logo, what a session
-  is bound to.
+- `backend-rs/src/connectors/external/connection.rs`: the member's routes, the sign-ins in
+  progress, what a session is bound to.
 - `backend-rs/src/connectors/external/shown.rs`: what the app is shown of a manifest.
+- `backend-rs/src/connectors/sidecar/client.rs`: `SidecarClient::external`, the shared sidecar
+  client with a connector's own URL and key, and logs that quote nothing.
 
 ## Technical choices
 
@@ -227,6 +345,7 @@ An id that is not declared is a 404.
 | A logo sent as bytes, written again by Picsou | A URL would make Picsou or the browser load what a connector chose, and the bytes as sent are a third party's | A URL, or the PNG served as received |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
 | The URL and the name a session is bound to are stored in clear | The administrator reads what a kept session was opened with, and the app names a connector that is down | A digest of both, which says nothing to read |
+| A sign-in runs to its end once the connector is called | A member who closes the app while approving on their phone is signed in all the same, as the member they were when they asked | Dropping the call with its request, which loses a session the provider opened |
 | The app is shown a projection of the manifest, written field by field | A field added to the manifest later reaches a browser only once it is listed | Serializing the manifest as read |
 
 ## Gotchas / Pitfalls
@@ -239,6 +358,13 @@ An id that is not declared is a 404.
   like a built-in connector's without being it.
 - `GET …/status` never calls the connector: a change of name is seen at the next read of the
   manifest (the list, a sign-in), a change of URL at once.
+- The sign-in budgets are kept by address and connector, so one connector's refusals do not
+  lock a member out of another.
+- A value the form refuses is named by its field id (`fields.email`); a field the form does not
+  have is reported on `fields`, without its name, and a body of another shape is a bare `400`:
+  nothing a member typed is repeated.
+- The language sent to the connector (`locale`) is the first of `Accept-Language` when it is
+  `en`, `fr`, `de` or `es`, else `en`.
 
 ## Tests
 
@@ -249,9 +375,15 @@ An id that is not declared is a 404.
 - `backend-rs/tests/integration/connectors/external.rs`: a declared connector is listed with
   what its manifest says (read once, then kept); one that is wrong stops no other; a manifest
   outside the contract names its fields; the list is the administrator's.
-- `backend-rs/tests/integration/connectors/external_connection.rs`: the list and its form; the logo,
-  served by Picsou as a PNG; a session is set aside once its connector is another; a connector no
-  longer declared is still shown to the administrator.
+- `backend-rs/tests/integration/connectors/external_connection.rs`: the list and its form; a
+  sign-in stores a session bound to its connector; a value the form refuses never reaches the
+  connector; a second factor is finished by the member who started it;
+  `no_secret_reaches_a_log_or_an_answer` (a connector that repeats the password, the code and
+  the session); `two_members_and_two_connectors_never_cross`; a deleted member leaves no
+  session; a connector no longer declared keeps its sessions for the administrator to remove; a
+  session is set aside once its connector is another;
+  `an_approval_that_comes_late_signs_in_the_member_who_asked`; removing a connection wins over
+  a sign-in on its way; sign-ins are limited by address and connector.
 
 ## Links
 
