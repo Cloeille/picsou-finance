@@ -570,6 +570,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 | ConnectionKind::Cic
                 | ConnectionKind::Lbp
                 | ConnectionKind::Natixis
+                | ConnectionKind::SocieteGenerale
                 | ConnectionKind::TradeRepublic
         )
     }
@@ -590,6 +591,9 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
             ),
+            K::SocieteGenerale => {
+                RemovalLock::new(kind, state.connectors.sg_logins.write_lock_owned().await)
+            }
             K::TradeRepublic => RemovalLock::new(
                 kind,
                 state
@@ -742,6 +746,11 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
                 delete_sidecar(&state, &mut *conn, SidecarBank::PremiereBrique, member_id).await?
             }
+            K::SocieteGenerale => {
+                debug_assert!(lock.covers(K::SocieteGenerale));
+                state.connectors.sg_logins.forget_member(member_id);
+                delete_sidecar(&state, &mut *conn, SidecarBank::SocieteGenerale, member_id).await?
+            }
             K::Degiro => connectors::degiro::remove_session(&state, &mut *conn, member_id).await?,
             K::Lbp => {
                 debug_assert!(lock.covers(K::Lbp));
@@ -806,6 +815,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
         K::Linxea => Some(SidecarBank::Linxea),
         K::Natixis => Some(SidecarBank::Natixis),
         K::PremiereBrique => Some(SidecarBank::PremiereBrique),
+        K::SocieteGenerale => Some(SidecarBank::SocieteGenerale),
         K::TradeRepublic => Some(SidecarBank::TradeRepublic),
         K::Degiro
         | K::EnableBanking
@@ -1525,6 +1535,7 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await
             }
+            Some(Bank::SocieteGenerale) => connectors::sg::resync_reporting(state, member_id).await,
             Some(Bank::Sofidy) => connectors::sofidy::resync_reporting(state, member_id).await,
             Some(Bank::TradeRepublic) => {
                 connectors::trade_republic::resync_reporting(state, member_id).await
