@@ -193,6 +193,10 @@ owner's accounts that hold positions, as the dashboard's P&L does, so cash accou
 cost basis is unknown is left out of `invested` and `pnl` and listed in `excludedAccountIds`, so the
 other accounts keep their P&L. With nothing else to measure, `invested` and `pnl` are absent.
 
+[Groupama employee savings](groupama-epargne-salariale.md) reports fund totals
+without units. `upsert_holding` rejects new and existing lines on these synced
+plans to preserve the reported gain and invested amount.
+
 `upsert_holding` creates or updates one line of an account by ticker. Its optional
 `averageBuyIn` is the per-unit cost basis in EUR that the P&L is computed from, the value the
 holdings form sends to `PUT /api/accounts/{id}/holdings/{ticker}`. Omitted, an existing line keeps

@@ -447,6 +447,22 @@ fn holding_not_found() -> AppError {
     AppError::NotFound("Holding not found".to_owned())
 }
 
+/// Groupama reports a total and sometimes a gain, without a unit count or price.
+/// Editing units or their cost would erase that gain and corrupt the next invested amount.
+pub(crate) async fn account_for_unit_edit<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> AppResult<Account> {
+    let account = accounts::lock_or_throw(db, id, member_id).await?;
+    if providers::is_synced_groupama(&account) {
+        return Err(AppError::BadRequest(
+            "Synced Groupama funds do not support unit edits".to_owned(),
+        ));
+    }
+    Ok(account)
+}
+
 async fn update(
     State(state): State<AppState>,
     auth: Auth,
@@ -454,7 +470,7 @@ async fn update(
     Json(request): Json<HoldingRequest>,
 ) -> AppResult<axum::Json<HoldingResponse>> {
     let mut tx = state.db.begin().await?;
-    let account = accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
+    let account = account_for_unit_edit(&mut tx, id, auth.member_id).await?;
     let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
         .await?
         .ok_or_else(holding_not_found)?;

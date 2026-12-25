@@ -70,7 +70,7 @@ fn assert_private_event_stream(response: &reqwest::Response) {
 }
 
 /// Helper for driving Streamable HTTP sessions cleanly.
-struct StreamableClient {
+pub(crate) struct StreamableClient {
     http: reqwest::Client,
     base_url: String,
     bearer: String,
@@ -78,6 +78,12 @@ struct StreamableClient {
 }
 
 impl StreamableClient {
+    pub(crate) async fn admin(app: &TestApp, scopes: &[&str]) -> Self {
+        let (uid, _) = admin_ids(app).await;
+        let key = app.create_access_key(uid, scopes).await;
+        Self::connect(app, &key, "2025-11-25").await.0
+    }
+
     async fn connect(app: &TestApp, bearer: &str, version: &str) -> (Self, Value) {
         let http = reqwest::Client::new();
         let resp = http
@@ -173,7 +179,7 @@ impl StreamableClient {
         parse_rpc_payload(&content_type, &text)
     }
 
-    async fn call_tool(&self, id: i64, name: &str, arguments: Value) -> (bool, String) {
+    pub(crate) async fn call_tool(&self, id: i64, name: &str, arguments: Value) -> (bool, String) {
         let msg = self
             .rpc(json!({
                 "jsonrpc": "2.0",

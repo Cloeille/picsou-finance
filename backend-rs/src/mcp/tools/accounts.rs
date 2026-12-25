@@ -159,7 +159,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "upsert_holding",
-            description: "Create or update a holding (position) on an account by ticker, then return the account's holdings. averageBuyIn is the per-unit cost basis in EUR the P&L is computed from; omitted, an existing holding keeps its cost basis and a new one starts at currentPriceEur.",
+            description: "Create or update a holding (position) on an account by ticker, then return the account's holdings. averageBuyIn is the per-unit cost basis in EUR the P&L is computed from; omitted, an existing holding keeps its cost basis and a new one starts at currentPriceEur. Synced Groupama plans only report total fund values and reject this operation.",
             scope: "accounts:write",
             input_schema: schema_obj(vec![
                 ("accountId", prop_int("The account id"), true),
@@ -384,7 +384,12 @@ pub async fn call(
             }
             let now = state.clock.now();
             let mut tx = state.db.begin().await?;
-            let account = accounts::get_or_throw(&mut tx, account_id, auth.member_id).await?;
+            let account = crate::accounts::holdings::account_for_unit_edit(
+                &mut tx,
+                account_id,
+                auth.member_id,
+            )
+            .await?;
             if let Some(existing) =
                 holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker).await?
             {

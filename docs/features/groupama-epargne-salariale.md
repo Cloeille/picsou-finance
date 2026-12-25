@@ -48,6 +48,9 @@ The statement gives each fund's total value. The ledger stores it in
 zero as the required quantity field for unreported units. The UI shows
 unavailable units and no public quote. An absolute gain supplies a cost basis
 through the provider valuation. A percentage alone leaves the gain unknown.
+The form, API and MCP do not allow unit edits on imported plans. Such an edit
+could erase the reported gain and change the invested amount in daily history.
+Manual portfolios with the same provider name remain editable.
 
 A member can retain accounts from several Groupama customer numbers. Only
 the latest login refreshes. The [account key](../decisions/2026-12-24-groupama-session-and-plan-identity.md)

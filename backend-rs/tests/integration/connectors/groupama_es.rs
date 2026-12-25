@@ -293,6 +293,89 @@ async fn a_login_without_a_challenge_imports_the_pee_and_removing_it_disconnects
     assert!(session_of(&app, BANK, owner).await.is_none());
 }
 
+fn unit_edit(account: i64, code: &str) -> Value {
+    json!({
+        "accountId": account, "ticker": code, "name": "Example",
+        "quantity": 3, "currentPriceEur": 2, "averageBuyIn": 1
+    })
+}
+
+#[tokio::test]
+async fn unit_edits_cannot_replace_the_gain_of_a_synced_groupama_fund() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &sidecar, "saver", "30").await;
+    let id = account_rows(&app).await[0].0;
+    let url = format!("/api/accounts/{id}/holdings");
+    let ticker = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let put = client
+        .put(&format!("{url}/{ticker}"))
+        .json(&json!({"quantity": 0, "averageBuyIn": 1}))
+        .send()
+        .await;
+    let (error, text) = mcp
+        .call_tool(2, "upsert_holding", unit_edit(id, ticker))
+        .await;
+    assert_eq!((put.status.as_u16(), error), (400, true), "{text}");
+    assert!(text.contains("Groupama"), "{text}");
+    assert!(
+        mcp.call_tool(3, "upsert_holding", unit_edit(id, "NEW"))
+            .await
+            .0
+    );
+    let lines = client.get(&url).send().await.json();
+    assert_eq!(lines.as_array().unwrap().len(), 1);
+    let fund = &lines[0];
+    assert_eq!(d(&fund["currentValueEur"].to_string()), d("30"));
+    assert_eq!(d(&fund["costBasisEur"].to_string()), d("24"));
+    assert_eq!(d(&fund["pnlEur"].to_string()), d("6"));
+    assert!(fund["currentPrice"].is_null() && fund["averageBuyIn"].is_null());
+    app.clock.advance(Duration::from_secs(86_400));
+    picsou::jobs::scheduler::daily_snapshots(&app.state)
+        .await
+        .unwrap();
+    assert_eq!(history(&app, id).await, [d("30"), d("30")]);
+    let latest: (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1 ORDER BY date DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(latest, (d("30"), d("24")));
+}
+
+#[tokio::test]
+async fn a_manual_portfolio_with_the_groupama_label_still_accepts_unit_edits() {
+    let app = TestApp::builder().with_admin().spawn().await;
+    let (client, owner) = admin(&app).await;
+    super::support::seed_account(
+        &app,
+        owner,
+        "groupama_es_manual",
+        "Manual",
+        "COMPTE_TITRES",
+        providers::GROUPAMA_ES,
+        true,
+    )
+    .await;
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let manual = account_rows(&app).await[0].0;
+    let (error, text) = mcp
+        .call_tool(2, "upsert_holding", unit_edit(manual, "GES-ETF"))
+        .await;
+    assert!(!error, "{text}");
+    let edited = client
+        .put(&format!("/api/accounts/{manual}/holdings/GES-ETF"))
+        .json(&json!({"quantity": 4, "averageBuyIn": 2}))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    assert_eq!(d(&edited.json()["quantity"].to_string()), d("4"));
+}
+
 #[tokio::test]
 async fn an_incomplete_second_plan_keeps_the_entire_previous_snapshot() {
     let sidecar = MockServer::start().await;
