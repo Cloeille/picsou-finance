@@ -392,11 +392,7 @@ impl Account {
     pub fn is_kept_by_hand(&self) -> bool {
         self.is_manual
             && (matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
-                || self
-                    .external_account_id
-                    .as_deref()
-                    .and_then(super::providers::groupama_login)
-                    .is_some())
+                || super::providers::is_groupama_plan(self))
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).

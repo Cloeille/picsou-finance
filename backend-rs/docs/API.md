@@ -2352,7 +2352,9 @@ plans and their EUR fund valuations in read-only mode.
 A synced plan has no unit prices. The account reports `holdingDeletionLocked: true`.
 Both `PUT` and `DELETE` on `/api/accounts/{id}/holdings/{ticker}` return 400.
 MCP rejects `upsert_holding` and `delete_holding` for these plans. Manual portfolios
-remain editable regardless of their provider label.
+remain editable regardless of their provider label. For a former plan under
+manual management, entering the missing units keeps the last reported fund value
+and gain. An explicit average buy-in recalculates the gain from the new cost.
 
 | Method and route | Request | Result |
 |---|---|---|

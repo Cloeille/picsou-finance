@@ -98,6 +98,69 @@ async fn a_second_category_change_leaves_the_former_plan_under_manual_control() 
     );
 }
 
+async fn check_manual_fund_edit(request: Value, cost: &str, gain: &str) {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &server, "saver", "30").await;
+    let (id, external, _) = account_rows(&app).await.remove(0);
+    app.clock.advance(Duration::from_secs(86_400));
+    let client = app.login_admin().await;
+    for kind in ["PEER_LOAN", "BROKERAGE"] {
+        edit_account(&app, &client, &external, kind, Some("Private")).await;
+    }
+    let before = history(&app, id).await;
+    let account = client
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(account["isManual"], true);
+    assert_ne!(account["holdingDeletionLocked"], true);
+    let url = format!("/api/accounts/{id}/holdings");
+    let fund = &client.get(&url).send().await.json()[0];
+    assert_eq!(fund["ticker"], "GES-A1B2C3D4E5F6A1B2C3D4E5F6");
+    assert_eq!(d(&fund["currentValueEur"].to_string()), d("30"));
+    let edited = client
+        .put(&format!("{url}/GES-A1B2C3D4E5F6A1B2C3D4E5F6"))
+        .json(&request)
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    let saved = client.get(&url).send().await.json();
+    for line in [&edited.json(), &saved[0]] {
+        assert_eq!(line["ticker"], fund["ticker"]);
+        assert_eq!(d(&line["quantity"].to_string()), d("3"));
+        assert_eq!(line["currentValueEur"], fund["currentValueEur"]);
+        if request["averageBuyIn"].is_null() {
+            assert!(line["averageBuyIn"].is_null());
+        } else {
+            assert_eq!(d(&line["averageBuyIn"].to_string()), d("7"));
+        }
+        assert_eq!(d(&line["costBasisEur"].to_string()), d(cost));
+        assert_eq!(d(&line["pnlEur"].to_string()), d(gain));
+    }
+    assert_eq!(history(&app, id).await, before);
+    let initial: (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1 ORDER BY date LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(initial, (d("30"), d("24")));
+}
+
+#[tokio::test]
+async fn entering_units_for_a_converted_fund_retains_its_reported_value_and_gain() {
+    check_manual_fund_edit(json!({"quantity": 3}), "24", "6").await;
+}
+
+#[tokio::test]
+async fn editing_the_cost_of_a_converted_fund_keeps_its_value_and_past_investment() {
+    check_manual_fund_edit(json!({"quantity": 3, "averageBuyIn": 7}), "21", "9").await;
+}
+
 #[tokio::test]
 async fn a_manual_plan_cannot_keep_a_session_or_sms_alive_after_the_last_synced_plan_is_deleted() {
     let server = MockServer::start().await;

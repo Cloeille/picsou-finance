@@ -59,6 +59,10 @@ through the provider valuation. A percentage alone leaves the gain unknown.
 The form, API and MCP block unit edits and fund deletion on imported plans.
 Only a complete statement can remove a fund. This preserves the reported gain
 and the invested amount in daily history.
+
+After a switch to manual management, recording the previously unknown unit
+count keeps the fund's last reported valuation and gain. Setting a new
+average buy-in updates the cost and gain. Earlier snapshots stay unchanged.
 Manual portfolios with the same provider name remain editable. A plan converted
 to manual management keeps that choice through later category changes. A waiting
 import rechecks ownership under the account lock before writing its statement.

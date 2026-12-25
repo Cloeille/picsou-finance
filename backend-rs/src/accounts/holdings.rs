@@ -433,6 +433,18 @@ async fn list(
 /// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
 /// never-market-priced account): the P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
+    // A former Groupama plan has no public unit price. Entering the missing units
+    // leaves its reported total and gain intact. A new buy-in replaces only the gain.
+    if account.is_manual
+        && providers::is_groupama_plan(account)
+        && providers::is_groupama_fund_code(&draft.ticker)
+        && draft.provider_value_eur.is_some()
+    {
+        if draft.average_buy_in.is_some() {
+            draft.provider_pnl_eur = None;
+        }
+        return;
+    }
     if !account.is_synced_corum_life()
         && !account.is_synced_yomoni_life()
         && !providers::is_insurer_contract(account)

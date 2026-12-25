@@ -121,13 +121,16 @@ pub(crate) fn is_groupama_fund_code(upper: &str) -> bool {
         .is_some_and(|code| code.len() == 24 && code.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
+pub(crate) fn is_groupama_plan(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .and_then(groupama_login)
+        .is_some()
+}
+
 pub(crate) fn is_synced_groupama(account: &Account) -> bool {
-    !account.is_manual
-        && account
-            .external_account_id
-            .as_deref()
-            .and_then(groupama_login)
-            .is_some()
+    !account.is_manual && is_groupama_plan(account)
 }
 
 /// No market quotes an employee savings or Linxea fund code, a La Première Brique loan
