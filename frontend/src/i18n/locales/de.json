@@ -3944,7 +3944,7 @@
     },
     "manual": {
       "add": "Darlehen erfassen",
-      "addHint": "Picsou erstellt den Tilgungsplan aus den Konditionen; Sie markieren die Raten als bezahlt, sobald sie eingehen.",
+      "addHint": "Picsou erstellt den Tilgungsplan aus den Konditionen; jede Rate gilt an ihrem Fälligkeitstag als bezahlt, und Sie können eine vorzeitige Rückzahlung erfassen.",
       "edit": "Darlehen bearbeiten",
       "editHint": "Bezahlte Raten bleiben erhalten; die noch offenen werden aus den neuen Konditionen neu berechnet.",
       "emptyHint": "Für diese Plattform gibt es keinen Connector: Erfassen Sie jedes Darlehen von Hand, um Tilgungsplan und Zinsen zu verfolgen. Der Kontowert bleibt der, den Sie eingeben.",
@@ -3971,7 +3971,7 @@
         "bonus": "Der Bonus kann nicht negativ sein."
       },
       "accrued": "Aufgelaufene Zinsen",
-      "accruedHint": "Seit der letzten Zahlung bis heute. Nicht im Kontowert enthalten.",
+      "accruedHint": "Seit der letzten fälligen Rate (oder dem Darlehensbeginn) bis heute. Nicht im Kontowert enthalten.",
       "markPaid": "Vorzeitig bezahlt",
       "markUnpaid": "Vorzeitige Zahlung aufheben",
       "deleteTitle": "Dieses Darlehen löschen?",

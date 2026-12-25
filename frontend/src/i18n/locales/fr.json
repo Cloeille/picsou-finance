@@ -4402,7 +4402,7 @@
     },
     "manual": {
       "add": "Ajouter un prêt",
-      "addHint": "Picsou construit l’échéancier à partir des conditions ; vous marquez les échéances payées au fil de l’eau.",
+      "addHint": "Picsou construit l’échéancier à partir des conditions ; chaque échéance compte comme payée à sa date, et vous pouvez noter un remboursement anticipé.",
       "edit": "Modifier le prêt",
       "editHint": "Les échéances payées sont gardées ; celles encore dues sont recalculées avec les nouvelles conditions.",
       "emptyHint": "Cette plateforme n’a pas de connecteur : saisissez chaque prêt à la main pour suivre son échéancier et ses intérêts. La valeur du compte reste celle que vous saisissez.",
@@ -4429,7 +4429,7 @@
         "bonus": "Le bonus ne peut pas être négatif."
       },
       "accrued": "Intérêts courus",
-      "accruedHint": "Depuis le dernier paiement, à ce jour. Non comptés dans la valeur du compte.",
+      "accruedHint": "Depuis la dernière échéance passée (ou le début du prêt), à ce jour. Non comptés dans la valeur du compte.",
       "markPaid": "Payée en avance",
       "markUnpaid": "Annuler le paiement anticipé",
       "deleteTitle": "Supprimer ce prêt ?",

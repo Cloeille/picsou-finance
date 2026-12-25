@@ -4402,7 +4402,7 @@
     },
     "manual": {
       "add": "Record a loan",
-      "addHint": "Picsou builds the schedule from the terms; you mark the instalments paid as they come.",
+      "addHint": "Picsou builds the schedule from the terms; each instalment counts as paid on its due date, and you can record an early repayment.",
       "edit": "Edit the loan",
       "editHint": "Paid instalments are kept; the ones still owed are rebuilt from the new terms.",
       "emptyHint": "This platform has no connector: record each loan by hand to follow its schedule and its interest. The account value stays the one you enter.",
@@ -4429,7 +4429,7 @@
         "bonus": "The bonus cannot be negative."
       },
       "accrued": "Accrued interest",
-      "accruedHint": "Since the last payment, to date. Not counted in the account value.",
+      "accruedHint": "Since the last instalment that fell due (or the loan’s start), to date. Not counted in the account value.",
       "markPaid": "Paid early",
       "markUnpaid": "Undo early payment",
       "deleteTitle": "Delete this loan?",

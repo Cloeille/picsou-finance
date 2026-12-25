@@ -307,6 +307,19 @@ describe('LoanSheet', () => {
       expect(setPaid).toHaveBeenCalledWith({ loanId: 30, number: 2, paid: true })
     })
 
+    it("shows an action's error on its own loan only", async () => {
+      loan = MANUAL
+      setPaid.mockImplementationOnce(() => Promise.reject({ response: { status: 400, data: { detail: 'Refused' } } }))
+      const { rerender } = render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+      fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.markPaid' }))
+      expect(await screen.findByText('Refused')).toBeInTheDocument()
+
+      loan = { ...MANUAL, id: 31 }
+      rerender(<LoanSheet accountId={3} loanId={31} open onClose={vi.fn()} canRecord />)
+      expect(screen.getByRole('button', { name: 'crowdfunding.manual.markPaid' })).toBeInTheDocument()
+      expect(screen.queryByText('Refused')).not.toBeInTheDocument()
+    })
+
     it('offers no change on a loan entered by hand the member may no longer write', () => {
       loan = MANUAL
       render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} />)

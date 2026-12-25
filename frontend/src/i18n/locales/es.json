@@ -3944,7 +3944,7 @@
     },
     "manual": {
       "add": "Añadir un préstamo",
-      "addHint": "Picsou genera el calendario a partir de las condiciones; usted marca las cuotas pagadas a medida que llegan.",
+      "addHint": "Picsou genera el calendario a partir de las condiciones; cada cuota cuenta como pagada en su fecha de vencimiento, y puede registrar un reembolso anticipado.",
       "edit": "Editar el préstamo",
       "editHint": "Las cuotas pagadas se conservan; las pendientes se recalculan con las nuevas condiciones.",
       "emptyHint": "Esta plataforma no tiene conector: registre cada préstamo a mano para seguir su calendario y sus intereses. El valor de la cuenta sigue siendo el que usted introduce.",
@@ -3971,7 +3971,7 @@
         "bonus": "La bonificación no puede ser negativa."
       },
       "accrued": "Intereses devengados",
-      "accruedHint": "Desde el último pago, hasta hoy. No se suman al valor de la cuenta.",
+      "accruedHint": "Desde la última cuota vencida (o el inicio del préstamo), hasta hoy. No se suman al valor de la cuenta.",
       "markPaid": "Pagada por adelantado",
       "markUnpaid": "Anular el pago anticipado",
       "deleteTitle": "¿Eliminar este préstamo?",

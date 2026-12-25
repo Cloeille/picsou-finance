@@ -108,7 +108,10 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
   const mutations = useManualLoanMutations(accountId)
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
+  // An action's error belongs to its loan: another loan opened in the same sheet does not show it.
+  const [actionFailure, setActionFailure] = useState<{ loanId: number | null; message: string } | null>(null)
+  const actionError = actionFailure && actionFailure.loanId === loanId ? actionFailure.message : null
+  const setActionError = (message: string | null) => setActionFailure(message == null ? null : { loanId, message })
   // The server pays what falls due by itself. Early payments go in order: only the first owed can
   // be marked paid, and only the last paid, when not yet due, unmarked.
   const firstOwed = current ? current.instalments.findIndex(line => !line.paid) : -1
