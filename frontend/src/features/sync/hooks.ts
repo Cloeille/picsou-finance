@@ -370,7 +370,7 @@ export type BpceSessionsResult<T> = UseQueryResult<T[]> & { isCurrent: boolean, 
  * read once that request is over. Nested under the status key, so invalidating the status
  * refreshes it too.
  *
- * `isCurrent` says the rows were read after the latest status read, which is what a login
+ * `isCurrent` says the list request started after the latest status read, which is what a login
  * baseline needs. A disabled list shows no rows: the cached ones may be those a final removal
  * just deleted.
  *
@@ -391,18 +391,24 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
   const active = enabled && listSessions !== undefined
   const query = useQuery({
     queryKey: [...entryOf(id).queryKey, 'sessions'],
-    queryFn: () => (listSessions ? listSessions() : Promise.resolve([] as T[])),
+    // Stamped when the request starts: a list read before a status read stays older than it,
+    // however late it answers.
+    queryFn: async (): Promise<{ rows: T[], readStartedAt: number }> => {
+      const readStartedAt = Date.now()
+      return { rows: listSessions ? await listSessions() : [], readStartedAt }
+    },
     enabled: active,
   })
-  const { refetch, isFetching, dataUpdatedAt, errorUpdatedAt } = query
-  const readPending = active && Math.max(dataUpdatedAt, errorUpdatedAt) < statusReadAt
+  const { refetch, isFetching, errorUpdatedAt } = query
+  const readStartedAt = query.data?.readStartedAt ?? 0
+  const readPending = active && Math.max(readStartedAt, errorUpdatedAt) < statusReadAt
   useEffect(() => {
     if (readPending && !isFetching) void refetch({ cancelRefetch: false })
   }, [readPending, isFetching, refetch])
   const seenRef = useRef<{ provider: SidecarProviderId; rows: Map<number, ConnectionSync> } | null>(null)
 
+  const rows = query.data?.rows
   useEffect(() => {
-    const rows = query.data
     if (!Array.isArray(rows)) return
     const previous = seenRef.current?.provider === id ? seenRef.current.rows : null
     const next = new Map<number, ConnectionSync>()
@@ -422,12 +428,12 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
     }
     seenRef.current = { provider: id, rows: next }
     if (completed) for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
-  }, [id, query.data, queryClient])
+  }, [id, rows, queryClient])
 
   return {
     ...query,
-    data: active ? query.data : undefined,
-    isCurrent: active && Array.isArray(query.data) && dataUpdatedAt >= statusReadAt,
+    data: active ? rows : undefined,
+    isCurrent: active && Array.isArray(rows) && readStartedAt >= statusReadAt,
     readPending,
   } as BpceSessionsResult<T>
 }
