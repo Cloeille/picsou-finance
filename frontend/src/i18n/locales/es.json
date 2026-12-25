@@ -1262,6 +1262,7 @@
       "pickAccountFirst": "Elige primero la cuenta que se alimenta.",
       "noHoldings": "Esta cuenta aún no tiene ninguna posición.",
       "amountFor": "Importe mensual en {{ticker}}",
+      "unlistedLine": "Posición no cotizada",
       "unallocated": "Sin asignar",
       "splitEqually": "Repartir a partes iguales",
       "summaryLeft": "{{allocated}} repartidos, quedan {{left}}.",

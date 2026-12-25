@@ -11,8 +11,8 @@ A snapshot is what a source read of a member's accounts, in one JSON document: a
 their positions. It is the document of the connectors that live outside this repository
 (#1264): a member's own script pushes it, and an external connector will answer it. The format,
 its checks and the reasons for both are settled here, once, for every sender
-([ADR](../decisions/2026-12-22-snapshot-contract-v1.md)). Nothing is written by this part: the
-write and the route that receives a snapshot build on it.
+([ADR](../decisions/2026-12-22-snapshot-contract-v1.md)). The route that receives a snapshot and
+writes it is the [push hook](snapshot-hook.md).
 
 ## How it works
 
@@ -113,7 +113,12 @@ without agree.
 A position is stored under its `ticker`, else its `isin`, else a code derived from its member, its
 account's key and its id (`UNLISTED-…`) that no price source is ever asked for: the same from one
 snapshot to the next whatever the names, and never shared with another account or another member. A
-`ticker` that starts with `UNLISTED-` is refused.
+`ticker` that starts with `UNLISTED-` is refused. That code is Picsou's
+own key: the app keeps it as the line's key and never prints it (`frontend/src/lib/line-code.ts`),
+so such a line shows its name alone, while an ISIN or a ticker a source gave is shown as before.
+The account workbook, the data export and the tools an assistant reads keep it, as the key their
+rows are joined by: hiding it there would leave two unlisted lines of the same name with nothing
+to tell them apart.
 
 ### Who sends it
 
@@ -141,7 +146,8 @@ still change it. As long as this section is here:
   both the old form and the new one;
 - a sender is tested against the Picsou it runs beside, and its author reads the changelog
   before upgrading. A snapshot the new release refuses writes nothing, so the accounts stay
-  as the last accepted snapshot left them until the sender is updated.
+  as the last accepted snapshot left them until the sender is updated;
+- the hook's answer carries `"experimental": true`.
 
 The mention is lifted by a release's changelog. From that release on the rules of
 [Versions](#versions) hold in full: a change that would break a sender raises `contractVersion`.
@@ -191,6 +197,14 @@ Unit tests, in the files they test:
 - `connectors/snapshot/model.rs`: the form of an amount; the stored ticker, and the code of an
   unlisted position (its own, stable, never shared with another account).
 - `connectors/snapshot/source.rs`: the prefix of an external source, and the names it cannot take.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
+- `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
+  follows when the source gives it in euros again.
+- `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
+- `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
+- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, and a code that
+  is no currency.
 
 ## Links
 

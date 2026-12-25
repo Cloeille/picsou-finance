@@ -78,7 +78,8 @@ here; the rest is listed and left out.
     the contract may change from one release of Picsou to the next with no transition period: a
     field, a value, a check, an answer or a call can be renamed, removed or made stricter, and
     `contractVersion` stays 1. Each change is in the changelog of its release. The rules of
-    point 5 hold in full from the release whose changelog lifts the mention.
+    point 5 hold in full from the release whose changelog lifts the mention; the hook's answer
+    says `"experimental": true` until then.
 
 ## Alternatives considered
 
@@ -164,8 +165,9 @@ Each is an optional field, an accepted value or a new envelope:
 ## Consequences
 
 - `backend-rs/src/connectors/snapshot/`: the document, its checks and who may send it
-  ([feature note](../features/snapshot-contract.md)). The write and the hook that receives a
-  snapshot, `POST /mcp/hooks/snapshots`, come next, on these types.
+  ([feature note](../features/snapshot-contract.md)), and the one write of a checked snapshot.
+- `POST /mcp/hooks/snapshots` receives a snapshot a member's script pushes
+  ([feature note](../features/snapshot-hook.md)).
 - `providers::is_fund_code` and `has_security_profile` know one more prefix, `UNLISTED-`.
 - Accepted by the maintainers on 2026-12-24, from section 10 of #1264: the existing
   `accounts:write` scope (4), the `ext_` prefix and the route name (5), the list of account

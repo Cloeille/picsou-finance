@@ -20,6 +20,7 @@ import { GROUP_ICON } from './AccountRow'
 import { PlatformLoanSheet } from '@/components/crowdfunding/PlatformLoanSheet'
 import { isCollectingLine, isPlatformLoanLine, linePlatformName, loanForLine } from '@/components/crowdfunding/platform-line'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
+import { shownTicker } from '@/lib/line-code'
 
 /** Past a phone screen of rows, a search earns its place; below it, it is one more control. */
 const SEARCH_FROM = 9
@@ -66,7 +67,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
     const query = searchable ? deferredSearch.trim().toLowerCase() : ''
     if (!query) return lines
     return lines.filter((line) =>
-      [line.nameKey ? t(line.nameKey) : line.name, line.ticker ?? '', line.accountName].some((text) =>
+      [line.nameKey ? t(line.nameKey) : line.name, shownTicker(line.ticker) ?? '', line.accountName].some((text) =>
         text.toLowerCase().includes(query),
       ),
     )
@@ -214,7 +215,7 @@ function PositionRow({ line, onOpen, loanGainPercent }: {
   const platformLoan = isPlatformLoanLine(line)
   const gainPercent = platformLoan ? loanGainPercent ?? null : line.pnlPercent
   const what = [
-    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${line.ticker}` : line.ticker,
+    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${line.ticker}` : shownTicker(line.ticker),
     line.accountName,
   ]
     .filter(Boolean)

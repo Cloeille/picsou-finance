@@ -27,6 +27,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/mcp"),
     ("POST", "/mcp/message"),
     ("POST", "/mcp/hooks/transactions"),
+    ("POST", "/mcp/hooks/snapshots"),
     // Desktop-only local endpoints (return 404 unless APP_DESKTOP_MODE=true; loopback-only).
     ("POST", "/api/setup/desktop-quick-start"),
     ("GET", "/api/auth/desktop-bootstrap"),

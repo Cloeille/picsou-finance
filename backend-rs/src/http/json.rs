@@ -255,11 +255,8 @@ fn is_json(content_type: &str) -> bool {
         || (essence.starts_with("application/") && essence.ends_with("+json"))
 }
 
-/// Parses a JSON body as a @RequestBody would, without validation.
-pub async fn read_json<T: DeserializeOwned, S: Send + Sync>(
-    request: Request,
-    state: &S,
-) -> Result<T, AppError> {
+/// The bytes of a JSON body: 415 for another content type, 413 over the route's limit.
+async fn read_body<S: Send + Sync>(request: Request, state: &S) -> Result<Bytes, AppError> {
     let raw_content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -283,13 +280,21 @@ pub async fn read_json<T: DeserializeOwned, S: Send + Sync>(
             format!("Content-Type '{reported}' is not supported."),
         ));
     }
-    let body = Bytes::from_request(request, state).await.map_err(|err| {
+    Bytes::from_request(request, state).await.map_err(|err| {
         if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
             AppError::status(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large")
         } else {
             AppError::BadRequest("Failed to read request".into())
         }
-    })?;
+    })
+}
+
+/// Parses a JSON body as a @RequestBody would, without validation.
+pub async fn read_json<T: DeserializeOwned, S: Send + Sync>(
+    request: Request,
+    state: &S,
+) -> Result<T, AppError> {
+    let body = read_body(request, state).await?;
     serde_json::from_slice(&body).map_err(|_| AppError::BadRequest("Failed to read request".into()))
 }
 
@@ -427,6 +432,24 @@ fn strict_message(message: &str) -> String {
         _ => message,
     };
     message.chars().take(STRICT_TEXT_MAX).collect()
+}
+
+/// A JSON request body that is a contract of its own (the snapshot hook): read with
+/// [`parse_strict`], where [`Json`] ignores a field it does not know. Its rules are the
+/// contract's own, checked by the handler.
+#[derive(Debug, Clone)]
+pub struct StrictJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for StrictJson<T>
+where
+    T: StrictDocument,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(parse_strict(&read_body(request, state).await?)?))
+    }
 }
 
 /// A path variable, rejected like Spring's MethodArgumentTypeMismatchException.

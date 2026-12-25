@@ -61,6 +61,8 @@ Three security properties are guaranteed structurally (not by per-call checks):
 
 One plain REST route shares this surface: `POST /mcp/hooks/transactions`, which books a payment
 from an automation with a `transactions:write` key. See [Transaction hook](./transaction-hook.md).
+So does `POST /mcp/hooks/snapshots`, which writes the accounts a member's own script read from a
+source without a connector, with an `accounts:write` key. See [Snapshot hook](./snapshot-hook.md).
 
 ### Key files
 
