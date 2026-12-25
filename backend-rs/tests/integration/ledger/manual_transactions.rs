@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::NaiveDate;
+use chrono_tz::Tz;
 use http::StatusCode;
 use picsou::db::AsDbHandle;
 use picsou::error::AppError;
@@ -57,6 +58,7 @@ impl Fixture {
             prices: &self.prices,
             today: today(),
             now: now(),
+            zone: Tz::UTC,
         }
     }
 

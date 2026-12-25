@@ -286,7 +286,17 @@ pub async fn summarize(
         .collect();
     let batch = ledger_valuation::ValuationBatch::load(&mut conn, &eligible).await?;
     let mut details = PropertyDetails::load(&mut conn, &eligible, &readable).await?;
-    let by_id = readable.iter().map(|a| (a.id, a)).collect();
+    let by_id: HashMap<i64, &Account> = readable.iter().map(|a| (a.id, a)).collect();
+    let mut needs = ledger_valuation::read_needs_for_batch(&eligible, &batch);
+    for account in &eligible {
+        needs.currency(&account.currency);
+        for debt in details.debts.get(&account.id).into_iter().flatten() {
+            if let Some(loan) = by_id.get(&debt.account_id) {
+                needs.currency(&loan.currency);
+            }
+        }
+    }
+    prices.prefetch(&needs, today).await;
     for account in &eligible {
         let share = shares[&account.id];
         let value = ledger_valuation::valuation_from_batch(prices, account, &batch, today).await;

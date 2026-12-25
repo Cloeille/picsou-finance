@@ -154,6 +154,7 @@
 | [Budget + OAuth2 tools in MCP](./features/mcp-budget-oauth2.md) |
 | [Budget categorization rules — authoring UX](./features/budget-rules.md) |
 | [Caisse d'Epargne sync](./features/caisse-epargne.md) |
+| [Christmas mode](./features/christmas-mode.md) |
 | [CIC and Crédit Mutuel online-banking sync (livrets)](./features/cic-banking.md) |
 | [Contributors page](./features/contributors-page.md) |
 | [CORS & Cookie Security](./features/security-cors-cookies.md) |

@@ -41,7 +41,8 @@ async fn sync(b: &Bank, cash_account_type: &str) {
     .await;
     let details = json!({"name": "", "details": "Synthetic jar", "usage": "PRIV",
                          "cash_account_type": cash_account_type, "currency": "EUR"});
-    let balances = json!({"balances": [{"name": "Available", "balance_type": "ITAV",
+    // A booked balance: only CLBD/ITBD write the snapshot anchor (#1447); an available ITAV would not.
+    let balances = json!({"balances": [{"name": "Available", "balance_type": "CLBD",
                                         "balance_amount": {"currency": "EUR", "amount": "1200.00"}}]});
     for (route, body) in [
         (

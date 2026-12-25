@@ -37,12 +37,27 @@ pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
     "bourso_",
 ];
 
-/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
-/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
-/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
-/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
-/// empty and nothing is drawn for them.
-pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
+/// The `external_account_id` prefix of Revolut accounts. Source identity is the prefix, never
+/// the display `provider` label, which is user-editable; rows synced before the prefix existed
+/// still carry the raw Revolut id, so lookups match both forms.
+pub const REVOLUT_ID_PREFIX: &str = "revolut_";
+
+/// The affirmative allow-list of non-sidecar sources covered by the member-wide sweep, as
+/// `external_account_id` prefixes (Enable Banking accounts are covered by their requisition id
+/// instead). Only feeds proven complete over their window: revolut-sidecar.md:96 — the bounded
+/// 90-day window is fetched for every real pocket, and non-EUR pockets import no transactions at
+/// all, so their ledger is empty and nothing is drawn for them. The match is on the stored id
+/// prefix, never on the editable `provider` label (#1447).
+pub const COMPLETE_LEDGER_ID_PREFIXES: &[&str] = &[REVOLUT_ID_PREFIX];
+
+/// Whether a stored `external_account_id` carries one of the allow-listed prefixes.
+pub fn has_complete_ledger_id(external_account_id: Option<&str>) -> bool {
+    external_account_id.is_some_and(|id| {
+        COMPLETE_LEDGER_ID_PREFIXES
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+    })
+}
 
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced, moved by the
@@ -74,8 +89,12 @@ pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
 pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 
-/// A Natixis, CMES, or Linxea fund code, or a La Première Brique loan: no market quotes it, so
-/// neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
+/// The prefix of a line no market quotes, whatever its source: a position reported with neither
+/// an ISIN nor a ticker is stored under it (the snapshot contract of #1264).
+pub const UNLISTED_LINE_PREFIX: &str = "UNLISTED-";
+
+/// A Natixis, CMES or Linxea fund code, a La Première Brique loan or an unlisted line: no market
+/// quotes it, so neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     [
@@ -83,19 +102,76 @@ pub fn is_fund_code(ticker: &str) -> bool {
         CMES_FUND_CODE_PREFIX,
         LINXEA_FUND_CODE_PREFIX,
         PREMIERE_BRIQUE_LINE_PREFIX,
+        UNLISTED_LINE_PREFIX,
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
 }
 
 /// Whether a line can have a security profile (sector, country, composition). A La Première
-/// Brique loan has none: the weekly sweep would only spend its batch on them, ahead of the
-/// member's real instruments, since a ticker never fetched goes first.
+/// Brique loan or an unlisted line has none: the weekly sweep would only spend its batch on
+/// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
-    !ticker
-        .trim()
-        .to_uppercase()
-        .starts_with(PREMIERE_BRIQUE_LINE_PREFIX)
+    let upper = ticker.trim().to_uppercase();
+    ![PREMIERE_BRIQUE_LINE_PREFIX, UNLISTED_LINE_PREFIX]
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+/// The names built-in code knows accounts by: what the connectors write as `account.provider`,
+/// and the older labels some of them still match (BoursoBank's and Hello bank!'s families,
+/// PayPal). Syncs and the valuation still find accounts by that label (the lists above, the
+/// Trade Republic import), so an account written for another source must never carry one. The
+/// regional Banque Populaire names are covered by their family name in [`is_built_in_name`].
+const BUILT_IN_NAMES: &[&str] = &[
+    BOURSE_DIRECT,
+    AMUNDI,
+    "Amundi",
+    CMES,
+    NATIXIS,
+    BOURSO,
+    FORTUNEO,
+    BNP,
+    BRICKS,
+    HELLO_BANK,
+    CIC,
+    CREDIT_MUTUEL,
+    CAISSE_EPARGNE,
+    BANQUE_POPULAIRE,
+    PREMIERE_BRIQUE,
+    "American Express",
+    "Amex",
+    "Binance",
+    "Bitvavo",
+    "Boursorama",
+    "Boursorama Banque",
+    "CORUM",
+    "DEGIRO",
+    "Finary",
+    "Hello bank",
+    "Interactive Brokers",
+    "Kraken",
+    "La Banque Postale",
+    "Linxea",
+    "Louve",
+    "Louve Invest",
+    "Meria",
+    "OKX",
+    "PayPal",
+    "Revolut",
+    "SimpleFIN",
+    "Sofidy",
+    "Trade Republic",
+    "Wise Jars",
+    "Yomoni",
+];
+
+/// Whether `name` is a built-in connector's, whatever its case and outer spaces. A name holding
+/// "Banque Populaire" is one: each regional bank stamps its own ("BRED Banque Populaire").
+pub fn is_built_in_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name.contains(&BANQUE_POPULAIRE.to_lowercase())
+        || BUILT_IN_NAMES.iter().any(|n| n.to_lowercase() == name)
 }
 
 /// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
@@ -217,6 +293,84 @@ mod tests {
         assert!(!has_security_profile("lpb-operation-0A1B2C"));
         assert!(has_security_profile("NATIXIS-123"));
         assert!(has_security_profile("CW8"));
+    }
+
+    #[test]
+    fn complete_ledger_id_prefixes_match_ids_never_labels() {
+        assert!(has_complete_ledger_id(Some("revolut_8f2c")));
+        assert!(!has_complete_ledger_id(Some("8f2c-revolut")));
+        assert!(!has_complete_ledger_id(Some("bourso_chk-1")));
+        assert!(!has_complete_ledger_id(Some("ce_1")));
+        assert!(!has_complete_ledger_id(None));
+        assert!(!has_complete_ledger_id(Some("")));
+        // The user-editable provider label is not an id: "Revolut" alone matches nothing.
+        assert!(!has_complete_ledger_id(Some("Revolut")));
+    }
+
+    #[test]
+    fn an_unlisted_line_is_never_quoted_and_the_fund_codes_keep_their_rules() {
+        assert!(is_fund_code("UNLISTED-0A1B2C3D4E5F6071"));
+        assert!(is_fund_code("unlisted-0a1b"));
+        assert!(!has_security_profile("UNLISTED-0A1B2C3D4E5F6071"));
+        assert!(!is_fund_code("UNLISTED"));
+        // Natixis and CMES fund codes are still never quoted and still profiled; a La Première
+        // Brique line is neither; a market ticker is both.
+        for (ticker, fund_code, profiled) in [
+            ("NATIXIS-123", true, true),
+            ("CMES-456", true, true),
+            ("LPB-OPERATION-0A1B2C", true, false),
+            ("CW8", false, true),
+        ] {
+            assert_eq!(is_fund_code(ticker), fund_code, "{ticker}");
+            assert_eq!(has_security_profile(ticker), profiled, "{ticker}");
+        }
+    }
+
+    #[test]
+    fn every_sidecar_bank_and_valuation_list_name_is_built_in() {
+        for bank in crate::ledger::sidecar::SidecarBank::ALL {
+            assert!(is_built_in_name(bank.label()), "{}", bank.label());
+        }
+        for name in PROVIDER_VALUED.iter().chain(NEVER_MARKET_PRICED) {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        for exchange in crate::sync::exchanges::model::ExchangeType::ALL {
+            assert!(is_built_in_name(exchange.as_str()), "{exchange:?}");
+        }
+        // The connectors whose constant is public; the others' names are repeated below.
+        for name in [
+            crate::connectors::corum::life::PROVIDER,
+            crate::sync::louve::scpi::PROVIDER,
+            crate::sync::louve::scpi::DISPLAY_NAME,
+            crate::sync::wise::PROVIDER,
+            crate::sync::yomoni::PROVIDER,
+        ] {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        // Trade Republic (CSV import, import window, reconnection) and Revolut (its wallets,
+        // its status) find their accounts by this name alone; BoursoBank and BNP also match
+        // their older labels (their `PROVIDER_FAMILY`), PayPal its own whatever the case, and
+        // each regional Banque Populaire stamps its official name.
+        for name in [
+            "Trade Republic",
+            "Revolut",
+            "DEGIRO",
+            "American Express",
+            "Interactive Brokers",
+            "La Banque Postale",
+            "SimpleFIN",
+            "Boursorama",
+            "Boursorama Banque",
+            "Hello bank",
+            "Hello Bank",
+            "paypal",
+            "Banque Populaire Val de France",
+            "BRED Banque Populaire",
+        ] {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        assert!(is_built_in_name("  fortuneo "));
+        assert!(!is_built_in_name("My Club"));
     }
 
     #[test]

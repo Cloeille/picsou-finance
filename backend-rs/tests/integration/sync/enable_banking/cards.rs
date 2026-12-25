@@ -229,6 +229,7 @@ async fn a_new_card_is_created_as_a_card_with_its_nature() {
     assert_eq!(iban, None);
     assert_eq!(balance, amount("-581.81"));
     assert_eq!(currency, "EUR");
+    // Cards are liabilities, never swept: their point is written whatever the balance type (#1447).
     assert_eq!(count(&b, "balance_snapshot").await, 1);
 }
 

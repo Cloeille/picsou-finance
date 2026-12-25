@@ -17,7 +17,7 @@ use super::scale::{add, sub};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
-use crate::ledger::decimal::divide;
+use crate::ledger::decimal::set_scale;
 use crate::ledger::model::{Account, AccountHolding, AccountType, BalanceSnapshot};
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::{access, accounts, prices, providers, snapshots, valuation};
@@ -438,7 +438,9 @@ pub async fn get_intraday(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             if lines.is_empty() {
-                return !today_empty_snaps.contains_key(&account.id);
+                // The current hour is valued live even when a snapshot exists, so the FX
+                // rate of the account's currency may be needed.
+                return true;
             }
             let crypto = account.account_type == AccountType::Crypto;
             let never_market_priced = providers::is_never_market_priced(account);
@@ -456,6 +458,7 @@ pub async fn get_intraday(
     let mut holdings_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut cash: HashMap<i64, Decimal> = HashMap::new();
     let mut bank_balance: HashMap<i64, Decimal> = HashMap::new();
+    let mut bank_live: HashMap<i64, Decimal> = HashMap::new();
     let mut per_live_balance: HashMap<i64, Decimal> = HashMap::new();
     let mut per_live_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut all_series: BTreeSet<(String, bool)> = BTreeSet::new();
@@ -478,15 +481,19 @@ pub async fn get_intraday(
             continue;
         }
         if lines.is_empty() {
+            // Earlier hours hold the day at its snapshot when there is one; the current hour
+            // is always valued live, so a refresh that left the snapshot alone (an
+            // available-balance XPCD refresh never writes one, #1447) is still reflected here,
+            // as it already is in the daily chart's point for today.
+            let live = valuation::valuation_from_batch(prices, account, &batch, today)
+                .await
+                .live_eur;
             let balance = match today_empty_snaps.get(&id) {
                 Some(s) => s.balance,
-                None => {
-                    valuation::valuation_from_batch(prices, account, &batch, today)
-                        .await
-                        .live_eur
-                }
+                None => live,
             };
             bank_balance.insert(id, weigh(balance, &shares, id));
+            bank_live.insert(id, weigh(live, &shares, id));
             account_holdings.insert(id, Vec::new());
             holdings_invested.insert(id, Decimal::ZERO);
             continue;
@@ -633,7 +640,11 @@ pub async fn get_intraday(
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             if lines.is_empty() {
-                let balance = bank_balance.get(&id).copied().unwrap_or(Decimal::ZERO);
+                let balance = if ts == current_hour {
+                    bank_live.get(&id).copied().unwrap_or(Decimal::ZERO)
+                } else {
+                    bank_balance.get(&id).copied().unwrap_or(Decimal::ZERO)
+                };
                 let value = if is_loan { -balance } else { balance };
                 agg_total = add(agg_total, value);
                 if !account.account_type.is_liability()
@@ -772,14 +783,14 @@ pub async fn get_pnl(
     }
     let pnl = sub(live_value, live_invested);
     let percent = |gain: Decimal, base: Decimal| {
-        (base > Decimal::ZERO).then(|| {
-            divide(
-                gain * HUNDRED,
-                base,
-                1,
-                RoundingStrategy::MidpointAwayFromZero,
-            )
-        })
+        // A base next to nothing gives a percentage no Decimal holds: it is left unknown.
+        let hundredfold = gain.checked_mul(HUNDRED).filter(|_| base > Decimal::ZERO)?;
+        let percent = hundredfold.checked_div(base)?;
+        Some(set_scale(
+            percent,
+            1,
+            RoundingStrategy::MidpointAwayFromZero,
+        ))
     };
     let mut response = PnlResponse {
         total: live_total,

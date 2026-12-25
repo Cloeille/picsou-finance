@@ -16,7 +16,7 @@ pub struct PortfolioAccount<'a> {
     pub external_id: &'a str,
     pub name: &'a str,
     pub account_type: AccountType,
-    pub provider: &'static str,
+    pub provider: &'a str,
     /// Set on creation only; the user may recolor the account afterwards.
     pub color: &'a str,
     pub balance_eur: Decimal,
@@ -126,7 +126,7 @@ pub async fn upsert_account(
             {
                 tracing::info!(
                     "{} skipped a soft-deleted account (member={member_id})",
-                    data.provider
+                    crate::identity::common::log_safe(data.provider)
                 );
                 return Ok(None);
             }

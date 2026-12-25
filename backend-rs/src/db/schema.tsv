@@ -44,6 +44,9 @@ column	account	ticker	varchar
 column	account	tracked_isin	varchar
 column	account	type	account_type
 column	account	updated_at	timestamptz
+column	account_cash_history	account_id	int8
+column	account_cash_history	cash_eur	numeric
+column	account_cash_history	date	date
 column	account_display_pref	account_id	int8
 column	account_display_pref	created_at	timestamptz
 column	account_display_pref	dashboard_pinned	bool
@@ -117,6 +120,7 @@ column	balance_snapshot	date	date
 column	balance_snapshot	id	int8
 column	balance_snapshot	invested_amount	numeric
 column	balance_snapshot	native_balance	numeric
+column	balance_snapshot	opening	varchar
 column	balance_snapshot	source	varchar
 column	balance_snapshot	statement_entered_at	timestamptz
 column	budget	category_id	int8
@@ -501,6 +505,19 @@ column	price_snapshot	date	date
 column	price_snapshot	id	int8
 column	price_snapshot	price_eur	numeric
 column	price_snapshot	ticker	varchar
+column	price_split	created_at	timestamptz
+column	price_split	denominator	numeric
+column	price_split	doubtful	bool
+column	price_split	ex_date	date
+column	price_split	id	int8
+column	price_split	missed_reads	int4
+column	price_split	numerator	numeric
+column	price_split	read_on	date
+column	price_split	ticker	varchar
+column	price_split_check	checked_at	timestamptz
+column	price_split_check	checked_from	date
+column	price_split_check	last_pass_at	timestamptz
+column	price_split_check	ticker	varchar
 column	property_valuation	account_id	int8
 column	property_valuation	confidence	varchar
 column	property_valuation	created_at	timestamptz

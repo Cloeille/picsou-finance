@@ -1488,3 +1488,61 @@ async fn a_preferences_view_generated_column_or_oversized_table_is_refused() {
         "The Actual Budget file has more than 10000 rows in 'preferences'"
     );
 }
+
+/// The member adds the account at the 1,000 the bank shows, today's 20 already spent, then maps the
+/// complete budget onto it: 1,020 at the start, 20 spent today. Ten more spent leave 990.
+#[tokio::test]
+async fn a_complete_budget_does_not_count_the_rows_of_the_day_the_balance_was_typed_twice() {
+    let ctx = setup().await;
+    let created = ctx
+        .client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "Mapped", "type": "CHECKING", "currency": "EUR", "isManual": true,
+                      "currentBalance": 1000}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    let budget = Fixture::empty()
+        .sql("INSERT INTO preferences VALUES ('defaultCurrencyCode', 'EUR')")
+        .sql("INSERT INTO accounts (id, name) VALUES ('acc-checking', 'Everyday')")
+        .sql("INSERT INTO payees (id, name) VALUES ('p-market', 'Market'), ('p-starting', 'Starting Balance')")
+        .sql("INSERT INTO payee_mapping VALUES ('p-market', 'p-market'), ('p-starting', 'p-starting')")
+        .tx(
+            "t-start",
+            "acc-checking",
+            102_000,
+            20260101,
+            None,
+            Some("p-starting"),
+            None,
+            Some("starting_balance_flag = 1"),
+        )
+        .tx(
+            "t-today",
+            "acc-checking",
+            -2000,
+            20260115,
+            None,
+            Some("p-market"),
+            None,
+            None,
+        );
+    let first = preview(&ctx, &budget).await;
+    let done = imported(&ctx, &map_checking_onto(id, &first)).await;
+    assert_eq!(done["transactionsImported"], 2);
+    assert_eq!(balance(&ctx, id).await, Decimal::from(1000));
+
+    pace(&ctx);
+    let row = ctx
+        .client
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": "2026-01-15", "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(balance(&ctx, id).await, Decimal::from(990));
+}

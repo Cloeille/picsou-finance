@@ -26,6 +26,16 @@ describe('HoldingLogo', () => {
     expect(container.querySelector('img')).toHaveAttribute('alt', 'BTC')
   })
 
+  it('names the image of an unlisted line by its name, never by its internal code', async () => {
+    const { container } = render(
+      <HoldingLogo logoUrl={LOGO} ticker="UNLISTED-0A1B2C3D4E5F6071" name="Acme Robotics" />,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector('img')).toHaveAttribute('alt', 'Acme Robotics')
+    })
+  })
+
   it("shows the name's initials when there is no logo", () => {
     // A share whose mark was never stored. The caller renders the ticker as text beside this, so
     // the fallback must not repeat it.

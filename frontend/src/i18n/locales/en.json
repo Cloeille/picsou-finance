@@ -454,6 +454,13 @@
       "amountInvalid": "Enter an amount of zero or more.",
       "rateInvalid": "Enter a rate between 0 and 100.",
       "scpiInEuros": "An SCPI is tracked in euros."
+    },
+    "historyGaps": {
+      "title": "Incomplete curve: lines without a price",
+      "description": "A day on which a held line has no price is not drawn, so that no wrong total is ever shown: the curve only starts, or resumes, afterwards. No amount is estimated.",
+      "line": "{{name}}: no price from {{from}} to {{to}}",
+      "help": "If a listed instrument has the same price (another listing of the same share), enter it: the history is recalculated at once.",
+      "settled": "No long period without a price is left to report. A day on which a held line has no price stays empty. You can still change or remove the price followed below."
     }
   },
   "analysis": {
@@ -1265,6 +1272,7 @@
       "pickAccountFirst": "Pick the funded account first.",
       "noHoldings": "This account holds no positions yet.",
       "amountFor": "Monthly amount on {{ticker}}",
+      "unlistedLine": "Unlisted position",
       "unallocated": "Unallocated",
       "splitEqually": "Split equally",
       "summaryLeft": "{{allocated}} split, {{left}} left.",

@@ -44,6 +44,7 @@ from euro_information.client import (
     auth_router,
     diagnose,
     fetch_page,
+    fetch_response,
     follow,
     http_errors,
     is_mfa_page,
@@ -72,6 +73,10 @@ LOGIN_PATH = "/fr/identification/authentification.html"
 SAVER_SPACE = "/fr/epargnants/espace-client/epargne-salariale"
 SITUATION_PATH = f"{SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
 DASHBOARD_PATH = f"{SAVER_SPACE}/tableau-de-bord/index.html"
+# The space some savers are still served: the site answers SITUATION_PATH with a redirect to
+# this space's dashboard, which lists no plan.
+LEGACY_SAVER_SPACE = "/epargne-salariale/fr/epargnants"
+LEGACY_SITUATION_PATH = f"{LEGACY_SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
 
 SITE = Site(
     name="CMES",
@@ -163,8 +168,12 @@ def legacy_external_ids(plan: dict) -> list[str]:
     return [f"cmes_{slug}"[:100] for slug in slugs]
 
 
-async def _situation(client: httpx.AsyncClient) -> str:
-    return await fetch_page(SITE, client, SITUATION_PATH, "Situation")
+async def _situation(client: httpx.AsyncClient) -> httpx.Response:
+    page = await fetch_response(SITE, client, SITUATION_PATH, "Situation")
+    path = path_of(page.url)
+    if path.startswith(LEGACY_SAVER_SPACE) and path != LEGACY_SITUATION_PATH:
+        return await fetch_response(SITE, client, LEGACY_SITUATION_PATH, "Situation")
+    return page
 
 
 async def _employer(client: httpx.AsyncClient) -> str | None:
@@ -182,7 +191,7 @@ async def _employer(client: httpx.AsyncClient) -> str | None:
 
 async def _collect_plans(client: httpx.AsyncClient) -> list[PlanPayload]:
     employer = await _employer(client)
-    plans = parse_situation(await _situation(client))
+    plans = parse_situation((await _situation(client)).text)
     external_ids = [plan_external_id(plan["name"]) for plan in plans]
     if len(set(external_ids)) != len(external_ids):
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "Two plans share an external id")
@@ -219,12 +228,12 @@ async def fetch_fund(client: httpx.AsyncClient, fund: dict) -> dict:
     posted from a page the server has since moved away from is refused.
     """
     page = await _situation(client)
-    form = find_form(page, button=fund["button"])
+    form = find_form(page.text, button=fund["button"])
     if form is None:
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "No form holds the fund button")
     # The pressed button is replayed with the value it was served with.
     fields = {**form.fields, fund["button"]: form.buttons[fund["button"]]}
-    target = same_origin(SITE, urljoin(BASE_URL + SITUATION_PATH, form.action or SITUATION_PATH))
+    target = same_origin(SITE, urljoin(str(page.url), form.action or path_of(page.url)))
     summary = _require_session(
         await follow(SITE, client, await client.post(target, data=fields, headers={"Origin": BASE_URL}))
     )

@@ -349,6 +349,7 @@ fn add_account(
         source_type: source_type.to_owned(),
         currency: currency.to_owned(),
         initial_balance: Decimal::ZERO,
+        states_initial_balance: false,
         closed: false,
     });
     Ok(name.to_owned())

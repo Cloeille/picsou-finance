@@ -33,8 +33,14 @@ Authenticates directly with Finary via Clerk (their auth provider) and fetches a
 Both paths present the user with a mapping screen where they choose for each Finary account:
 
 - **SKIP** -- Ignore this account entirely.
-- **MAP_EXISTING** -- Link the Finary account to an existing Picsou account (balance is updated).
+- **MAP_EXISTING** -- Link the Finary account to an existing Picsou account (balance is updated). The balance typed when that account was added is no longer its first statement (`snapshots::forget_opening`).
 - **CREATE_NEW** -- Create a new Picsou account with user-specified name, type, provider, and color.
+
+Finary rarely has the whole ledger, so the balance it gives a manual cash account (loans excepted) becomes the account's opening statement of that day (`manual_ledger::open_from_source`): a transaction typed afterwards moves that balance instead of replacing it by the sum of the rows. Each sync or import replaces the opening of the previous one, whose day goes back to a plain point. A statement the member typed is left alone, the same day included: typing over an opening makes it theirs (`snapshots::mark_corrected`), and the days before still lead up to it. It counts the rows Finary gives for that day (`manual_ledger::counted_days`). The point keeps what the lines cost, when Finary gives some to an account of another kind (precious metals). Without an exchange rate there is no opening until the next sync.
+
+The balance a sync or an import gave a cash account stays when the history is rebuilt, up to the oldest transaction Finary gave: it is what Finary said that day, and a transaction the member adds does not say otherwise. The days before it that have a transaction lead up to it, less the transactions of its day already stored when Finary gave it. From that oldest transaction on, Finary's transactions draw the days. Such a point is DERIVED with a `statement_entered_at`, the instant of the sync (`BalanceSnapshot::is_given`); the ones the daily job writes come from the account's own balance, so they have none and are drawn again. V181 marks the points recorded before that, except on an account with a transaction entered by hand. A property and a loan are drawn from their own terms.
+
+What another account is worth (securities, crypto, employee savings) does not follow from its transactions, so the value recorded on a day stays (`manual_ledger::kept_points`), unless it repeats the one before or misses a transaction of that day or earlier that Finary only gave later. The other days with a transaction lead up to the next value kept, or to today's balance after the last. A value written before Finary gave any transaction is passed over: the movements that come after it lead up to the next value kept.
 
 Type suggestions are auto-computed from the Finary category via `FinaryPersistenceHelper.suggestTypeFromDisplayCategory()` or `suggestTypeFromApiCategory()`.
 

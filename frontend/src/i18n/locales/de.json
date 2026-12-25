@@ -444,6 +444,13 @@
       "amountInvalid": "Geben Sie einen Betrag von null oder mehr ein.",
       "rateInvalid": "Geben Sie einen Satz zwischen 0 und 100 ein.",
       "scpiInEuros": "Eine SCPI wird in Euro geführt."
+    },
+    "historyGaps": {
+      "title": "Unvollständige Kurve: Positionen ohne Kurs",
+      "description": "Ein Tag, an dem eine gehaltene Position keinen Kurs hat, wird nicht gezeichnet, damit nie eine falsche Summe erscheint: Die Kurve beginnt oder setzt erst danach wieder ein. Kein Betrag wird geschätzt.",
+      "line": "{{name}}: kein Kurs vom {{from}} bis {{to}}",
+      "help": "Wenn ein börsennotiertes Wertpapier denselben Kurs hat (eine andere Notierung derselben Aktie), geben Sie es an: Der Verlauf wird sofort neu berechnet.",
+      "settled": "Es gibt keinen längeren Zeitraum ohne Kurs mehr zu melden. Ein Tag, an dem eine gehaltene Position keinen Kurs hat, bleibt leer. Den gefolgten Kurs können Sie unten noch ändern oder entfernen."
     }
   },
   "analysis": {
@@ -1255,6 +1262,7 @@
       "pickAccountFirst": "Wähle zuerst das Konto aus, das bespart wird.",
       "noHoldings": "Dieses Konto hält noch keine Positionen.",
       "amountFor": "Monatsbetrag für {{ticker}}",
+      "unlistedLine": "Nicht notierte Position",
       "unallocated": "Nicht zugeteilt",
       "splitEqually": "Gleichmäßig aufteilen",
       "summaryLeft": "{{allocated}} verteilt, {{left}} übrig.",

@@ -1,6 +1,6 @@
 # Feature: Crypto Tracking
 
-> Last updated: 2026-12-24
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -48,6 +48,9 @@ address is sent without the spaces or line break a paste brings.
 Create an [API key](https://docs.bitvavo.com/docs/get-started/) with **View access** only.
 Leave trading and withdrawals disabled. In **Add account**, open **Exchanges**, choose **Bitvavo** and enter
 the key and secret. Picsou needs neither a region nor a passphrase.
+
+The [snapshot hook](snapshot-hook.md) reserves the Bitvavo name for this connector.
+An external source cannot use it, even with different casing or surrounding spaces.
 
 Each sync reads two [signed GETs](https://docs.bitvavo.com/docs/rest-api/introduction/).
 The raw secret signs the millisecond timestamp followed by `GET` and the path with HMAC-SHA256.

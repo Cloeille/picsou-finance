@@ -14,6 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::cash::{self, CashMovement};
 use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
@@ -24,6 +25,7 @@ use crate::connectors::sidecar::{
     SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
+use crate::ledger::cash_history::CashByDay;
 use crate::ledger::model::{
     Account, AccountType, HoldingDraft, NewTransaction, Transaction as StoredTransaction,
     TransactionType,
@@ -95,6 +97,8 @@ struct AccountData {
     cash_balance: Option<Decimal>,
     positions: Option<Vec<Option<Position>>>,
     transactions: Option<Vec<Option<Transaction>>>,
+    /// None when the sidecar did not read the cash page, which never fails the import.
+    cash_movements: Option<Vec<CashMovement>>,
     #[serde(default)]
     snapshot_complete: bool,
 }
@@ -108,6 +112,7 @@ pub struct PreparedAccount {
     invested_amount_eur: Decimal,
     positions: Vec<PreparedPosition>,
     transactions: Vec<PreparedTransaction>,
+    cash_movements: Option<Vec<CashMovement>>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,8 +221,8 @@ impl SyncStrategy for Strategy {
         if complete_external_ids.is_empty() {
             return;
         }
-        let account_ids: Vec<i64> = match crate::db::query_scalar(
-            "SELECT id FROM account \
+        let accounts: Vec<(i64, String)> = match crate::db::query_as(
+            "SELECT id, external_account_id FROM account \
              WHERE member_id = $1 AND deleted_at IS NULL AND is_manual = false \
                AND requisition_id IS NULL AND external_account_id = ANY($2) \
              ORDER BY id",
@@ -227,7 +232,7 @@ impl SyncStrategy for Strategy {
         .fetch_all(&state.db)
         .await
         {
-            Ok(ids) => ids,
+            Ok(accounts) => accounts,
             Err(e) => {
                 tracing::warn!(
                     "Fortuneo history reconstruction could not resolve synced accounts (member={}): {e}",
@@ -236,7 +241,21 @@ impl SyncStrategy for Strategy {
                 return;
             }
         };
-        if let Err(e) = reconstruct::reconstruct_accounts(state, job.member_id, &account_ids).await
+        // The cash of each past day, for the accounts that have a cash page.
+        let mut cash: HashMap<i64, Option<CashByDay>> = HashMap::new();
+        for (id, external_id) in &accounts {
+            if let Some(data) = prepared
+                .iter()
+                .find(|data| data.external_id == *external_id && data.account_type.is_investment())
+            {
+                let read = data.cash_movements.as_deref();
+                cash.insert(*id, read.map(|m| cash::by_day(data.cash_balance, m)));
+            }
+        }
+        let account_ids: Vec<i64> = accounts.iter().map(|(id, _)| *id).collect();
+        if let Err(e) =
+            reconstruct::reconstruct_accounts_with_cash(state, job.member_id, &account_ids, &cash)
+                .await
         {
             tracing::warn!(
                 "Fortuneo history reconstruction failed (member={}): {e}",
@@ -388,6 +407,7 @@ async fn prepare_accounts(
             invested_amount_eur,
             positions,
             transactions,
+            cash_movements: account.cash_movements,
         });
     }
     Ok(prepared)
@@ -786,6 +806,9 @@ async fn upsert_account(
         .collect();
     holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
     sync_transactions(conn, &saved, &data.transactions, today, now).await?;
+    if let Some(movements) = &data.cash_movements {
+        cash::sync_transfers(conn, &saved, movements, now).await?;
+    }
     snapshots::upsert(
         &mut *conn,
         saved.id,
@@ -875,6 +898,10 @@ async fn reconcile_full_history(
     let mut stored_by_id = HashMap::new();
     let mut obsolete = Vec::new();
     for row in stored {
+        // A transfer comes from the cash page, which reconciles its own rows (`cash`).
+        if cash::is_transfer_id(row.external_id.as_deref()) {
+            continue;
+        }
         if let Some(id) = row.external_id.clone()
             && reported.contains_key(id.as_str())
         {
@@ -956,9 +983,12 @@ async fn replace_recent_transactions(
     dividend_categories: &HashSet<i64>,
 ) -> JobResult<()> {
     let cutoff = today - Days::new(TRANSACTION_WINDOW_DAYS);
-    let mut stored = StoredByContent::of(
-        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?,
-    );
+    let stored = transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff))
+        .await?
+        .into_iter()
+        .filter(|row| !cash::is_transfer_id(row.external_id.as_deref()))
+        .collect();
+    let mut stored = StoredByContent::of(stored);
     let mut upserts = Vec::new();
     for tx in rows.iter().filter(|tx| tx.date >= cutoff) {
         // Some of these rows carry an id and others none: none is stored.
