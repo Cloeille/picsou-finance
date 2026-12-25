@@ -1790,3 +1790,75 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
             .unwrap();
     assert_eq!(resumed, (id, false));
 }
+
+#[tokio::test]
+async fn resuming_and_closing_a_cash_account_updates_both_amounts_on_todays_statement() {
+    use picsou::ledger::snapshots::find_by_account_and_date;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(vec![account("1", "CHECKING", "10")], &["CHECKING"]),
+    )
+    .await;
+    login(&sidecar, &app, &client).await;
+    let db = &app.state.db;
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM account WHERE external_account_id = $1")
+        .bind("cic_cic_1")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    keep_by_hand(&app, &client, "cic_cic_1").await;
+    let today = app.state.clock.today();
+    let yesterday = today.pred_opt().unwrap();
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) \
+         VALUES ($1, $2, 6, 0, 'MANUAL')",
+    )
+    .bind(id)
+    .bind(yesterday)
+    .execute(db)
+    .await
+    .unwrap();
+
+    // The form sends the balance even when the member changes only the type.
+    let edited = client
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Cash", "type": "CHECKING", "currency": "EUR",
+            "currentBalance": n("7"), "isManual": true
+        }))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    let point = async |date| {
+        find_by_account_and_date(db, id, date)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let statement = point(today).await;
+    assert_eq!(statement.native_balance, Some(d("7")));
+
+    for (number, expected) in [("1", "10"), ("2", "0")] {
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            "/accounts/listing",
+            listing(vec![account(number, "CHECKING", "10")], &["CHECKING"]),
+        )
+        .await;
+        assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+        settle(&app).await;
+        assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+        let synced = point(today).await;
+        assert_eq!(synced.id, statement.id);
+        assert_eq!(synced.balance, d(expected));
+        assert_eq!(synced.native_balance, Some(d(expected)));
+    }
+    let previous = point(yesterday).await;
+    assert_eq!(previous.balance, d("6"));
+}

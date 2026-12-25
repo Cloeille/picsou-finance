@@ -1031,7 +1031,7 @@ async fn upsert_account(
             accounts::insert(&mut *conn, &draft, ctx.now).await?
         }
     };
-    valuation::upsert_snapshot(conn, ctx, &saved, data.balance_eur, ctx.today).await?;
+    valuation::upsert_eur_cash_snapshot(conn, ctx, &saved).await?;
     Ok(())
 }
 
@@ -1077,7 +1077,7 @@ async fn close_unlisted_accounts(
         closed.cash_balance = None;
         closed.last_synced_at = Some(synced_at);
         let saved = accounts::update(&mut *conn, &closed, ctx.now).await?;
-        valuation::upsert_snapshot(conn, ctx, &saved, Decimal::ZERO, ctx.today).await?;
+        valuation::upsert_eur_cash_snapshot(conn, ctx, &saved).await?;
     }
     Ok(())
 }

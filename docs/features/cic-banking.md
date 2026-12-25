@@ -193,6 +193,9 @@ login says which site it is for.
   switches a previously synced account back to a bank type, the next matching listing
   resumes the same account unless it is paused. An old manual flag alone never causes
   a missing account to be closed at zero.
+  If the member entered a balance earlier that day, resuming sync updates both the EUR
+  and native amounts on the same statement. The same applies to a closure at zero.
+  Earlier snapshots and transactions stay in place.
 - **Existing history**. The first successful listing upgrades a matching legacy `cic_<number>`
   in place using its stored provider. The internal account id, transactions, ownership,
   preferences and historical snapshots stay attached. Other members, the other bank and
