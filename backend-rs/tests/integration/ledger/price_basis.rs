@@ -505,29 +505,37 @@ async fn a_changed_cash_reaches_a_day_drawn_before_the_basis_beside_shares_gone_
 async fn a_contradicted_line_whose_shares_are_all_taken_off_keeps_no_row() {
     // The orders of the first ACME holding contradict each other. The second one left without a
     // trade, so its 10 shares are taken off every day, those of the first included: ACME needs no
-    // price. The day KEPT has none is undrawn because of KEPT alone, and its old row goes.
-    let (app, member) = app().await;
-    let pea = pea(&app, member, "800").await;
-    kept_line(&app, &pea, 6).await;
-    stored(&app, "ACME", 6, &["10"; 6]).await;
-    trade(&app, pea.id, days_ago(6), Buy, "ACME", "10", "100").await;
-    trade(&app, pea.id, days_ago(4), Sell, "ACME", "10", "10").await;
-    trade(&app, pea.id, days_ago(2), Buy, "ACME", "10", "10").await;
-    picsou::db::query("DELETE FROM price_snapshot WHERE ticker = 'KEPT' AND date = $1")
-        .bind(days_ago(5))
-        .execute(&app.state.db)
-        .await
-        .unwrap();
-    reconstructed_row(&app, pea.id, days_ago(5), "900").await;
+    // price. The day KEPT has none is undrawn because of KEPT alone, and its old row goes. The same
+    // when ACME takes its prices from REF.
+    for followed in [false, true] {
+        let (app, member) = app().await;
+        let pea = pea(&app, member, "800").await;
+        kept_line(&app, &pea, 6).await;
+        let source = if followed { "REF" } else { "ACME" };
+        stored(&app, source, 6, &["10"; 6]).await;
+        if followed {
+            follow(&app, member, "ACME", "REF").await;
+        }
+        trade(&app, pea.id, days_ago(6), Buy, "ACME", "10", "100").await;
+        trade(&app, pea.id, days_ago(4), Sell, "ACME", "10", "10").await;
+        trade(&app, pea.id, days_ago(2), Buy, "ACME", "10", "10").await;
+        picsou::db::query("DELETE FROM price_snapshot WHERE ticker = 'KEPT' AND date = $1")
+            .bind(days_ago(5))
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        reconstructed_row(&app, pea.id, days_ago(5), "900").await;
 
-    reconstruct::rebuild_securities_history(&app.state, member, "KEPT")
-        .await
-        .unwrap();
+        reconstruct::rebuild_securities_history(&app.state, member, "KEPT")
+            .await
+            .unwrap();
 
-    assert_eq!(
-        drawn(&app, &pea).await,
-        [6, 4, 3, 2, 1, 0].map(|day| (day, d("800"), d("800")))
-    );
+        assert_eq!(
+            drawn(&app, &pea).await,
+            [6, 4, 3, 2, 1, 0].map(|day| (day, d("800"), d("800"))),
+            "followed={followed}"
+        );
+    }
 }
 
 #[tokio::test]

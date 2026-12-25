@@ -1201,6 +1201,7 @@ async fn securities(
         .filter_map(|tx| Some((tx.ticker.clone()?, tx.date)))
         .collect();
     let mut contradicted: HashSet<(String, NaiveDate)> = HashSet::new();
+    let mut contradicted_by_followed: HashSet<(String, NaiveDate)> = HashSet::new();
     let mut misled: HashMap<String, Vec<(NaiveDate, NaiveDate)>> = HashMap::new();
     let mut as_stored: HashMap<(String, NaiveDate), Decimal> = HashMap::new();
     for period in price_basis::of_closed_holdings(&trades, &prices_map, &breaks) {
@@ -1226,7 +1227,9 @@ async fn securities(
                 }
                 Basis::Unknown => {
                     prices_map.remove(&key);
-                    if !borrowed {
+                    if borrowed {
+                        contradicted_by_followed.insert(key);
+                    } else {
                         contradicted.insert(key);
                     }
                 }
@@ -1240,6 +1243,7 @@ async fn securities(
     let mut unproven = HashSet::new();
     let mut trimmed = HashSet::new();
     let mut withheld = HashSet::new();
+    let mut misled_days = HashSet::new();
     let mut before_basis = HashMap::new();
 
     let mut created = Vec::new();
@@ -1253,15 +1257,21 @@ async fn securities(
             next += 1;
         }
         // A line whose shares are all taken off needs no price: it leaves no day out.
-        if held.iter().any(|(ticker, position)| {
-            contradicted.contains(&(ticker.clone(), day))
-                && position.quantity
-                    > excess
-                        .get(&ticker.to_uppercase())
-                        .copied()
-                        .unwrap_or_default()
-        }) {
+        let counts_one_of = |lines: &HashSet<(String, NaiveDate)>| {
+            held.iter().any(|(ticker, position)| {
+                lines.contains(&(ticker.clone(), day))
+                    && position.quantity
+                        > excess
+                            .get(&ticker.to_uppercase())
+                            .copied()
+                            .unwrap_or_default()
+            })
+        };
+        if counts_one_of(&contradicted) {
             withheld.insert(day);
+        }
+        if counts_one_of(&contradicted_by_followed) {
+            misled_days.insert(day);
         }
         if let Some(followed_today) = followed_on(&following, day, &prices_map)? {
             let (fixed_value, fixed_basis) = fixed_on(&fixed, day, &held, &excess, &traded)?;
@@ -1336,6 +1346,7 @@ async fn securities(
         trimmed,
         withheld,
         misled,
+        misled_days,
         before_basis,
     })
 }
@@ -1396,20 +1407,12 @@ struct Replay {
     withheld: HashSet<NaiveDate>,
     /// The first and last days of those holdings, by upper-cased line.
     misled: HashMap<String, Vec<(NaiveDate, NaiveDate)>>,
+    /// Their days on which the line counts: what was drawn on them before stays too.
+    misled_days: HashSet<NaiveDate>,
     /// The securities of a `trimmed` day at the stored prices, when a holding is valued on another
     /// basis: what a reconstruction that did not know the basis drew. A row drawn on a basis another
     /// order has moved since, or before a second holding had one, matches neither.
     before_basis: HashMap<NaiveDate, Decimal>,
-}
-
-impl Replay {
-    /// Whether the orders of a line contradict on `day` the instrument it follows.
-    fn is_misled(&self, day: NaiveDate) -> bool {
-        self.misled
-            .values()
-            .flatten()
-            .any(|(first, last)| (*first..=*last).contains(&day))
-    }
 }
 
 /// A held line the trades never move (a loyalty bonus attributed, shares transferred in) that has
@@ -2339,7 +2342,7 @@ async fn persist_replacing(
             None if remove_undrawn
                 && !replay.unproven.contains(&row.date)
                 && !replay.withheld.contains(&row.date)
-                && !replay.is_misled(row.date) =>
+                && !replay.misled_days.contains(&row.date) =>
             {
                 snapshots::delete(&mut *conn, row.id).await?;
                 removed += 1;

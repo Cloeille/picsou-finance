@@ -385,7 +385,9 @@ currency (its ratio would mix in the exchange rate). The days before a split
 replayed under the line's own ticker are a closed holding like another, the
 orders of the day of the split included; without any order to go by (shares
 that came in by a conversion), they take the ratio of the split itself, the
-shares before over the shares after. Each
+shares before over the shares after, times the ratio of the holding the split
+begins (another split without an order, a later rights issue), and are left out
+with it when its orders contradict each other. Apart from that, each
 holding is judged on its own orders: the ratio of another holding of the same
 line is not used, even when it has more orders to go by. A
 holding valued on another basis, or left out, is logged in one line with its

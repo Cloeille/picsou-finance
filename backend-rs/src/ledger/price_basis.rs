@@ -53,8 +53,9 @@ pub struct Period {
 /// a price that far. With several, they must agree around their median (the mean of the two in
 /// the middle for an even count); a median within [`SAME`] changes nothing. The holding a split
 /// ends without an order to go by takes the ratio of the split, its shares before over its
-/// shares after: the source restates the prices of before by that much. The other holdings of the
-/// line are not asked: each is judged on its own orders.
+/// shares after, times the ratio of the holding the split begins: the source restates the prices of
+/// before by both. Left out like that one when its orders contradict each other. The other holdings
+/// of the line are not asked: each is judged on its own orders.
 pub fn of_closed_holdings(
     trades: &[&Transaction],
     prices: &HashMap<(String, NaiveDate), Decimal>,
@@ -72,6 +73,9 @@ pub fn of_closed_holdings(
         let mut position = Decimal::ZERO;
         // The first day of the holding, and the ratios of its orders so far, in their order.
         let mut open: Option<(NaiveDate, Vec<Decimal>)> = None;
+        // The holdings a split ended without an order to go by, each with the ratio of its split:
+        // they wait for the basis of the holding after.
+        let mut waiting: Vec<(NaiveDate, NaiveDate, Decimal)> = Vec::new();
         let mut close = |from: NaiveDate, until: NaiveDate, basis: Option<Basis>| {
             if let Some(basis) = basis.filter(|_| from < until) {
                 periods.push(Period {
@@ -107,23 +111,45 @@ pub fn of_closed_holdings(
             if let Some((before, after)) = split
                 && let Some((from, ratios)) = open.take()
             {
-                let restated = before.checked_div(after).map(Basis::Ratio);
-                let basis = if ratios.is_empty() {
-                    restated
-                } else {
-                    basis(&ratios)
-                };
-                close(from, day, basis);
+                match before.checked_div(after).filter(|_| ratios.is_empty()) {
+                    Some(restated) => waiting.push((from, day, restated)),
+                    None => {
+                        let basis = basis(&ratios);
+                        settle(&mut waiting, basis, &mut close);
+                        close(from, day, basis);
+                    }
+                }
                 open = Some((day, Vec::new()));
             }
             if position <= Decimal::ZERO
                 && let Some((from, ratios)) = open.take()
             {
-                close(from, day, basis(&ratios));
+                let basis = basis(&ratios);
+                settle(&mut waiting, basis, &mut close);
+                close(from, day, basis);
             }
         }
+        // What is still held is on today's basis.
+        settle(&mut waiting, None, &mut close);
     }
     periods
+}
+
+/// Closes the `waiting` holdings, last one first, from the basis of the holding `after` them.
+fn settle(
+    waiting: &mut Vec<(NaiveDate, NaiveDate, Decimal)>,
+    after: Option<Basis>,
+    close: &mut impl FnMut(NaiveDate, NaiveDate, Option<Basis>),
+) {
+    let mut after = after.unwrap_or(Basis::Ratio(Decimal::ONE));
+    for (from, until, split) in waiting.drain(..).rev() {
+        if let Basis::Ratio(ratio) = after {
+            after = split
+                .checked_mul(ratio)
+                .map_or(Basis::Unknown, Basis::Ratio);
+        }
+        close(from, until, Some(after));
+    }
 }
 
 /// The stored price of the day over the price paid, for an order in euros.
@@ -548,6 +574,75 @@ mod tests {
         assert_eq!(
             judged_with(&orders, &stored, &["2020-02-03"]),
             [period("2020-01-06", "2020-02-03", Basis::Ratio(d("25")))]
+        );
+    }
+
+    /// 20,000 shares that came in at no price on 2020-01-06.
+    fn entry_without_a_price() -> Transaction {
+        let mut entry = buy("2020-01-06", "20000", "0");
+        entry.price_per_unit = None;
+        entry
+    }
+
+    #[test]
+    fn two_splits_in_a_row_without_an_order_to_go_by_count_together() {
+        // 20,000 regrouped into 200, then into 20: the prices of the first days were multiplied by
+        // 100, then by 10.
+        let orders = [
+            entry_without_a_price(),
+            split("2020-01-20", "20000", "200"),
+            split("2020-02-03", "200", "20"),
+            sell("2020-03-02", "20", "50"),
+        ];
+        assert_eq!(
+            judged_with(
+                &orders,
+                &[("2020-03-02", "50")],
+                &["2020-01-20", "2020-02-03"]
+            ),
+            [
+                period("2020-01-20", "2020-02-03", Basis::Ratio(d("10"))),
+                period("2020-01-06", "2020-01-20", Basis::Ratio(d("1000"))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_split_without_an_order_before_it_adds_to_the_basis_of_the_holding_after() {
+        // 20,000 regrouped into 200, sold at 2.00 where the source shows 50.00 since: 100 for the
+        // split, 25 for what came after the sale.
+        let orders = [
+            entry_without_a_price(),
+            split("2020-02-03", "20000", "200"),
+            sell("2020-03-02", "200", "2"),
+        ];
+        assert_eq!(
+            judged_with(&orders, &[("2020-03-02", "50")], &["2020-02-03"]),
+            [
+                period("2020-01-06", "2020-02-03", Basis::Ratio(d("2500"))),
+                period("2020-02-03", "2020-03-02", Basis::Ratio(d("25"))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_split_without_an_order_before_it_is_left_out_with_the_holding_that_contradicts_itself() {
+        let orders = [
+            entry_without_a_price(),
+            split("2020-01-20", "20000", "200"),
+            sell("2020-02-03", "100", "2"),
+            sell("2020-03-02", "100", "50"),
+        ];
+        assert_eq!(
+            judged_with(
+                &orders,
+                &[("2020-02-03", "50"), ("2020-03-02", "50")],
+                &["2020-01-20"]
+            ),
+            [
+                period("2020-01-06", "2020-01-20", Basis::Unknown),
+                period("2020-01-20", "2020-03-02", Basis::Unknown),
+            ]
         );
     }
 }
