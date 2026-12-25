@@ -72,6 +72,8 @@ const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_so
 
 const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
 
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -338,6 +340,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "account cash history",
             sql: V29_ACCOUNT_CASH_HISTORY,
             checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
             mode: MigrationMode::Transactional,
         },
     ]
