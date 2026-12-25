@@ -1761,6 +1761,7 @@ mod tests {
                 "the id of a deleted row is not reused after the rebuild"
             );
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            migrate_with(conn, &all)?;
             Ok(())
         })
         .expect("v31");
