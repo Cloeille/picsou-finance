@@ -105,6 +105,19 @@ impl Yomoni {
     }
 
     async fn stub_portfolio(&self, id_token: &str, total: f64, invested: f64, supports: Value) {
+        self.stub_contract(id_token, total, None, total, invested, supports)
+            .await;
+    }
+
+    async fn stub_contract(
+        &self,
+        id_token: &str,
+        amount: f64,
+        estimated: Option<f64>,
+        outstanding: f64,
+        invested: f64,
+        supports: Value,
+    ) {
         let auth = format!("Bearer {id_token}");
         Mock::given(method("GET"))
             .and(path("/v2/contracts"))
@@ -113,7 +126,8 @@ impl Yomoni {
                 "id": CONTRACT_ID,
                 "fiscalEnvelope": "ASSURANCE_VIE",
                 "partner": "SURAVENIR",
-                "amountEuros": total,
+                "amountEuros": amount,
+                "estimatedAmountEuros": estimated,
                 "deposits": invested + 50.0,
                 "openingDate": "2023-05-10",
                 "scheduledPayment": { "montantEuros": 100.0, "periodicite": "MENSUEL" },
@@ -128,7 +142,7 @@ impl Yomoni {
                 "id": COMPARTMENT_ID,
                 "type": "DISCRETIONARY",
                 "status": "USED",
-                "outstanding": total,
+                "outstanding": outstanding,
                 "contributionWithdrawal": invested
             }])))
             .mount(&self.api)
@@ -267,6 +281,30 @@ async fn connect_imports_contract_holdings_metadata_and_encrypts_refresh_token()
         updated_holding.provider_value_eur,
         Some(Decimal::new(100, 0))
     );
+}
+
+/// Fees accrue until Yomoni deducts them, so the two amounts of a contract differ most of the year
+/// (#1417).
+#[tokio::test]
+async fn a_first_sign_in_imports_a_contract_whose_management_fees_accrue() {
+    let y = Yomoni::start().await;
+    let (_, client) = y.member("alice").await;
+    y.stub_login("id-1", "refresh-1").await;
+    y.stub_contract(
+        "id-1",
+        1000.0,
+        Some(994.0),
+        994.0,
+        900.0,
+        two_supports(700.0, 300.0),
+    )
+    .await;
+
+    let res = connect(&client, "alice@example.com", "pw").await;
+
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let accounts = client.get("/api/accounts").send().await.json();
+    assert_eq!(accounts[0]["currentBalance"].as_f64(), Some(1000.0));
 }
 
 #[tokio::test]

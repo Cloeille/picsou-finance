@@ -1,6 +1,6 @@
 # Yomoni assurance-vie
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-22
 
 Open **Sync -> Brokerage & Savings -> Yomoni** (or **Add account -> Brokerage & Savings -> Yomoni**)
 and sign in with the email address and password used for the Yomoni customer
@@ -16,7 +16,11 @@ entire portfolio before opening the financial import transaction or replacing an
 An unsupported envelope or compartment returns `UNSUPPORTED_CONTRACT`, an
 unfamiliar Cognito sign-in challenge returns `AUTH_CHALLENGE`, and an incomplete
 or unreconciled portfolio returns `PORTFOLIO_INCOMPLETE`, leaving prior holdings
-intact. Operations and historical provider balance series are outside this first
+intact. Yomoni states a contract at two amounts, `amountEuros` and `estimatedAmountEuros`, the one its
+own site shows. They part by the management fees accrued since the last deduction, and which one the
+compartment and the supports carry is not documented. Each must therefore add up to one of the two,
+within a cent per line; the account is worth the one its supports add up to (#1417). A `WARN` names the
+part that adds up to neither, without amounts. Operations and historical provider balance series are outside this first
 version.
 
 Picsou stores only the AES-256-GCM encrypted Cognito refresh token for the

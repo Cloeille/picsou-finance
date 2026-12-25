@@ -313,3 +313,65 @@ async fn reads_contract_metadata_and_rejects_incomplete_or_unsupported_portfolio
         .unwrap();
     assert_eq!(sentinel[0].opened_at, None);
 }
+
+/// Accrued management fees part the two amounts of a contract by more than cents (#1417).
+#[tokio::test]
+async fn accrued_fees_do_not_make_a_portfolio_incomplete_but_a_missing_line_does() {
+    let client = http_client();
+    let (contract, pocket) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    // Gross 1000, 994 once 6 of fees are taken: compartment, supports, then the total they give.
+    for (estimated, outstanding, lines, expected) in [
+        (json!(994), 994, [700, 300], Some(1000)),
+        (json!(994), 994, [694, 300], Some(994)),
+        (json!(994), 1000, [700, 300], Some(1000)),
+        (json!(994), 1000, [694, 300], Some(994)),
+        // 6 missing that no stated amount explains.
+        (Value::Null, 994, [700, 300], None),
+        (Value::Null, 1000, [694, 300], None),
+        (json!(994), 994, [690, 300], None),
+        (json!(994), 990, [700, 300], None),
+        (json!(-6), -6, [700, 300], None),
+    ] {
+        let case = format!("{estimated} {outstanding} {lines:?}");
+        let mock = MockServer::start().await;
+        stub_get(
+            &mock,
+            "/v2/contracts",
+            json!([{
+                "id": contract, "partner": "SURAVENIR", "fiscalEnvelope": "ASSURANCE_VIE",
+                "amountEuros": 1000, "estimatedAmountEuros": estimated
+            }]),
+        )
+        .await;
+        stub_get(
+            &mock,
+            &format!("/v2/contracts/{contract}/compartments"),
+            json!([{
+                "id": pocket, "type": "DISCRETIONARY", "status": "USED",
+                "outstanding": outstanding, "contributionWithdrawal": 900
+            }]),
+        )
+        .await;
+        stub_get(
+            &mock,
+            &format!("/contracts/{contract}/compartments/{pocket}/supports"),
+            json!([
+                { "isin": "FR0000120271", "label": "Fund A", "numberOfShares": 1,
+                  "sharePrice": lines[0], "outstanding": lines[0], "date": "2026-01-01" },
+                { "isin": "LU1681043599", "label": "Fund B", "numberOfShares": 1,
+                  "sharePrice": lines[1], "outstanding": lines[1], "date": "2026-01-01" }
+            ]),
+        )
+        .await;
+
+        let read = fetch(&client, &mock.uri(), "fixture").await;
+
+        match expected {
+            Some(total) => assert_eq!(read.unwrap()[0].total, Decimal::from(total), "{case}"),
+            None => assert!(
+                matches!(read, Err(AppError::Coded { code, .. }) if code == CODE_PORTFOLIO_INCOMPLETE),
+                "{case}"
+            ),
+        }
+    }
+}
