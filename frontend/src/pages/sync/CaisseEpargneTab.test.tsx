@@ -1510,10 +1510,10 @@ describe('CaisseEpargneTab', () => {
 
       it('gives connections with the same or no hint a distinct label in the button name and the confirmation', async () => {
         const same = [
-          { ...CONNECTED, id: 1, identifierHint: '123' },
-          { ...CONNECTED, id: 2, identifierHint: '123' },
-          { ...CONNECTED, id: 3, identifierHint: null },
-          { ...CONNECTED, id: 4, identifierHint: '999' },
+          { ...CONNECTED, id: 11, identifierHint: '123' },
+          { ...CONNECTED, id: 12, identifierHint: '123' },
+          { ...CONNECTED, id: 13, identifierHint: null },
+          { ...CONNECTED, id: 14, identifierHint: '999' },
         ]
         apiGet.mockImplementation((url: string) =>
           Promise.resolve({ data: url.endsWith('/sessions') ? same : { ...CONNECTED, remembered: false } }),
@@ -1525,17 +1525,46 @@ describe('CaisseEpargneTab', () => {
         const buttons = screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)
         const names = buttons.map((button) => button.getAttribute('aria-label'))
         expect(new Set(names).size).toBe(4)
-        // The rank is the only thing added to a repeated or missing hint, never more of the identifier.
+        // The session id is the only thing added to a repeated or missing hint, never more of the identifier.
         expect(names[1]).toContain('connectionLabelNumbered')
-        expect(names[1]).toContain('\\"n\\":2')
+        expect(names[1]).toContain('\\"n\\":12')
         expect(names[3]).not.toContain('connectionLabelNumbered')
 
         fireEvent.click(buttons[1])
-        expect(await screen.findByText(/disconnectRowConfirm.*n\\":2/)).toBeInTheDocument()
+        expect(await screen.findByText(/disconnectRowConfirm.*n\\":12/)).toBeInTheDocument()
         fireEvent.click(screen.getByText('sync.caisseEpargne.disconnectConfirmAction'))
         await waitFor(() =>
-          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 2 } }),
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 12 } }),
         )
+      })
+
+      it('keeps the reference of a connection when another one is removed', async () => {
+        let listed = [
+          { ...CONNECTED, id: 11, identifierHint: '123' },
+          { ...CONNECTED, id: 12, identifierHint: '123' },
+          { ...CONNECTED, id: 13, identifierHint: '123' },
+        ]
+        apiGet.mockImplementation((url: string) =>
+          Promise.resolve({ data: url.endsWith('/sessions') ? listed : { ...CONNECTED, remembered: false } }),
+        )
+        apiDelete.mockImplementation(() => {
+          listed = listed.filter((row) => row.id !== 11)
+          return Promise.resolve({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        })
+        renderTab()
+
+        await screen.findAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)
+        const names = () =>
+          screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/).map((b) => b.getAttribute('aria-label'))
+        const before = names()
+        expect(before).toHaveLength(3)
+
+        fireEvent.click(screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)[0])
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
+        await waitFor(() => expect(names()).toHaveLength(2))
+
+        // The remaining rows keep the label they had, whatever their position or hint count now.
+        expect(names()).toEqual([before[1], before[2]])
       })
 
       it('keeps the list retry when the aggregate status is FAILED but the list could not be read', async () => {

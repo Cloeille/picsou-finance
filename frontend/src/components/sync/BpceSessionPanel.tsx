@@ -256,22 +256,23 @@ export function BpceSessionPanel({
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
   // Two connections can share the last characters of their identifier, and a row may have none:
-  // those get their rank in the list (oldest first, ids are never reused) as a non-sensitive
-  // reference, so no row looks like another when one is picked for removal.
+  // those get the session id (a database id, never reused, non-sensitive) as a reference. It stays
+  // the same when another connection is removed, unlike a position in the list, so no row looks
+  // like another when one is picked for removal.
   const connectionRows = Array.isArray(sessions.data) ? sessions.data : []
   const hintCounts = new Map<string, number>()
   for (const row of connectionRows) {
     const hint = row.identifierHint ?? ""
     hintCounts.set(hint, (hintCounts.get(hint) ?? 0) + 1)
   }
-  const labelOf = (row: CaisseEpargneSessionStatus, index: number) => {
+  const labelOf = (row: CaisseEpargneSessionStatus) => {
     const hint = row.identifierHint ?? ""
     return hint === "" || (hintCounts.get(hint) ?? 0) > 1
-      ? t(key("connectionLabelNumbered"), { hint, n: index + 1 })
+      ? t(key("connectionLabelNumbered"), { hint, n: row.id })
       : t(key("connectionLabel"), { hint })
   }
-  const removingIndex = connectionRows.findIndex((row) => row.id === removingId)
-  const removingLabel = removingIndex < 0 ? "" : labelOf(connectionRows[removingIndex], removingIndex)
+  const removingRow = connectionRows.find((row) => row.id === removingId)
+  const removingLabel = removingRow === undefined ? "" : labelOf(removingRow)
   // The top-level action removes every connection, and says so once there are several.
   const severalConnections = connectionRows.length > 1
   const unsupportedCount = status.data?.unsupported.length ?? 0
@@ -521,8 +522,8 @@ export function BpceSessionPanel({
       {/* Listed even when none is active, so an expired connection can still be removed. */}
       {connectionRows.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {connectionRows.map((row, index) => {
-            const label = labelOf(row, index)
+          {connectionRows.map((row) => {
+            const label = labelOf(row)
             const rowBadge = !row.isActive
               ? t(key("errors.sessionExpired"))
               : row.syncStatus === "QUEUED"
