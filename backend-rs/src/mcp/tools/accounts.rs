@@ -390,6 +390,7 @@ pub async fn call(
                 auth.member_id,
             )
             .await?;
+            crate::accounts::holdings::validate_fund_units(&account, &ticker, quantity)?;
             if let Some(existing) =
                 holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker).await?
             {

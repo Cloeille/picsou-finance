@@ -98,6 +98,67 @@ async fn a_second_category_change_leaves_the_former_plan_under_manual_control() 
     );
 }
 
+async fn converted_fund_rejects_bad_units(via_tool: bool, keep_cost: bool) {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &server, "saver", "30").await;
+    let (id, external, _) = account_rows(&app).await.remove(0);
+    for kind in ["PEER_LOAN", "BROKERAGE"] {
+        edit_account(&app, &client, &external, kind, Some("Private")).await;
+    }
+    let url = format!("/api/accounts/{id}/holdings");
+    let ticker = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
+    let line = format!("{url}/{ticker}");
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let mut request = unit_edit(id, ticker);
+    request["averageBuyIn"] = json!(7);
+    if keep_cost {
+        let saved = client.put(&line).json(&request).send().await;
+        assert_eq!(saved.status, 200, "{}", saved.text());
+        request.as_object_mut().unwrap().remove("averageBuyIn");
+    }
+    let before = client.get(&url).send().await.json();
+    let snapshots = history(&app, id).await;
+    assert_eq!(
+        d(&before[0]["pnlEur"].to_string()),
+        if keep_cost { d("9") } else { d("6") }
+    );
+    for (index, bad) in [json!(0), json!(-1), json!("0.000000001")]
+        .into_iter()
+        .enumerate()
+    {
+        request["quantity"] = bad;
+        if via_tool {
+            let (error, message) = mcp
+                .call_tool(2 + index as i64, "upsert_holding", request.clone())
+                .await;
+            assert!(error && message.contains("Groupama"), "{message}");
+        } else {
+            let response = client.put(&line).json(&request).send().await;
+            assert_eq!(response.status, 400, "{}", response.text());
+        }
+        assert_eq!(client.get(&url).send().await.json(), before);
+        assert_eq!(history(&app, id).await, snapshots);
+    }
+}
+
+#[tokio::test]
+async fn http_rejects_cost_with_unknown_units_on_a_converted_fund() {
+    converted_fund_rejects_bad_units(false, false).await;
+}
+
+#[tokio::test]
+async fn mcp_rejects_cost_with_unknown_units_on_a_converted_fund() {
+    converted_fund_rejects_bad_units(true, false).await;
+}
+
+#[tokio::test]
+async fn neither_edit_can_reset_units_to_unknown_and_reuse_a_stored_cost() {
+    converted_fund_rejects_bad_units(false, true).await;
+    converted_fund_rejects_bad_units(true, true).await;
+}
+
 async fn check_manual_fund_edit(request: Value, cost: &str, gain: &str) {
     let server = MockServer::start().await;
     let app = app_with_sidecar(URL, &server).await;

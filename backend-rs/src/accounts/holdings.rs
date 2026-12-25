@@ -20,6 +20,7 @@ use crate::auth::Auth;
 use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::model::{
     Account, AccountHolding, AccountType, HOLDING_COLUMNS, HoldingDraft, WealthTier,
 };
@@ -429,17 +430,36 @@ async fn list(
     Ok(axum::Json(lines))
 }
 
+fn is_manual_groupama_fund(account: &Account, ticker: &str) -> bool {
+    account.is_manual
+        && providers::is_groupama_plan(account)
+        && providers::is_groupama_fund_code(ticker)
+}
+
+/// Zero is the import's marker for unknown units. A manual edit must not turn
+/// a new or retained buy-in into a zero cost, even at the column's scale.
+pub(crate) fn validate_fund_units(
+    account: &Account,
+    ticker: &str,
+    quantity: Decimal,
+) -> AppResult<()> {
+    if is_manual_groupama_fund(account, ticker)
+        && quantity.round_dp_with_strategy(8, HALF_UP) <= Decimal::ZERO
+    {
+        return Err(AppError::BadRequest(
+            "Groupama fund edits require a positive unit count".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// A member's edit of a line invalidates the broker's value and P&L as a pair, except where the
 /// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
 /// never-market-priced account): the P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
     // A former Groupama plan has no public unit price. Entering the missing units
     // leaves its reported total and gain intact. A new buy-in replaces only the gain.
-    if account.is_manual
-        && providers::is_groupama_plan(account)
-        && providers::is_groupama_fund_code(&draft.ticker)
-        && draft.provider_value_eur.is_some()
-    {
+    if is_manual_groupama_fund(account, &draft.ticker) && draft.provider_value_eur.is_some() {
         if draft.average_buy_in.is_some() {
             draft.provider_pnl_eur = None;
         }
@@ -495,6 +515,7 @@ async fn update(
     if let Some(buy_in) = request.average_buy_in {
         draft.average_buy_in = Some(buy_in);
     }
+    validate_fund_units(&account, &draft.ticker, draft.quantity)?;
     invalidate_provider_valuation(&account, &mut draft);
     let mut saved = holdings::update(&mut tx, holding.id, &draft, state.clock.now()).await?;
     tx.commit().await?;

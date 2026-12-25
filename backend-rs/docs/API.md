@@ -2355,6 +2355,9 @@ MCP rejects `upsert_holding` and `delete_holding` for these plans. Manual portfo
 remain editable regardless of their provider label. For a former plan under
 manual management, entering the missing units keeps the last reported fund value
 and gain. An explicit average buy-in recalculates the gain from the new cost.
+Zero marks an unknown unit count on import. Edits to those funds through
+`PUT` or MCP require a quantity that stays positive at eight decimal places,
+including when reusing an existing buy-in.
 
 | Method and route | Request | Result |
 |---|---|---|
