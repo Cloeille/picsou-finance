@@ -85,7 +85,15 @@ The answer lists each account of the snapshot, in its order:
 so that whoever runs it knows to read the changelog before upgrading Picsou.
 
 `status` is `CREATED`, `UPDATED`, `SKIPPED_DELETED` (the member deleted the account; no
-`accountId`) or `SKIPPED_MANUAL` (the member made it a manual account).
+`accountId`) or `SKIPPED_MANUAL` (the member made it a manual account). An account that brought
+operations also says what became of them:
+`"transactions": {"created": 2, "updated": 1, "unchanged": 40, "skippedLinked": 0}`.
+
+A snapshot carries at most 5,000 operations an account: a longer history is sent in several
+snapshots, which is safe since a snapshot never removes an operation. A snapshot with operations also needs the `transactions:write` scope. Once it is written, the
+passes that follow any import run: dividends, then the pairing of internal transfers. Pairing
+looks back 90 days, or as far as the oldest operation this snapshot booked: an operation only
+corrected, and older than that, is paired again at the next recategorization.
 
 | Status | When |
 |--------|------|
@@ -93,7 +101,7 @@ so that whoever runs it knows to read the changelog before upgrading Picsou.
 | 400 | The body is not JSON |
 | 415 | The content type is not JSON |
 | 401 | No key, an unknown, revoked or expired key, or a browser session |
-| 403 | The key lacks `accounts:write` |
+| 403 | The key lacks `accounts:write`, or `transactions:write` for a snapshot with operations |
 | 404 | `MCP_ENABLED=false` |
 | 413 | A body over 2 MiB |
 | 422 | A field outside the contract (`errors` names it by its path, such as `snapshot.accounts[0].holdings[2].value`; a missing field by the object it is missing from), or code `PORTFOLIO_INCOMPLETE` |

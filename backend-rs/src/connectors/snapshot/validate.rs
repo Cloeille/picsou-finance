@@ -10,7 +10,7 @@ use regex::Regex;
 use rust_decimal::Decimal;
 
 use super::CONTRACT_VERSION;
-use super::model::{Amount, Snapshot, SnapshotAccount, SnapshotHolding};
+use super::model::{Amount, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction};
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::AccountType;
 use crate::ledger::providers::UNLISTED_LINE_PREFIX;
@@ -25,12 +25,32 @@ const HOLDING_NAME_MAX: usize = 255;
 /// The columns are NUMERIC(20, 8): twelve integer digits, eight decimals.
 const MAX_AMOUNT_DIGITS: u32 = 12;
 const MAX_AMOUNT_SCALE: u32 = 8;
-/// The years a price can be dated in.
+/// The years a price or an operation can be dated in.
 const PRICE_YEARS: std::ops::RangeInclusive<i32> = 1900..=2100;
 /// Rounding a source may leave between an account's balance and its positions plus cash: a
 /// cent a position, and never more than one unit of the currency over the account.
 const POSITION_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 const ACCOUNT_TOLERANCE: Decimal = Decimal::ONE;
+
+pub const MAX_OPERATIONS: usize = 5_000;
+/// `transaction.external_id` keeps the source's id as it is: a plain token, short enough for
+/// the dedup key that prefixes it with its source.
+static OPERATION_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[!-~]{1,96}$").expect("regex"));
+/// `transaction.description` and `transaction.counterparty`.
+const OPERATION_TEXT_MAX: usize = 255;
+/// The account types whose operations version 1 reads: a current account, a savings account
+/// and the regulated savings books, which are a balance and its operations like any other.
+const CASH_TYPES: [AccountType; 8] = [
+    AccountType::Checking,
+    AccountType::Savings,
+    AccountType::LivretA,
+    AccountType::Ldds,
+    AccountType::Lep,
+    AccountType::LivretJeune,
+    AccountType::Pel,
+    AccountType::Cel,
+];
 
 /// The account types version 1 writes.
 pub const ACCOUNT_TYPES: [AccountType; 17] = [
@@ -321,16 +341,22 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
             format!("must be a date between 1901 and {}", PRICE_YEARS.end()),
         );
     }
-    for (section, sent) in [
-        ("transactions", account.transactions.is_some()),
-        ("loans", account.loans.is_some()),
-    ] {
-        if sent {
+    if account.loans.is_some() {
+        found.add(
+            format!("{path}.loans"),
+            "is not read by this version of Picsou yet: nothing was written",
+        );
+    }
+    if let Some(operations) = &account.transactions {
+        // Operations are read where they are the account: its cash. An investment account's
+        // trades need more than this version reads.
+        if kind.is_some_and(|kind| !CASH_TYPES.contains(&kind)) {
             found.add(
-                format!("{path}.{section}"),
-                "is not read by this version of Picsou yet: nothing was written",
+                format!("{path}.transactions"),
+                "is only read on a CHECKING or SAVINGS account",
             );
         }
+        check_operations(found, path, operations);
     }
     match (&account.holdings, kind) {
         // An empty list is read on every type: it empties an account that held positions.
@@ -385,6 +411,12 @@ fn check_currency(
         found.add(
             format!("{path}.currency"),
             "must be EUR on an account type that holds positions: this version converts none",
+        );
+    }
+    if account.transactions.is_some() {
+        found.add(
+            format!("{path}.transactions"),
+            "is only read on an account in EUR: this version converts none",
         );
     }
 }
@@ -478,6 +510,57 @@ fn check_holdings(
                 path,
                 "names the same instrument as another position of the account",
             );
+        }
+    }
+}
+
+fn check_operations(found: &mut Found, account: &str, operations: &[SnapshotTransaction]) {
+    if operations.len() > MAX_OPERATIONS {
+        found.add(
+            format!("{account}.transactions"),
+            format!("must hold at most {MAX_OPERATIONS} operations"),
+        );
+    }
+    let mut ids = HashSet::new();
+    for (index, operation) in operations.iter().enumerate() {
+        let path = format!("{account}.transactions[{index}]");
+        if !OPERATION_ID.is_match(&operation.external_id) {
+            found.add(
+                format!("{path}.externalId"),
+                "must be 1 to 96 printable ASCII characters without spaces",
+            );
+        } else if !ids.insert(operation.external_id.as_str()) {
+            // One id, one operation: nothing says which of two is the right one.
+            found.add(
+                format!("{path}.externalId"),
+                "must be unique in the account",
+            );
+        }
+        found.name(
+            format!("{path}.description"),
+            &operation.description,
+            OPERATION_TEXT_MAX,
+        );
+        if let Some(counterparty) = &operation.counterparty {
+            found.name(
+                format!("{path}.counterparty"),
+                counterparty,
+                OPERATION_TEXT_MAX,
+            );
+        }
+        if !PRICE_YEARS.contains(&operation.date.year()) {
+            found.add(
+                format!("{path}.date"),
+                format!(
+                    "must be a date between {} and {}",
+                    PRICE_YEARS.start(),
+                    PRICE_YEARS.end()
+                ),
+            );
+        }
+        found.amount(format!("{path}.amount"), Some(operation.amount), true);
+        if operation.amount.0.is_zero() {
+            found.add(format!("{path}.amount"), "must not be zero");
         }
     }
 }
@@ -838,6 +921,10 @@ mod tests {
             (
                 json!([portfolio(json!({"currency": "USD"}), none.clone())]),
                 "currency",
+            ),
+            (
+                pocket(json!({"currency": "USD", "transactions": []})),
+                "transactions",
             ),
         ] {
             let expected = vec![format!("snapshot.accounts[0].{field}")];

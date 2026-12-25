@@ -185,6 +185,18 @@ pub fn is_provider_valued(account: &Account) -> bool {
             .is_some_and(|p| PROVIDER_VALUED.contains(&p))
 }
 
+/// What the stored key of every account written for a source outside Picsou starts with (#1264).
+pub const PUSHED_ACCOUNT_PREFIX: &str = "ext_";
+
+/// Whether a source outside Picsou writes this account: its figures and its past are what the
+/// source states, never what Picsou works out from its lines or its operations.
+pub fn is_pushed(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
+}
+
 pub fn is_never_market_priced(account: &Account) -> bool {
     account.is_synced_linxea()
         || account

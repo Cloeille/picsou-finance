@@ -67,9 +67,11 @@ crate::strict_body! {
         /// Absent (or null) is not empty: `[]` says the account holds no position any more, absent
         /// that the snapshot does not carry positions for it.
         pub holdings: Option<Vec<SnapshotHolding>>,
-        /// Sections the contract names and this version does not write yet: refused when sent, so
-        /// a sender never believes them stored.
-        pub transactions: Option<serde::de::IgnoredAny>,
+        /// The operations of a cash account, each one posted. Absent is not empty either: a
+        /// snapshot never removes an operation.
+        pub transactions: Option<Vec<SnapshotTransaction>>,
+        /// A section the contract names and this version does not write yet: refused when sent,
+        /// so a sender never believes it stored.
         pub loans: Option<serde::de::IgnoredAny>,
     }
 
@@ -92,6 +94,88 @@ crate::strict_body! {
         pub value: Amount,
         pub pnl: Option<Amount>,
         pub price_date: Option<NaiveDate>,
+    }
+}
+
+crate::strict_body! {
+    /// One posted operation of a cash account.
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotTransaction {
+        /// The source's own id for the operation, stable and unique in its account: sending it
+        /// again with other figures corrects the operation, it never books a second one.
+        pub external_id: String,
+        pub date: NaiveDate,
+        pub description: String,
+        /// Signed: money leaving the account is negative, whatever the type.
+        pub amount: Amount,
+        #[serde(rename = "type")]
+        pub operation_type: OperationType,
+        pub counterparty: Option<String>,
+    }
+}
+
+/// What an operation is, which settles how it counts. The list is closed and the field
+/// required: an operation the source cannot name is `OTHER` by choice, not by omission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperationType {
+    /// Money moving between two accounts of the member: paired with its other leg, out of
+    /// income and spending.
+    Transfer,
+    /// Cash going to, or coming back from, a position of the same source (a subscription, a
+    /// loan's capital): out of the budget, and never paired, since no account has the other leg.
+    Investment,
+    Interest,
+    Dividend,
+    Tax,
+    Fee,
+    /// Anything else: the member's rules decide.
+    Other,
+}
+
+impl OperationType {
+    pub const ALL: [Self; 7] = [
+        Self::Transfer,
+        Self::Investment,
+        Self::Interest,
+        Self::Dividend,
+        Self::Tax,
+        Self::Fee,
+        Self::Other,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Transfer => "TRANSFER",
+            Self::Investment => "INVESTMENT",
+            Self::Interest => "INTEREST",
+            Self::Dividend => "DIVIDEND",
+            Self::Tax => "TAX",
+            Self::Fee => "FEE",
+            Self::Other => "OTHER",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OperationType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        };
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+            .ok_or_else(|| {
+                // A trade needs its quantity, price, fees and instrument together: not yet.
+                let reserved = matches!(text.as_str(), "BUY" | "SELL");
+                serde::de::Error::custom(if reserved {
+                    "is reserved: this version reads no securities operation".to_owned()
+                } else {
+                    let accepted: Vec<&str> = Self::ALL.iter().map(|k| k.as_str()).collect();
+                    format!("must be one of {}", accepted.join(", "))
+                })
+            })
     }
 }
 
