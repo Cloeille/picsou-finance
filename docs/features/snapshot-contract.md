@@ -50,7 +50,12 @@ writes it is the [push hook](snapshot-hook.md).
 A sender wraps it in an envelope of its own, which says who it is; the snapshot is the same
 object in every envelope.
 
-### The fields (version 1, revision 1)
+### The fields (version 1)
+
+Every field added since revision 1 is optional, and says the revision it came with. A field
+left out never blocks a write and never erases what Picsou holds: absent says "this snapshot
+does not carry it". One exception: `holdings` is the whole list and replaces the last one, so a
+position is what this snapshot says of it, unless its section says that a field left out is kept.
 
 Amounts are decimal strings and nothing else (`"1234.56"`, `"-12"`: no `+`, space, exponent or
 separator; below 10^12, at most 8 decimals), dates are ISO, and an account's amounts are in its
@@ -87,9 +92,10 @@ new balance beside old positions would show a wrong total.
 ### Operations
 
 `transactions` is read on `CHECKING` and `SAVINGS` accounts and on the regulated savings books
-(`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`): the posted operations of the cash a
-source holds (at most 5,000 an account). Absent says the snapshot carries none; a snapshot never
-removes an operation.
+(`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`), the posted operations of the cash a
+source holds, and, since revision 2, on the accounts that hold positions: their trades, what
+their positions paid or cost, and the cash paid in or taken out (at most 5,000 an account). Absent says the snapshot carries none; a snapshot never removes an
+operation.
 
 | Field | | Notes |
 |---|---|---|
@@ -97,7 +103,7 @@ removes an operation.
 | `date` | required | 1900 to 2100 |
 | `description` | required | at most 255 characters |
 | `amount` | required | signed and not zero: money leaving the account is negative, whatever the type |
-| `type` | required | one of the seven below |
+| `type` | required | one of the seven below on a cash account; on an account that holds positions, `BUY`, `SELL`, `DIVIDEND`, `INTEREST`, `TAX`, `FEE` or `TRANSFER` (see "On an account that holds positions") |
 | `counterparty` | optional | at most 255 characters |
 
 | `type` | What it is | How it counts |
@@ -120,8 +126,85 @@ that mixes capital and interest is two operations, each with its own `externalId
   "amount": "52.50", "type": "INTEREST" }
 ```
 
-The source knows the split; a receiver does not guess it. `BUY` and `SELL` are reserved and
-refused: a trade will come with its quantity, price, fees and instrument together.
+The source knows the split; a receiver does not guess it.
+
+### Trades (revision 2)
+
+An account that holds positions lists what it bought and sold, as `BUY` and `SELL` operations.
+A cash account reads no trade.
+
+| Field | | Notes |
+|---|---|---|
+| `holdingId` | required | the id the position has, or had, in `holdings` |
+| `quantity` | required | the units traded, above zero: the type says which way |
+| `unitPrice` | required | per unit, in the account's currency, fees left out |
+| `fees` | optional | what the trade cost on top, already counted in `amount` |
+| `isin`, `ticker`, `name` | optional | what the instrument is, for a position `holdings` no longer lists |
+
+```json
+{ "externalId": "ord-7001", "date": "2026-11-05", "description": "Buy Northwind Energy",
+  "amount": "-5010.00", "type": "BUY", "holdingId": "deal-2188", "quantity": "50",
+  "unitPrice": "100", "fees": "10" }
+```
+
+`amount` stays the cash that moved: negative on a `BUY`, positive on a `SELL`. Only its sign is
+checked against the type, since taxes and rounding stand between it and quantity times price.
+
+A trade is filed under the line its position is stored as. When `holdings` lists `holdingId`,
+that position says what the instrument is, and an `isin` or a `ticker` on the trade must be the
+position's own. A position sold out is no longer listed: **name the instrument on every order**, by
+the `ticker` the position had, else its `isin`. The order is stored by the same rule as a position
+(its `ticker`, else its `isin`, else the `UNLISTED-…` code of that id in that account). An order
+without a `ticker` joins the line another one, sent again without it for the same `holdingId`, is
+already stored under. Failing that, it takes the `ticker`, else the `isin`, the others give, unless
+two of them differ or operations not sent again are under its own. Alone, an order already stored keeps its line, as it keeps its `fees`,
+and a new one gets the `UNLISTED-…` code, apart from the purchases. The name is kept on the operation up to 100 characters.
+
+Trades change no position. The lines of an account are the `holdings` of its last snapshot,
+never a sum of its trades: a list of trades that starts halfway leaves the lines right. What
+reads the trades is the realised gain of the account, which is as complete as the list a source
+gives.
+
+### On an account that holds positions (revision 2)
+
+Beside its trades, an account that holds positions lists what its positions paid or cost and
+the cash that came in or went out. Everything a source sends counts, and counts as the same
+operation read by a built-in broker connector does:
+
+| `type` | What it is | How it counts |
+|---|---|---|
+| `DIVIDEND`, `INTEREST` | what a position paid: a dividend, a coupon, a distribution | capital income, in the budget; a dividend shows among the dividends received |
+| `TAX` | a withholding, a tax on a trade | a tax; out of the budget on a securities account, where it is paid from what is invested |
+| `FEE` | custody, management | a fee; out of the budget on a securities account |
+| `TRANSFER` | cash paid in from, or taken out to, another account of the member | an internal transfer, paired with its other leg when that account is known |
+
+A securities account is a `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER` or
+`CRYPTO` account. On a `CROWDFUNDING` or an `EMPLOYEE_SAVINGS` account a tax or a fee counts as
+on a cash account: as spending. When a source
+changes the type of an account, those already booked follow it; a cash account's own are left as they are.
+
+`DIVIDEND`, `INTEREST`, `TAX` and `FEE` may say which position paid or was charged:
+
+| Field | | Notes |
+|---|---|---|
+| `holdingId` | optional | the id the position has, or had, in `holdings` |
+| `isin`, `ticker`, `name` | optional, with `holdingId` | what the instrument is, for a position `holdings` no longer lists |
+
+```json
+{ "externalId": "div-9001", "date": "2026-11-20", "description": "Dividend Northwind Energy",
+  "amount": "100.00", "type": "DIVIDEND", "holdingId": "deal-2188" }
+```
+
+The operation is then filed under the line of that position, by the rule of a trade. Without
+`holdingId` it is filed under no line, and a line Picsou recognises by itself for a dividend
+stays. Sent again without the `holdingId` it once had, the line it was filed under stays too:
+absent never erases. `quantity`, `unitPrice` and `fees` are a trade's, and refused here. A
+`TRANSFER` names no position.
+
+None of these operations changes a position or the balance: both are the snapshot's own.
+`INVESTMENT` and `OTHER` are not read on an account that holds positions: cash that becomes a
+position is a `BUY` there, and an operation the source cannot name has no way to count that
+is right on a securities account. Both are refused on `type` (422).
 
 An operation is known by its `externalId`. Sent again as it was, nothing changes. Sent again
 with another date, amount, description, counterparty or type, it is corrected in place: the
@@ -287,6 +370,21 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
   `a_corrected_transfer_leaves_a_hand_entered_row_as_the_member_filed_it`.
 - `an_old_copy_of_a_paypal_purchase_stays_out_of_the_budget_when_its_amount_is_corrected`.
 - `operations_need_their_own_scope`, `an_operation_outside_the_contract_names_its_field`.
+- `a_trade_is_filed_under_its_position_and_changes_no_line`: the position's key and name, a
+  position sold out filed under its own code, the lines left as the snapshot gave them, a trade
+  sent again corrected in place.
+- `an_order_that_names_no_instrument_joins_the_one_that_does`: once the position is sold out, and
+  nothing changes when the same orders are sent again.
+- `a_merchant_chosen_by_hand_survives_a_type_corrected_twice`.
+- `a_trade_outside_the_contract_names_its_field`.
+- One test per type read on an account that holds positions:
+  `a_dividend_of_a_position_is_income_filed_under_its_line` (named after the fact, then left
+  unnamed: the line stays), `an_interest_of_a_position_is_income_even_once_the_position_is_gone`,
+  `a_tax_of_a_securities_account_is_no_spending_of_the_household` (and spending on a
+  crowdfunding account), `a_fee_of_a_securities_account_is_no_spending_of_the_household`,
+  `a_tax_and_a_fee_follow_the_type_of_their_account`, `a_fee_left_out_of_a_cash_account_stays_out`,
+  `cash_paid_into_an_account_that_holds_positions_is_a_transfer`.
+- `what_a_position_paid_outside_the_contract_names_its_field`.
 
 Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
 - `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account

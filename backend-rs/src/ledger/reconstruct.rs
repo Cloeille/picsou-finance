@@ -272,7 +272,10 @@ pub async fn rebuild_securities_history(
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| {
-        !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+        !a.is_manual
+            && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+            // The trades of a pushed snapshot may start halfway: no past day is drawn from them.
+            && !super::providers::is_pushed(a)
     }) {
         let mut savepoint = tx.begin().await?;
         let outcome: AppResult<usize> = async {

@@ -62,8 +62,7 @@ here; the rest is listed and left out.
    the day of the snapshot and be replaced the next. It can come back, as an optional field,
    when the valuation reads a cost declared for an account.
 10. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
-    request that writes it: its shape is decided there, not here. `BUY` and `SELL` are reserved
-    types, refused until a trade can carry its quantity, price, fees and instrument together.
+    request that writes it: its shape is decided there, not here.
 11. **What a source knows is optional, and absent never erases.** Every field added after
     revision 1 is optional. Left out, it blocks nothing and changes nothing Picsou holds; given,
     it is the source's word, except where the member typed something themselves, which wins.
@@ -94,6 +93,15 @@ here; the rest is listed and left out.
     stored operation is corrected in place and the answer counts it; it is never booked twice
     and never ignored in silence. What the member set by hand stays, and an operation a peer
     loan is built on keeps its figures (counted apart). Nothing is removed.
+16. **A trade is an operation of the account that holds the position** (revision 2). `BUY` and
+    `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
+    them. They are filed under the line the position is stored as, and change no position: the
+    lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
+    The same account lists what its positions paid or cost (`DIVIDEND`, `INTEREST`, `TAX`,
+    `FEE`, each naming its position when the source knows it) and the cash paid in or taken out
+    (`TRANSFER`). They count as a built-in broker connector counts its own: income in the
+    budget, a tax or a fee of a securities account out of it, since it is paid from what is
+    invested. `INVESTMENT` and `OTHER` stay refused there: nothing says how they should count.
 
 ## Alternatives considered
 
@@ -156,10 +164,10 @@ Each is an optional field, an accepted value or a new envelope:
 - **Other currencies on an account that holds positions or brings operations**: what a
   position cost in another currency needs the rate of the day it was bought, and the budget
   counts operations in euros, so each would need its rate.
-- **Operations**: trades on a securities account (`BUY`, `SELL`, with quantity, unit price, fees
-  and instrument) and what its positions pay or cost, a "complete since" date that allows
-  removing what the source no longer lists, a pending state, the way an operation was paid
-  (card, direct debit, cheque), and past balance points drawn from the operations.
+- **Operations**: a "complete since" date that allows removing what the source no longer
+  lists, a pending state, the way an operation was paid (card, direct debit, cheque), a
+  corporate action on an account that holds positions (a split, an exchange of securities),
+  and past balance points drawn from the operations.
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum. A loan the member took out
   (amount, rate, instalment, lender, dates, insurance) is another section.

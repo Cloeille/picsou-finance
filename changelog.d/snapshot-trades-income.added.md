@@ -1,0 +1,1 @@
+- **A pushed snapshot carries the trades and the income of an account that holds positions (#1264).** Buys and sells, dividends, interest, taxes and fees, each filed under its position, and the cash paid in or taken out.

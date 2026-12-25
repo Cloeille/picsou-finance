@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
 use super::source::Target;
-use super::validate::{Checked, CheckedAccount, Refusal};
+use super::validate::{Checked, CheckedAccount, Refusal, holds_positions};
 use crate::AppState;
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
 use crate::connectors::sidecar::{JobError, JobResult};
@@ -21,7 +21,7 @@ use crate::ledger::model::{Account, HoldingDraft};
 use crate::ledger::paypal;
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{accounts, holdings, members};
+use crate::ledger::{accounts, holdings, members, transactions};
 
 /// A new account's colour, until its member picks one.
 const COLOR: &str = "#6b7280";
@@ -213,9 +213,21 @@ async fn write_account(
         known.opened_at = Some(opened);
         *known = accounts::update(&mut *conn, known, state.clock.now()).await?;
     }
+    // A tax or a fee counts by the account's type (`operations::meaning`), those not sent again too.
+    if let (Some(saved), Some(stored)) = (&saved, &stored) {
+        let securities = saved.account_type.is_investment();
+        // The member may have changed the type before the source did: read on every snapshot. Not on
+        // a cash account, whose copies of PayPal purchases are out of the budget for another reason.
+        if holds_positions(saved.account_type) || securities != stored.account_type.is_investment()
+        {
+            transactions::set_synced_charges_neutral(&mut *conn, saved.id, securities).await?;
+        }
+    }
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {
-            Some(operations::write(conn, target, saved, operations, ctx, state.clock.now()).await?)
+            let held = account.holdings.as_deref().unwrap_or_default();
+            let now = state.clock.now();
+            Some(operations::write(conn, target, saved, operations, held, ctx, now).await?)
         }
         _ => None,
     };

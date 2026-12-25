@@ -71,7 +71,7 @@ The answer lists each account of the snapshot, in its order:
 ```json
 {
   "contractVersion": 1,
-  "revision": 1,
+  "revision": 2,
   "experimental": true,
   "accounts": [
     { "id": "portfolio", "accountId": 41, "status": "CREATED" },

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use picsou::ledger::accounts::{self, NewAccount};
-use picsou::ledger::model::{AccountType, NewTransaction, Transaction};
+use picsou::ledger::model::{AccountType, NewTransaction, Transaction, TransactionType};
 use picsou::ledger::transactions;
 use picsou::testing::{Client, TestApp, epoch};
 use reqwest::StatusCode;
@@ -957,6 +957,10 @@ async fn an_operation_outside_the_contract_names_its_field() {
         "id": "portfolio", "name": "Portfolio", "type": "BROKERAGE", "currency": "EUR",
         "balance": "0", "holdings": [], "transactions": [good()],
     }]));
+    let on_another_type = envelope(json!([{
+        "id": "other", "name": "Other", "type": "OTHER", "currency": "EUR",
+        "balance": "0", "transactions": [good()],
+    }]));
     let operation_path = "snapshot.accounts[0].transactions[0]";
     let cases = [
         (
@@ -964,11 +968,11 @@ async fn an_operation_outside_the_contract_names_its_field() {
             format!("{operation_path}.type"),
             "must be one of",
         ),
-        // A trade needs its quantity, price, fees and instrument together: reserved.
+        // A trade is an operation of the account that holds the position.
         (
             with("type", json!("BUY")),
             format!("{operation_path}.type"),
-            "reserved",
+            "holds positions",
         ),
         (
             without_type,
@@ -998,6 +1002,11 @@ async fn an_operation_outside_the_contract_names_its_field() {
         (
             with("quantity", json!("2")),
             format!("{operation_path}.quantity"),
+            "BUY or SELL",
+        ),
+        (
+            with("pending", json!(true)),
+            format!("{operation_path}.pending"),
             "unknown field",
         ),
         (
@@ -1007,6 +1016,11 @@ async fn an_operation_outside_the_contract_names_its_field() {
         ),
         (
             on_a_portfolio,
+            format!("{operation_path}.type"),
+            "BUY or SELL",
+        ),
+        (
+            on_another_type,
             "snapshot.accounts[0].transactions".to_owned(),
             "CHECKING or SAVINGS",
         ),
@@ -1019,6 +1033,626 @@ async fn an_operation_outside_the_contract_names_its_field() {
             "{field}: {answer}"
         );
         let message = answer["errors"][&field].as_str().unwrap_or_default();
+        assert!(message.contains(word), "{field}: {answer}");
+    }
+}
+
+fn trade(id: &str, kind: &str, amount: &str, extra: Value) -> Value {
+    let mut trade = operation(id, "2026-01-08", amount, kind, "Order");
+    trade
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    trade
+}
+
+/// A portfolio of one listed line worth 1000, with the trades given.
+fn portfolio(trades: Value) -> Value {
+    envelope(json!([{
+        "id": "portfolio", "name": "My Club portfolio", "type": "BROKERAGE", "currency": "EUR",
+        "balance": "1000.00",
+        "holdings": [{ "id": "line-1", "name": "Northwind Energy", "isin": "FR0019990001",
+            "quantity": "10", "value": "1000.00" }],
+        "transactions": trades,
+    }]))
+}
+
+fn trades() -> Value {
+    json!([
+        trade(
+            "t-1",
+            "BUY",
+            "-902.00",
+            json!({
+                "holdingId": "line-1", "quantity": "10", "unitPrice": "90", "fees": "2"
+            })
+        ),
+        // Sold out since: the snapshot lists the position no more, the trade names it itself.
+        trade(
+            "t-2",
+            "SELL",
+            "500.00",
+            json!({
+                "holdingId": "line-0", "name": "Acme Robotics (Series A)", "quantity": "5",
+                "unitPrice": "100"
+            })
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn a_trade_is_filed_under_its_position_and_changes_no_line() {
+    let f = fixture().await;
+    let (status, answer) = push(&f.app, &f.key, &portfolio(trades())).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    assert_eq!(
+        answer["accounts"][0]["transactions"],
+        json!({"created": 2, "updated": 0, "unchanged": 0, "skippedLinked": 0})
+    );
+
+    let stored = rows(&f.app, id).await;
+    let of = |external: &str| {
+        stored
+            .iter()
+            .find(|row| row.external_id.as_deref() == Some(external))
+            .unwrap()
+    };
+    let buy = of("t-1");
+    assert_eq!(buy.tx_type, Some(TransactionType::Buy));
+    // The position's own key and name: the trade gave neither.
+    assert_eq!(buy.ticker.as_deref(), Some("FR0019990001"));
+    assert_eq!(buy.name.as_deref(), Some("Northwind Energy"));
+    assert_eq!(
+        (buy.amount, buy.quantity, buy.price_per_unit, buy.fees),
+        (d("-902"), Some(d("10")), Some(d("90")), Some(d("2")))
+    );
+    let sell = of("t-2");
+    assert_eq!(sell.tx_type, Some(TransactionType::Sell));
+    assert!(sell.ticker.as_deref().unwrap().starts_with("UNLISTED-"));
+    assert_eq!(sell.name.as_deref(), Some("Acme Robotics (Series A)"));
+    assert_eq!((sell.quantity, sell.fees), (Some(d("5")), None));
+    // Out of the budget, and no rule of the member files a trade.
+    for row in [buy, sell] {
+        assert!(row.budget_neutral && !row.is_manual);
+        assert_eq!(row.category_id, None);
+    }
+    // The lines are the snapshot's own: ten units, whatever the trades add up to.
+    let lines: Vec<(String, rust_decimal::Decimal)> =
+        picsou::db::query_as("SELECT ticker, quantity FROM account_holding WHERE account_id = $1")
+            .bind(id)
+            .fetch_all(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(lines, vec![("FR0019990001".to_owned(), d("10"))]);
+
+    // Sent again as it was, then with another quantity: corrected in place, never doubled.
+    let (_, again) = push(&f.app, &f.key, &portfolio(trades())).await;
+    assert_eq!(again["accounts"][0]["transactions"]["unchanged"], 2);
+    let mut corrected = trades();
+    corrected[1]["quantity"] = json!("4");
+    corrected[1]["unitPrice"] = json!("125");
+    let (_, after) = push(&f.app, &f.key, &portfolio(corrected)).await;
+    assert_eq!(
+        after["accounts"][0]["transactions"],
+        json!({"created": 0, "updated": 1, "unchanged": 1, "skippedLinked": 0})
+    );
+    let stored = rows(&f.app, id).await;
+    assert_eq!(stored.len(), 2);
+    let sell = stored
+        .iter()
+        .find(|row| row.external_id.as_deref() == Some("t-2"))
+        .unwrap();
+    assert_eq!(
+        (sell.quantity, sell.price_per_unit),
+        (Some(d("4")), Some(d("125")))
+    );
+}
+
+/// The position is sold out: the snapshot lists it no more, and its past purchase, sent again
+/// with its id alone, stays under its line with the fees it had.
+#[tokio::test]
+async fn a_trade_sent_again_keeps_what_it_leaves_out() {
+    let f = fixture().await;
+    let buy = |extra: Value| {
+        let mut buy = trade("t-1", "BUY", "-902.00", extra);
+        buy["holdingId"] = json!("line-1");
+        buy["quantity"] = json!("10");
+        buy["unitPrice"] = json!("90");
+        buy
+    };
+    let mut first = portfolio(json!([buy(json!({"fees": "2"}))]));
+    // A position's name may be longer than an operation keeps.
+    let long = "Northwind ".repeat(13);
+    first["snapshot"]["accounts"][0]["holdings"][0]["name"] = json!(long.trim());
+    let (row, _) = counted(&f, &first).await;
+    assert_eq!(row.name.as_ref().unwrap().chars().count(), 100);
+
+    let mut sold = portfolio(json!([buy(json!({}))]));
+    sold["snapshot"]["accounts"][0]["holdings"] = json!([]);
+    sold["snapshot"]["accounts"][0]["cash"] = json!("1000.00");
+    let (status, answer) = push(&f.app, &f.key, &sold).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["accounts"][0]["transactions"]["unchanged"], 1,
+        "{answer}"
+    );
+    assert_eq!(
+        rows(&f.app, row.account_id).await,
+        std::slice::from_ref(&row)
+    );
+
+    // Its last sale, first seen once the position is gone, joins the purchase on its line.
+    let extra = json!({"holdingId": "line-1", "quantity": "10", "unitPrice": "100"});
+    let sale = trade("t-2", "SELL", "1000.00", extra);
+    sold["snapshot"]["accounts"][0]["transactions"] = json!([sale, buy(json!({}))]);
+    let (status, answer) = push(&f.app, &f.key, &sold).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let stored = rows(&f.app, row.account_id).await;
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().all(|trade| trade.ticker == row.ticker));
+}
+
+/// The position is sold out and one order alone names the instrument: the others join its line.
+#[tokio::test]
+async fn an_order_that_names_no_instrument_joins_the_one_that_does() {
+    let f = fixture().await;
+    let order = |id: &str, kind: &str, line: &str, named: Value| {
+        let amount = if kind == "BUY" { "-900.00" } else { "1000.00" };
+        let mut order = trade(id, kind, amount, named);
+        order["holdingId"] = json!(line);
+        order["quantity"] = json!("10");
+        order["unitPrice"] = json!("90");
+        order
+    };
+    let sold = |orders: Value| {
+        let mut body = portfolio(orders);
+        body["snapshot"]["accounts"][0]["holdings"] = json!([]);
+        body["snapshot"]["accounts"][0]["cash"] = json!("1000.00");
+        body
+    };
+    let acme = || order("t-1", "BUY", "line-1", json!({"ticker": "ACME"}));
+    let other = |id: &str, isin: &str| order(id, "BUY", "line-2", json!({"isin": isin}));
+    let alone = order("t-3", "SELL", "line-2", json!({"name": "Acme"}));
+    let (status, answer) = push(&f.app, &f.key, &sold(json!([acme(), alone]))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    // The line of each order, by its id.
+    let lines = || async {
+        let mut stored = rows(&f.app, id).await;
+        stored.sort_by(|a, b| a.external_id.cmp(&b.external_id));
+        let lines = stored.into_iter().map(|row| row.ticker.unwrap());
+        lines.collect::<Vec<_>>()
+    };
+
+    let orders = json!([
+        order("t-2", "SELL", "line-1", json!({})),
+        acme(),
+        order("t-2b", "BUY", "line-1", json!({"isin": LINE})),
+        order("t-3", "SELL", "line-2", json!({})),
+        other("t-4", "FR0019990001"),
+    ]);
+    let (status, answer) = push(&f.app, &f.key, &sold(orders.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(lines().await, ["ACME", "ACME", "ACME", LINE, LINE]);
+    // Filed under its own code until then, it keeps the name it had.
+    let joined = rows(&f.app, id).await;
+    assert!(joined.iter().any(|row| row.name.as_deref() == Some("Acme")));
+
+    let (_, again) = push(&f.app, &f.key, &sold(orders)).await;
+    let counts = &again["accounts"][0]["transactions"];
+    assert_eq!(counts["unchanged"], 5, "{again}");
+
+    // Two names for one position: each order keeps its own.
+    let mut quoted = other("t-7", "FR0019990001");
+    quoted["ticker"] = json!("NWE.PA");
+    let orders = json!([
+        other("t-5", "FR0019990001"),
+        other("t-6", "FR0019990002"),
+        quoted
+    ]);
+    push(&f.app, &f.key, &sold(orders)).await;
+    assert_eq!(lines().await[5..], [LINE, "FR0019990002", "NWE.PA"]);
+
+    // A purchase that is not sent again keeps its sale, whatever another order of the position states.
+    let mut quoted = other("t-9", LINE);
+    quoted["ticker"] = json!("NWE.PA");
+    let sale = order("t-8", "SELL", "line-2", json!({"isin": LINE}));
+    push(&f.app, &f.key, &sold(json!([sale, quoted]))).await;
+    assert_eq!(lines().await[8..], [LINE, "NWE.PA"]);
+}
+
+/// The member chose the merchant of a dividend: its source calls it a trade, then a dividend again.
+#[tokio::test]
+async fn a_merchant_chosen_by_hand_survives_a_type_corrected_twice() {
+    let f = fixture().await;
+    let dividend = || {
+        let paid = of_the_portfolio("d-1", "DIVIDEND", "40.00", "Payment", json!({}));
+        portfolio(json!([paid]))
+    };
+    let (row, _) = counted(&f, &dividend()).await;
+    picsou::db::query("UPDATE \"transaction\" SET merchant_label = 'My club' WHERE id = $1")
+        .bind(row.id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+
+    let bought = json!({"holdingId": "line-1", "quantity": "10", "unitPrice": "90"});
+    let bought = portfolio(json!([trade("d-1", "BUY", "-900.00", bought)]));
+    for body in [bought, dividend()] {
+        let (row, _) = counted(&f, &body).await;
+        assert_eq!(row.merchant_label.as_deref(), Some("My club"), "{body}");
+    }
+}
+
+/// The source corrects the type of an operation: nothing of the old type is left behind.
+#[tokio::test]
+async fn an_operation_that_becomes_a_trade_or_a_transfer_leaves_its_old_type() {
+    let f = fixture().await;
+    let line = json!({"holdingId": "line-1"});
+    let dividend = of_the_portfolio("d-1", "DIVIDEND", "500.00", "Payment", line);
+    let (_, paid) = counted(&f, &portfolio(json!([dividend]))).await;
+    assert_eq!(paid.3.as_deref(), Some(LINE));
+
+    // Cash paid in names no position.
+    let transfer = of_the_portfolio("d-1", "TRANSFER", "500.00", "Payment", json!({}));
+    let (row, moved) = counted(&f, &portfolio(json!([transfer]))).await;
+    let filed = Some("virement-interne".to_owned());
+    assert_eq!(moved, (None, false, filed.clone(), None));
+
+    // Its other leg, on the member's bank account.
+    let bank = accounts::insert(
+        &f.app.state.db,
+        &NewAccount::new(f.member_id, "Courant", AccountType::Checking),
+        epoch(),
+    )
+    .await
+    .unwrap();
+    let mut debit = NewTransaction::new(bank.id, row.date, "VIR MY CLUB", d("-500"));
+    debit.category_id = row.category_id;
+    transactions::insert(&f.app.state.db, &debit, epoch())
+        .await
+        .unwrap();
+
+    let extra = json!({"holdingId": "line-1", "quantity": "5", "unitPrice": "100"});
+    let sell = of_the_portfolio("d-1", "SELL", "500.00", "Payment", extra);
+    let (row, sold) = counted(&f, &portfolio(json!([sell]))).await;
+    assert_eq!(sold, (Some("SELL"), true, None, Some(LINE.to_owned())));
+    assert_eq!((row.merchant_label, row.merchant_brand_id), (None, None));
+    let freed = &rows(&f.app, bank.id).await[0];
+    assert_eq!(freed.category_id, None, "no counterpart any more");
+}
+
+#[tokio::test]
+async fn a_trade_outside_the_contract_names_its_field() {
+    let f = fixture().await;
+    let good = || {
+        trade(
+            "t-1",
+            "BUY",
+            "-900.00",
+            json!({"holdingId": "line-1", "quantity": "10", "unitPrice": "90"}),
+        )
+    };
+    let with = |field: &str, value: Value| {
+        let mut trade = good();
+        trade[field] = value;
+        portfolio(json!([trade]))
+    };
+    let without = |field: &str| {
+        let mut trade = good();
+        trade.as_object_mut().unwrap().remove(field);
+        portfolio(json!([trade]))
+    };
+    let path = "snapshot.accounts[0].transactions[0]";
+    let cases = [
+        (without("holdingId"), "holdingId", "required"),
+        (without("quantity"), "quantity", "required"),
+        (without("unitPrice"), "unitPrice", "required"),
+        (with("quantity", json!("0")), "quantity", "zero"),
+        (with("quantity", json!("-1")), "quantity", "greater than"),
+        (with("fees", json!("-1")), "fees", "greater than"),
+        (
+            with("amount", json!("900.00")),
+            "amount",
+            "negative on a BUY",
+        ),
+        (with("type", json!("SELL")), "amount", "positive on a SELL"),
+        (with("isin", json!("FR0019990002")), "isin", "position"),
+        (with("ticker", json!("NWE.PA")), "ticker", "position"),
+        (with("isin", json!("nope")), "isin", "12-character"),
+        // Neither a trade, nor what a position paid or cost, nor cash paid in or taken out.
+        (with("type", json!("OTHER")), "type", "BUY or SELL"),
+        (with("type", json!("INVESTMENT")), "type", "BUY or SELL"),
+        // A dividend carries no units: they are a trade's.
+        (with("type", json!("DIVIDEND")), "quantity", "BUY or SELL"),
+    ];
+    for (body, field, word) in cases {
+        let (status, answer) = push(&f.app, &f.key, &body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}: {answer}"
+        );
+        let message = answer["errors"][format!("{path}.{field}")]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(word), "{field}: {answer}");
+    }
+}
+
+/// One operation of the portfolio, a securities account, dated the 9th.
+fn of_the_portfolio(id: &str, kind: &str, amount: &str, description: &str, extra: Value) -> Value {
+    let mut operation = operation(id, "2026-01-09", amount, kind, description);
+    operation
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    operation
+}
+
+/// What a stored row says of how it counts: its type, whether it is out of the budget, its
+/// category, and the line it is filed under.
+type Counted = (Option<&'static str>, bool, Option<String>, Option<String>);
+
+/// Pushes the portfolio with one operation and answers how its row counts.
+async fn counted(f: &Fixture, body: &Value) -> (Transaction, Counted) {
+    let (status, answer) = push(&f.app, &f.key, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    let row = rows(&f.app, id).await.pop().unwrap();
+    let counted = (
+        row.tx_type.map(|kind| kind.as_str()),
+        row.budget_neutral,
+        slug(&f.app, &row).await,
+        row.ticker.clone(),
+    );
+    (row, counted)
+}
+
+const LINE: &str = "FR0019990001";
+
+#[tokio::test]
+async fn a_dividend_of_a_position_is_income_filed_under_its_line() {
+    let f = fixture().await;
+    let dividend = |extra: Value| {
+        let paid = of_the_portfolio("d-1", "DIVIDEND", "40.00", "Dividend Northwind", extra);
+        portfolio(json!([paid]))
+    };
+    let income = Some("revenus-capital".to_owned());
+
+    // Without its position: income all the same, under no line.
+    let (_, bare) = counted(&f, &dividend(json!({}))).await;
+    assert_eq!(bare, (Some("DIVIDEND"), false, income.clone(), None));
+
+    // Sent again with its position: corrected in place, under the position's own key and name.
+    let named = dividend(json!({"holdingId": "line-1"}));
+    let (row, counted_named) = counted(&f, &named).await;
+    assert_eq!(
+        counted_named,
+        (Some("DIVIDEND"), false, income, Some(LINE.to_owned()))
+    );
+    assert_eq!(row.name.as_deref(), Some("Northwind Energy"));
+    assert_eq!(
+        (row.quantity, row.price_per_unit, row.fees),
+        (None, None, None)
+    );
+
+    // Then without it again: an absent position erases nothing, and nothing is written.
+    let (_, answer) = push(&f.app, &f.key, &dividend(json!({}))).await;
+    assert_eq!(answer["accounts"][0]["transactions"]["unchanged"], 1);
+    let (row, _) = counted(&f, &named).await;
+    assert_eq!(row.ticker.as_deref(), Some(LINE));
+    // The position itself is the snapshot's: a dividend changes no line.
+    let lines: Vec<(String, rust_decimal::Decimal)> =
+        picsou::db::query_as("SELECT ticker, quantity FROM account_holding WHERE account_id = $1")
+            .bind(row.account_id)
+            .fetch_all(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(lines, vec![(LINE.to_owned(), d("10"))]);
+}
+
+#[tokio::test]
+async fn an_interest_of_a_position_is_income_even_once_the_position_is_gone() {
+    let f = fixture().await;
+    // Repaid since: the snapshot lists the position no more, the interest names it itself.
+    let interest = of_the_portfolio(
+        "i-1",
+        "INTEREST",
+        "12.00",
+        "Coupon",
+        json!({"holdingId": "line-0", "name": "Harbor Bond 2030"}),
+    );
+    let (row, (kind, neutral, category, line)) = counted(&f, &portfolio(json!([interest]))).await;
+    assert_eq!(
+        (kind, neutral, category.as_deref()),
+        (Some("INTEREST"), false, Some("revenus-capital"))
+    );
+    assert!(line.unwrap().starts_with("UNLISTED-"));
+    assert_eq!(row.name.as_deref(), Some("Harbor Bond 2030"));
+}
+
+#[tokio::test]
+async fn a_tax_of_a_securities_account_is_no_spending_of_the_household() {
+    let f = fixture().await;
+    let tax = || of_the_portfolio("x-1", "TAX", "-8.00", "Withholding", json!({}));
+    let (_, on_securities) = counted(&f, &portfolio(json!([tax()]))).await;
+    assert_eq!(
+        on_securities,
+        (Some("FEE"), true, Some("impots".to_owned()), None)
+    );
+
+    // Loans of a crowdfunding platform are no securities account: the tax it withholds is
+    // spending, as on its wallet.
+    let loans = envelope(json!([{
+        "id": "loans", "name": "My Club loans", "type": "CROWDFUNDING", "currency": "EUR",
+        "balance": "100.00",
+        "holdings": [{"id": "loan-1", "name": "Harbor Bond 2030", "quantity": "1",
+            "value": "100.00"}],
+        "transactions": [tax()],
+    }]));
+    let (_, on_loans) = counted(&f, &loans).await;
+    assert_eq!(
+        on_loans,
+        (Some("FEE"), false, Some("impots".to_owned()), None)
+    );
+}
+
+/// A bank row out of the budget for another reason (a copy of a PayPal purchase) stays out.
+#[tokio::test]
+async fn a_fee_left_out_of_a_cash_account_stays_out() {
+    let f = fixture().await;
+    let fee = || {
+        json!([operation(
+            "op-1",
+            "2026-01-12",
+            "-12.00",
+            "FEE",
+            "Account fee"
+        )])
+    };
+    let (id, _) = push_wallet(&f, fee()).await;
+    picsou::db::query("UPDATE \"transaction\" SET budget_neutral = true WHERE account_id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    push_wallet(&f, fee()).await;
+    assert!(rows(&f.app, id).await[0].budget_neutral);
+}
+
+/// The source corrects the type of the account: what it charged counts as on the new one, sent again
+/// or not.
+#[tokio::test]
+async fn a_tax_and_a_fee_follow_the_type_of_their_account() {
+    let f = fixture().await;
+    let account = |kind: &str, operations: Value| {
+        envelope(json!([{
+            "id": "loans", "name": "My Club loans", "type": kind, "currency": "EUR",
+            "balance": "100.00",
+            "holdings": [{"id": "loan-1", "name": "Harbor Bond 2030", "quantity": "1",
+                "value": "100.00"}],
+            "transactions": operations,
+        }]))
+    };
+    let charges = json!([
+        of_the_portfolio("x-1", "TAX", "-8.00", "Withholding", json!({})),
+        of_the_portfolio("f-1", "FEE", "-3.00", "Custody fee", json!({})),
+    ]);
+    for (kind, operations, neutral) in [
+        ("BROKERAGE", charges.clone(), true),
+        ("CROWDFUNDING", charges, false),
+        ("BROKERAGE", json!([]), true),
+    ] {
+        let (status, answer) = push(&f.app, &f.key, &account(kind, operations)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+        let out: Vec<bool> = rows(&f.app, id)
+            .await
+            .iter()
+            .map(|row| row.budget_neutral)
+            .collect();
+        assert_eq!(out, [neutral, neutral], "{kind}");
+    }
+
+    // The member corrects the type first, then the source does.
+    picsou::db::query("UPDATE account SET type = 'CROWDFUNDING' WHERE name = 'My Club loans'")
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    let (status, answer) = push(&f.app, &f.key, &account("CROWDFUNDING", json!([]))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    assert!(rows(&f.app, id).await.iter().all(|row| !row.budget_neutral));
+}
+
+#[tokio::test]
+async fn a_fee_of_a_securities_account_is_no_spending_of_the_household() {
+    let f = fixture().await;
+    let fee = of_the_portfolio(
+        "f-1",
+        "FEE",
+        "-3.00",
+        "Custody fee",
+        json!({"holdingId": "line-1"}),
+    );
+    let (_, counted_fee) = counted(&f, &portfolio(json!([fee]))).await;
+    assert_eq!(
+        counted_fee,
+        (Some("FEE"), true, None, Some(LINE.to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn cash_paid_into_an_account_that_holds_positions_is_a_transfer() {
+    let f = fixture().await;
+    let paid_in = of_the_portfolio("v-1", "TRANSFER", "500.00", "Payment in", json!({}));
+    let (row, counted_transfer) = counted(&f, &portfolio(json!([paid_in]))).await;
+    // Untyped and in the budget, so pairing can find its other leg on the bank account.
+    assert_eq!(
+        counted_transfer,
+        (None, false, Some("virement-interne".to_owned()), None)
+    );
+    // The balance is the snapshot's: the day's point is not moved by the cash paid in.
+    assert_eq!(points(&f.app, row.account_id).await.len(), 1);
+    assert_eq!(points(&f.app, row.account_id).await[0].0, d("1000"));
+}
+
+#[tokio::test]
+async fn what_a_position_paid_outside_the_contract_names_its_field() {
+    let f = fixture().await;
+    let dividend = |extra: Value| {
+        let paid = of_the_portfolio("d-1", "DIVIDEND", "40.00", "Dividend Northwind", extra);
+        portfolio(json!([paid]))
+    };
+    let transfer = of_the_portfolio(
+        "v-1",
+        "TRANSFER",
+        "500.00",
+        "Payment in",
+        json!({"holdingId": "line-1"}),
+    );
+    let mut on_a_wallet = operation("d-1", "2026-01-09", "40.00", "DIVIDEND", "Dividend");
+    on_a_wallet["holdingId"] = json!("line-1");
+    let cases = [
+        // What the instrument is, is said of a position.
+        (dividend(json!({"isin": LINE})), "isin", "with holdingId"),
+        (
+            dividend(json!({"name": "Northwind Energy"})),
+            "name",
+            "with holdingId",
+        ),
+        (
+            dividend(json!({"holdingId": "line-1", "isin": "FR0019990002"})),
+            "isin",
+            "position",
+        ),
+        (
+            dividend(json!({"holdingId": "line 1"})),
+            "holdingId",
+            "letters",
+        ),
+        (
+            dividend(json!({"holdingId": "line-1", "fees": "1"})),
+            "fees",
+            "BUY or SELL",
+        ),
+        // Cash paid in is no position's.
+        (portfolio(json!([transfer])), "holdingId", "paid or cost"),
+        // A cash account holds no position to name.
+        (wallet(json!([on_a_wallet])), "holdingId", "holds positions"),
+    ];
+    for (body, field, word) in cases {
+        let (status, answer) = push(&f.app, &f.key, &body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}: {answer}"
+        );
+        let message = answer["errors"][format!("snapshot.accounts[0].transactions[0].{field}")]
+            .as_str()
+            .unwrap_or_default();
         assert!(message.contains(word), "{field}: {answer}");
     }
 }
