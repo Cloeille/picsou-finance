@@ -387,9 +387,16 @@ impl Account {
     /// An account the member converted to a type no bank connector feeds, an SCPI or a peer loan
     /// (`PUT /api/accounts/{id}` makes it manual): theirs from then on, whatever its bank lists.
     /// `is_manual` alone does not tell: accounts synced for years can carry it from versions whose
-    /// form sent it, and skipping those would freeze them.
+    /// form sent it, and skipping those would freeze them. Groupama postdates that form.
+    /// Its manual flag stays authoritative even after a second category change.
     pub fn is_kept_by_hand(&self) -> bool {
-        self.is_manual && matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
+        self.is_manual
+            && (matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
+                || self
+                    .external_account_id
+                    .as_deref()
+                    .and_then(super::providers::groupama_login)
+                    .is_some())
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).

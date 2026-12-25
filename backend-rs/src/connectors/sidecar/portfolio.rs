@@ -117,7 +117,7 @@ pub async fn upsert_account(
     data: &PortfolioAccount<'_>,
     synced_at: DateTime<Utc>,
 ) -> JobResult<Option<Account>> {
-    match accounts::find_by_external_id_and_member(&mut *conn, data.external_id, member_id).await? {
+    match accounts::lock_by_external_id_and_member(&mut *conn, data.external_id, member_id).await? {
         Some(account) if accounts::kept_by_hand(&account, data.provider) => Ok(None),
         Some(account) => Ok(Some(refresh(state, conn, account, data, synced_at).await?)),
         None => {

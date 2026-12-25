@@ -59,7 +59,9 @@ through the provider valuation. A percentage alone leaves the gain unknown.
 The form, API and MCP block unit edits and fund deletion on imported plans.
 Only a complete statement can remove a fund. This preserves the reported gain
 and the invested amount in daily history.
-Manual portfolios with the same provider name remain editable.
+Manual portfolios with the same provider name remain editable. A plan converted
+to manual management keeps that choice through later category changes. A waiting
+import rechecks ownership under the account lock before writing its statement.
 
 A member can retain accounts from several Groupama customer numbers. Only
 the latest login refreshes. The [account key](../decisions/2026-12-24-groupama-session-and-plan-identity.md)
