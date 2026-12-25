@@ -16,6 +16,11 @@ and retirement savings (`/fr/epargnants/espace-client/tableau-de-bord/`); the lo
 tells a logged-in page is the one with class `ei_tpl_ident_logout`. The page header no longer
 shows the employer and the saver number.
 
+Some savers are still served the former space: the site redirects the new situation address to
+`/epargne-salariale/fr/epargnants/tableau-de-bord/`. The connector then reads
+`mon-epargne/situation-financiere-detaillee/index.html` under that former space, whose plan tables
+are the same. The employer is only read from the new dashboard, so these accounts may carry none.
+
 ## How it works
 
 ### Connector (`backend-rs/src/native_sidecars/cmes.rs`)

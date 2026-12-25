@@ -454,6 +454,13 @@
       "amountInvalid": "Saisissez un montant positif ou nul.",
       "rateInvalid": "Saisissez un taux entre 0 et 100.",
       "scpiInEuros": "Une SCPI se suit en euros."
+    },
+    "historyGaps": {
+      "title": "Courbe incomplète : des titres sans cours",
+      "description": "Un jour où un titre détenu n'a pas de cours n'est pas tracé, pour ne jamais afficher un total faux : la courbe ne démarre, ou ne reprend, qu'ensuite. Aucun montant n'est estimé.",
+      "line": "{{name}} : sans cours du {{from}} au {{to}}",
+      "help": "Si un titre coté a le même cours (une autre ligne de la même action), indiquez-le : l'historique est recalculé aussitôt.",
+      "settled": "Il n'y a plus de longue période sans cours à signaler. Un jour où un titre détenu n'a pas de cours reste vide. Vous pouvez encore modifier ou retirer le cours suivi ci-dessous."
     }
   },
   "analysis": {

@@ -1,6 +1,8 @@
 //! Minimal Linxea connector plumbing (#1134): status read, startup recovery of interrupted
-//! sync jobs, and the scheduler entry point. Login, sync execution, and disconnect routes land in
-//! the follow-up connector pull request.
+//! sync jobs, and the scheduler entry point. Contract validation and persistence (`write`) land
+//! here; login, sync execution, and disconnect routes follow in the next pull request.
+
+pub mod write;
 
 use axum::Json as AxumJson;
 use axum::extract::State;

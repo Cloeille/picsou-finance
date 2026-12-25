@@ -1094,6 +1094,7 @@ handlers.set(key('GET', '/accounts/2/realized-pnl'), () => ({
     { ticker: 'TSLA', name: 'Tesla Inc.', date: '2024-09-02', quantity: 3, avgCost: 250.5, proceeds: 660, realized: -91.5 },
   ],
 }))
+handlers.set(key('GET', '/accounts/:id/history-gaps'), () => [])
 handlers.set(key('GET', '/accounts/:id/realized-pnl'), () => ({
   currency: 'EUR', realizedTotal: 0, byTicker: [], lots: [],
 }))

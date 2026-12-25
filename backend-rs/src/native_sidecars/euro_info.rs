@@ -500,6 +500,16 @@ impl EuroInfoClient {
         path: &str,
         label: &str,
     ) -> Result<String, NativeSidecarError> {
+        Ok(self.fetch_http_page(client, path, label).await?.text)
+    }
+
+    /// [`Self::fetch_page`], with the address the site's redirects ended on.
+    pub async fn fetch_http_page(
+        &self,
+        client: &reqwest::Client,
+        path: &str,
+        label: &str,
+    ) -> Result<HttpPage, NativeSidecarError> {
         let url = self.base_url.join(path).map_err(|_| {
             NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
         })?;
@@ -542,7 +552,7 @@ impl EuroInfoClient {
                 UpstreamError::new("SESSION_EXPIRED", "Session expired").into_sidecar_error()
             );
         }
-        Ok(page.text)
+        Ok(page)
     }
 
     // ─── Login endpoints ────────────────────────────────────────────────────

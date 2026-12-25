@@ -698,6 +698,7 @@ pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
     router
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(fallback)
+        .layer(from_fn(crate::market::page_prices::bound_page_reads))
         .layer(from_fn(finish_login_completions))
         .layer(from_fn_with_state(security, crate::auth::layer::secure))
         .layer(from_fn_with_state(state.clone(), setup_gate))
