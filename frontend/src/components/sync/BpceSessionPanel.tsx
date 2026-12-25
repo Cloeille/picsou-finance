@@ -272,7 +272,9 @@ export function BpceSessionPanel({
   const unsupportedCount = status.data?.unsupported.length ?? 0
   // A login is told apart from the connections that were already there by the list read before it
   // started. Without that read (status or list pending or failed) nothing may be sent to the bank.
-  const connectionsRead = Array.isArray(sessions.data)
+  // The rows shown may predate the latest status read (a login or a removal since): only a list
+  // read after it is a baseline.
+  const connectionsRead = sessions.isCurrent
   const baselineMissing = status.data === undefined || (sessionsEnabled && !connectionsRead)
   // Independent of the aggregate error: a FAILED status read fine next to a failed list read has
   // no retry of its own, and the sign-in stays closed until the list is read.

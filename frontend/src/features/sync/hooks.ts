@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
@@ -356,9 +356,23 @@ interface ConnectionSync {
 }
 
 /**
+ * The connection list, with whether it was read after the latest status read (`isCurrent`) and
+ * whether a read after it is still owed (`readPending`: not started yet or in flight, and not
+ * failed since).
+ */
+export type BpceSessionsResult<T> = UseQueryResult<T[]> & { isCurrent: boolean, readPending: boolean }
+
+/**
  * One status per BPCE connection, read again each time the provider's status is (`statusReadAt`
  * is its `dataUpdatedAt`), so a row's badge follows the status poll even when the aggregate
- * does not move. Nested under the status key, so invalidating the status refreshes it too.
+ * does not move. One query per provider, whatever the status read: a status poll never drops a
+ * list request in flight (a slower list would otherwise never answer), it only asks for another
+ * read once that request is over. Nested under the status key, so invalidating the status
+ * refreshes it too.
+ *
+ * `isCurrent` says the rows were read after the latest status read, which is what a login
+ * baseline needs. A disabled list shows no rows: the cached ones may be those a final removal
+ * just deleted.
  *
  * The aggregate status stays FAILED while one connection is failed, so it never reports the
  * others' completed syncs: the account views are refreshed from each connection's own
@@ -372,16 +386,19 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
   listSessions: ((timeoutMs?: number) => Promise<T[]>) | undefined,
   statusReadAt: number,
   enabled: boolean,
-): UseQueryResult<T[]> {
+): BpceSessionsResult<T> {
   const queryClient = useQueryClient()
+  const active = enabled && listSessions !== undefined
   const query = useQuery({
-    queryKey: [...entryOf(id).queryKey, 'sessions', statusReadAt],
+    queryKey: [...entryOf(id).queryKey, 'sessions'],
     queryFn: () => (listSessions ? listSessions() : Promise.resolve([] as T[])),
-    enabled: enabled && listSessions !== undefined,
-    // A disabled list shows nothing: the rows kept from the previous key would be the ones a
-    // final removal just deleted, and the old key's late answer never reaches the new one.
-    placeholderData: enabled ? keepPreviousData : undefined,
+    enabled: active,
   })
+  const { refetch, isFetching, dataUpdatedAt, errorUpdatedAt } = query
+  const readPending = active && Math.max(dataUpdatedAt, errorUpdatedAt) < statusReadAt
+  useEffect(() => {
+    if (readPending && !isFetching) void refetch({ cancelRefetch: false })
+  }, [readPending, isFetching, refetch])
   const seenRef = useRef<{ provider: SidecarProviderId; rows: Map<number, ConnectionSync> } | null>(null)
 
   useEffect(() => {
@@ -407,7 +424,12 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
     if (completed) for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
   }, [id, query.data, queryClient])
 
-  return query
+  return {
+    ...query,
+    data: active ? query.data : undefined,
+    isCurrent: active && Array.isArray(query.data) && dataUpdatedAt >= statusReadAt,
+    readPending,
+  } as BpceSessionsResult<T>
 }
 
 /** Disconnects one BPCE connection by its id; the others stay. */

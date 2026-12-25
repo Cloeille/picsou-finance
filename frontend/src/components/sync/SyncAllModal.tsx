@@ -302,7 +302,7 @@ function useSidecarRow(
     failureCode: unavailable ? extractTypedErrorCode(error)
       : failed ? sanitizeConnectorErrorCode(data.lastSyncError) : undefined,
     running: isJobRunning(data?.syncStatus),
-    readingConnections: listConnections !== undefined && connections.isFetching,
+    readingConnections: listConnections !== undefined && (connections.isFetching || connections.readPending),
     healthyConnection: Array.isArray(connections.data) && connections.data.some(isSyncableConnection),
     syncSidecar: mutate,
   }

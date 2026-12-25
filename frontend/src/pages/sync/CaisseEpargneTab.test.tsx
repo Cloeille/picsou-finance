@@ -1136,6 +1136,39 @@ describe('CaisseEpargneTab', () => {
         expect(apiPost).not.toHaveBeenCalled()
       })
 
+      it('does not take the list of an earlier status read as the baseline while the list is read again', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        let listRequests = 0
+        let answerList: (rows: unknown[]) => void = () => undefined
+        apiGet.mockImplementation((url: string) => {
+          if (!url.endsWith('/sessions')) return Promise.resolve({ data: aggregate })
+          listRequests += 1
+          return listRequests === 1
+            ? Promise.resolve({ data: [KNOWN] })
+            : new Promise((resolve) => {
+                answerList = (list) => resolve({ data: list })
+              })
+        })
+        renderTab()
+        const connect = await openAddForm()
+        await waitFor(() => expect(connect).not.toHaveAttribute('aria-disabled', 'true'))
+
+        // The status is read again: the rows already shown date from before that read.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(30_000)
+        })
+        await waitFor(() => expect(listRequests).toBe(2))
+        expect(connect).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.submit(connect.closest('form')!)
+        await act(async () => {})
+        expect(apiPost).not.toHaveBeenCalled()
+
+        await act(async () => {
+          answerList([KNOWN])
+        })
+        await waitFor(() => expect(connect).not.toHaveAttribute('aria-disabled', 'true'))
+      })
+
       it('offers a retry when the list could not be read, and starts the login only after it was', async () => {
         let listing: 'failing' | 'working' = 'failing'
         apiGet.mockImplementation((url: string) => {

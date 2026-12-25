@@ -305,11 +305,13 @@ describe("useBpceSessions", () => {
     const listSessions = vi.fn(async () => rows)
     const { result, rerender } = renderHook(
       ({ readAt }) => useBpceSessions("caisseEpargne", listSessions, readAt, true),
-      { wrapper, initialProps: { readAt: 1 } },
+      { wrapper, initialProps: { readAt: Date.now() } },
     )
-    const read = async (next: ReturnType<typeof connection>[], readAt: number) => {
+    const read = async (next: ReturnType<typeof connection>[]) => {
       rows = next
-      rerender({ readAt })
+      // A status read stamped after the list that was last read.
+      await new Promise(resolve => setTimeout(resolve, 5))
+      rerender({ readAt: Date.now() })
       await waitFor(() => expect(result.current.data).toEqual(next))
     }
     const invalidated = () => ACCOUNT_KEYS.map(key => client.getQueryState(key)?.isInvalidated)
@@ -325,30 +327,50 @@ describe("useBpceSessions", () => {
     expect(invalidated()).toEqual([false, false])
 
     // The aggregate stays FAILED, so only the per-connection answer shows the completion.
-    await read([connection(1, "SUCCESS", "2026-10-02T10:00:00Z"), connection(2, "FAILED", "2026-10-01T10:00:00Z")], 2)
+    await read([connection(1, "SUCCESS", "2026-10-02T10:00:00Z"), connection(2, "FAILED", "2026-10-01T10:00:00Z")])
 
     await waitFor(() => expect(invalidated()).toEqual([true, true]))
   })
 
   it("does not refresh for a sync that was already complete when the list was first read", async () => {
     const { read, invalidated } = await setup([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")])
-    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")], 2)
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")])
 
     expect(invalidated()).toEqual([false, false])
   })
 
   it("refreshes for a connection added after the first read and for a newer completion of a known one", async () => {
     const { read, invalidated } = await setup([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")])
-    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "RUNNING", null)], 2)
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "RUNNING", null)])
     expect(invalidated()).toEqual([false, false])
 
-    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "SUCCESS", "2026-10-02T10:00:00Z")], 3)
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "SUCCESS", "2026-10-02T10:00:00Z")])
     await waitFor(() => expect(invalidated()).toEqual([true, true]))
+  })
+
+  it("keeps the list request in flight when the status is read again, and populates from it", async () => {
+    const { client, wrapper } = createHarness()
+    const answers: Array<(rows: ReturnType<typeof connection>[]) => void> = []
+    const listSessions = vi.fn(() => new Promise<ReturnType<typeof connection>[]>(resolve => { answers.push(resolve) }))
+    const start = Date.now()
+    const { result, rerender } = renderHook(
+      ({ readAt }) => useBpceSessions("caisseEpargne", listSessions, readAt, true),
+      { wrapper, initialProps: { readAt: start } },
+    )
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1))
+
+    // Two more status polls land before the list answers: none may drop the request.
+    rerender({ readAt: start + 1 })
+    rerender({ readAt: start + 2 })
+    await act(async () => { answers[0]([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")]) })
+
+    await waitFor(() => expect(result.current.data).toEqual([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")]))
+    expect(client.getQueryCache().findAll({ queryKey: ["sync", "caisse-epargne", "sessions"] })).toHaveLength(1)
   })
 
   it("does not refresh for a connection that fails", async () => {
     const { read, invalidated } = await setup([connection(1, "RUNNING", null)])
-    await read([connection(1, "FAILED", "2026-10-02T10:00:00Z")], 2)
+    await read([connection(1, "FAILED", "2026-10-02T10:00:00Z")])
 
     expect(invalidated()).toEqual([false, false])
   })
