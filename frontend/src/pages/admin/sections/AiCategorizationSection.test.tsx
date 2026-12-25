@@ -368,24 +368,20 @@ describe('AiCategorizationSection', () => {
     expect(screen.queryByText(/admin\.ai\.summaryAddress/)).not.toBeInTheDocument()
   })
 
-  it('clicking Test on the summary card calls testAi.mutate with saved values', () => {
-    render(
-      <AiCategorizationSection
-        settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic', model: 'claude-haiku-4-5', apiKeyPresent: true }}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'admin.ai.test' }))
-    expect(state.testAiMutate).toHaveBeenCalledWith({
-      provider: 'anthropic',
-      model: 'claude-haiku-4-5',
-      baseUrl: '',
-      apiKey: '',
-    })
+  it('offers the connection test in the dialog only, not on the summary card', () => {
+    state.testAiData = { ok: true, message: 'Connected.' }
+    render(<AiCategorizationSection settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic', apiKeyPresent: true }} />)
+    expect(screen.queryByRole('button', { name: 'admin.ai.test' })).not.toBeInTheDocument()
+    expect(screen.queryByText('admin.ai.testOk')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    expect(screen.getByRole('button', { name: 'admin.ai.test' })).toBeInTheDocument()
   })
 
   it('renders the success message when testAi returns ok: true', () => {
     state.testAiData = { ok: true, message: 'Connected.' }
     render(<AiCategorizationSection settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     expect(screen.getByText('admin.ai.testOk')).toBeInTheDocument()
     // The server's English sentence stays out of a translated page.
     expect(screen.queryByText('Connected.')).not.toBeInTheDocument()
@@ -394,6 +390,7 @@ describe('AiCategorizationSection', () => {
   it('renders an error alert when testAi returns ok: false', () => {
     state.testAiData = { ok: false, message: 'Invalid API key.' }
     render(<AiCategorizationSection settings={{ ...DEFAULT_SETTINGS, provider: 'anthropic' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
     // Scoped to the outcome: Astryx keeps a page-wide live region of its own between tests.
     const alert = screen.getByText('Invalid API key.').closest('[role="alert"]')
     expect(alert).toHaveTextContent('admin.ai.testFailed')

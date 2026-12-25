@@ -114,14 +114,13 @@ function TestOutcome({ data, error }: { data: AiTestResult | undefined; error: u
 
 /**
  * Administration → AI and categorisation: the optional service that sorts what the rules leave
- * uncategorised. A summary of the saved service with its test, edit and removal, or a line saying
- * there is none; choosing or editing one happens in a dialog.
+ * uncategorised. A summary of the saved service with its edit and removal, or a line saying there
+ * is none; choosing, editing or testing one happens in a dialog.
  */
 export function AiCategorizationSection({ settings }: { settings: AdminAiSettings }) {
   const { t } = useTranslation()
   const providerLabel = useProviderLabel()
   const update = useUpdateAi()
-  const testAi = useTestAi()
   const [formOpen, setFormOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
 
@@ -133,11 +132,6 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
   const customAddress =
     settings.baseUrl && settings.baseUrl !== defaultBaseUrlFor(savedSpec, desktopMode) ? settings.baseUrl : ''
 
-  function openForm() {
-    testAi.reset?.()
-    setFormOpen(true)
-  }
-
   async function removeProvider() {
     try {
       await update.mutateAsync({ provider: 'none', model: '', baseUrl: '', apiKey: '', maxConcurrency: 4 })
@@ -145,7 +139,6 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
       // The confirmation stays open on the error it shows.
       return
     }
-    testAi.reset?.()
     setConfirmRemove(false)
     toast.success(t('admin.ai.removed'))
   }
@@ -163,7 +156,7 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
               icon={<Icon icon={Plus} />}
               className="picsou-touch-hit"
               label={t('admin.ai.addProvider')}
-              onClick={openForm}
+              onClick={() => setFormOpen(true)}
             />
           )
         }
@@ -172,58 +165,42 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
       {!isConfigured ? (
         <Text type="supporting" color="secondary">{t('admin.ai.empty')}</Text>
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Text weight="medium">{providerLabel(settings.provider)}</Text>
-                <Badge variant="success" label={t('admin.ai.statusActive')} />
-              </div>
-              {displayedModel && (
-                <Text type="supporting" color="secondary" className="break-all">
-                  {t('admin.ai.summaryModel', { model: displayedModel })}
-                </Text>
-              )}
-              {customAddress && (
-                <Text type="supporting" color="secondary" className="break-all">
-                  {t('admin.ai.summaryAddress', { address: customAddress })}
-                </Text>
-              )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Text weight="medium">{providerLabel(settings.provider)}</Text>
+              <Badge variant="success" label={t('admin.ai.statusActive')} />
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                className="picsou-touch-hit"
-                label={t('admin.ai.test')}
-                isLoading={testAi.isPending}
-                onClick={() =>
-                  testAi.mutate({ provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl, apiKey: '' })
-                }
-              />
-              {/* Kept together so the bin never wraps onto a line of its own on a phone. */}
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<Icon icon={PencilSimple} />}
-                  className="picsou-touch-hit"
-                  label={t('common.edit')}
-                  onClick={openForm}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  isIconOnly
-                  icon={<Icon icon={Trash} />}
-                  className="picsou-touch-hit"
-                  label={t('admin.ai.removeProvider')}
-                  onClick={() => setConfirmRemove(true)}
-                />
-              </div>
-            </div>
+            {displayedModel && (
+              <Text type="supporting" color="secondary" className="break-all">
+                {t('admin.ai.summaryModel', { model: displayedModel })}
+              </Text>
+            )}
+            {customAddress && (
+              <Text type="supporting" color="secondary" className="break-all">
+                {t('admin.ai.summaryAddress', { address: customAddress })}
+              </Text>
+            )}
           </div>
-          <TestOutcome data={testAi.data} error={testAi.isError ? testAi.error : null} />
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Icon icon={PencilSimple} />}
+              className="picsou-touch-hit"
+              label={t('common.edit')}
+              onClick={() => setFormOpen(true)}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              icon={<Icon icon={Trash} />}
+              className="picsou-touch-hit"
+              label={t('admin.ai.removeProvider')}
+              onClick={() => setConfirmRemove(true)}
+            />
+          </div>
         </div>
       )}
 
