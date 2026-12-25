@@ -25,7 +25,7 @@ the help does not carry:
   `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.
 - `make test-backend` needs PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust
   authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`.
-- `make test-e2e` starts its own Vite: stop `make dev` first (port 5173).
+- `make test-e2e` starts its own Vite: stop `make dev` (port 5173) and any `vite preview` (port 4173) first.
 - After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
   (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
@@ -116,8 +116,9 @@ Documentation lives in `docs/` and is written in **English**:
      notes. Publishing the GitHub Release starts the desktop installers workflow.
 - **Channels.** A release is the stable channel (`latest` and `stable`), about one every week or two. Between
   releases, publish a nightly when `main` has something worth trying: Actions > **Publish nightly** >
-  **Run workflow** points `nightly` at the newest green commit of `main`. It creates no tag, no GitHub Release and
-  no desktop installer ([why](docs/decisions/2026-12-23-stable-and-nightly-channels.md)).
+  **Run workflow** points `nightly` at the newest green commit of `main`, then builds the desktop app from it
+  (about 30 minutes) into the `nightly` prerelease. Stable installs are never offered it
+  ([why](docs/decisions/2026-12-23-stable-and-nightly-channels.md)).
 - **Maintenance branches (`release/x.y`).** Cut from a release tag only for a security or
   data-loss fix to an already published version. A maintenance branch never contains a migration
   (a fix that needs one ships forward from `main`), and its GitHub Release is not marked latest

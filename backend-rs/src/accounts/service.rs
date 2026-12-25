@@ -420,27 +420,45 @@ pub async fn create(
     account.current_balance = opening;
 
     let ctx = snapshot_ctx(&state);
+    let statement = account.opens_with_a_statement();
     if account.current_balance > Decimal::ZERO
-        || (account.account_type == AccountType::CreditCard && !account.current_balance.is_zero())
+        || (!account.current_balance.is_zero()
+            && (statement || account.account_type == AccountType::CreditCard))
     {
-        let invested =
-            valuation::invested_amount(&mut tx.as_handle(), ctx.prices, &account, ctx.today)
-                .await?;
         let eur = ctx
             .prices
-            .to_eur(
-                Some(account.current_balance),
+            .to_eur_if_known(
+                account.current_balance,
                 &account.currency,
                 account.ticker.as_deref(),
                 ctx.today,
             )
             .await;
-        snapshots::insert(
-            &mut tx,
-            &NewSnapshot::derived(account.id, ctx.today, eur, invested),
-            ctx.now,
-        )
-        .await?;
+        match eur {
+            Some(eur) => {
+                let invested = valuation::invested_amount(
+                    &mut tx.as_handle(),
+                    ctx.prices,
+                    &account,
+                    ctx.today,
+                )
+                .await?;
+                let first = snapshots::insert(
+                    &mut tx,
+                    &NewSnapshot::derived(account.id, ctx.today, eur, invested),
+                    ctx.now,
+                )
+                .await?;
+                if statement {
+                    mark_manual(&mut tx.as_handle(), first.id, opening, account.created_at).await?;
+                    snapshots::mark_opening(&mut tx, first.id).await?;
+                }
+            }
+            // Lost, the next transaction would replace the balance: better typed again later.
+            None if statement => return Err(no_rate(&account)),
+            // Valued every day: the daily job writes its first point once there is a rate.
+            None => {}
+        }
     }
     let response = to_response(
         &mut tx.as_handle(),
@@ -514,9 +532,10 @@ pub async fn update(
 
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     let name_changed = req.name() != account.name;
     let previous_type = account.account_type;
+    let had_a_statement = account.opens_with_a_statement();
     let previous_currency = account.currency.clone();
     if previous_type != AccountType::Scpi
         && kind == AccountType::Scpi
@@ -541,10 +560,9 @@ pub async fn update(
     if account.is_manual {
         match account.provider.as_deref().filter(|p| !p.trim().is_empty()) {
             None => account.logo_url = None,
+            // Same bank as `existing`: keep its logo, as a save this one waited for may have changed both.
             Some(_) => {
-                if let Some(logo_url) = resolved_logo {
-                    account.logo_url = logo_url;
-                }
+                account.logo_url = resolved_logo.unwrap_or_else(|| existing.logo_url.clone());
             }
         }
     }
@@ -610,6 +628,16 @@ pub async fn update(
     if redraw || taken_over {
         purchase_history::forget(&mut tx.as_handle(), account.id).await?;
     }
+    if redraw {
+        refit_opening(
+            &mut tx.as_handle(),
+            &ctx,
+            &account,
+            previous_type,
+            &previous_currency,
+        )
+        .await?;
+    }
     if taken_over {
         account.is_manual = true;
         // Detach the requisition so deleting the last remaining synced sibling removes it;
@@ -626,20 +654,40 @@ pub async fn update(
     {
         let old = account.current_balance;
         let new_balance = signed_balance(account.account_type, typed);
-        account.current_balance = new_balance;
-        // Only a figure that changed is a statement: the form resends the balance it opened with.
-        if new_balance != old {
-            let snap = valuation::upsert_snapshot_from_native(
-                &mut tx.as_handle(),
-                &ctx,
-                &account,
-                new_balance,
-                ctx.today,
-            )
-            .await?;
+        // Only a figure that changed is a statement: the form resends the balance it opened with,
+        // which an entry this save waited for may have moved since.
+        let resent = new_balance == existing.current_balance;
+        if !resent {
+            account.current_balance = new_balance;
+        }
+        // Until now its balance was a valuation or followed a schedule: no statement holds it.
+        let first_statement = account.opens_with_a_statement()
+            && !had_a_statement
+            && !taken_over
+            && !account.current_balance.is_zero();
+        if (!resent && new_balance != old) || first_statement {
+            let balance = account.current_balance;
             if account.account_type.is_ledger() {
                 // A typed balance on a manual ledger is a statement about today (issue #543).
-                mark_manual(&mut tx.as_handle(), snap.id, new_balance, ctx.now).await?;
+                require_rate(&ctx, &account).await?;
+                let snap = valuation::upsert_snapshot_from_native(
+                    &mut tx.as_handle(),
+                    &ctx,
+                    &account,
+                    balance,
+                    ctx.today,
+                )
+                .await?;
+                mark_typed(&mut tx.as_handle(), snap.id, balance, ctx.now).await?;
+            } else {
+                valuation::upsert_synced_snapshot(
+                    &mut tx.as_handle(),
+                    &ctx,
+                    &account,
+                    balance,
+                    ctx.today,
+                )
+                .await?;
             }
         }
     }
@@ -677,8 +725,8 @@ pub async fn update(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -715,6 +763,31 @@ pub async fn update(
     Ok(axum::Json(response))
 }
 
+/// How far a rate moves in the few days between a card's last point and its take-over: 1%.
+const RATE_MOVE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+
+/// Whether the balance counts the rows synced after `point`. The bank may list a card without a
+/// balance, and only a card: the stored one is still the point's then, instead of that plus the
+/// rows. The nearer of the two tells, as the rate has moved since the point. Rows no bigger than such
+/// a move cannot tell: they are added, as the bank that lists a card without a balance leaves them out.
+async fn balance_counts(
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    point: &BalanceSnapshot,
+    rows: &[(String, Decimal)],
+) -> AppResult<bool> {
+    if account.account_type != AccountType::CreditCard {
+        return Ok(true);
+    }
+    let before =
+        manual_ledger::to_native_or_fail(ctx.prices, point.balance, &account.currency).await?;
+    let booked =
+        manual_ledger::sum_in_account_currency(rows, &account.currency, ctx.prices).await?;
+    let gap = |figure: Decimal| (account.current_balance - figure).abs();
+    let is_the_rate = gap(before) <= before.abs() * RATE_MOVE;
+    Ok(!is_the_rate && gap(before + booked) < gap(before))
+}
+
 /// Turns what the bank reported into statements, so the rebuild of a manual ledger neither
 /// deletes nor contradicts them. The anchor is the first day of the newest run of equal
 /// snapshots: the daily job copies a balance the bank stopped refreshing (a livret Enable Banking
@@ -733,7 +806,23 @@ async fn take_over_synced_history(
         .into_iter()
         .filter(|s| s.date <= ctx.today)
         .collect();
-    let (anchor_id, anchor_date, entered_at) = match history.last() {
+    // Without a EUR rate the last sync left no point. The rows it stored are in the balance it
+    // brought, and a statement on an older point would add them again.
+    let last_synced_on = account
+        .last_synced_at
+        .map(|at| at.with_timezone(&zone).date_naive());
+    let mut recorded = history.last();
+    if let (Some(latest), Some(synced_on)) = (recorded, last_synced_on)
+        && !account.currency.eq_ignore_ascii_case("EUR")
+        && latest.date < synced_on
+    {
+        let rows =
+            transactions::sum_synced_after(&mut *conn, account.id, latest.created_at).await?;
+        if !rows.is_empty() && balance_counts(ctx, account, latest, &rows).await? {
+            recorded = None;
+        }
+    }
+    let (anchor_id, anchor_date, typed_at) = match recorded {
         Some(latest) => {
             // ponytail: compares EUR values, so a foreign-currency account anchors on the newest
             // day its rate moved; compare native figures if such accounts need the older anchor.
@@ -743,28 +832,39 @@ async fn take_over_synced_history(
                 .take_while(|s| s.balance == latest.balance)
                 .last()
                 .unwrap_or(latest);
-            (
-                anchor.id,
-                anchor.date,
-                anchor.statement_entered_at.unwrap_or(anchor.created_at),
-            )
+            (anchor.id, anchor.date, anchor.statement_entered_at)
         }
-        None if balance.is_zero() => return Ok(()),
+        None if history.is_empty() && balance.is_zero() => return Ok(()),
         None => {
             let anchored_at = account.last_synced_at.unwrap_or(account.created_at);
             let anchor_date = anchored_at.with_timezone(&zone).date_naive().min(ctx.today);
+            let at_sync = SnapshotContext {
+                prices: ctx.prices,
+                today: ctx.today,
+                now: anchored_at,
+            };
             let snap = valuation::upsert_snapshot_from_native(
                 &mut *conn,
-                ctx,
+                &at_sync,
                 account,
                 balance,
                 anchor_date,
             )
             .await?;
-            (snap.id, snap.date, anchored_at)
+            (snap.id, snap.date, None)
         }
     };
-    mark_manual(&mut *conn, anchor_id, balance, entered_at).await?;
+    // Only a statement the member typed says when: the bank's figure was read during the day, so what
+    // is booked later that day still moves it (`manual_ledger::counted_days`).
+    db::query(
+        "UPDATE balance_snapshot SET source = 'MANUAL', native_balance = $2, statement_entered_at = $3 \
+         WHERE id = $1",
+    )
+    .bind(anchor_id)
+    .bind(balance)
+    .bind(typed_at)
+    .execute(&mut *conn)
+    .await?;
     db::query(
         "UPDATE balance_snapshot SET source = 'MANUAL' \
          WHERE account_id = $1 AND date < $2 AND source <> 'MANUAL'",
@@ -774,6 +874,79 @@ async fn take_over_synced_history(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// The balance the account was added with, once its type or currency is corrected: the figure typed
+/// is in the new currency, with the sign of the new type, and an account valued another way has no
+/// such statement.
+async fn refit_opening(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+    previous_type: AccountType,
+    previous_currency: &str,
+) -> AppResult<()> {
+    if !account.opens_with_a_statement() {
+        snapshots::close_opening(&mut *conn, account.id).await?;
+        return Ok(());
+    }
+    for opening in snapshots::find_openings(&mut *conn, account.id).await? {
+        let stored = opening.native_balance.unwrap_or(opening.balance);
+        // The form shows what a card owes without its sign: taken for a card by mistake, the account
+        // held that figure.
+        let was_a_card = previous_type == AccountType::CreditCard;
+        let typed = if was_a_card { -stored } else { stored };
+        let native = signed_balance(account.account_type, typed);
+        if native == stored && purchase_history::same_currency(previous_currency, &account.currency)
+        {
+            continue;
+        }
+        let eur = ctx
+            .prices
+            .to_eur_if_known(
+                native,
+                &account.currency,
+                account.ticker.as_deref(),
+                ctx.today,
+            )
+            .await
+            .ok_or_else(|| no_rate(account))?;
+        snapshots::update_amounts(&mut *conn, opening.id, eur, eur).await?;
+        let entered_at = opening.statement_entered_at.unwrap_or(opening.created_at);
+        snapshots::set_native_balance(&mut *conn, opening.id, native, entered_at).await?;
+    }
+    Ok(())
+}
+
+/// A statement is kept for good, in EUR: without a rate it would stand there unconverted.
+async fn require_rate(ctx: &SnapshotContext<'_>, account: &Account) -> AppResult<()> {
+    let ticker = account.ticker.as_deref();
+    match ctx
+        .prices
+        .to_eur_if_known(Decimal::ONE, &account.currency, ticker, ctx.today)
+        .await
+    {
+        Some(_) => Ok(()),
+        None => Err(no_rate(account)),
+    }
+}
+
+/// The unit the account is counted in, a coin for a wallet of one coin, has no known value.
+fn no_rate(account: &Account) -> AppError {
+    let ticker = account.ticker.as_deref().filter(|t| !t.trim().is_empty());
+    manual_ledger::no_rate(ticker.unwrap_or(&account.currency))
+}
+
+/// Marks a statement the member just typed. Over the balance the account was added with, or the one a
+/// source gave that day, it is theirs: the next sync leaves it, as any other.
+async fn mark_typed(
+    conn: &mut DbHandle<'_>,
+    snapshot_id: i64,
+    native: Decimal,
+    now: DateTime<Utc>,
+) -> sqlx::Result<BalanceSnapshot> {
+    snapshots::mark_corrected(&mut *conn, snapshot_id).await?;
+    mark_manual(conn, snapshot_id, native, now).await
 }
 
 async fn mark_manual(
@@ -814,13 +987,19 @@ pub async fn set_hidden(
     Path(id): Path<i64>,
     Json(req): Json<VisibilityRequest>,
 ) -> AppResult<axum::Json<AccountResponse>> {
+    if req.hidden {
+        crate::budget::detection::refresh(&state, auth.member_id).await;
+    }
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     account.hidden = req.hidden;
     let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
     account.updated_at = saved.updated_at;
     tx.commit().await?;
+    if req.hidden {
+        crate::budget::detection::refresh(&state, auth.member_id).await;
+    }
     let response = to_response(
         &mut state.db.pool_handle(),
         &*state.ledger.prices,
@@ -995,7 +1174,7 @@ pub async fn add_snapshot(
         .await;
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     if account.account_type == AccountType::PeerLoan {
         return Err(AppError::BadRequest(
             "A peer loan's balance comes from its repayment ledger, not a manual snapshot"
@@ -1003,6 +1182,7 @@ pub async fn add_snapshot(
         ));
     }
     let ctx = snapshot_ctx(&state);
+    require_rate(&ctx, &account).await?;
     let balance = signed_balance(account.account_type, typed);
     let manual_ledger = account.is_manual && account.account_type.is_ledger();
     if !manual_ledger {
@@ -1014,10 +1194,16 @@ pub async fn add_snapshot(
         }
     }
     // Hand-entered statements are ground truth: rebuilds keep MANUAL rows, with their native figure.
-    let snap =
-        valuation::upsert_snapshot_from_native(&mut tx.as_handle(), &ctx, &account, balance, date)
-            .await?;
-    let mut snap = mark_manual(&mut tx.as_handle(), snap.id, balance, ctx.now).await?;
+    let snap = valuation::upsert_statement_from_native(
+        &mut tx.as_handle(),
+        &ctx,
+        state.clock.zone(),
+        &account,
+        balance,
+        date,
+    )
+    .await?;
+    let mut snap = mark_typed(&mut tx.as_handle(), snap.id, balance, ctx.now).await?;
     if manual_ledger {
         account.current_balance = manual_ledger::compute_manual_ledger_balance(
             &mut tx.as_handle(),
@@ -1032,8 +1218,8 @@ pub async fn add_snapshot(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -1068,6 +1254,7 @@ fn entry_ctx(state: &AppState) -> ManualEntryContext<'_> {
         prices: &*state.ledger.prices,
         today: state.clock.today(),
         now: state.clock.now(),
+        zone: state.clock.zone(),
     }
 }
 

@@ -1130,7 +1130,7 @@ async fn upsert_transactions(
                 row.date = line.date;
                 row.description = line.label.clone();
                 row.amount = line.amount;
-                transactions::update(&mut *conn, &row).await?;
+                transactions::update_synced(&mut *conn, &row, row.category_id).await?;
             }
             None => {
                 let mut row =

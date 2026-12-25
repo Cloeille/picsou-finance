@@ -2128,6 +2128,59 @@ async fn a_new_line_priced_only_before_the_conversion_is_not_bought() {
     );
 }
 
+/// The first sync of a zloty account finds no exchange rate, the next day's finds one.
+#[tokio::test]
+async fn a_foreign_account_first_synced_without_a_rate_gets_its_past_once_there_is_one() {
+    use picsou::ledger::valuation::{SnapshotContext, upsert_synced_snapshot};
+
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "PLN", AccountType::Checking, "PLN"),
+    )
+    .await;
+    book_synced(&app, account.id, days_ago(5), "-100", "PLN").await;
+
+    let no_rate = FakePrices::with(&[]);
+    let with_rate = FakePrices::with(&[("PLN", "0.25")]);
+    // The bank says 5,000 zlotys on both days, which are 1,250 euros.
+    for (prices, day) in [(&no_rate, days_ago(1)), (&with_rate, today())] {
+        let mut tx = app.state.db.begin().await.unwrap();
+        let ctx = SnapshotContext {
+            prices,
+            today: day,
+            now: now(),
+        };
+        upsert_synced_snapshot(&mut tx.as_handle(), &ctx, &account, d("5000"), day)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &with_rate,
+        d("1250"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let curve = snapshots_of(&app, account.id).await;
+    let past = curve
+        .iter()
+        .find(|(date, _, _)| *date == days_ago(5).to_string());
+    assert_eq!(
+        past.map(|(_, balance, _)| *balance),
+        Some(d("1250")),
+        "the day of the operation is drawn once the rate is known: {curve:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_converted_line_held_today_is_not_taken_off_before_its_conversion() {
     // The account holds the new line today and not the old one: the holdings anchor must count

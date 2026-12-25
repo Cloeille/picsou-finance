@@ -22,10 +22,20 @@ describe('nativeBalanceFact', () => {
 
 describe('monthFlowFacts', () => {
   it("names the month and formats both sums in the account's own currency, neither coloured", () => {
-    const facts = monthFlowFacts({ month: '2026-12-01', incoming: 2500, outgoing: 100 }, 'décembre', 'USD', t, money)
+    const facts = monthFlowFacts({ month: '2026-12-01', totals: [{ currency: 'USD', incoming: 2500, outgoing: 100 }] }, 'décembre', t, money)
     expect(facts.map((f) => [f.id, f.label, f.value, f.sign])).toEqual([
       ['incoming', 'accounts.monthIncoming(décembre)', money.amount(2500, 'USD'), undefined],
       ['outgoing', 'accounts.monthOutgoing(décembre)', money.amount(100, 'USD'), undefined],
+    ])
+  })
+
+  it('adds a line for another currency, only the way it moved', () => {
+    const totals = [{ currency: 'EUR', incoming: 0, outgoing: 80.5 }, { currency: 'HUF', incoming: 0, outgoing: 5000 }]
+    const facts = monthFlowFacts({ month: '2026-12-01', totals }, 'décembre', t, money)
+    expect(facts.map((f) => [f.id, f.value])).toEqual([
+      ['incoming', money.amount(0, 'EUR')],
+      ['outgoing', money.amount(80.5, 'EUR')],
+      ['outgoing-HUF', money.amount(5000, 'HUF')],
     ])
   })
 })
@@ -47,7 +57,7 @@ describe('investmentFacts', () => {
 })
 
 describe('cardFacts', () => {
-  const card = { cardNature: 'DEFERRED_DEBIT' as const, paymentDueAmount: 120, paymentDueDate: '2026-12-28', rewardPoints: 48250 }
+  const card = { currency: 'EUR', cardNature: 'DEFERRED_DEBIT' as const, paymentDueAmount: 120, paymentDueDate: '2026-12-28', rewardPoints: 48250 }
 
   it('reads a statement still to come as an amount due', () => {
     const facts = cardFacts(card, '2026-12-16', locale, t, money)
@@ -62,6 +72,12 @@ describe('cardFacts', () => {
   it('reads a deferred-debit statement whose day has come as the last one, debited', () => {
     const facts = cardFacts(card, '2026-12-28', locale, t, money)
     expect(facts.slice(0, 2).map((f) => f.label)).toEqual(['accounts.amex.lastStatement', 'accounts.amex.debitedOn'])
+  })
+
+  it('gives the statement in the currency of the card', () => {
+    const due = cardFacts({ ...card, currency: 'PLN' }, '2026-12-28', locale, t, money).find((f) => f.id === 'due')
+    expect(due?.value).toBe(money.amount(120, 'PLN'))
+    expect(due?.value).not.toBe(money.amount(120))
   })
 
   it('masks the miles with the amounts', () => {

@@ -55,7 +55,7 @@ pub(crate) fn build_user_prompt(
     sb.push_str("\nTransaction to categorize:\n");
     let _ = writeln!(sb, "- merchant: \"{}\"", input.merchant_label);
     let _ = writeln!(sb, "- description: \"{}\"", input.description);
-    let _ = writeln!(sb, "- amount: {} EUR", input.amount);
+    let _ = writeln!(sb, "- amount: {} {}", input.amount, input.currency);
     let direction = if input.amount.is_sign_negative() {
         "expense"
     } else {
@@ -92,6 +92,7 @@ mod tests {
             merchant_label: "CARREFOUR".to_owned(),
             description: "CB CARREFOUR".to_owned(),
             amount: Decimal::from_str("-42.10").unwrap(),
+            currency: "PLN".to_owned(),
         };
         let categories = vec![
             CategoryOption {
@@ -121,7 +122,7 @@ mod tests {
              Transaction to categorize:\n\
              - merchant: \"CARREFOUR\"\n\
              - description: \"CB CARREFOUR\"\n\
-             - amount: -42.10 EUR\n\
+             - amount: -42.10 PLN\n\
              - direction: expense\n\
              \n\
              Reply with the single best category slug from the list above (or \"unknown\").\n"
@@ -136,6 +137,7 @@ mod tests {
             merchant_label: "SNCF".to_owned(),
             description: "SNCF CONNECT".to_owned(),
             amount: Decimal::from_str("-18.50").unwrap(),
+            currency: "EUR".to_owned(),
         };
         let categories = vec![CategoryOption {
             slug: "transport".to_owned(),

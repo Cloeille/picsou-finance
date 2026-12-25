@@ -15,6 +15,34 @@ pub async fn get_or_throw<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> A
         .ok_or_else(account_not_found)
 }
 
+/// [`get_or_throw`] for a request that writes the account, its days, its debt or its property: the
+/// row stays locked until the transaction ends, and is read once the lock is held. Taken before
+/// those other rows, or two requests would wait for each other, and after the member's
+/// (`members::lock_shared`) when one of them is a new row that refers to it. Not FOR
+/// UPDATE: two requests that each inserted a row of the account hold its key share.
+pub async fn lock_or_throw<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> AppResult<Account> {
+    crate::db::query_as(&format!(
+        "{} FOR NO KEY UPDATE",
+        select("a.id = $1 AND a.member_id = $2")
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(account_not_found)
+}
+
+/// The lock of [`lock_or_throw`] on an account already checked, with its current type and
+/// currency; None once it is gone.
+pub async fn lock<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<Option<(AccountType, String)>> {
+    crate::db::query_as(
+        "SELECT type::text AS type, currency FROM account WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
 /// ResourceNotFoundException.account: the same body whichever account was asked for.
 pub fn account_not_found() -> AppError {
     AppError::NotFound("Account not found".to_owned())

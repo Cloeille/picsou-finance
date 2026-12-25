@@ -7,6 +7,126 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.17] — 2026-12-25
+
+### Added
+
+- **Picsou puts up its Christmas decorations.** Snow falls on the home page and settles on the net
+  worth card, two presents open on a click with a burst of confetti, and a tree stands in the menu.
+  The snowflake button at the top of the page stops the falling snow; Settings > Appearance removes
+  the whole mode.
+- **Try the next version early in the desktop app.** Turn on **Nightly versions** in Settings > System to be
+  offered the builds that the maintainers publish between two releases. They come with new features sooner and
+  a higher risk of bugs. If you turn it off, the app keeps its version until the next stable one.
+
+### Changed
+
+- **The BNP Paribas, Bricks and La Première Brique connectors are a much smaller download.** The
+  browser layer they share carried the macOS and Windows fonts, though it always presents itself as a
+  Linux one. It is now about 540 MB smaller to download and 930 MB smaller on disk.
+- **Picsou opens faster.** The browser fetches the interface in 3 files instead of about 145, and the
+  sign-in form no longer waits a fixed 300 ms once its code has arrived. On a first visit over a
+  simulated 30 Mbit/s connection, the form shows in about 1 s instead of 2.1 s. The first opening after
+  an update downloads more than before, which only shows on a slow connection.
+- **The connectors that use Chromium are a much smaller download.** Trade Republic, Bourse Direct,
+  Fortuneo, Amundi, Corum, La Banque Postale, Caisse d'Epargne and Banque Populaire share one browser
+  layer, now about 200 MB smaller to download and 440 MB smaller on disk.
+- **Connectors use less processor time at rest.** The health check Docker runs every 30 seconds in
+  each of them costs about a third of what it did.
+- **The scheduled sync now asks a connected Revolut member on Picsou Desktop to sign in again.** It used to report Revolut as not connected ("No remembered credentials"); it now reports that the member needs to sign in, like on Docker and server installs, and it never reaches Revolut by itself.
+
+### Fixed
+
+- **A category chosen by hand is no longer replaced by an automatic one** when a sync, the rules, the
+  AI, the transfer pairing or the dividend detection run at the same moment.
+- **A Finary or Fortuneo sync no longer drops the categories you chose.** Each Finary sync or file
+  import recreated every transaction of the account without its category, and Fortuneo did the same
+  for recent ones when the bank gives them no identifier. A transaction the bank still lists is now
+  kept as it stands. A Finary import run from the Sync page also pairs its transfers at once, however
+  old they are.
+- **Switching an Enable Banking account to manual no longer counts a deposit twice** when the balance
+  that includes it came with a later sync of the same day.
+- **Enable Banking card statements settle in their own currency.** A deferred-debit card statement
+  in a currency other than EUR now settles its own-currency debit, so its purchases and the
+  aggregated debit no longer both count. A statement whose operations mix currencies is not summed
+  or settled, and a statement in another currency than the card account is not shown as its
+  payment due.
+- **The amount due on a card in another currency** is shown in that currency on the card's page, and
+  counts for its value in euros in the upcoming payments. Both read it as euros.
+- **Enable Banking folded card statements keep each statement's currency.** A currency-less
+  operation of an older statement of a card published statement by statement now takes that
+  statement's currency instead of the latest one's, and collapsing the same operation listed by two
+  statements keeps the currency either one reports.
+- **Enable Banking keeps transactions in the bank's currency.** An account whose bank reports a
+  currency other than EUR, such as a Polish account in PLN, stored no transactions at all: the
+  importer dropped every row that was not in euros. The rows are now stored in the currency the
+  bank reports, as SimpleFIN and manual rows already are, and the Budget converts them to euros
+  with the current rate when it totals.
+- **An account added from Finary keeps its balance when you enter a transaction on it.** The first
+  transaction typed on it replaced the balance by the sum of the transactions Finary had given. For
+  an account already in this case, import the file or sync Finary again.
+- **A cash account Finary feeds keeps its past balances.** The balances Finary gave day after day were
+  erased by the first transaction entered on the account, and by each sync or import of an account whose
+  oldest transaction is recent. Those already erased cannot be recovered.
+- **A securities account Finary feeds keeps its past values.** Each sync or import of a securities account
+  with transactions erased the values recorded day after day. Those already erased cannot be recovered.
+- **An amount in another currency is no longer read as euros** in recurring payments when its
+  exchange rate is missing, in the yearly interest of a savings account, in the list a
+  categorization rule shows before it is saved, and in what the AI is told of a transaction.
+- **A card in another currency you take over by hand no longer counts its last purchases twice**
+  when its last sync found no exchange rate.
+- **Budget and Analysis: transactions in another currency.** A category's page showed the amount
+  converted to euros beside the original currency (100 USD read as -90.00 $); each transaction now
+  keeps its own amount, and the total stays in euros. The essential-expense estimate no longer takes
+  a purchase for a transfer because another account received the same number in another currency.
+- **Current account page: a transaction in another currency** is no longer added as euros to what came
+  in and went out this month; each currency has its own line. Such a transaction can no longer be
+  turned into a loan, or a repayment, of as many euros.
+- **A security priced by its ISIN gets its price back as soon as a Yahoo pause ends.** It could
+  stay without a Yahoo price for up to five more minutes; a line just added, with no recorded
+  price yet, could then be missing from the day's recorded balance.
+- **The price history of a security known by its ISIN only takes closes in its market's
+  currency.** Closes from a Yahoo listing that had since changed currency could be stored.
+- **An account in another currency no longer gets a false point on its curve** when the exchange
+  rate is unavailable during a sync or the daily snapshot: 5,000 PLN was recorded as 5,000 EUR, and
+  its past was then never drawn. The balance is saved, and the point waits for the rate.
+- **Transfers and PayPal copies older than 90 days are recognised when a bank brings them.** Caisse
+  d'Epargne and BNP import a year at once, but only the last 90 days were matched: an older transfer
+  between two of your accounts counted as income on one side and spending on the other, until you ran
+  the categorization again. That is still needed once for transfers already imported.
+- **A balance entered in the monthly snapshots no longer takes today's invested amount.** On a
+  past day it drew a gain or a loss that never happened, and on a manual account even today's
+  entry took the balance before it. An account without lines now invests the balance entered; one
+  with lines, or an insurer contract that reports its invested amount, keeps the invested amount it is known to have had
+  that day, or else shows no gain for that day. On an account without lines, a point entered
+  before this fix is repaired by entering the same balance again for that month.
+- **Two entries on the same account at the same moment are now both counted (PostgreSQL).** Adding a
+  transaction while another one was being saved could leave a balance that missed one of them, with no
+  error. Saving an account, a loan or a property at the same moment could also make one of the two fail.
+- **Recurring payments are found even when the bank changes the reference each month.** A salary, a
+  phone bill or a loan payment described with a new reference every time was never listed among
+  the subscriptions and recurring income. One that looks like a series you typed by hand is only
+  suggested, so that it does not count twice. Renaming a series no longer makes it
+  appear twice after the next sync.
+- **A hidden account no longer adds to recurring income and expenses.** When two connections import
+  the same account and one copy is hidden, its salary and subscriptions were still counted a second
+  time on the subscriptions page and in the upcoming payments.
+- **A recurring series you edit keeps your amount and due date.** The next sync put the previous
+  figures back and announced a price change; it now waits for a new payment. Ignoring a series while
+  a sync runs is no longer undone either.
+- **Docker no longer reports the Revolut connector as unhealthy.** Its health check asked the wrong
+  port; the connector itself worked.
+- **On a security you also hold yourself, your own price alias classifies it first.** When you
+  share an account holding the same security, the diversification could use the co-owner's alias
+  because your own line had no value.
+- **A manual account keeps the balance you typed when you added it.** The first transaction entered
+  on it, or the first file imported, replaced that balance by the sum of the transactions: an
+  account added at 1,000 EUR showed -50 EUR after a 50 EUR expense. For an account already in this
+  case, type its balance again.
+- **A balance typed in a currency without an exchange rate is no longer kept as euros.** Picsou asks
+  to try again once the rate is available, or waits for it to draw the first point of a property or
+  a securities account.
+
 ## [1.3.16] — 2026-12-23
 
 ### Added

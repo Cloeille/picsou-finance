@@ -38,7 +38,7 @@ import {
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
 import { useWidthTier } from '@/hooks/use-width-tier'
-import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
+import { CASH_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
 import { cn, localeFromLanguage } from '@/lib/utils'
 import { resolveLocale } from '@/i18n/locales'
 import type { Transaction } from '@/types/api'
@@ -532,9 +532,9 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
         categories={categories}
         onCategorize={(tx, id) => fileById([tx], String(id))}
         onCreatePeerLoan={setPeerLoanTx}
-        canCreatePeerLoan={(tx) => tx.amount < 0 && isCash(tx)}
+        canCreatePeerLoan={(tx) => tx.amount < 0 && isCash(tx) && isEuroTransaction(tx)}
         onAssignRepayment={setRepaymentTx}
-        canAssignRepayment={(tx) => tx.amount > 0 && isCash(tx)}
+        canAssignRepayment={(tx) => tx.amount > 0 && isCash(tx) && isEuroTransaction(tx)}
       />
 
       <CreatePeerLoanDialog

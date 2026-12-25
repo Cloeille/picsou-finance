@@ -14,7 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::writer::{self, Recognition, Recognitions, Upsert};
+use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
@@ -24,12 +24,16 @@ use crate::connectors::sidecar::{
     SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
-use crate::ledger::model::{Account, AccountType, HoldingDraft, NewTransaction, TransactionType};
+use crate::ledger::model::{
+    Account, AccountType, HoldingDraft, NewTransaction, Transaction as StoredTransaction,
+    TransactionType,
+};
 use crate::ledger::providers::FORTUNEO as PROVIDER;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{
     clean, java_trim, limit, money_close, sum_complete, weighted_average,
 };
+use crate::ledger::transactions::StoredByContent;
 use crate::ledger::{holdings, members, reconstruct, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
@@ -881,52 +885,68 @@ async fn reconcile_full_history(
             obsolete.push(row);
         }
     }
-    // An obsolete row is often the same payment re-sent with an id it lacked before.
-    let mut recognised = Recognitions::of(&obsolete);
+    // An obsolete row is often the same payment sent again with an id it lacked before: it takes
+    // the id, and keeps what it carries.
+    let mut obsolete = StoredByContent::of(obsolete);
     let mut upserts = Vec::with_capacity(order.len());
     for id in order {
         let tx = reported[id];
-        match stored_by_id.remove(id) {
-            None => {
-                let mut row = new_row(account, tx);
-                recognised.restore_on(&mut row, dividend_categories);
-                row.budget_neutral = writer::is_internal(account.account_type, &row);
-                upserts.push(Upsert::Insert(Box::new(row)));
-            }
-            Some(mut row) => {
-                let recognition = Recognition::of(&row);
-                let was_internal = writer::is_internal(account.account_type, &row);
-                row.date = tx.date;
-                row.description = description_of(tx);
-                row.amount = tx.amount;
-                row.category.clone_from(&tx.category);
-                row.kind.clone_from(&tx.kind);
-                row.tx_type = tx.tx_type;
-                row.ticker.clone_from(&tx.ticker);
-                row.name = instrument_name_of(tx);
-                row.quantity = tx.quantity;
-                row.price_per_unit = tx.unit_price;
-                row.fees = tx.fees;
-                if let Some(recognition) = recognition {
-                    recognition.restore_on(&mut row, dividend_categories);
-                }
-                // Rows stored before the flag was written get it here. A row filed by hand keeps
-                // its place, and a flag this rule did not set is never cleared.
-                if writer::is_internal(account.account_type, &row) {
-                    row.budget_neutral |= !row.category_manual;
-                } else if was_internal {
-                    row.budget_neutral = false;
-                }
-                upserts.push(Upsert::Update(Box::new(row)));
-            }
-        }
+        let stored = stored_by_id
+            .remove(id)
+            .or_else(|| obsolete.take(tx.date, tx.amount, &description_of(tx)));
+        upserts.push(upsert_of(account, stored, tx, dividend_categories));
     }
-    writer::reconcile_history(conn, &obsolete, &upserts, now).await?;
+    writer::reconcile_history(conn, &obsolete.left(), &upserts, now).await?;
     Ok(())
 }
 
+/// The write of a reported operation: the stored row brought up to date where it stands, or a new
+/// one.
+fn upsert_of(
+    account: &Account,
+    stored: Option<StoredTransaction>,
+    tx: &PreparedTransaction,
+    dividend_categories: &HashSet<i64>,
+) -> Upsert {
+    let Some(mut row) = stored else {
+        let mut row = new_row(account, tx);
+        row.budget_neutral = writer::is_internal(account.account_type, &row);
+        return Upsert::Insert(Box::new(row));
+    };
+    let read_category = row.category_id;
+    let recognition = Recognition::of(&row);
+    let was_internal = writer::is_internal(account.account_type, &row);
+    row.external_id.clone_from(&tx.external_id);
+    row.date = tx.date;
+    row.description = description_of(tx);
+    row.amount = tx.amount;
+    row.category.clone_from(&tx.category);
+    row.kind.clone_from(&tx.kind);
+    row.tx_type = tx.tx_type;
+    row.ticker.clone_from(&tx.ticker);
+    row.name = instrument_name_of(tx);
+    row.quantity = tx.quantity;
+    row.price_per_unit = tx.unit_price;
+    row.fees = tx.fees;
+    if let Some(recognition) = recognition {
+        recognition.restore_on(&mut row, dividend_categories);
+    }
+    // Rows stored before the flag was written get it here. A row filed by hand keeps
+    // its place, and a flag this rule did not set is never cleared.
+    if writer::is_internal(account.account_type, &row) {
+        row.budget_neutral |= !row.category_manual;
+    } else if was_internal {
+        row.budget_neutral = false;
+    }
+    Upsert::Update {
+        row: Box::new(row),
+        read_category,
+    }
+}
+
 /// Replaces the trailing window of synced rows, keeping older history and manual rows; only what
-/// falls inside the window is inserted, or every older row would be appended again each sync.
+/// falls inside the window is inserted, or every older row would be appended again each sync. An
+/// operation sent again is the stored row, told by its day, amount and label.
 async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -936,18 +956,20 @@ async fn replace_recent_transactions(
     dividend_categories: &HashSet<i64>,
 ) -> JobResult<()> {
     let cutoff = today - Days::new(TRANSACTION_WINDOW_DAYS);
-    let replaced =
-        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?;
-    let mut recognised = Recognitions::of(&replaced);
-    let mut to_insert = Vec::new();
+    let mut stored = StoredByContent::of(
+        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?,
+    );
+    let mut upserts = Vec::new();
     for tx in rows.iter().filter(|tx| tx.date >= cutoff) {
-        let mut row = new_row(account, tx);
-        row.external_id = None;
-        recognised.restore_on(&mut row, dividend_categories);
-        row.budget_neutral = writer::is_internal(account.account_type, &row);
-        to_insert.push(row);
+        // Some of these rows carry an id and others none: none is stored.
+        let tx = PreparedTransaction {
+            external_id: None,
+            ..tx.clone()
+        };
+        let row = stored.take(tx.date, tx.amount, &description_of(&tx));
+        upserts.push(upsert_of(account, row, &tx, dividend_categories));
     }
-    writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;
+    writer::reconcile_history(conn, &stored.left(), &upserts, now).await?;
     Ok(())
 }
 

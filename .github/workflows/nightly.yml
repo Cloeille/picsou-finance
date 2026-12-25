@@ -1,9 +1,11 @@
 name: Publish nightly
 
 # Actions > Publish nightly > Run workflow. Points the `nightly` tag of every image at the newest
-# commit of main whose CI run is green. Nothing is built: that run pushed the `sha-<short>` images
+# commit of main whose CI run is green. No image is built: that run pushed the `sha-<short>` images
 # (docker.yml), so a nightly is exactly what CI tested
-# (docs/decisions/2026-12-23-stable-and-nightly-channels.md).
+# (docs/decisions/2026-12-23-stable-and-nightly-channels.md). The desktop app has no such build to
+# reuse: its installers are then built from that commit, about 30 minutes, and replace those of the
+# `nightly` prerelease.
 on:
   workflow_dispatch:
 
@@ -24,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {actions: read, contents: read, packages: write}
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       # No commit to choose: an older one may not know a migration that a nightly install already
       # applied, and the app then refuses to start.
@@ -42,6 +47,15 @@ jobs:
       # The image list of that commit, not of the head: a newer connector has no image yet.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, ref: "${{ steps.commit.outputs.sha }}"}
+      - name: Name the desktop version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          date=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq .commit.committer.date)
+          version=$(python3 .github/scripts/desktop_release.py nightly-version "$date")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -71,3 +85,17 @@ jobs:
             echo "## nightly is now \`$source\`"
             echo "[What it adds to $release]($url/compare/$release...$SHA)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # After the images: a failed desktop build leaves them published, and "Re-run failed jobs" builds
+  # the same commit again.
+  desktop:
+    needs: publish
+    permissions: {contents: write}
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      tag: nightly
+      ref: ${{ needs.publish.outputs.sha }}
+      version: ${{ needs.publish.outputs.version }}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

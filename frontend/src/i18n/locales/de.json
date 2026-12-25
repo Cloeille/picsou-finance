@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Gib einen der Wiederherstellungscodes ein, die du beim Aktivieren der Zwei-Faktor-Authentifizierung gespeichert hast.",
     "mfaBackToLogin": "Zurück zur Anmeldung"
   },
+  "christmas": {
+    "snowfall": "Schnee",
+    "stopSnow": "Schnee anhalten",
+    "startSnow": "Schneien lassen",
+    "mode": "Weihnachtsmodus",
+    "modeHint": "Schnee und Geschenke auf der Startseite und ein Tannenbaum im Menü.",
+    "bigGift": "Großes Geschenk",
+    "smallGift": "Kleines Geschenk"
+  },
   "dashboard": {
     "title": "Start",
     "netWorth": "Nettovermögen",
@@ -4874,7 +4883,10 @@
       "install": "Installieren",
       "installing": "Wird installiert…",
       "checking": "Suche läuft…",
-      "checkFailed": "Updates konnten nicht geprüft werden."
+      "checkFailed": "Updates konnten nicht geprüft werden.",
+      "nightly": "Nightly-Versionen",
+      "nightlyHint": "Erhalte Neuerungen vor der stabilen Version, mit höherem Fehlerrisiko. Wenn du das ausschaltest, behält Picsou seine aktuelle Version bis zur nächsten stabilen Version.",
+      "nightlyNotSaved": "Deine Auswahl konnte nicht gespeichert werden."
     }
   }
 }

@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Saisissez l'un des codes de récupération notés quand vous avez activé la double authentification.",
     "mfaBackToLogin": "Revenir à la connexion"
   },
+  "christmas": {
+    "snowfall": "Neige",
+    "stopSnow": "Arrêter la neige",
+    "startSnow": "Faire tomber la neige",
+    "mode": "Mode Noël",
+    "modeHint": "De la neige et des cadeaux sur l'accueil et un sapin dans le menu.",
+    "bigGift": "Grand cadeau",
+    "smallGift": "Petit cadeau"
+  },
   "dashboard": {
     "title": "Accueil",
     "netWorth": "Patrimoine net",
@@ -4874,7 +4883,10 @@
       "install": "Installer",
       "installing": "Installation…",
       "checking": "Vérification…",
-      "checkFailed": "Impossible de vérifier les mises à jour."
+      "checkFailed": "Impossible de vérifier les mises à jour.",
+      "nightly": "Versions nightly",
+      "nightlyHint": "Recevez les nouveautés avant la version stable, avec plus de risques de bugs. Si vous désactivez cette option, Picsou garde sa version actuelle jusqu'à la prochaine version stable.",
+      "nightlyNotSaved": "Le choix n'a pas pu être enregistré."
     }
   }
 }

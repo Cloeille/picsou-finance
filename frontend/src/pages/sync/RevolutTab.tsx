@@ -50,7 +50,7 @@ export function RevolutTab() {
       onFinished: (data) => {
         if (data && data.discovered.length > 0) {
           confirmSync.mutate(
-            { selectedExternalIds: data.discovered.map((d) => d.externalId), remember: false, voluntary: false },
+            { selectedExternalIds: data.discovered.map((d) => d.externalId), voluntary: false },
             {
               onSuccess: () => setJustSynced(true),
               onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
@@ -90,7 +90,7 @@ export function RevolutTab() {
   const busy = isSyncing || startPending || confirmSync.isPending || webviewStarting || webviewInProgress
 
   function handleQuickSync() {
-    startDiscovery({})
+    startDiscovery()
   }
 
   function handleForget() {

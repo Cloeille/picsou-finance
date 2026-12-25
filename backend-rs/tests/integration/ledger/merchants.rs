@@ -1,6 +1,6 @@
 //! Ports of MerchantNormalizerTest and MerchantKnowledgeBaseTest, plus the seeded knowledge base.
 
-use picsou::ledger::merchants::{KnowledgeBase, match_key, normalize};
+use picsou::ledger::merchants::{KnowledgeBase, match_key, normalize, order_payee};
 use picsou::ledger::model::{AliasMatchType, MerchantAlias, MerchantBrand};
 use picsou::testing::TestApp;
 
@@ -272,6 +272,34 @@ fn strips_sepa_transfer_prefix_from_description_when_no_counterparty() {
         normalize(None, Some("PRLV SEPA NETFLIX.COM")),
         "Netflix.com"
     );
+}
+
+#[test]
+fn the_payee_of_a_bank_order_stops_at_its_first_reference() {
+    for (text, expected) in [
+        (
+            "PRLV SEPA EXAMPLE TELECOM FR26100000000001",
+            "Example Telecom",
+        ),
+        (
+            "PRLV SEPA EXAMPLE TELECOM EXAMPLE TELE 04xxxxx000",
+            "Example Telecom",
+        ),
+        ("VIR SEPA O2 STUDIO 54 Réf ABCDEF", "O2 Studio 54"),
+        ("VIREMENT CANAL+ 08/2026", "Canal+"),
+        ("prelevement sepa REFLET RUMBA RUM X", "Reflet Rumba"),
+    ] {
+        assert_eq!(order_payee(text).as_deref(), Some(expected), "{text}");
+    }
+    // A card label keeps its digits, and references alone name nobody.
+    for text in [
+        "CB STORE 24 PARIS X1234",
+        "NETFLIX 123456",
+        "VIR SEPA 123456 ACME",
+        "",
+    ] {
+        assert_eq!(order_payee(text), None, "{text}");
+    }
 }
 
 #[test]

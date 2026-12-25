@@ -35,6 +35,7 @@ pub struct CategorizationInput {
     pub merchant_label: String,
     pub description: String,
     pub amount: Decimal,
+    pub currency: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,8 +372,9 @@ async fn apply_results(
             tx.ai_suggested_category_id = Some(category_id);
             tx.ai_confidence = Some(pct);
         }
-        repo::save_categorization(&state.db, &tx).await?;
-        out.insert(*id, auto);
+        if repo::save_automatic_categorization(&state.db, &tx).await? {
+            out.insert(*id, auto);
+        }
     }
     Ok(out)
 }
@@ -439,6 +441,7 @@ async fn run_job(
                             .unwrap_or_else(|| tx.description.clone()),
                         description: tx.description.clone(),
                         amount: tx.amount,
+                        currency: tx.native_currency.clone(),
                     },
                 )
             })
@@ -623,6 +626,7 @@ mod tests {
             merchant_label: label.to_owned(),
             description: label.to_owned(),
             amount: Decimal::from(amount),
+            currency: "EUR".to_owned(),
         }
     }
 

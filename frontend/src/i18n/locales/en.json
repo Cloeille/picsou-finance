@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Enter one of the recovery codes you saved when you turned on two-step verification.",
     "mfaBackToLogin": "Back to sign-in"
   },
+  "christmas": {
+    "snowfall": "Snow",
+    "stopSnow": "Stop the snow",
+    "startSnow": "Let it snow",
+    "mode": "Christmas mode",
+    "modeHint": "Snow and presents on the home page and a tree in the menu.",
+    "bigGift": "Large present",
+    "smallGift": "Small present"
+  },
   "dashboard": {
     "title": "Home",
     "netWorth": "Net worth",
@@ -4874,7 +4883,10 @@
       "install": "Install",
       "installing": "Installing…",
       "checking": "Checking…",
-      "checkFailed": "Could not check for updates."
+      "checkFailed": "Could not check for updates.",
+      "nightly": "Nightly versions",
+      "nightlyHint": "Get new features before the stable version, with a higher risk of bugs. If you turn this off, Picsou keeps its current version until the next stable one.",
+      "nightlyNotSaved": "Your choice could not be saved."
     }
   }
 }

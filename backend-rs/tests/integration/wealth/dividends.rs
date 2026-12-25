@@ -394,6 +394,95 @@ async fn the_history_refresh_stores_yahoo_events_in_eur_with_nasdaqs_declared_di
     );
 }
 
+/// A sync's correction, then the member's request, is written and not committed when the pass reads
+/// the credit, so the pass sees the old row, then waits for it.
+#[tokio::test]
+async fn a_credit_corrected_or_filed_while_the_dividends_are_classified_is_left_alone() {
+    let f = Fixture::new().await;
+    let cto = f.cto("CTO", Some("Fortuneo")).await;
+    f.holding(cto, "TTE.PA", "TotalEnergies", "10").await;
+    f.source(
+        "TTE.PA",
+        &[("2026-01-02", "0.79", Some("2026-01-06"), false)],
+    )
+    .await;
+    // The default categories are created on their first read, not in the middle of the race.
+    let categories = f.admin.get("/api/categories").send().await;
+    assert_eq!(categories.status, 200);
+    let gifts: i64 = picsou::db::query_scalar(
+        "INSERT INTO category (member_id, name, slug, kind, color, is_default, archived, sort_order) \
+         VALUES ($1, 'Gifts received', 'gifts-received', 'INCOME', '#000000', false, false, 0) \
+         RETURNING id",
+    )
+    .bind(f.member)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    let credit: i64 = picsou::db::query_scalar(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, created_at, is_manual) \
+         VALUES ($1, '2026-01-06', 'DIVIDENDE TOTALENERGIES', 7.90, 'EUR', now(), false) RETURNING id",
+    )
+    .bind(cto)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+
+    for (change, amount, filed) in [
+        ("amount = 70".to_owned(), "70", None),
+        (
+            format!("category_id = {gifts}, category_manual = true"),
+            "7.90",
+            Some(gifts),
+        ),
+    ] {
+        picsou::db::query("UPDATE \"transaction\" SET amount = 7.90 WHERE id = $1")
+            .bind(credit)
+            .execute(&f.app.state.db)
+            .await
+            .unwrap();
+        let mut other = f.app.state.db.begin().await.unwrap();
+        picsou::db::query(&format!(
+            "UPDATE \"transaction\" SET {change} WHERE id = $1"
+        ))
+        .bind(credit)
+        .execute(&mut other)
+        .await
+        .unwrap();
+        let classifier = f.app.state.ledger.dividends.clone();
+        let (classified, ()) = tokio::join!(
+            classifier.classify_recent(
+                &f.app.state.db,
+                f.member,
+                f.app.state.clock.today(),
+                f.app.state.clock.now(),
+            ),
+            async {
+                f.app.wait_for_blocked(1).await;
+                other.commit().await.unwrap();
+            },
+        );
+
+        assert_eq!(classified.unwrap(), 0, "{change}");
+        let row =
+            picsou::ledger::transactions::find_by_id_and_member(&f.app.state.db, credit, f.member)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(row.amount, amount.parse().unwrap(), "{change}");
+        assert_eq!(
+            (row.category_id, row.category_manual),
+            (filed, filed.is_some())
+        );
+    }
+    let received = f
+        .admin
+        .get("/api/dividends/received?days=30")
+        .send()
+        .await
+        .json();
+    assert!(received.as_array().unwrap().is_empty(), "{received}");
+}
+
 #[tokio::test]
 async fn a_credit_that_does_not_fit_the_amount_is_left_alone() {
     let f = Fixture::new().await;
