@@ -70,7 +70,8 @@ jobs:
                                  'backend-rs/src/db/schema.rs', 'backend-rs/src/db/schema.tsv']
             # test_compose.py also reads the health check of the shared sidecar base.
             docker-compose: [*workflows, 'docker/**', 'services/base/Dockerfile']
-            backend-rs: &backend-rs [*workflows, 'backend-rs/**']
+            # A test of the backend reads the manifest of the reference connector.
+            backend-rs: &backend-rs [*workflows, 'backend-rs/**', 'services/example-auth/manifest.json']
             frontend: [*workflows, 'frontend/**']
             # The entrypoint tests read each Camoufox sidecar's runtime parameters.
             sidecar-base: [*workflows, 'services/base/**', 'services/*-auth/Dockerfile']

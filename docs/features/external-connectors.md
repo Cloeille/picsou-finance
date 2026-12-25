@@ -445,6 +445,8 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
 - `backend-rs/tests/integration/connectors/external.rs`: a declared connector is listed with
   what its manifest says (read once, then kept); one that is wrong stops no other; a manifest
   outside the contract names its fields; the list is the administrator's.
+- `backend-rs/src/connectors/external/registry.rs`: the reference connector's manifest
+  (`services/example-auth/manifest.json`) is inside the contract.
 - `backend-rs/tests/integration/connectors/external_connection.rs`: the list and its form; a
   sign-in stores a session bound to its connector; a value the form refuses never reaches the
   connector; a second factor is finished by the member who started it;
@@ -467,9 +469,12 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
   removes its connection and asks the connector to sign out; a script's accounts have no
   connection to remove; the hook refuses the id of a declared connector; an assistant reads
   the state of the connectors the member uses.
+- `services/example-auth/test_contract.py`: the reference connector keeps the contract from
+  the sidecar's side ([the kit](./external-connector-kit.md)).
 
 ## Links
 
+- [Writing an external connector (the sidecar kit)](./external-connector-kit.md)
 - [The snapshot contract](./snapshot-contract.md) and its ADR,
   [The snapshot contract, version 1](../decisions/2026-12-22-snapshot-contract-v1.md)
 - Issue: #1264

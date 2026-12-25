@@ -505,6 +505,20 @@ pub async fn admin_forget(
 mod tests {
     use super::*;
 
+    /// The reference connector's manifest, as its sidecar serves it.
+    const EXAMPLE: &str = include_str!("../../../../services/example-auth/manifest.json");
+
+    #[test]
+    fn the_reference_connector_serves_a_manifest_inside_the_contract() {
+        match read("example", EXAMPLE.as_bytes()) {
+            ManifestState::Ready(manifest) => {
+                assert_eq!(manifest.name, "Example Club");
+                assert!(manifest.can_logout() && manifest.syncs_unattended());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     const CLUB_KEY: &str = "my-club-key-0123456789abcdef0123456789";
 
     fn registry(url: &str) -> Result<Registry, String> {

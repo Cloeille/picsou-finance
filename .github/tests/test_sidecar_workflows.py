@@ -60,6 +60,8 @@ BASH_HAS_CASE_EXPANSION = subprocess.run(
 ).returncode == 0
 
 SIDECARS_SCRIPT = ROOT / ".github/scripts/sidecars.py"
+# The reference connector of the external connector contract (sidecars.py REFERENCE_ONLY).
+REFERENCE = "example-auth"
 
 
 def _sidecars(*args, env=None):
@@ -356,7 +358,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         expected = {
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "services").glob("*/Dockerfile")
-        } - {BASE_DOCKERFILE}
+        } - {BASE_DOCKERFILE, f"services/{REFERENCE}/Dockerfile"}
         entries = [
             entry["dockerfile"]
             for entry in matrix
@@ -394,8 +396,29 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             for entry in json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"}))
             if entry["context"].startswith("services/")
         )
-        self.assertEqual(published, [entry["service"] for entry in _inventory()])
+        self.assertEqual(published, [s for s in (entry["service"] for entry in _inventory()) if s != REFERENCE])
         self.assertIn("revolut-auth", published)
+
+    def test_the_reference_connector_is_tested_and_never_published_nor_deployed(self):
+        # It holds invented data (docs/features/external-connectors.md): CI runs its tests like
+        # any sidecar's, and nothing ships it or starts it.
+        self.assertIn(REFERENCE, [entry["service"] for entry in _inventory()])
+        legs = {leg["service"] for leg in _legs(_batches())}
+        self.assertIn(REFERENCE, legs)
+        self.assertEqual(json.loads(_select_sidecars([f"services/{REFERENCE}/main.py"], changes=["sidecar"])["jobs"]),
+                         ["sidecar"])
+        # A backend test reads its manifest: a change there runs both.
+        self.assertIn("backend-rs", _selected(_load(CI_WORKFLOW)["jobs"], f"services/{REFERENCE}/manifest.json"))
+        published = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"}))
+        self.assertNotIn(REFERENCE, json.dumps(published))
+        shipped = [s for s in json.loads(_sidecars("--desktop"))["sidecars"]
+                   if s["desktop"] and s["base"] == "chromium"]
+        self.assertNotIn(REFERENCE, [s["service"] for s in shipped])
+        for path in (DOCKER_COMPOSE, SQLITE_COMPOSE, SIDECAR_URLS, ROOT / "charts/picsou/values.yaml",
+                     ROOT / ".env.example", ROOT / "docker/.env.example"):
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                self.assertNotIn("example-auth", path.read_text(encoding="utf-8"))
+                self.assertNotIn("EXAMPLE_AUTH", path.read_text(encoding="utf-8"))
 
     def test_every_sidecar_runs_all_its_unittest_modules_from_its_folder(self):
         # Discovery from the read-only checkout runs every test_*.py next to
@@ -1663,6 +1686,11 @@ def _shared_base_services():
     )
 
 
+def _shipped_sidecars():
+    """The sidecars that are published and that Compose builds: all but the reference connector."""
+    return [service for service in _shared_base_services() if service != REFERENCE]
+
+
 class SharedSidecarBaseTest(unittest.TestCase):
     def test_every_sidecar_builds_on_a_shared_base(self):
         services = _shared_base_services()
@@ -1729,7 +1757,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
             {"camoufox"},
         )
         self.assertEqual({matrix[service]["base"] for service in ("amex-auth", "revolut-auth")}, {"python"})
-        for service in _shared_base_services():
+        for service in _shipped_sidecars():
             with self.subTest(service=service):
                 self.assertEqual(matrix[service].get("base"), _sidecar_base(service))
 
@@ -1763,14 +1791,14 @@ class SharedSidecarBaseTest(unittest.TestCase):
                     # Active with any sidecar built on it, never alone: `pull` without a
                     # profile must not fetch a base, and a sidecar's `service:` context
                     # must always resolve.
-                    users = {s for s in _shared_base_services() if _sidecar_base(s) == target}
+                    users = {s for s in _shipped_sidecars() if _sidecar_base(s) == target}
                     self.assertEqual(
                         set(base["profiles"]),
                         {compose[s]["profiles"][0] for s in users} | {"all-connectors"},
                     )
                     self.assertEqual(base["scale"], 0)
                     self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:${{PICSOU_TAG:-latest}}")
-            for service in _shared_base_services():
+            for service in _shipped_sidecars():
                 target = _sidecar_base(service)
                 with self.subTest(compose_file=path.relative_to(ROOT), service=service):
                     build = compose[service]["build"]
