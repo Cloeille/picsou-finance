@@ -1,4 +1,4 @@
--- Share splits (SQLite counterpart: V28__price_split.sql).
+-- Share splits (SQLite counterpart: V30__price_split.sql).
 --
 -- The splits Yahoo publishes for a ticker, a reverse split included (numerator 1, denominator 25
 -- for 1-for-25). Yahoo adjusts its past prices for them, while a ledger keeps the quantities as

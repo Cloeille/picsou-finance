@@ -1,6 +1,6 @@
 # Feature: Price Service
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -150,8 +150,9 @@ Update cache + upsert fetched price_snapshot rows + insert-if-absent for warm ca
   never store that figure: they go through `to_eur_if_known` (`upsert_synced_snapshot`,
   `Valuation::any_priced`) and leave the day without a point. A stored one would stay on the curve,
   and the history rebuild, which must agree with every stored point, would skip the account for good.
-  A balance the member types without a rate is still stored as typed. Taking a synced
-  account over by hand allows for the missing point ([manual-transactions](manual-transactions.md)).
+  A balance the member types follows the same rule, and is refused where it would be kept as a
+  statement. Taking a synced account over by hand allows for the missing point
+  ([manual-transactions](manual-transactions.md)).
 - **A long Yahoo history uses a date range**: `historical_prices_eur` uses a named range (`5d`, `1mo`, `3mo`, `1y`) up to a year, and past a year `period1`/`period2`, local midnight on the first of the month and on the day after the last requested day. Yahoo and justETF both receive a month boundary to keep the exact date of a first trade local. Each reader drops quotes outside the original interval. The same request asks for `events=split`, and the backfill stores the splits listed (`price_split`, see [Share splits](./share-splits.md)); the prices are stored as before. A named range stops at `5y`, so a ledger replayed from a first trade older than that (IBKR, Fortuneo) would never read as covered and would be re-requested on every sync.
 - **Historical/intraday series use today's FX**: `getHistoricalPricesEur` and `getIntradayPricesEur` fetch the FX rate once per call and apply it to every candle in the series. Per-day FX would multiply API calls ~250× for a one-year backfill with marginal accuracy gain — see [ADR 2026-05-19](../decisions/2026-05-19-yahoo-fx-conversion.md) for the trade-off.
 - **Snapshots from before the FX fix were wiped**: `PriceFxCleanupRunner` purges `price_snapshot` once at boot (guarded by the `price.fx_fix_cleanup_done` app_setting flag from `V31`) so `PriceBackfillRunner` rebuilds 12 months of history with FX-corrected prices.

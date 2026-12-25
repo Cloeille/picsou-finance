@@ -1,4 +1,4 @@
--- PostgreSQL V181__price_split: the splits Yahoo publishes for a ticker, and what was asked for
+-- PostgreSQL V183__price_split: the splits Yahoo publishes for a ticker, and what was asked for
 -- each ticker, so "no split" is told from "never asked".
 CREATE TABLE IF NOT EXISTS price_split (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

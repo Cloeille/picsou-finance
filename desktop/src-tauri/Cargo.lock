@@ -3764,7 +3764,7 @@ dependencies = [
 
 [[package]]
 name = "picsou"
-version = "1.3.16"
+version = "1.3.17"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3841,7 +3841,7 @@ dependencies = [
 
 [[package]]
 name = "picsou-desktop"
-version = "1.3.16"
+version = "1.3.17"
 dependencies = [
  "anyhow",
  "axum",
