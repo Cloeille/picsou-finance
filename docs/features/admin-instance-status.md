@@ -1,6 +1,6 @@
 # Feature: Admin instance-status alert
 
-> Last updated: 2026-12-24
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -28,11 +28,10 @@ pop-up for both.
 }
 ```
 
-**Sidecar check.** The registry covers images that Picsou still ships, including
-employee savings (`cmes-auth`). It excludes the retired CIC and Crédit Mutuel
-banking service (`cic-auth`), even when an operator sets an HTTP `CIC_AUTH_URL`.
-The backend checks only registered connectors with a stored session, including
-expired sessions. For native URLs it checks that the in-process handler exists.
+**Sidecar check.** The backend checks services with a stored session, including
+expired sessions. It checks the images Picsou ships, including employee savings
+(`cmes-auth`), and the CIC and Crédit Mutuel banking service (`cic-auth`).
+For native URLs it checks that the in-process handler exists.
 For HTTP URLs it calls `GET /health` in parallel (2 s per probe, 3 s overall).
 The session counts run one after another in the background under the same 3 s deadline (one
 DB connection at a time): a sidecar whose count is not known by the deadline reports nothing,
@@ -42,7 +41,10 @@ requests must not each start a new run. While a previous run is still waiting on
 the check starts no counts and reports no sidecar issue.
 
 - No answer, or a non-2xx answer: `SIDECAR_UNREACHABLE`.
-- A 2xx answer whose `base` field is missing or not the expected base: `SIDECAR_OUTDATED`. The
+- An external `CIC_AUTH_URL` needs only a 2xx response. Picsou no longer ships a CIC
+  image. An outage reports `expectedBase: null`. Check the service and its configured URL.
+- For images Picsou ships, a 2xx answer with a missing or unexpected `base` field
+  produces `SIDECAR_OUTDATED`. The
   base images set `PICSOU_SIDECAR_BASE` (`services/base/Dockerfile`) and every base-built
   sidecar echoes it in `/health`. An image from before the base images answers
   `{"status":"ok"}` only, so it is caught.
@@ -66,9 +68,10 @@ check is off, failed, finds nothing newer, or when `APP_VERSION` is not plain `X
 mode, when there is an issue or an update. It waits for the one-time sidebar-style prompt and
 for the telemetry consent dialog, so two modals never stack. It waits only while that dialog
 is on screen (`useTelemetryConsentPrompt`): closing it unanswered leaves consent `UNSET` but
-lets the alert through for the rest of the page load. It lists each issue with the fix
+lets the alert through for the rest of the page load. It lists each issue and shows
+copyable Compose commands only when an issue names an expected base image
 (`docker compose pull` then `docker compose up -d`, or `docker compose up -d --build` with
-Compose v2.33+) in copyable code blocks, and the update as the two versions with an arrow icon
+Compose v2.33+). The update shows the two versions with an arrow icon
 between them (an icon, not a typed arrow) and a link to the release notes. The build instructions
 name all three bases (`sidecar-python`, `sidecar-chromium` and `sidecar-camoufox`)
 in each supported language. Closing it stores a
@@ -119,11 +122,13 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 ## Tests
 
 - `backend-rs/tests/integration/admin.rs` checks an outdated image, an unreachable
-  service and the exclusion of retired services, including a custom CIC URL.
+  service and an external CIC URL with and without a stored session. It also checks
+  that a healthy external CIC service needs no particular base image.
 - `ReleaseCheckServiceTest` — semver ordering, disabled/non-semver make no call, 6 h cache,
   GitHub errors
 - `AdminControllerTest` — endpoint returns the service result
-- `InstanceStatusDialog.test.tsx` — admin/demo/stacking gates, fingerprint dismiss
+- `InstanceStatusDialog.test.tsx` — admin/demo/stacking gates, fingerprint dismiss and
+  repair instructions for external and bundled services
 - `TelemetryConsentInstanceStatus.test.tsx` — both dialogs mounted together: X, Escape, Yes
   and No each let the alert through, and closing never records consent
 - Each base-built sidecar's `test_sidecar_auth.py` — `/health` echoes the base

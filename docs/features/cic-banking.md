@@ -24,10 +24,13 @@ Native responses retain their JSON values through decoding. The 16 MiB response 
 still counts the encoded bytes, including escaped characters.
 
 Remove the `cic` profile and any URL pointing at the removed service. An explicit
-`CIC_AUTH_URL` still takes precedence if you run a compatible sidecar yourself. The
-session format is unchanged. The native connector reads the existing encrypted cookie
-jar and uses the stored bank for unattended re-login. A bank may still require a new
-confirmation. Employee savings (`cmes-auth`) has a separate session and still uses
+`CIC_AUTH_URL` still takes precedence if you run a compatible sidecar yourself. With a
+stored session, the [admin check](admin-instance-status.md) calls the external service's
+`/health` endpoint. A 2xx response suffices. The session format is unchanged. The native
+connector reads the existing encrypted cookie jar and uses the stored bank for
+unattended re-login. A bank may still require a new confirmation.
+
+Employee savings (`cmes-auth`) has a separate session and still uses
 `services/base/euro_information` when deployed as a Python container.
 
 ## How it works
@@ -383,6 +386,6 @@ selection to avoid tracking the same balance twice.
   and site isolation, pause and resume, nightly snapshots and a pre-existing history.
   `frontend/src/components/sync/CicPanel.test.tsx` checks the saved choices, privacy mode
   and stale submissions.
-- `backend-rs/tests/integration/admin.rs` checks that instance status skips the
-  retired CIC image even with an explicit HTTP `CIC_AUTH_URL`. The employee savings
-  connector (`cmes-auth`) remains in the registry.
+- `backend-rs/tests/integration/admin.rs` checks that an external `CIC_AUTH_URL` is
+  probed only with a stored session. It covers an outage and a working service with a
+  different image. Employee savings (`cmes-auth`) keeps its own image check.
