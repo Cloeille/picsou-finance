@@ -79,18 +79,31 @@ function rowFor(ticker: string) {
   return within(row)
 }
 
-it('does not call an absent quote live after a sync', () => {
-  const unknown = holding({ ticker: 'UNKNOWN', currentPrice: null, priceUpdatedAt: new Date().toISOString() })
-  render(<TooltipProvider><HoldingsTable holdings={[unknown]} /></TooltipProvider>)
-  expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
-  expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
-})
+describe('HoldingsTable price freshness', () => {
+  const importedAt = '2026-08-19T12:00:00Z'
 
-it('does not present an undated saved price as live after a recent sync', () => {
-  const saved = { ...BTC, priceStale: true, priceAsOf: null, priceUpdatedAt: new Date().toISOString() }
-  render(<TooltipProvider><HoldingsTable holdings={[saved]} /></TooltipProvider>)
-  expect(screen.getByLabelText('accounts.lastImportedPrice')).toBeInTheDocument()
-  expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(importedAt))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('does not call an absent quote live after a sync', () => {
+    const unknown = holding({ ticker: 'UNKNOWN', currentPrice: null, priceUpdatedAt: importedAt })
+    render(<TooltipProvider><HoldingsTable holdings={[unknown]} /></TooltipProvider>)
+    expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
+    expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+  })
+
+  it('does not present an undated saved price as live after a recent sync', () => {
+    const saved = { ...BTC, priceStale: true, priceAsOf: null, priceUpdatedAt: importedAt }
+    render(<TooltipProvider><HoldingsTable holdings={[saved]} /></TooltipProvider>)
+    expect(screen.getByLabelText('accounts.lastImportedPrice')).toBeInTheDocument()
+    expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+  })
 })
 
 describe('HoldingsTable unlisted line', () => {
