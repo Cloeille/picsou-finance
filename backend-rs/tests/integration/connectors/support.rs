@@ -147,13 +147,19 @@ pub async fn store_session(
     plain_state: &str,
 ) -> i64 {
     let encrypted = app.state.crypto.encrypt(plain_state).expect("encrypt");
+    // A CMES session always has its credentials: one without them had its password rejected.
+    let credentials = (bank == SidecarBank::Cmes).then(|| {
+        let login = r#"{"login":"saver","password":"secret"}"#;
+        app.state.crypto.encrypt(login).expect("encrypt")
+    });
     picsou::db::query_scalar(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, region) \
-         VALUES ($1, $2, $3, now(), true, 'IDLE', $4) RETURNING id",
+        "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, last_validated_at, \
+         is_active, sync_status, region) VALUES ($1, $2, $3, $4, now(), true, 'IDLE', $5) RETURNING id",
     )
     .bind(bank.as_str())
     .bind(member_id)
     .bind(encrypted)
+    .bind(credentials)
     .bind((bank == SidecarBank::BanquePopulaire).then_some("NORD"))
     .fetch_one(&app.state.db)
     .await

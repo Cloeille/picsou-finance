@@ -56,6 +56,7 @@ import type {
   AmundiAuthInitResponse,
   CmesSessionStatus,
   CmesAuthInitResponse,
+  CmesBank,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
   NatixisAuthInitResponse,
@@ -524,9 +525,15 @@ export const bourseDirectApi = sidecarApi<BourseDirectSessionStatus, BourseDirec
 
 export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi')
 
-// --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
+// --- Crédit Mutuel and CIC Épargne Salariale ---
 
-export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes')
+export const cmesApi = {
+  ...sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes'),
+
+  // `bank` is the saver's site the login is for: each has its own accounts.
+  initiateAuth: (login: string, password: string, bank: CmesBank = 'CREDIT_MUTUEL') =>
+    api.post<CmesAuthInitResponse>('/cmes/auth/initiate', { login, password, bank }).then(r => r.data),
+}
 
 // --- Natixis Interépargne (the login is an e-mail, sent as `email`; the code arrives by SMS, e-mail or voice call) ---
 
