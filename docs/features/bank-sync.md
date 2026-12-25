@@ -808,6 +808,8 @@ proves it:
 - **IBKR**: excluded from the shared sweep; its guarded trade-history importer
   (`fetched_through`, holdings revision) is the only writer of its history, with the cash it
   reports day by day.
+- **Pushed accounts** (`ext_` prefix): never. Their past is what
+  their source states ([snapshot-contract.md](snapshot-contract.md)).
 
 Every other source (Trade Republic, whose ledger is "deliberately partial",
 trade-republic.md:159; Wise, SimpleFIN, Finary, Louve, the exchanges and wallets; and the

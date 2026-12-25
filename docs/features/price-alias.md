@@ -64,7 +64,7 @@ sync day.
 - **Lines that keep the history undrawn (#1513).** `GET /api/accounts/{id}/history-gaps` (owner
   or co-owner, who both see the curve; 404 otherwise) answers `[{ticker, name?, from, to}]`: the
   lines whose missing prices keep a synced PEA's or securities account's past days undrawn, oldest
-  period first. Computed on each read by `reconstruct::unpriced_lines`, which replays the trades
+  period first. A pushed account (`ext_` prefix) has none: its past is what its source states. Computed on each read by `reconstruct::unpriced_lines`, which replays the trades
   against the stored prices up to the latest stored day, as the rebuild after an alias does, with
   every rate at one (amounts are thrown away): it asks no provider and writes nothing. With its
   `gaps` flag set, the replay records each day's held lines without a price. Each line's last
@@ -170,8 +170,8 @@ sync day.
   stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
   draws nothing changes nothing; a trade without a quantity changes nothing.
 - `tests/integration/accounts/history_gaps.rs`: each unpriced line named with its period, weekends,
-  a holiday and an overlap included; a co-owner reads them, a stranger gets a 404; a checking or
-  manual account has none; following a price clears the line and draws its days, the other line
+  a holiday and an overlap included; a co-owner reads them, a stranger gets a 404; a checking,
+  manual or pushed account has none; following a price clears the line and draws its days, the other line
   still named; no price at all still names the line; prices that start late are named, a later two-week outage
   is not; a daily line whose prices stopped is named from 45 days on, a monthly or quarterly fund
   with an older last price is not, and does not hide a line without a source, nor does a monthly

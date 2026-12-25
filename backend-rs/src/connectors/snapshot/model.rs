@@ -67,10 +67,25 @@ crate::strict_body! {
         /// Absent (or null) is not empty: `[]` says the account holds no position any more, absent
         /// that the snapshot does not carry positions for it.
         pub holdings: Option<Vec<SnapshotHolding>>,
-        /// Sections the contract names and this version does not write yet: refused when sent, so
-        /// a sender never believes them stored.
-        pub transactions: Option<serde::de::IgnoredAny>,
+        /// The operations of the account, each one posted. Absent is not empty either: a
+        /// snapshot never removes an operation.
+        pub transactions: Option<Vec<SnapshotTransaction>>,
+        /// What the account was worth on past days. Absent says the snapshot carries none: no
+        /// point is ever removed.
+        pub history: Option<Vec<SnapshotPoint>>,
+        /// A section the contract names and this version does not write yet: refused when sent,
+        /// so a sender never believes it stored.
         pub loans: Option<serde::de::IgnoredAny>,
+    }
+
+    /// What an account was worth at the end of a past day.
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotPoint {
+        pub date: NaiveDate,
+        pub balance: Amount,
+        /// What the account's content had cost by then, when the source knows it.
+        pub invested: Option<Amount>,
     }
 
     /// One position of an account.
@@ -92,6 +107,133 @@ crate::strict_body! {
         pub value: Amount,
         pub pnl: Option<Amount>,
         pub price_date: Option<NaiveDate>,
+        /// Where the line sits in the wealth pyramid, when the source knows better than the
+        /// account's type. The member's own tier wins.
+        pub wealth_tier: Option<String>,
+        /// Where the position belongs, each axis stated once: one key, or a breakdown.
+        pub sector: Option<String>,
+        pub sectors: Option<Vec<SnapshotWeight>>,
+        pub country: Option<String>,
+        pub countries: Option<Vec<SnapshotWeight>>,
+    }
+
+    /// One share of a breakdown: a key of its axis, or `other`, and its weight in percent.
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotWeight {
+        pub key: String,
+        pub weight: Amount,
+    }
+}
+
+crate::strict_body! {
+    /// One posted operation: of the cash of an account, or of an account that holds positions
+    /// (a trade, what a position paid or cost, cash paid in or taken out).
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotTransaction {
+        /// The source's own id for the operation, stable and unique in its account: sending it
+        /// again with other figures corrects the operation, it never books a second one.
+        pub external_id: String,
+        pub date: NaiveDate,
+        pub description: String,
+        /// Signed: money leaving the account is negative, whatever the type.
+        pub amount: Amount,
+        #[serde(rename = "type")]
+        pub operation_type: OperationType,
+        pub counterparty: Option<String>,
+        /// The position of a trade, or the one that paid a dividend or an interest, or was
+        /// charged a tax or a fee: the id it has, or had, in `holdings`. A position sold out is
+        /// no longer listed there, so the operation may say itself what the instrument is.
+        pub holding_id: Option<String>,
+        pub isin: Option<String>,
+        pub ticker: Option<String>,
+        pub name: Option<String>,
+        /// A trade's units, always positive: the type says which way they went.
+        pub quantity: Option<Amount>,
+        /// Per unit, in the account's currency, fees left out.
+        pub unit_price: Option<Amount>,
+        /// What the trade cost on top, already counted in `amount`.
+        pub fees: Option<Amount>,
+    }
+}
+
+/// What an operation is, which settles how it counts. The list is closed and the field
+/// required: an operation the source cannot name is `OTHER` by choice, not by omission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperationType {
+    /// Money moving between two accounts of the member: paired with its other leg, out of
+    /// income and spending.
+    Transfer,
+    /// Cash going to, or coming back from, a position of the same source (a subscription, a
+    /// loan's capital): out of the budget, and never paired, since no account has the other leg.
+    Investment,
+    Interest,
+    Dividend,
+    Tax,
+    Fee,
+    /// Anything else: the member's rules decide.
+    Other,
+    /// Units of a position bought or sold, on the account that holds it.
+    Buy,
+    Sell,
+}
+
+impl OperationType {
+    pub const ALL: [Self; 9] = [
+        Self::Transfer,
+        Self::Investment,
+        Self::Interest,
+        Self::Dividend,
+        Self::Tax,
+        Self::Fee,
+        Self::Other,
+        Self::Buy,
+        Self::Sell,
+    ];
+
+    /// A trade moves a position, and carries its quantity and price.
+    pub fn is_trade(self) -> bool {
+        matches!(self, Self::Buy | Self::Sell)
+    }
+
+    /// What a position paid or cost its account beside its trades: such an operation may say
+    /// which position, and need not.
+    pub fn may_name_a_position(self) -> bool {
+        matches!(
+            self,
+            Self::Interest | Self::Dividend | Self::Tax | Self::Fee
+        )
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Transfer => "TRANSFER",
+            Self::Investment => "INVESTMENT",
+            Self::Interest => "INTEREST",
+            Self::Dividend => "DIVIDEND",
+            Self::Tax => "TAX",
+            Self::Fee => "FEE",
+            Self::Other => "OTHER",
+            Self::Buy => "BUY",
+            Self::Sell => "SELL",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OperationType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        };
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+            .ok_or_else(|| {
+                let accepted: Vec<&str> = Self::ALL.iter().map(|k| k.as_str()).collect();
+                serde::de::Error::custom(format!("must be one of {}", accepted.join(", ")))
+            })
     }
 }
 
@@ -106,14 +248,30 @@ impl SnapshotHolding {
     /// same position of the same account of the same member (`account_key`) and for no other: a
     /// classification or a logo is stored once per ticker for every member.
     pub fn stored_ticker(&self, account_key: &str) -> String {
-        if let Some(ticker) = self.ticker.as_deref().map(str::trim) {
-            return ticker.to_owned();
-        }
-        self.stored_isin().unwrap_or_else(|| {
-            let digest = hex::encode(Sha256::digest(format!("{account_key}/{}", self.id)));
-            format!("{UNLISTED_LINE_PREFIX}{}", digest[..16].to_uppercase())
-        })
+        stored_ticker(
+            account_key,
+            &self.id,
+            self.ticker.as_deref(),
+            self.isin.as_deref(),
+        )
     }
+}
+
+/// The key of the position `id` of an account: see [`SnapshotHolding::stored_ticker`]. A trade
+/// of a position the snapshot no longer lists is filed under the same key.
+pub fn stored_ticker(
+    account_key: &str,
+    id: &str,
+    ticker: Option<&str>,
+    isin: Option<&str>,
+) -> String {
+    if let Some(ticker) = ticker.map(str::trim) {
+        return ticker.to_owned();
+    }
+    normalize_isin(isin).unwrap_or_else(|| {
+        let digest = hex::encode(Sha256::digest(format!("{account_key}/{id}")));
+        format!("{UNLISTED_LINE_PREFIX}{}", digest[..16].to_uppercase())
+    })
 }
 
 #[cfg(test)]

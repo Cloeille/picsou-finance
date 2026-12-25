@@ -146,9 +146,10 @@ pub fn is_fund_code(ticker: &str) -> bool {
         || is_groupama_fund_code(&upper)
 }
 
-/// Whether a line can have a security profile (sector, country, composition). Exclude
-/// La Première Brique loans, private Groupama codes and unlisted lines so the weekly
-/// sweep can spend its batch on instruments that have a public profile.
+/// Whether a provider can be asked for a line's security profile (sector, country, composition).
+/// Keep private Groupama codes and La Première Brique loans out of the weekly sweep.
+/// Unlisted lines already get their profile from their source (`connectors::snapshot::classification`).
+/// A ticker never fetched goes first, so querying those lines would crowd out public instruments.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     ![PREMIERE_BRIQUE_LINE_PREFIX, UNLISTED_LINE_PREFIX]
@@ -224,6 +225,18 @@ pub fn is_provider_valued(account: &Account) -> bool {
             .provider
             .as_deref()
             .is_some_and(|p| PROVIDER_VALUED.contains(&p))
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with (#1264).
+pub const PUSHED_ACCOUNT_PREFIX: &str = "ext_";
+
+/// Whether a source outside Picsou writes this account: its figures and its past are what the
+/// source states, never what Picsou works out from its lines or its operations.
+pub fn is_pushed(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {

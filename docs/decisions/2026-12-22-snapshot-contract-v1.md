@@ -27,8 +27,8 @@ here; the rest is listed and left out.
    account's amounts are in its own currency. Another currency than the euro is read where
    Picsou already converts one: on an account that is a balance alone, stored in its currency
    as a bank account in dollars is, its day's point drawn in euros when a rate is known and
-   left out otherwise. Positions are stored in euros, so an account that holds some is refused
-   in another currency.
+   left out otherwise. Positions, operations and past days are stored in euros, so each is
+   refused by name on an account in another currency.
 3. **Absent is not empty.** `holdings: []` says the account holds nothing; `holdings` absent says
    the snapshot does not carry them. Version 1 writes an account without positions from its
    balance alone, and refuses the absent form when positions are stored: nothing is ever left
@@ -61,8 +61,8 @@ here; the rest is listed and left out.
    snapshot job recompute the cost from the stored positions, so a stated total would hold for
    the day of the snapshot and be replaced the next. It can come back, as an optional field,
    when the valuation reads a cost declared for an account.
-10. **Sections named but not written yet are refused.** `transactions` and `loans` answer a 422
-    until the pull request that writes them: their shape is decided there, not here.
+10. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
+    request that writes it: its shape is decided there, not here.
 11. **What a source knows is optional, and absent never erases.** Every field added after
     revision 1 is optional. Left out, it blocks nothing and changes nothing Picsou holds; given,
     it is the source's word, except where the member typed something themselves, which wins.
@@ -80,6 +80,39 @@ here; the rest is listed and left out.
     `contractVersion` stays 1. Each change is in the changelog of its release. The rules of
     point 5 hold in full from the release whose changelog lifts the mention; the hook's answer
     says `"experimental": true` until then.
+14. **An operation has a closed, required type, and its sign is its amount's.** `TRANSFER`,
+    `INVESTMENT`, `INTEREST`, `DIVIDEND`, `TAX`, `FEE`, `OTHER`: the type settles how the
+    operation counts, with no rule per connector. `INVESTMENT` is cash going to or coming back
+    from a position of the same source, which no account can pair. `OTHER` leaves the member's
+    rules to decide, by choice. The list covers what La Première Brique's wallet sends today:
+    `TOP_UP` and `WITHDRAWAL` are `TRANSFER`; `SUBSCRIPTION` and `SUBSCRIPTION_CANCELLED` are
+    `INVESTMENT`; `CSG_CRDS` and `INCOME_TAX` are `TAX`; `WALLET_INTEREST` is `INTEREST`;
+    `GIFT_CODE` is `OTHER`; a `REPAYMENT` is two operations, its capital (`INVESTMENT`) and its
+    interest (`INTEREST`), which the sender splits since a receiver cannot.
+15. **An operation is its id.** `externalId` is required. Sent again with other figures, the
+    stored operation is corrected in place and the answer counts it; it is never booked twice
+    and never ignored in silence. What the member set by hand stays, and an operation a peer
+    loan is built on keeps its figures (counted apart). Nothing is removed.
+16. **A trade is an operation of the account that holds the position** (revision 2). `BUY` and
+    `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
+    them. They are filed under the line the position is stored as, and change no position: the
+    lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
+    The same account lists what its positions paid or cost (`DIVIDEND`, `INTEREST`, `TAX`,
+    `FEE`, each naming its position when the source knows it) and the cash paid in or taken out
+    (`TRANSFER`). They count as a built-in broker connector counts its own: income in the
+    budget, a tax or a fee of a securities account out of it, since it is paid from what is
+    invested. `INVESTMENT` and `OTHER` stay refused there: nothing says how they should count.
+17. **A source may state its past, and never over the member** (revision 3). `history` gives
+    past days of an account. A day without a point gets one; a point Picsou worked out is
+    corrected, since nothing stored tells a value read live from one carried forward and the
+    source is the authority on its own account; a statement the member typed is never touched.
+    Today is not in `history`: it is the snapshot's `balance`.
+18. **A source writes nothing another member would see** (revision 4). A position may come with
+    its sector and its country (one key or a breakdown). They are written for a position no
+    market quotes, whose stored code is its account's own. On a listed position they are
+    accepted, not written, and counted: the sector and country of a listed instrument are one
+    row for every member who holds it, and stay Picsou's own sources'. The member's own
+    classification wins over both.
 
 ## Alternatives considered
 
@@ -139,12 +172,12 @@ Each is an optional field, an accepted value or a new envelope:
 
 - **Other ways to connect** (a remote browser, a stored token, OAuth): the manifest and the
   session storage, never the snapshot.
-- **Other currencies on an account that holds positions**: what a position cost in another
-  currency needs the rate of the day it was bought.
-- **Operations**: the section, its closed list of types and its required stable id come with the
-  pull request that writes them; then quantity, unit price and fees for a securities account, a
-  "complete since" date that allows removing what the source no longer lists, a pending state,
-  and past balance points drawn from the operations.
+- **Other currencies on an account that holds positions or brings operations**: what a
+  position cost in another currency needs the rate of the day it was bought, and the budget
+  counts operations in euros, so each would need its rate.
+- **Operations**: a "complete since" date that allows removing what the source no longer
+  lists, a pending state, the way an operation was paid (card, direct debit, cheque), a
+  corporate action on an account that holds positions (a split, an exchange of securities).
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum. A loan the member took out
   (amount, rate, instalment, lender, dates, insurance) is another section.
@@ -156,9 +189,11 @@ Each is an optional field, an accepted value or a new envelope:
 - **SCPI**: the shares, their subscription and withdrawal prices, the distributions.
 - **Dividends to come**: an ex-date, an amount and a payment date per position.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
+- **The sector and country of a listed position**, where no source of Picsou's answers:
+  it needs a rule for whose word a shared row keeps.
 - **More account types** (credit card, loan, SCPI, real estate, precious metals) and their own
   fields, the rate and ceiling of a savings book, completeness per account, the date a snapshot
-  was read at, past balance points, sub-accounts.
+  was read at, sub-accounts.
 - **A source declared as a connector**: once connectors are declared by configuration, the hook
   will refuse a `source` one of them owns.
 
