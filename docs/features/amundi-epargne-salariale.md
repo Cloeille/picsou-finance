@@ -89,12 +89,12 @@ Reuses: `CryptoEncryption`, `AccountService.upsertSnapshot`,
 
 ```text
 POST /api/amundi/auth/initiate
-  └─ sidecar: Chromium → login form → detect second factor
+  └─ sidecar: Chromium → login form (again on the portal Amundi names, if another) → detect second factor
        └─ {processId, mfaRequired, mfaType: APP_PUSH | SMS}
 
 POST /api/amundi/auth/complete   (code omitted for APP_PUSH)
   └─ sidecar: submit SMS code, or hold while the user approves on their phone
-       └─ sessionState = {storageState, bearer}
+       └─ sessionState = {storageState, bearer, portal}
             └─ encrypt → persist → markQueued → 202
 
 executor
@@ -140,6 +140,16 @@ See [the ADR](../decisions/2026-08-09-amundi-epargne-salariale-sidecar.md).
   `friendlycaptcha.eu`, or Amundi swapping providers — that surfaces as
   `CAPTCHA_BLOCKED`, a distinct translated error rather than a
   wrong-credentials accusation.
+- **The right portal is only known after the credentials.** The same application is served on
+  `epargnant.amundi-ee.com`, `epargnant.amundi-tc.com` and `epargnant.amundi-ca-assurances.com`. When an
+  account belongs to another one, the login answer carries its host as `domain` instead of a push, and the
+  application opens a dialog (`app-multisite-dialog`) that names it (#1277). The sidecar always starts on
+  `amundi-ee.com`, reads the host from that dialog and signs in there, once, only when the host is one of the
+  three (`PORTALS`); anything else is `UPSTREAM_FORMAT_CHANGED`, with the host in the log. The session keeps
+  the portal that served the authenticated call and positions are read from it; a session stored before that
+  belongs to `amundi-ee.com`.
+- **The push prompt is a dialog (`#push2fa`), not a text on the page.** A notice on the login page can mention
+  the mobile app; taken for the prompt, it left the user waiting for a push that was never sent.
 - **An app push waits on a human.** The sidecar holds `/complete` open for up
   to 120 s while the page polls Amundi; `AmundiAdapter`'s validation timeout is
   150 s so it always outlives the sidecar's, and the frontend shows a waiting
@@ -196,8 +206,8 @@ See [the ADR](../decisions/2026-08-09-amundi-epargne-salariale-sidecar.md).
   allowlists in `ManualTransactionService` and `TransactionImportService` are
   intentionally untouched, because snapshots are replaced atomically and manual
   edits would fight them.
-- **Portals other than Amundi EE** (`epargnant.amundi-ee.com`). The same API
-  serves `amundi-tc.com` and the partner-branded fronts; only the base URL differs.
+- **Portals outside `PORTALS`**, such as the other partner-branded fronts. The same application serves them, but
+  credentials only go to hosts that were checked.
 - **Deliberately skipped:** the setup-wizard and admin-toggle registry
   (`SetupService.INTEGRATIONS`, `IntegrationsService`, `SetupStepIntegrations`,
   `setup-flow-store`, `IntegrationsSection`), following the IBKR precedent. The

@@ -37,7 +37,8 @@ const SYNC_RATE_LIMITED: &str =
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(150);
 const POSITIONS_TIMEOUT: Duration = Duration::from_secs(90);
 const LOGIN: Login = Login {
-    timeout: Duration::from_secs(45),
+    // The sidecar signs in twice when Amundi names another portal than the default one (#1277).
+    timeout: Duration::from_secs(90),
     initiate_message: "Could not initiate Amundi authentication",
     complete_message: "Could not complete Amundi authentication",
     no_session: "Amundi did not return a session",
