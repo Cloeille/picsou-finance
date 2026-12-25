@@ -1776,7 +1776,8 @@
       "caisseEpargne": "Current account, Livret A, LDDS, PEL, LEP, PER, life insurance, loans and cards at Caisse d'Epargne",
       "banquePopulaire": "Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposit, cooperative shares, PER, and personal and home loans at Banque Populaire",
       "lbp": "Current account, Livret A and LEP at La Banque Postale",
-      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!"
+      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!",
+      "sg": "Current accounts, Livret A and LDDS at Société Générale"
     },
     "manualSource": "Manual entry",
     "otherWays": "Other ways to add",
@@ -2683,6 +2684,7 @@
       "title": "Crédit Mutuel / CIC Employee Savings",
       "login": "Username",
       "password": "Password",
+      "site": "Savings site",
       "otpCode": "Code received by SMS",
       "otpPrompt": "Enter the confirmation code you received by SMS.",
       "appValidationPrompt": "Open your bank's app and confirm the sign-in (mobile confirmation).",
@@ -3099,7 +3101,48 @@
       "incomplete": "Enter every digit before confirming."
     },
     "fileMissing": "Choose a file first.",
-    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site."
+    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Client number (8 digits)",
+      "password": "Secret code (6 digits)",
+      "otpCode": "Security code",
+      "otpPrompt": "Approve the sign-in in the SG app.",
+      "appValidationPrompt": "Open the SG app and approve the sign-in.",
+      "appValidationHint": "This page updates on its own once you approve.",
+      "connect": "Connect",
+      "connecting": "Connecting…",
+      "validate": "Submit",
+      "validating": "Submitting…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "Société Générale accounts synced.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Syncs your Société Générale current accounts, Livret A and LDDS (read-only). Your client number and secret code are used once and never stored.",
+      "errors": {
+        "tooManyAttempts": "Too many attempts. Wait before retrying.",
+        "invalidSessionState": "The stored Société Générale session is unusable. Please reconnect.",
+        "invalidCredentials": "Société Générale refused the client number or the code. Check them before trying again.",
+        "keypadChanged": "The keypad changed, please start again. Nothing was sent.",
+        "invalidCode": "Invalid code. Please start over.",
+        "appValidationTimeout": "The sign-in was not approved in time. Please start over.",
+        "appValidationCancelled": "The sign-in was not approved in the SG app.",
+        "actionRequired": "Société Générale asks for an action on its website first.",
+        "mfaTypeUnsupported": "Picsou needs the validation in the SG app, which the bank did not offer.",
+        "authAttemptExpired": "The sign-in attempt expired. Please start over.",
+        "sessionExpired": "The Société Générale session expired. Please reconnect.",
+        "portfolioIncomplete": "Société Générale returned an incomplete portfolio. Your existing data was kept.",
+        "formatChanged": "The Société Générale website changed. Your existing data was kept.",
+        "invalidData": "Société Générale returned inconsistent data. Your existing data was kept.",
+        "serverError": "Could not reach Société Générale. Please try again."
+      },
+      "termsWarning": "Société Générale’s terms of use restrict automated access to online banking. Connecting is your own choice; the bank may block your online access.",
+      "termsConfirm": "I understand these terms and choose to connect my Société Générale account",
+      "termsRequired": "Confirm that you understand the terms before connecting."
+    }
   },
   "settings": {
     "install": {

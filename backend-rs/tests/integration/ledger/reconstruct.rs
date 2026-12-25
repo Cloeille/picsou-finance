@@ -20,25 +20,30 @@ use rust_decimal::Decimal;
 
 use super::manual_ledger::{FakePrices, d};
 
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 1, 15).unwrap()
 }
 
-fn now() -> DateTime<Utc> {
+pub(super) fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap()
 }
 
-fn days_ago(n: u64) -> NaiveDate {
+pub(super) fn days_ago(n: u64) -> NaiveDate {
     today().checked_sub_days(Days::new(n)).unwrap()
 }
 
-async fn app() -> (TestApp, i64) {
+pub(super) async fn app() -> (TestApp, i64) {
     let app = TestApp::builder().spawn().await;
     let (_, member) = app.create_member("alice", "pw-alice-123").await;
     (app, member)
 }
 
-fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) -> NewAccount {
+pub(super) fn synced_account(
+    member: i64,
+    name: &str,
+    kind: AccountType,
+    currency: &str,
+) -> NewAccount {
     let mut account = NewAccount::new(member, name, kind);
     account.is_manual = false;
     account.currency = currency.to_owned();
@@ -50,7 +55,7 @@ fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) ->
     account
 }
 
-async fn insert_account(app: &TestApp, account: &NewAccount) -> Account {
+pub(super) async fn insert_account(app: &TestApp, account: &NewAccount) -> Account {
     accounts::insert(&app.state.db, account, now())
         .await
         .unwrap()
@@ -71,7 +76,7 @@ async fn book_synced(
         .unwrap();
 }
 
-async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+pub(super) async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     snapshots::insert(
         &app.state.db,
         &NewSnapshot::derived(account_id, date, d(eur), d(eur)),
@@ -81,7 +86,10 @@ async fn anchor(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     .unwrap();
 }
 
-async fn snapshots_of(app: &TestApp, account_id: i64) -> Vec<(String, Decimal, Decimal)> {
+pub(super) async fn snapshots_of(
+    app: &TestApp,
+    account_id: i64,
+) -> Vec<(String, Decimal, Decimal)> {
     picsou::db::query_as(
         "SELECT date::text, balance, invested_amount FROM balance_snapshot \
          WHERE account_id = $1 ORDER BY date",
@@ -615,7 +623,7 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
     );
 }
 
-async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+pub(super) async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
     picsou::db::query(
         "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
     )
@@ -627,7 +635,7 @@ async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
     .unwrap();
 }
 
-async fn trade(
+pub(super) async fn trade(
     app: &TestApp,
     account_id: i64,
     date: NaiveDate,
@@ -1888,7 +1896,7 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
 
 /// A synced row: a trade when `kind` is set, else an untyped zero-amount conversion movement
 /// (`type = "Echange"`, as Fortuneo reports exchanges).
-async fn movement(
+pub(super) async fn movement(
     app: &TestApp,
     account_id: i64,
     date: NaiveDate,
@@ -1996,8 +2004,10 @@ async fn movements_that_are_not_an_unambiguous_conversion_change_nothing() {
         (today().to_string(), d("100"), d("100")),
     ];
     for moves in [
-        // A reverse split: the same ticker out and in.
-        vec![("OLD", "5"), ("OLD", "1")],
+        // The same ticker out and in, the same count: a change of form.
+        vec![("OLD", "5"), ("OLD", "5")],
+        // The same ticker twice, neither count the position.
+        vec![("OLD", "4"), ("OLD", "1")],
         // An "out" that is not the whole position: a restructuring the ledger only partly shows.
         vec![("OLD", "4"), ("NEW", "4")],
         // The whole position out, but nothing in: not a conversion.
@@ -2033,14 +2043,15 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
     .await;
     movement(&app, pea.id, days_ago(499), None, "OLD", "5").await;
     movement(&app, pea.id, days_ago(499), None, "NEW", "5").await;
-    // Sold two days later: held, and priced, only until then.
-    movement(
+    // Sold two days later, at the price of the day: held, and priced, only until then.
+    trade(
         &app,
         pea.id,
         days_ago(497),
-        Some(TransactionType::Sell),
+        TransactionType::Sell,
         "NEW",
         "5",
+        "20",
     )
     .await;
     let prices = FakePrices::with(&[]);
@@ -2472,7 +2483,7 @@ async fn rebuild(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
     snapshots_of(app, pea.id).await
 }
 
-async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, quantity: &str) {
+pub(super) async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, quantity: &str) {
     picsou::ledger::holdings::insert(
         &app.state.db,
         account_id,
@@ -2489,6 +2500,11 @@ async fn hold_today(app: &TestApp, account_id: i64, ticker: &str, quantity: &str
 
 /// A PEA with 5 OLD and 1 KEPT bought `bought` days ago, both priced (10 and 20) every day since.
 async fn old_and_kept(bought: u64) -> (TestApp, Account) {
+    old_and_kept_paid(bought, "10").await
+}
+
+/// The same, KEPT bought at `kept_paid`.
+async fn old_and_kept_paid(bought: u64, kept_paid: &str) -> (TestApp, Account) {
     let (app, member) = app().await;
     let pea = insert_account(
         &app,
@@ -2500,14 +2516,15 @@ async fn old_and_kept(bought: u64) -> (TestApp, Account) {
         price(&app, "OLD", days_ago(day), "10").await;
         price(&app, "KEPT", days_ago(day), "20").await;
     }
-    for (ticker, quantity) in [("OLD", "5"), ("KEPT", "1")] {
-        movement(
+    for (ticker, quantity, paid) in [("OLD", "5", "10"), ("KEPT", "1", kept_paid)] {
+        trade(
             &app,
             pea.id,
             days_ago(bought),
-            Some(TransactionType::Buy),
+            TransactionType::Buy,
             ticker,
             quantity,
+            paid,
         )
         .await;
     }
@@ -2592,8 +2609,9 @@ async fn a_line_converted_again_later_is_priced_only_until_that_conversion() {
 #[tokio::test]
 async fn a_later_conversion_into_the_same_line_counts_in_its_holding() {
     // OLD becomes 5 MID 25 days ago, KEPT becomes 2 more MID 20 days ago, and the 7 MID become
-    // NEW 15 days ago: MID is held until then, its 7 shares going out whole.
-    let (app, pea) = old_and_kept(30).await;
+    // NEW 15 days ago: MID is held until then, its 7 shares going out whole. KEPT, which leaves,
+    // was bought at the price of its day.
+    let (app, pea) = old_and_kept_paid(30, "20").await;
     movement(&app, pea.id, days_ago(25), None, "OLD", "5").await;
     movement(&app, pea.id, days_ago(25), None, "MID", "5").await;
     movement(&app, pea.id, days_ago(20), None, "KEPT", "1").await;
@@ -3173,13 +3191,15 @@ async fn a_conversion_whose_destination_is_later_fully_sold_keeps_both_legs() {
     }
     labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "OLD", "5").await;
     labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "NEW", "5").await;
-    movement(
+    // At the price of the day.
+    trade(
         &app,
         pea.id,
         days_ago(5),
-        Some(TransactionType::Sell),
+        TransactionType::Sell,
         "NEW",
         "5",
+        "20",
     )
     .await;
     hold_today(&app, pea.id, "KEPT", "1").await;
@@ -3306,7 +3326,7 @@ async fn pea_holding_an_unquoted_line(app: &TestApp, member: i64) -> Account {
     .unwrap();
     pea
 }
-async fn follow(app: &TestApp, member: i64, ticker: &str, target: &str) {
+pub(super) async fn follow(app: &TestApp, member: i64, ticker: &str, target: &str) {
     picsou::db::query("INSERT INTO price_alias (member_id, ticker, target) VALUES ($1, $2, $3)")
         .bind(member)
         .bind(ticker)
@@ -3388,6 +3408,26 @@ async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manu
         ]
     );
 }
+/// The trades of a pushed snapshot (#1264) may start halfway: they redraw nothing.
+#[tokio::test]
+async fn an_alias_rebuild_leaves_the_days_of_a_pushed_account_alone() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    picsou::db::query("UPDATE account SET external_account_id = 'ext_my-club_pea' WHERE id = $1")
+        .bind(pea.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let before = snapshots_of(&app, pea.id).await;
+    follow(&app, member, "LINE", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+    assert_eq!(written, 0);
+    assert_eq!(snapshots_of(&app, pea.id).await, before);
+}
+
 async fn alias_rebuild_keeps_the_cash_of(table: &str) {
     let (app, member) = app().await;
     let pea = pea_holding_an_unquoted_line(&app, member).await;
@@ -3769,7 +3809,7 @@ async fn bank_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
 }
 
 /// A DERIVED row a reconstruction wrote, after its day.
-async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+pub(super) async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
     snapshots::insert(
         &app.state.db,
         &NewSnapshot::derived(account_id, date, d(eur), d(eur)),
@@ -4057,6 +4097,23 @@ async fn the_sweeps_follow_the_allow_list_by_id_prefix_and_provider_never_by_lab
     }
 }
 
+/// The past of a pushed account (#1264) is its source's.
+#[tokio::test]
+async fn no_sweep_draws_the_past_of_a_pushed_account() {
+    let (app, member) = app().await;
+    let mut draft = synced_account(member, "My Club wallet", AccountType::Checking, "EUR");
+    draft.external_account_id = Some("ext_my-club_wallet".to_owned());
+    let account = insert_account(&app, &draft).await;
+    anchor(&app, account.id, today(), "100").await;
+    book_synced(&app, account.id, days_ago(2), "-10", "EUR").await;
+
+    let swept = reconstruct_member_accounts(&app.state, member).await;
+    assert_eq!(swept.unwrap(), 0);
+    let asked = reconstruct_accounts(&app.state, member, &[account.id]).await;
+    assert_eq!(asked.unwrap(), 0);
+    assert_eq!(snapshots_of(&app, account.id).await.len(), 1);
+}
+
 #[tokio::test]
 async fn reconstruct_accounts_scopes_to_requested_ids_and_owner_only() {
     let (app, alice) = app().await;
@@ -4324,7 +4381,7 @@ async fn pea_after_a_sale(app: &TestApp, member: i64) -> Account {
     pea
 }
 
-fn cash(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, Decimal> {
+pub(super) fn cash(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, Decimal> {
     days.iter()
         .map(|(day, eur)| (days_ago(*day), d(eur)))
         .collect()
@@ -4372,7 +4429,7 @@ async fn stored_an_hour_later(app: &TestApp, which: &str) {
     stored_at(app, which, now() + chrono::Duration::hours(1)).await;
 }
 
-async fn sync_with_cash(
+pub(super) async fn sync_with_cash(
     app: &TestApp,
     member: i64,
     pea: &Account,

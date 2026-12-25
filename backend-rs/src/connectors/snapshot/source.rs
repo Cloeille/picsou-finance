@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::validate::{Found, Refusal};
-use crate::ledger::providers;
+use crate::ledger::providers::{self, PUSHED_ACCOUNT_PREFIX};
 
 /// A source id is part of the stored account key `ext_<source>_<account id>`: it has no
 /// underscore, so the key reads one way only.
@@ -19,9 +19,6 @@ const PROVIDER_MAX: usize = 100;
 pub fn is_source_id(id: &str) -> bool {
     SOURCE.is_match(id)
 }
-
-/// What the stored key of every account written for a source outside Picsou starts with.
-const PREFIX: &str = "ext_";
 
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
@@ -87,7 +84,7 @@ impl ExternalSource {
             return Err(Refusal::Invalid(found.0));
         }
         Ok(Self {
-            id_prefix: format!("{PREFIX}{source}_"),
+            id_prefix: format!("{PUSHED_ACCOUNT_PREFIX}{source}_"),
             provider: name.to_owned(),
         })
     }

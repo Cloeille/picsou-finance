@@ -16,6 +16,7 @@ pub const HELLO_BANK: &str = "Hello bank!";
 pub const CIC: &str = "CIC";
 /// Crédit Mutuel accounts the CIC connector imports; Enable Banking names its own the same.
 pub const CREDIT_MUTUEL: &str = "Crédit Mutuel";
+pub const SOCIETE_GENERALE: &str = "Société Générale";
 pub const CAISSE_EPARGNE: &str = "Caisse d'Epargne";
 /// The externalAccountId prefix of Caisse d'Epargne accounts.
 pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
@@ -108,8 +109,9 @@ pub fn is_fund_code(ticker: &str) -> bool {
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// Whether a line can have a security profile (sector, country, composition). A La Première
-/// Brique loan or an unlisted line has none: the weekly sweep would only spend its batch on
+/// Whether a provider can be asked for a line's security profile (sector, country, composition).
+/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
+/// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
 /// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
@@ -139,6 +141,7 @@ const BUILT_IN_NAMES: &[&str] = &[
     CAISSE_EPARGNE,
     BANQUE_POPULAIRE,
     PREMIERE_BRIQUE,
+    SOCIETE_GENERALE,
     "American Express",
     "Amex",
     "Binance",
@@ -183,6 +186,18 @@ pub fn is_provider_valued(account: &Account) -> bool {
             .provider
             .as_deref()
             .is_some_and(|p| PROVIDER_VALUED.contains(&p))
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with (#1264).
+pub const PUSHED_ACCOUNT_PREFIX: &str = "ext_";
+
+/// Whether a source outside Picsou writes this account: its figures and its past are what the
+/// source states, never what Picsou works out from its lines or its operations.
+pub fn is_pushed(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {

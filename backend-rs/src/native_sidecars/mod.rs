@@ -194,7 +194,10 @@ impl NativeSidecars {
         );
         registry.register(
             "cmes-auth",
-            Arc::new(cmes::NativeCmes::with_base_url(urls.cmes.clone())),
+            Arc::new(cmes::NativeCmes::with_base_urls(
+                urls.cmes.clone(),
+                urls.cic_ere.clone(),
+            )),
         );
         registry.register(
             "sofidy-auth",

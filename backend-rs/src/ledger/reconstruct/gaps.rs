@@ -16,7 +16,7 @@ use crate::error::AppResult;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::{PriceRead, Quote};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::{holdings, snapshots, transactions};
+use crate::ledger::{cash_history, holdings, providers, snapshots, transactions};
 
 /// A line without a price over a period the history would otherwise have drawn.
 #[serde_with::skip_serializing_none]
@@ -43,7 +43,10 @@ pub async fn unpriced_lines(
     if !matches!(
         account.account_type,
         AccountType::Pea | AccountType::CompteTitres
-    ) {
+    ) || providers::is_pushed(account)
+    {
+        // A pushed account's past is what its source states: no rebuild draws it, so a missing
+        // price keeps nothing undrawn and following one would settle nothing.
         return Ok(Vec::new());
     }
     let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
@@ -56,28 +59,26 @@ pub async fn unpriced_lines(
         return Ok(Vec::new());
     };
     let as_of = anchor.date;
+    // Known cash says the positions were read in full, so shares that left without a trade are
+    // taken off, as in the rebuild: a price for them would draw no day.
+    let cash = cash_history::of_account(&mut *conn, account.id).await?;
     let replay = securities(
-        conn,
-        account,
-        &NoAmounts,
-        &ledger,
-        as_of,
-        zone,
-        &BTreeMap::new(),
-        false,
-        true,
+        conn, account, &NoAmounts, &ledger, as_of, zone, &cash, false, true,
     )
     .await?;
     let Some(first_day) = replay.from else {
         return Ok(Vec::new());
     };
     // A stored row is drawn whatever the replay finds: it is no gap, but it does not break one.
-    let stored: HashSet<NaiveDate> =
+    // Nor is a day left out because the orders of a line contradict its prices: they are there,
+    // and none to follow would draw it.
+    let mut no_gap: HashSet<NaiveDate> =
         snapshots::find_by_account_between(&mut *conn, account.id, first_day, as_of - Days::new(1))
             .await?
             .into_iter()
             .map(|row| row.date)
             .collect();
+    no_gap.extend(&replay.withheld);
     let held = holdings::find_by_account(&mut *conn, account.id).await?;
     // The replay reads prices under the exact tickers of the trades and holdings: so does this.
     let mut spellings: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -92,7 +93,7 @@ pub async fn unpriced_lines(
             .insert(ticker.clone());
     }
     let prices = line_prices(conn, account.member_id, &replay.unpriced, &spellings, as_of).await?;
-    let found = periods(&replay.unpriced, &stored, &prices, as_of);
+    let found = periods(&replay.unpriced, &no_gap, &prices, &replay.misled, as_of);
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -128,7 +129,8 @@ pub async fn unpriced_lines(
 
 /// The held lines without a price on `day`, read as [`super::value_on`] and
 /// [`super::followed_on`] read them: a line taken off whole, or counted at today's figure, needs
-/// none. Upper-cased, as aliases are keyed: `abc` and `ABC` are one line to follow.
+/// none, and one whose prices its orders contradict has them. Upper-cased, as aliases are keyed:
+/// `abc` and `ABC` are one line to follow.
 pub(super) fn unpriced_on(
     day: NaiveDate,
     held: &BTreeMap<String, Position>,
@@ -136,15 +138,18 @@ pub(super) fn unpriced_on(
     fixed_tickers: &HashSet<String>,
     following: &[FollowedLine],
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    contradicted: &HashSet<(String, NaiveDate)>,
 ) -> Vec<String> {
     let mut lines: Vec<String> = held
         .iter()
         .filter(|(ticker, position)| {
             let upper = ticker.to_uppercase();
             let quantity = position.quantity - excess.get(&upper).copied().unwrap_or_default();
+            let key = ((*ticker).clone(), day);
             quantity > Decimal::ZERO
                 && !fixed_tickers.contains(&upper)
-                && !prices_map.contains_key(&((*ticker).clone(), day))
+                && !prices_map.contains_key(&key)
+                && !contradicted.contains(&key)
         })
         .map(|(ticker, _)| ticker.to_uppercase())
         .collect();
@@ -305,7 +310,8 @@ fn usual_gap(dates: &BTreeSet<NaiveDate>) -> Option<i64> {
 /// Each line's periods without a price, cut to the unstored days that only blocking lines kept
 /// undrawn. A run blocks when the line (or the instrument it follows) never had a price, when its
 /// prices stopped before the run's end and none came since for a long gap (a delisted share), or
-/// when the run itself lasts a long gap (a source that starts late, a long suspension). A long gap
+/// when the run itself lasts a long gap (a source that starts late, a long suspension), or when it
+/// is a holding of `misled`, whose orders contradict the price the line follows. A long gap
 /// is at least [`LONG_RUN_DAYS`] and three times the line's usual gap between prices, so the
 /// weekend before an `as_of` whose prices are not stored yet is no delisting. A weekend, a
 /// holiday, a missed quote, a short outage or a fund priced once a month or a quarter are no line
@@ -317,11 +323,18 @@ fn periods(
     unpriced: &BTreeMap<NaiveDate, Vec<String>>,
     stored: &HashSet<NaiveDate>,
     prices: &HashMap<String, LinePrices>,
+    misled: &HashMap<String, Vec<(NaiveDate, NaiveDate)>>,
     as_of: NaiveDate,
 ) -> Vec<(String, NaiveDate, NaiveDate)> {
     let runs = runs_of(unpriced);
+    let follows_the_wrong_price = |line: &str, run: (NaiveDate, NaiveDate)| {
+        misled
+            .get(line)
+            .is_some_and(|held| held.iter().any(|h| h.0 <= run.1 && run.0 <= h.1))
+    };
     let blocking = |line: &str, run: (NaiveDate, NaiveDate)| match prices.get(line) {
         None => true,
+        Some(_) if follows_the_wrong_price(line, run) => true,
         Some(p) => {
             let long = LONG_RUN_DAYS.max(3 * p.usual_gap.unwrap_or_default());
             (p.last < run.1 && (as_of - p.last).num_days() >= long) || days_in(run) >= long
@@ -437,7 +450,7 @@ mod tests {
                 usual_gap: Some(usual_gap),
             },
         )]);
-        periods(&map, &HashSet::new(), &prices, day(AS_OF))
+        periods(&map, &HashSet::new(), &prices, &HashMap::new(), day(AS_OF))
     }
 
     #[test]
@@ -495,7 +508,7 @@ mod tests {
             ("FUND", "2024-04-01"),
         ]);
         prices.get_mut("FUND").unwrap().usual_gap = Some(30);
-        assert!(periods(&map, &HashSet::new(), &prices, day(AS_OF)).is_empty());
+        assert!(periods(&map, &HashSet::new(), &prices, &HashMap::new(), day(AS_OF)).is_empty());
     }
 
     #[test]
@@ -515,6 +528,7 @@ mod tests {
                 &map,
                 &HashSet::new(),
                 &last(&[("AAA", "2024-04-30")]),
+                &HashMap::new(),
                 day(AS_OF)
             ),
             vec![("NOSRC".to_owned(), day("2024-03-04"), day("2024-03-28"))]
@@ -528,7 +542,16 @@ mod tests {
         let mut map = BTreeMap::new();
         fill(&mut map, "2024-03-09", "2024-03-10", |_| vec!["AAA", "BBB"]);
         let prices = last(&[("AAA", "2024-03-08"), ("BBB", "2024-03-08")]);
-        assert!(periods(&map, &HashSet::new(), &prices, day("2024-03-11")).is_empty());
+        assert!(
+            periods(
+                &map,
+                &HashSet::new(),
+                &prices,
+                &HashMap::new(),
+                day("2024-03-11")
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -540,6 +563,7 @@ mod tests {
                 &map,
                 &HashSet::new(),
                 &last(&[("DELIST", "2024-02-29")]),
+                &HashMap::new(),
                 day(AS_OF)
             ),
             vec![("DELIST".to_owned(), day("2024-03-01"), day("2024-03-05"))]
@@ -555,6 +579,7 @@ mod tests {
                 &map,
                 &HashSet::new(),
                 &last(&[("DELIST", "2024-02-29")]),
+                &HashMap::new(),
                 day(AS_OF)
             ),
             vec![("DELIST".to_owned(), day("2024-03-01"), day("2024-03-31"))]
@@ -578,7 +603,13 @@ mod tests {
             lines
         });
         assert_eq!(
-            periods(&map, &HashSet::new(), &HashMap::new(), day(AS_OF)),
+            periods(
+                &map,
+                &HashSet::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                day(AS_OF)
+            ),
             vec![
                 ("OLD".to_owned(), day("2024-01-01"), day("2024-02-09")),
                 ("NEW".to_owned(), day("2024-01-22"), day("2024-02-29")),
@@ -597,8 +628,29 @@ mod tests {
             .map(day)
             .collect();
         assert_eq!(
-            periods(&map, &stored, &HashMap::new(), day(AS_OF)),
+            periods(&map, &stored, &HashMap::new(), &HashMap::new(), day(AS_OF)),
             vec![("NOSRC".to_owned(), day("2024-04-02"), day("2024-05-12"))]
+        );
+    }
+
+    #[test]
+    fn a_wrong_price_to_follow_names_its_holding_and_no_weekend_of_the_next_one() {
+        let mut map = BTreeMap::new();
+        // Held in March 2024 against the wrong price, then again in May, priced on weekdays.
+        fill(&mut map, "2024-03-01", "2024-03-20", |_| vec!["LINE"]);
+        fill(&mut map, "2024-05-04", "2024-05-05", |_| vec!["LINE"]);
+        fill(&mut map, "2024-05-11", "2024-05-12", |_| vec!["LINE"]);
+        let held = (day("2024-03-01"), day("2024-03-20"));
+        let misled = HashMap::from([("LINE".to_owned(), vec![held])]);
+        assert_eq!(
+            periods(
+                &map,
+                &HashSet::new(),
+                &last(&[("LINE", AS_OF)]),
+                &misled,
+                day(AS_OF)
+            ),
+            vec![("LINE".to_owned(), held.0, held.1)]
         );
     }
 }

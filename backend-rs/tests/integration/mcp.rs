@@ -2864,7 +2864,11 @@ async fn tools_call_enforces_timeout() {
 }
 
 mod snapshot_currency;
+mod snapshot_history;
 mod snapshot_hook;
+mod snapshot_lines;
+mod snapshot_logos;
+mod snapshot_operations;
 
 #[tokio::test]
 async fn a_bank_sync_longer_than_the_tool_call_finishes_on_the_server() {

@@ -1022,7 +1022,24 @@ struct CmesFakeSite {
     poll_states: Vec<&'static str>,
     cancelled: AtomicUsize,
     dashboard_status: u16,
+    /// Where the saver's pages are: `cmes::SAVER_SPACE` on creditmutuel-ere.fr,
+    /// `cmes::LEGACY_SAVER_SPACE` on cic-ere.fr.
+    saver_space: &'static str,
+    /// A Crédit Mutuel saver whom the site sends from `saver_space` to the former space.
     legacy_space: bool,
+}
+
+impl CmesFakeSite {
+    fn situation_path(&self) -> String {
+        format!(
+            "{}/mon-epargne/situation-financiere-detaillee/index.html",
+            self.saver_space
+        )
+    }
+
+    fn dashboard_path(&self) -> String {
+        format!("{}/tableau-de-bord/index.html", self.saver_space)
+    }
 }
 
 impl Respond for CmesFakeSite {
@@ -1036,6 +1053,7 @@ impl Respond for CmesFakeSite {
             .unwrap_or("");
         let logged = cookies.contains("IdSes=");
         let body = String::from_utf8_lossy(&request.body);
+        let (situation, dashboard) = (self.situation_path(), self.dashboard_path());
 
         if p == cmes::LOGIN_PATH && m == "GET" {
             return ResponseTemplate::new(200).set_body_string(CMES_LOGIN_PAGE);
@@ -1054,7 +1072,7 @@ impl Respond for CmesFakeSite {
                     .insert_header("set-cookie", "IdSes=pending; Path=/");
             }
             return ResponseTemplate::new(302)
-                .insert_header("location", cmes::SITUATION_PATH)
+                .insert_header("location", situation.as_str())
                 .insert_header("set-cookie", "IdSes=live; Path=/");
         }
         if p.ends_with("authentification-forte-es/index.html") && m == "GET" {
@@ -1086,48 +1104,47 @@ impl Respond for CmesFakeSite {
                 return ResponseTemplate::new(200).set_body_string(CMES_MOBILE_MFA);
             }
             return ResponseTemplate::new(302)
-                .insert_header("location", cmes::SITUATION_PATH)
+                .insert_header("location", situation.as_str())
                 .append_header("set-cookie", "IdSes=live; Path=/")
                 .append_header("set-cookie", "auth_client_state=trusted-device; Path=/");
         }
         if !logged {
             return ResponseTemplate::new(302).insert_header("location", cmes::LOGIN_PATH);
         }
-        let legacy_dashboard = format!("{}/tableau-de-bord/index.html", cmes::LEGACY_SAVER_SPACE);
-        if self.legacy_space && p.starts_with(cmes::SAVER_SPACE) {
-            return ResponseTemplate::new(302).insert_header("location", legacy_dashboard);
+        if self.legacy_space && p.starts_with(self.saver_space) {
+            return ResponseTemplate::new(302)
+                .insert_header("location", cmes::LEGACY_DASHBOARD_PATH);
         }
-        if self.legacy_space && p == legacy_dashboard {
+        if self.legacy_space && p == cmes::LEGACY_DASHBOARD_PATH {
             return ResponseTemplate::new(200)
                 .set_body_string(format!("<html><body>{CMES_LOGOUT}</body></html>"));
         }
         // A relative action only reaches the fund when resolved against the page served.
-        let (space, situation_path, form_action) = if self.legacy_space {
+        let (space, situation, form_action) = if self.legacy_space {
             (
                 cmes::LEGACY_SAVER_SPACE,
-                cmes::LEGACY_SITUATION_PATH,
-                "index.html",
+                cmes::LEGACY_SITUATION_PATH.to_owned(),
+                "index.html".to_owned(),
             )
         } else {
-            (
-                cmes::SAVER_SPACE,
-                cmes::SITUATION_PATH,
-                cmes::SITUATION_PATH,
-            )
+            (self.saver_space, situation.clone(), situation)
         };
-        if p == cmes::DASHBOARD_PATH && m == "GET" {
+        if p == dashboard && m == "GET" {
             if self.dashboard_status != 200 {
                 return ResponseTemplate::new(self.dashboard_status);
             }
             return ResponseTemplate::new(200)
                 .set_body_string(cmes_dashboard("Mon &#233;pargne salariale ACME INDUSTRIES"));
         }
-        if p == situation_path && m == "GET" {
+        if p == situation && m == "GET" {
+            // The fixtures carry the new saver space in their links and form actions.
             return ResponseTemplate::new(200).set_body_string(
-                cmes_default_situation().replace(cmes::SITUATION_PATH, form_action),
+                cmes_default_situation()
+                    .replace(cmes::SITUATION_PATH, &form_action)
+                    .replace(cmes::SAVER_SPACE, space),
             );
         }
-        if p == situation_path && m == "POST" {
+        if p == situation && m == "POST" {
             let idx =
                 if body.contains("selectedFundIndex%3A1") || body.contains("selectedFundIndex:1") {
                     1
@@ -1174,6 +1191,7 @@ async fn cmes_reads_the_plans_of_a_saver_still_on_the_legacy_space() {
         poll_states: vec![],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: true,
     });
     Mock::given(wiremock::matchers::any())
@@ -1217,6 +1235,7 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
         poll_states: vec!["PENDING", "VALIDATED"],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
@@ -1346,6 +1365,7 @@ async fn an_unknown_confirmation_state_is_named_in_the_log() {
         poll_states: vec!["REFUSED"],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
@@ -1390,6 +1410,7 @@ async fn cmes_sms_retry_and_end_to_end_test_app() {
         poll_states: vec![],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
@@ -1464,6 +1485,7 @@ async fn cmes_sync_stores_the_balance_and_holdings_of_a_legacy_space_saver() {
         poll_states: vec![],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: true,
     });
     Mock::given(wiremock::matchers::any())
@@ -1522,6 +1544,132 @@ impl Respond for CmesResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         self.0.respond(request)
     }
+}
+
+async fn cmes_fake_bank(saver_space: &'static str) -> (MockServer, Arc<CmesFakeSite>) {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "mobile",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec!["PENDING", "VALIDATED"],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+        saver_space,
+        legacy_space: false,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake.clone()))
+        .mount(&bank)
+        .await;
+    (bank, fake)
+}
+
+/// CIC Épargne Salariale is the same platform on its own host, its savers still in the
+/// former saver space: a `bank: "CIC"` login and read stay on that host and in that space.
+#[tokio::test]
+async fn cmes_cic_saver_logs_in_and_reads_the_old_saver_space_on_its_own_host() {
+    let (credit_mutuel, _) = cmes_fake_bank(cmes::SAVER_SPACE).await;
+    let (cic, cic_fake) = cmes_fake_bank(cmes::LEGACY_SAVER_SPACE).await;
+    let mut cic_site = cmes::cic_site(cic.uri().parse().unwrap());
+    cic_site.app_validation_poll = Duration::ZERO;
+    let sidecar = NativeCmes::with_sites(
+        cmes::default_site(credit_mutuel.uri().parse().unwrap()),
+        cic_site,
+    );
+
+    let init = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret", "bank": "CIC"}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+    // A confirmation belongs to the site it started on.
+    let elsewhere = sidecar
+        .call(Method::POST, "/complete", json!({"processId": pid}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (elsewhere.status, elsewhere.detail.as_str()),
+        (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED")
+    );
+    let done = sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "bank": "CIC"}),
+        )
+        .await
+        .unwrap();
+    let session = done["sessionState"].as_str().unwrap().to_owned();
+
+    let plans = sidecar
+        .call(
+            Method::POST,
+            "/positions",
+            json!({"sessionState": session, "bank": "CIC"}),
+        )
+        .await
+        .unwrap();
+    let plans = plans.as_array().unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["balanceEur"], "1500.50");
+    assert_eq!(plans[0]["employer"], "ACME INDUSTRIES");
+    assert_eq!(plans[0]["positions"].as_array().unwrap().len(), 2);
+    assert_eq!(cic_fake.poll_calls.load(Ordering::SeqCst), 2);
+    let paths: Vec<String> = cic
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_owned())
+        .collect();
+    assert!(paths.contains(&cmes::LEGACY_SITUATION_PATH.to_owned()));
+    assert!(paths.contains(&cmes::LEGACY_DASHBOARD_PATH.to_owned()));
+    assert!(!paths.iter().any(|p| p.starts_with(cmes::SAVER_SPACE)));
+    assert!(credit_mutuel.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cmes_bodies_without_a_bank_stay_on_credit_mutuel_and_an_unknown_bank_is_refused() {
+    let (credit_mutuel, _) = cmes_fake_bank(cmes::SAVER_SPACE).await;
+    let (cic, _) = cmes_fake_bank(cmes::LEGACY_SAVER_SPACE).await;
+    let sidecar = NativeCmes::with_base_urls(
+        credit_mutuel.uri().parse().unwrap(),
+        cic.uri().parse().unwrap(),
+    );
+
+    for body in [
+        json!({"login": "12345678", "password": "secret"}),
+        json!({"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}),
+    ] {
+        let init = sidecar.call(Method::POST, "/initiate", body).await.unwrap();
+        assert_eq!(init["mfaRequired"], true);
+    }
+    assert!(!credit_mutuel.received_requests().await.unwrap().is_empty());
+    for body in [
+        json!({"login": "12345678", "password": "secret", "bank": "cic"}),
+        json!({"login": "12345678", "password": "secret", "bank": null}),
+        json!({"processId": "p", "bank": "BNP"}),
+        json!({"sessionState": "{}", "bank": 1}),
+    ] {
+        let route = if body.get("login").is_some() {
+            "/initiate"
+        } else if body.get("processId").is_some() {
+            "/complete"
+        } else {
+            "/positions"
+        };
+        let refused = sidecar.call(Method::POST, route, body).await.unwrap_err();
+        assert_eq!(
+            (refused.status, refused.detail.as_str()),
+            (StatusCode::BAD_REQUEST, "INVALID_DATA"),
+            "{route}"
+        );
+    }
+    assert!(cic.received_requests().await.unwrap().is_empty());
 }
 
 // ============================================================================
@@ -3204,6 +3352,7 @@ async fn cmes_positions_with_dashboard(
         poll_states: Vec::new(),
         cancelled: AtomicUsize::new(0),
         dashboard_status: status,
+        saver_space: cmes::SAVER_SPACE,
         legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())

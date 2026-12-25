@@ -1,10 +1,15 @@
-//! Native Rust port of `services/cmes-auth/` (Crédit Mutuel Épargne Salariale).
+//! Native Rust port of `services/cmes-auth/` (Crédit Mutuel Épargne Salariale), which also
+//! serves CIC Épargne Salariale: `www.cic-ere.fr` is the same platform on another host, with its
+//! own accounts, whose pages are still in the former saver space (`LEGACY_SAVER_SPACE`).
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
 //! - `POST /initiate` `{login, password, sessionState?, unattended?}`
 //! - `POST /complete` `{processId, code?}`
 //! - `POST /positions` `{sessionState}` -> `[{externalId, legacyExternalIds, name, planKind, employer, balanceEur, positions, snapshotComplete}]`
+//!
+//! Every `POST` body takes an optional `bank`, `"CREDIT_MUTUEL"` (the default) or `"CIC"`: the
+//! site the request is for. The Python sidecar takes the same field.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -28,16 +33,22 @@ use super::euro_info::{
 use super::{NativeSidecar, NativeSidecarError};
 
 pub const DEFAULT_BASE_URL: &str = "https://www.creditmutuel-ere.fr";
+pub const CIC_BASE_URL: &str = "https://www.cic-ere.fr";
+pub const BANK_CREDIT_MUTUEL: &str = "CREDIT_MUTUEL";
+pub const BANK_CIC: &str = "CIC";
 pub const LOGIN_PATH: &str = "/fr/identification/authentification.html";
 pub const SAVER_SPACE: &str = "/fr/epargnants/espace-client/epargne-salariale";
 pub const SITUATION_PATH: &str = "/fr/epargnants/espace-client/epargne-salariale/mon-epargne/situation-financiere-detaillee/index.html";
 pub const DASHBOARD_PATH: &str =
     "/fr/epargnants/espace-client/epargne-salariale/tableau-de-bord/index.html";
-/// The space some savers are still served: the site answers `SITUATION_PATH` with a
-/// redirect to this space's dashboard, which lists no plan.
+/// The saver space `www.creditmutuel-ere.fr` moved away from in November 2026. CIC Épargne
+/// Salariale's is still there, and so are some Crédit Mutuel savers': the site answers their
+/// `SITUATION_PATH` with a redirect to this space's dashboard, which lists no plan.
 pub const LEGACY_SAVER_SPACE: &str = "/epargne-salariale/fr/epargnants";
 pub const LEGACY_SITUATION_PATH: &str =
     "/epargne-salariale/fr/epargnants/mon-epargne/situation-financiere-detaillee/index.html";
+pub const LEGACY_DASHBOARD_PATH: &str =
+    "/epargne-salariale/fr/epargnants/tableau-de-bord/index.html";
 pub const MY_SAVINGS_PATH_MARKER: &str = "epargne-sur-le-support";
 
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
@@ -69,8 +80,40 @@ pub fn default_site(base_url: Url) -> Site {
     }
 }
 
-pub struct NativeCmes {
+/// CIC Épargne Salariale's site: the same login and pages under its own host.
+pub fn cic_site(base_url: Url) -> Site {
+    Site {
+        name: "CIC Épargne Salariale",
+        ..default_site(base_url)
+    }
+}
+
+/// Where a site keeps the saver's pages.
+#[derive(Debug, Clone, Copy)]
+struct SaverPages {
+    situation: &'static str,
+    dashboard: &'static str,
+}
+
+const CREDIT_MUTUEL_PAGES: SaverPages = SaverPages {
+    situation: SITUATION_PATH,
+    dashboard: DASHBOARD_PATH,
+};
+const CIC_PAGES: SaverPages = SaverPages {
+    situation: LEGACY_SITUATION_PATH,
+    dashboard: LEGACY_DASHBOARD_PATH,
+};
+
+/// One site: its client, which holds its pending second factors, and its saver pages.
+struct SaverSite {
     euro: EuroInfoClient,
+    pages: SaverPages,
+}
+
+/// One client per site: a pending second factor and a session belong to the site they started on.
+pub struct NativeCmes {
+    credit_mutuel: SaverSite,
+    cic: SaverSite,
 }
 
 impl Default for NativeCmes {
@@ -84,19 +127,54 @@ impl NativeCmes {
         Self::with_site(default_site(base_url))
     }
 
+    pub fn with_base_urls(credit_mutuel: Url, cic: Url) -> Self {
+        Self::with_sites(default_site(credit_mutuel), cic_site(cic))
+    }
+
     pub fn with_site(site: Site) -> Self {
+        Self::with_sites(
+            site,
+            cic_site(CIC_BASE_URL.parse().expect("static bank URL")),
+        )
+    }
+
+    pub fn with_sites(credit_mutuel: Site, cic: Site) -> Self {
         Self {
-            euro: EuroInfoClient::new(site),
+            credit_mutuel: SaverSite {
+                euro: EuroInfoClient::new(credit_mutuel),
+                pages: CREDIT_MUTUEL_PAGES,
+            },
+            cic: SaverSite {
+                euro: EuroInfoClient::new(cic),
+                pages: CIC_PAGES,
+            },
         }
     }
 
+    /// The site of the body's `bank`, which is taken out: the routes refuse unknown fields.
+    fn site_of(&self, body: &mut Value) -> Result<&SaverSite, NativeSidecarError> {
+        let bank = body
+            .as_object_mut()
+            .and_then(|fields| fields.remove("bank"));
+        match bank.as_ref().map(Value::as_str) {
+            None | Some(Some(BANK_CREDIT_MUTUEL)) => Ok(&self.credit_mutuel),
+            Some(Some(BANK_CIC)) => Ok(&self.cic),
+            Some(_) => Err(NativeSidecarError::new(
+                StatusCode::BAD_REQUEST,
+                "INVALID_DATA",
+            )),
+        }
+    }
+}
+
+impl SaverSite {
     async fn fetch_situation(
         &self,
         client: &reqwest::Client,
     ) -> Result<HttpPage, NativeSidecarError> {
         let page = self
             .euro
-            .fetch_http_page(client, SITUATION_PATH, "Situation")
+            .fetch_http_page(client, self.pages.situation, "Situation")
             .await?;
         let path = page.url.path();
         if path.starts_with(LEGACY_SAVER_SPACE) && path != LEGACY_SITUATION_PATH {
@@ -200,7 +278,7 @@ impl NativeCmes {
         // rather than renaming every account until the next sync.
         let employer = match self
             .euro
-            .fetch_page(client, DASHBOARD_PATH, "Dashboard")
+            .fetch_page(client, self.pages.dashboard, "Dashboard")
             .await
         {
             Ok(dashboard) => parse_employer(&dashboard),
@@ -272,12 +350,21 @@ impl NativeSidecar for NativeCmes {
         path: &str,
         body: Value,
     ) -> Result<Value, NativeSidecarError> {
-        match (method, path) {
-            (Method::GET, "/health") => Ok(json!({ "status": "ok" })),
-            (Method::POST, "/initiate") => self.euro.handle_initiate(body).await,
-            (Method::POST, "/complete") => self.euro.handle_complete(body).await,
-            (Method::POST, "/positions") => self.handle_positions(body).await,
-            _ => Err(NativeSidecarError::new(StatusCode::NOT_FOUND, "Not Found")),
+        if (&method, path) == (&Method::GET, "/health") {
+            return Ok(json!({ "status": "ok" }));
+        }
+        if !matches!(
+            (&method, path),
+            (&Method::POST, "/initiate" | "/complete" | "/positions")
+        ) {
+            return Err(NativeSidecarError::new(StatusCode::NOT_FOUND, "Not Found"));
+        }
+        let mut body = body;
+        let site = self.site_of(&mut body)?;
+        match path {
+            "/initiate" => site.euro.handle_initiate(body).await,
+            "/complete" => site.euro.handle_complete(body).await,
+            _ => site.handle_positions(body).await,
         }
     }
 }

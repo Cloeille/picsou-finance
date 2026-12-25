@@ -672,6 +672,7 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
 pub struct NativeSidecarUrls {
     pub degiro: Url,
     pub cmes: Url,
+    pub cic_ere: Url,
     pub sofidy: Url,
     pub cic: Url,
     pub credit_mutuel: Url,
@@ -710,6 +711,7 @@ impl NativeSidecarUrls {
         Ok(Self {
             degiro: read("DEGIRO_BASE_URL", degiro::DEFAULT_BASE_URL)?,
             cmes: read("CMES_BASE_URL", cmes::DEFAULT_BASE_URL)?,
+            cic_ere: read("CIC_ERE_BASE_URL", cmes::CIC_BASE_URL)?,
             sofidy: read("SOFIDY_BASE_URL", sofidy::DEFAULT_BASE_URL)?,
             cic: read("CIC_BASE_URL", cic::DEFAULT_BASE_URL)?,
             credit_mutuel: read("CREDIT_MUTUEL_BASE_URL", cic::CREDIT_MUTUEL_BASE_URL)?,
@@ -1222,6 +1224,7 @@ mod tests {
             "CIC_BASE_URL",
             "CREDIT_MUTUEL_BASE_URL",
             "CMES_BASE_URL",
+            "CIC_ERE_BASE_URL",
             "DEGIRO_BASE_URL",
             "SOFIDY_BASE_URL",
         ] {

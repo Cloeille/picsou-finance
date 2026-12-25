@@ -2032,6 +2032,25 @@ handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
   return null
 })
+let demoSgStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoSg = () => {
+  const now = new Date().toISOString()
+  demoSgStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoSgStatus
+}
+handlers.set(key('GET', '/sg/status'), () => demoSgStatus)
+handlers.set(key('POST', '/sg/auth/initiate'), () => {
+  activateDemoSg()
+  return { processId: null, mfaRequired: false, mfaType: null }
+})
+handlers.set(key('POST', '/sg/auth/complete'), activateDemoSg)
+handlers.set(key('POST', '/sg/sync'), () => (demoSgStatus.isActive ? activateDemoSg() : demoSgStatus))
+handlers.set(key('DELETE', '/sg/session'), () => {
+  demoSgStatus = demoIdleSidecar
+  return null
+})
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({
