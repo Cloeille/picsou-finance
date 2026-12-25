@@ -671,7 +671,7 @@ class FakePage:
         self.clicked = []
         self.codes = 0
         self.text = ""
-        self.password_change = {}
+        self.renewal_form = {}
         self.on_submit = lambda: None
         self.sms_typed = []
 
@@ -695,9 +695,9 @@ class FakePage:
     async def evaluate(self, script, arg=None):
         self.evaluated.append((script, arg))
         if script == bank._PASSWORD_CHANGE_JS:
-            if isinstance(self.password_change, Exception):
-                raise self.password_change
-            return self.password_change
+            if isinstance(self.renewal_form, Exception):
+                raise self.renewal_form
+            return self.renewal_form
         return self.results.pop(0)
 
     async def fill(self, selector, value, **_):
@@ -949,7 +949,7 @@ class FlowTest(unittest.TestCase):
 
     def test_a_pingfederate_password_change_page_is_detected_by_dom_as_action_required(self):
         page = FakePage()
-        page.password_change = {
+        page.renewal_form = {
             "mcsForm": True, "newPassword": True, "confirmNewPassword": True,
             "newPositions": True, "confirmPositions": True,
         }
@@ -964,7 +964,7 @@ class FlowTest(unittest.TestCase):
         for kwargs in ({"codes": 1, "text": "code"}, {"codes": 0, "text": "application mobile Clé Digitale"}):
             with self.subTest(kwargs=kwargs):
                 page = FakePage()
-                page.password_change = {"mcsForm": True, "newPassword": True, "confirmNewPassword": True}
+                page.renewal_form = {"mcsForm": True, "newPassword": True, "confirmNewPassword": True}
                 with self.assertLogs("bnp-auth", level="WARNING"), self.assertRaises(HTTPException) as caught:
                     self.keypad(page, [0, 1, 2, 3, 4, 5], **kwargs)
                 self.assertEqual((caught.exception.status_code, caught.exception.detail), (409, "ACTION_REQUIRED"))
@@ -973,7 +973,7 @@ class FlowTest(unittest.TestCase):
 
     def test_an_unreadable_password_change_probe_falls_through_cleanly(self):
         page = FakePage()
-        page.password_change = RuntimeError("execution context destroyed")
+        page.renewal_form = RuntimeError("execution context destroyed")
         status = self.keypad(page, [0, 1, 2, 3, 4, 5], codes=1, text="code")
         self.assertEqual(status, "CODE_REQUIRED")
         self.assertEqual(self.client.pending._states["p1"]["kind"], "sms")
@@ -988,7 +988,7 @@ class FlowTest(unittest.TestCase):
         for label, kind, code, url, dom in cases:
             with self.subTest(label=label):
                 page = FakePage(url)
-                page.password_change = dom
+                page.renewal_form = dom
                 self.park(page, stage="mfa", kind=kind)
                 with (
                     patch.object(bank, "APP_APPROVAL_SECONDS", 0.05),
@@ -1232,6 +1232,81 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(caught.exception.detail, "SESSION_EXPIRED")
 
 
+    SECURITIES_ANSWERS = {
+        bank.INFOS_CLIENT: SIGNED_IN,
+        "ibans": {"codeRetour": 0, "data": {"listeRib": []}},
+        "accounts": {"codeRetour": 0, "data": {"infoUdc": {"familleCompte": [
+            {"idFamilleCompte": "1", "compte": [{"key": "k1", "value": "0001", "libelleProduit": "Compte de cheques", "soldeDispo": 100}]},
+            {"idFamilleCompte": "4", "compte": [{"key": "k2", "value": "0002", "libelleProduit": "PEA", "soldeDispo": 500}]}]}}},
+        "history": {"codeRetour": 0, "data": {"listerOperations": {"compte": {"operationPassee": []}}}},
+    }
+
+    def test_a_failing_securities_overview_leaves_the_other_accounts_readable(self):
+        # The last one is what the page's fetch does on a redirect.
+        for refusal in (bank.fail(502, "UPSTREAM_UNAVAILABLE"), {"codeRetour": 99}, RuntimeError("Failed to fetch")):
+            async def fetch(_page, key, body=None):
+                if key == "synthesis":
+                    if isinstance(refusal, Exception):
+                        raise refusal
+                    return refusal
+                return self.SECURITIES_ANSWERS[key]
+
+            with self.subTest(refusal=str(refusal)):
+                result, _ = self.accounts(FakePage(SECURE), fetch)
+                self.assertEqual([(a["kind"], a["snapshotComplete"]) for a in result["accounts"]],
+                                 [("CURRENT_ACCOUNT", True), ("PEA", False)])
+
+    def test_an_unusable_answer_leaves_its_endpoint_in_the_log(self):
+        for failing in ("synthesis", "accounts"):
+            async def fetch(_page, key, body=None):
+                return {"codeRetour": 99, "libelle": "SECRET-TEXT"} if key == failing else self.SECURITIES_ANSWERS[key]
+
+            with self.subTest(failing=failing), self.assertLogs("bnp-auth", level="WARNING") as logs:
+                if failing == "synthesis":
+                    self.accounts(FakePage(SECURE), fetch)
+                else:
+                    with self.assertRaises(HTTPException):
+                        self.accounts(FakePage(SECURE), fetch)
+            self.assertTrue(any(f"BNP answer not usable (endpoint={failing};" in line for line in logs.output))
+            self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
+
+    def test_a_securities_answer_of_another_shape_leaves_its_endpoint_in_the_log(self):
+        overview = {"codeRetour": 0, "data": {"SECRET-TEXT": []}}
+
+        async def fetch(_page, key, body=None):
+            return {**self.SECURITIES_ANSWERS, "synthesis": overview}[key]
+
+        with self.assertLogs("bnp-auth", level="WARNING") as logs:
+            result, _ = self.accounts(FakePage(SECURE), fetch)
+        self.assertEqual([a["snapshotComplete"] for a in result["accounts"]], [True, False])
+        self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
+        self.assertFalse(any("SECRET-TEXT" in line for line in logs.output))
+
+    def test_an_oversized_answer_leaves_its_endpoint_in_the_log(self):
+        page = FakePage(SECURE)
+        page.results = [{"status": 200, "text": "x" * 8_000_001}]
+        with self.assertLogs("bnp-auth", level="WARNING") as logs, self.assertRaises(HTTPException):
+            run(bank.fetch_json(page, "synthesis", {}))
+        self.assertTrue(any("BNP answer not usable (endpoint=synthesis;" in line for line in logs.output))
+
+    def test_a_read_is_given_up_long_before_the_backend_stops_waiting(self):
+        page = FakePage(SECURE)
+        page.results = [{"status": 200, "text": "{}"}]
+        run(bank.fetch_json(page, "synthesis", {}))
+        script, arguments = page.evaluated[-1]
+        self.assertIn("AbortSignal.timeout(timeout)", script)
+        self.assertEqual(arguments, ["POST", "/pe-war/rpc/synthesis/get", {}, 60_000])
+
+    def test_a_session_that_dies_on_the_securities_overview_still_asks_for_a_new_login(self):
+        async def fetch(_page, key, body=None):
+            if key == "synthesis":
+                raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+            return self.SECURITIES_ANSWERS[key]
+
+        with self.assertRaises(HTTPException) as caught:
+            self.accounts(FakePage(SECURE), fetch)
+        self.assertEqual(caught.exception.detail, "SESSION_EXPIRED")
+
     # -- the first snapshot and the session stages ---------------------------------
 
     ANSWERS = {
@@ -1292,6 +1367,27 @@ class FlowTest(unittest.TestCase):
         with patch.object(bank, "launch", AsyncMock(return_value=st)) as launch, patch.object(bank, "fetch_json", self.answering()):
             run(self.client.accounts(session))
         launch.assert_awaited_once()
+
+    def test_a_first_snapshot_keeps_the_other_accounts_when_the_securities_cannot_be_read(self):
+        async def fetch(_page, key, body=None):
+            if key == "synthesis":
+                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+            return self.SECURITIES_ANSWERS[key]
+
+        session, _ = self.complete_none(self.logged_in_page(), fetch)
+        with patch.object(bank, "launch", AsyncMock(side_effect=AssertionError("read at login already"))):
+            result = run(self.client.accounts(session))
+        self.assertEqual([(a["kind"], a["snapshotComplete"]) for a in result["accounts"]],
+                         [("CURRENT_ACCOUNT", True), ("PEA", False)])
+
+    def test_a_history_that_gets_no_answer_at_login_is_read_again_by_accounts(self):
+        async def fetch(_page, key, body=None):
+            if key == "history":
+                raise RuntimeError("Failed to fetch")
+            return {**self.SECURITIES_ANSWERS, "synthesis": {"codeRetour": 0, "data": {}}}[key]
+
+        self.complete_none(self.logged_in_page(), fetch)
+        self.assertEqual(len(self.client._first), 0)
 
     def test_an_old_first_snapshot_or_another_session_is_not_served(self):
         session, _ = self.complete_none(self.logged_in_page(), self.answering())
@@ -1546,6 +1642,13 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(caught.exception.detail, detail)
         with self.assertRaises(HTTPException):
             self.fetch(None)
+
+    def test_a_failed_request_names_its_endpoint_and_status_but_never_its_answer(self):
+        with self.assertLogs("bnp-auth", level="WARNING") as logs, self.assertRaises(HTTPException):
+            self.fetch({"status": 503, "text": "SECRET-ANSWER"})
+        text = "\n".join(logs.output)
+        self.assertIn("endpoint=accounts; status=503", text)
+        self.assertNotIn("SECRET", text)
 
     def test_only_the_fixed_endpoints_are_ever_requested(self):
         self.assertTrue(all(method in ("GET", "POST") and path.startswith("/") and "//" not in path

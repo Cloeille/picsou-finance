@@ -3024,7 +3024,7 @@
       "sendCode": "Send the code",
       "sendingCode": "Sending…",
       "unsupportedTitle": "Products not imported",
-      "unsupportedHint": "Picsou does not import these products yet. Only the product family code is shown.",
+      "unsupportedHint": "Picsou could not import these products at the last sync. An account imported before keeps its last values. Only the product code is shown.",
       "errors": {
         "invalidIdentifier": "The customer number must be 7 to 10 digits.",
         "invalidCredentials": "The bank refused these credentials. Wait before trying again.",

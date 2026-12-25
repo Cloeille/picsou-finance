@@ -3024,7 +3024,7 @@
       "sendCode": "Envoyer le code",
       "sendingCode": "Envoi…",
       "unsupportedTitle": "Produits non importés",
-      "unsupportedHint": "Picsou n'importe pas encore ces produits. Seul le code de famille du produit est affiché.",
+      "unsupportedHint": "Picsou n'a pas pu importer ces produits lors de la dernière synchronisation. Un compte déjà importé garde ses dernières valeurs. Seul le code du produit est affiché.",
       "errors": {
         "invalidIdentifier": "Le numéro client doit comporter de 7 à 10 chiffres.",
         "invalidCredentials": "La banque a refusé ces identifiants. Patientez avant de réessayer.",

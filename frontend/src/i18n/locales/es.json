@@ -2639,7 +2639,7 @@
       "sendCode": "Enviar el código",
       "sendingCode": "Enviando…",
       "unsupportedTitle": "Productos no importados",
-      "unsupportedHint": "Picsou aún no importa estos productos. Solo se muestra el código de familia del producto.",
+      "unsupportedHint": "Picsou no pudo importar estos productos en la última sincronización. Una cuenta ya importada conserva sus últimos valores. Solo se muestra el código del producto.",
       "errors": {
         "invalidIdentifier": "El número de cliente debe tener de 7 a 10 dígitos.",
         "invalidCredentials": "El banco rechazó estas credenciales. Espera antes de volver a intentarlo.",

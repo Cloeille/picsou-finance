@@ -213,8 +213,13 @@ _PASSWORD_CHANGE_JS = """() => {
   };
 }"""
 
-_FETCH_JS = """async ([method, path, body]) => {
-  const init = {method, credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'application/json'}};
+# A page that never answers must not hold the whole read until the backend gives up on it (180 s). A year
+# of history can be slow: this only stops what is not coming.
+FETCH_TIMEOUT_MS = 60_000
+
+_FETCH_JS = """async ([method, path, body, timeout]) => {
+  const init = {method, credentials: 'same-origin', redirect: 'error', headers: {'Accept': 'application/json'},
+                signal: AbortSignal.timeout(timeout)};
   if (body !== null) { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
   const response = await fetch(path, init);
   return {status: response.status, text: await response.text()};
@@ -723,12 +728,16 @@ async def log_session_stop(state: dict[str, Any], stage: str, phase: str, landin
 async def fetch_json(page: Any, key: str, body: dict | None = None) -> Any:
     """One of the fixed read endpoints, requested by the page itself (same origin, its cookies)."""
     method, path = ENDPOINTS[key] if key in ENDPOINTS else ("GET", key)
-    result = await page.evaluate(_FETCH_JS, [method, path, body])
+    # One of the fixed endpoints and the status are all a report can give; never the answer.
+    endpoint = "infos" if key == INFOS_CLIENT else key
+    result = await page.evaluate(_FETCH_JS, [method, path, body, FETCH_TIMEOUT_MS])
     if not isinstance(result, dict) or not isinstance(result.get("text"), str) or len(result["text"]) > 8_000_000:
+        log.warning("BNP answer not usable (endpoint=%s; code=UPSTREAM_FORMAT_CHANGED)", endpoint)
         raise fail(502, "UPSTREAM_FORMAT_CHANGED", stage="snapshot_fetch")
     if result.get("status") in (401, 403):
         raise fail(401, "SESSION_EXPIRED")
     if result.get("status") != 200:
+        log.warning("BNP request failed (endpoint=%s; status=%s)", endpoint, result.get("status"))
         raise fail(502, "UPSTREAM_UNAVAILABLE")
     return parsers.loads(result["text"])
 
@@ -1181,8 +1190,8 @@ class BrowserBankClient:
         return item[1] if item is not None and item[0] > time.monotonic() else None
 
     async def _snapshot(self, page: Any) -> tuple[list[dict], list[dict]]:
-        ibans = parsers.parse_ibans(parsers.envelope(await fetch_json(page, "ibans")))
-        rows, unsupported = parsers.parse_accounts(parsers.envelope(await fetch_json(page, "accounts")), ibans)
+        ibans = await self._read(page, "ibans", None, parsers.parse_ibans)
+        rows, unsupported = await self._read(page, "accounts", None, lambda data: parsers.parse_accounts(data, ibans))
         end = date.today()
         window = {"startDate": (end - timedelta(days=365)).strftime("%d%m%Y"), "endDate": end.strftime("%d%m%Y")}
         histories: dict[str, Any] = {}
@@ -1190,7 +1199,9 @@ class BrowserBankClient:
         synthesis: list[dict] = []
         securities = [row for row in rows if row["kind"] in ("PEA", "COMPTE_TITRES") and not row["cash"]]
         if securities:
-            synthesis = parsers.parse_synthesis(parsers.envelope(await fetch_json(page, "synthesis", {})))
+            # Without it the securities accounts are incomplete, and the backend leaves them out of this sync;
+            # the others do not depend on it.
+            synthesis = await self._optional(page, "synthesis", {}, self._securities_overview) or []
         for row in rows:
             if row["cash"]:
                 continue
@@ -1206,15 +1217,43 @@ class BrowserBankClient:
                 histories[row["externalId"]] = await self._optional(page, "history", body, parsers.parse_operations)
         return parsers.build_accounts(rows, histories, synthesis, portfolios), unsupported
 
+    @staticmethod
+    def _securities_overview(data: Any) -> list[dict] | None:
+        # Only asked for when the member holds securities: none listed means it was not understood.
+        return parsers.parse_synthesis(data) or None
+
+    async def _read(self, page: Any, key: str, body: dict | None, parse) -> Any:
+        """One endpoint, parsed. Whatever fails names the endpoint in the log, never the answer."""
+        try:
+            return parse(parsers.envelope(await fetch_json(page, key, body)))
+        except parsers.ParseError as exc:
+            log.warning("BNP answer not usable (endpoint=%s; code=%s)", key, exc.code)
+            raise
+        except (parsers.SessionExpired, HTTPException):
+            raise  # the session's own stage, or a status `fetch_json` logged
+        except Exception:
+            # The page's own fetch failed (a redirect, a cut connection): no status to report.
+            log.warning("BNP request failed (endpoint=%s; no answer)", key)
+            raise
+
     async def _optional(self, page: Any, key: str, body: dict, parse) -> Any:
         """Parsed data, or None when the bank answered something unusable (the account turns incomplete).
         A dead session still ends the whole snapshot."""
         try:
-            return parse(parsers.envelope(await fetch_json(page, key, body)))
+            parsed = await self._read(page, key, body, parse)
+            if parsed is None:
+                log.warning("BNP answer not usable (endpoint=%s; code=UPSTREAM_FORMAT_CHANGED)", key)
+            return parsed
         except parsers.SessionExpired:
             raise
         except (parsers.ParseError, HTTPException) as exc:
             if isinstance(exc, HTTPException) and exc.detail == "SESSION_EXPIRED":
+                raise
+            return None
+        except Exception:
+            # No answer at all. Only a securities account may be left out for that: any other incomplete
+            # account fails the sync anyway, and a failed read is then reported for what it is.
+            if key == "history":
                 raise
             return None
 

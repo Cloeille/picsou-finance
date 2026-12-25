@@ -816,7 +816,7 @@ impl BnpWebviewManager {
         let resp = req
             .send()
             .await
-            .map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE"))?;
+            .map_err(|_| request_failed(path, "no answer"))?;
 
         // Merge any rotated Set-Cookie headers back into our in-memory jar.
         let set_cookies: Vec<String> = resp
@@ -838,23 +838,23 @@ impl BnpWebviewManager {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
         if status != StatusCode::OK {
-            return Err(ApiError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_UNAVAILABLE",
-            ));
+            return Err(request_failed(path, &format!("status={status}")));
         }
         let text = read_capped_text(resp, MAX_RESPONSE_BYTES)
             .await
             .map_err(|err| match err {
-                ReadBodyError::Transport => {
-                    ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
-                }
-                ReadBodyError::TooLarge => {
-                    ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED")
-                }
+                ReadBodyError::Transport => request_failed(path, "no answer"),
+                ReadBodyError::TooLarge => unusable(path, "UPSTREAM_FORMAT_CHANGED"),
             })?;
-        bnp_parsers::loads(&text).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.0))
+        bnp_parsers::loads(&text).map_err(|e| unusable(path, e.0))
     }
+}
+
+/// The endpoint is one of the constants above and the reason a status or a fixed text: all a report
+/// can give without the answer.
+fn request_failed(endpoint: &str, reason: &str) -> ApiError {
+    tracing::warn!("BNP request failed (endpoint={endpoint}; {reason})");
+    ApiError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
 }
 
 /// Shared snapshot orchestrator used for both in-WebView fetches and direct HTTP refreshes.
@@ -866,13 +866,13 @@ where
     Fut: std::future::Future<Output = Result<Value, ApiError>>,
 {
     let ibans_raw = fetch("GET", EP_IBANS, None).await?;
-    let ibans_data = unwrap_envelope(&ibans_raw)?;
+    let ibans_data = unwrap_envelope(EP_IBANS, &ibans_raw)?;
     let ibans = bnp_parsers::parse_ibans(&ibans_data);
 
     let accounts_raw = fetch("GET", EP_ACCOUNTS, None).await?;
-    let accounts_data = unwrap_envelope(&accounts_raw)?;
+    let accounts_data = unwrap_envelope(EP_ACCOUNTS, &accounts_raw)?;
     let (rows, unsupported) = bnp_parsers::parse_accounts(&accounts_data, &ibans)
-        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.0))?;
+        .map_err(|e| unusable(EP_ACCOUNTS, e.0))?;
 
     let today = Local::now().date_naive();
     let start_date = (today - TimeDelta::days(365)).format("%d%m%Y").to_string();
@@ -886,9 +886,15 @@ where
         .iter()
         .any(|r| matches!(r.kind, "PEA" | "COMPTE_TITRES") && !r.cash);
     if has_securities {
-        let syn_raw = fetch("POST", EP_SYNTHESIS, Some(json!({}))).await?;
-        let syn_data = unwrap_envelope(&syn_raw)?;
-        synthesis = bnp_parsers::parse_synthesis(&syn_data);
+        // Without it the securities accounts are incomplete; the others do not depend on it. Only
+        // asked for when the member holds securities: none listed means it was not understood.
+        synthesis = optional(
+            EP_SYNTHESIS,
+            fetch("POST", EP_SYNTHESIS, Some(json!({}))),
+            |data| Some(bnp_parsers::parse_synthesis(data)).filter(|listed| !listed.is_empty()),
+        )
+        .await?
+        .unwrap_or_default();
     }
 
     for row in &rows {
@@ -900,15 +906,12 @@ where
             let lines = match matched {
                 Some(sec) => {
                     let body = json!({ "securityAccountNumber": sec.number });
-                    match fetch("POST", EP_PORTFOLIO, Some(body)).await {
-                        Ok(raw) => match unwrap_envelope(&raw) {
-                            Ok(data) => bnp_parsers::parse_positions(&data),
-                            Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                            Err(_) => None,
-                        },
-                        Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                        Err(_) => None,
-                    }
+                    optional(
+                        EP_PORTFOLIO,
+                        fetch("POST", EP_PORTFOLIO, Some(body)),
+                        bnp_parsers::parse_positions,
+                    )
+                    .await?
                 }
                 None => None,
             };
@@ -921,15 +924,12 @@ where
                 "startDate": start_date,
                 "endDate": end_date,
             });
-            let ops = match fetch("POST", EP_HISTORY, Some(body)).await {
-                Ok(raw) => match unwrap_envelope(&raw) {
-                    Ok(data) => bnp_parsers::parse_operations(&data),
-                    Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                    Err(_) => None,
-                },
-                Err(err) if err.detail == "SESSION_EXPIRED" => return Err(err),
-                Err(_) => None,
-            };
+            let ops = optional(
+                EP_HISTORY,
+                fetch("POST", EP_HISTORY, Some(body)),
+                bnp_parsers::parse_operations,
+            )
+            .await?;
             histories.insert(row.external_id.clone(), ops);
         }
     }
@@ -938,11 +938,37 @@ where
     Ok((accounts, unsupported))
 }
 
-fn unwrap_envelope(raw: &Value) -> Result<Value, ApiError> {
+/// Data the snapshot can do without: `None` when the bank gives nothing usable, which leaves that
+/// account incomplete. A dead session still ends the whole snapshot.
+async fn optional<Fut, T>(
+    endpoint: &str,
+    answer: Fut,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> Result<Option<T>, ApiError>
+where
+    Fut: std::future::Future<Output = Result<Value, ApiError>>,
+{
+    match answer.await.and_then(|raw| {
+        let data = unwrap_envelope(endpoint, &raw)?;
+        parse(&data).ok_or_else(|| unusable(endpoint, "UPSTREAM_FORMAT_CHANGED"))
+    }) {
+        Ok(data) => Ok(Some(data)),
+        Err(err) if err.detail == "SESSION_EXPIRED" => Err(err),
+        Err(_) => Ok(None),
+    }
+}
+
+fn unwrap_envelope(endpoint: &str, raw: &Value) -> Result<Value, ApiError> {
     bnp_parsers::envelope(raw).map_err(|err| match err {
         EnvelopeError::SessionExpired => ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"),
-        EnvelopeError::ParseError(code) => ApiError::new(StatusCode::BAD_GATEWAY, code),
+        EnvelopeError::ParseError(code) => unusable(endpoint, code),
     })
+}
+
+/// A 200 the connector cannot use names its endpoint in the log, never its content.
+fn unusable(endpoint: &str, code: &'static str) -> ApiError {
+    tracing::warn!("BNP answer not usable (endpoint={endpoint}; code={code})");
+    ApiError::new(StatusCode::BAD_GATEWAY, code)
 }
 
 struct WebviewFetchFailure {
@@ -961,7 +987,17 @@ async fn webview_fetch_json(
 ) -> Result<Value, ApiError> {
     webview_fetch_json_with_timeout(window, method, path, body, FETCH_TIMEOUT)
         .await
-        .map_err(|err| err.api)
+        .map_err(|err| {
+            if err.api.detail != "SESSION_EXPIRED" {
+                // The path is one of the constants above; the answer is never logged.
+                tracing::warn!(
+                    "BNP request failed (endpoint={path}; status={}; reason={})",
+                    err.status.unwrap_or(0),
+                    err.reason
+                );
+            }
+            err.api
+        })
 }
 
 /// Runs a same-origin `fetch(...)` inside the WebView with an explicit timeout and returns its
@@ -1637,6 +1673,46 @@ mod tests {
         );
         assert_eq!(decoded.cookies.len(), 1);
         assert_eq!(decoded.cookies[0].name, "JSESSIONID");
+    }
+
+    #[tokio::test]
+    async fn a_failing_securities_overview_leaves_the_other_accounts_readable() {
+        let answers = |synthesis: fn() -> Result<Value, ApiError>| {
+            move |_method: &'static str, path: &'static str, _body: Option<Value>| {
+                let answer = match path {
+                    EP_IBANS => Ok(json!({ "codeRetour": 0, "data": { "listeRib": [] } })),
+                    EP_ACCOUNTS => Ok(json!({ "codeRetour": 0, "data": { "infoUdc": {
+                        "familleCompte": [
+                            { "idFamilleCompte": "1", "compte": [{ "key": "k1", "value": "0001",
+                                "libelleProduit": "Compte de cheques", "soldeDispo": 100 }] },
+                            { "idFamilleCompte": "4", "compte": [{ "key": "k2", "value": "0002",
+                                "libelleProduit": "PEA", "soldeDispo": 500 }] },
+                        ] } } })),
+                    EP_HISTORY => Ok(json!({ "codeRetour": 0, "data": {
+                        "listerOperations": { "compte": { "operationPassee": [] } } } })),
+                    _ => synthesis(),
+                };
+                async move { answer }
+            }
+        };
+        let unavailable = || {
+            Err(ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "UPSTREAM_UNAVAILABLE",
+            ))
+        };
+        for synthesis in [unavailable, || Ok(json!({ "codeRetour": 99 }))] {
+            let (accounts, _) = fetch_snapshot_with(answers(synthesis)).await.unwrap();
+            let read: Vec<_> = accounts
+                .iter()
+                .map(|a| (a.kind.as_str(), a.snapshot_complete))
+                .collect();
+            assert_eq!(read, [("CURRENT_ACCOUNT", true), ("PEA", false)]);
+        }
+
+        let expired = || Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
+        let refused = fetch_snapshot_with(answers(expired)).await.unwrap_err();
+        assert_eq!(refused.detail, "SESSION_EXPIRED");
     }
 
     #[test]
