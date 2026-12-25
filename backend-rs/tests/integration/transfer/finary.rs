@@ -615,7 +615,8 @@ async fn reimporting_finary_handles_transactions_and_statements_dated_before_200
     assert_eq!(
         snapshots(&app, checking).await,
         vec![
-            (today, Decimal::from(500), "DERIVED".to_owned()),
+            // The balance the file gave is the account's opening statement.
+            (today, Decimal::from(500), "MANUAL".to_owned()),
             (pre_2000_after, Decimal::from(500), "DERIVED".to_owned()),
             (pre_2000_manual, Decimal::from(100), "MANUAL".to_owned()),
         ]
@@ -666,7 +667,7 @@ async fn reimporting_finary_handles_transactions_and_statements_dated_before_200
     assert_eq!(
         snapshots(&app, checking).await,
         vec![
-            (today, Decimal::from(600), "DERIVED".to_owned()),
+            (today, Decimal::from(600), "MANUAL".to_owned()),
             (recent, Decimal::from(600), "DERIVED".to_owned()),
             (pre_2000_after, Decimal::from(500), "DERIVED".to_owned()),
             (pre_2000_manual, Decimal::from(100), "MANUAL".to_owned()),
@@ -779,4 +780,603 @@ async fn a_category_chosen_by_hand_survives_a_second_file_import() {
             .await
             .unwrap();
     assert_eq!(after, vec![(Some(chosen), true)]);
+}
+
+/// Added at 1,000, then mapped the same day onto a file that says 1,500: today's point is the
+/// file's, as the account's balance is.
+#[tokio::test]
+async fn a_file_mapped_the_day_the_account_is_added_draws_its_own_balance() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let created = client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "Compte courant", "type": "CHECKING", "currency": "EUR",
+                      "isManual": true, "currentBalance": 1000}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let bytes = xlsx(&[(
+        "Checkings",
+        vec![header(), account_row("Compte courant", 1500.0, "EUR")],
+    )]);
+    let body = preview(&client, &bytes).await.json();
+    let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+    mapped["targetAccountId"] = json!(id);
+    let response = import(
+        &client,
+        json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+
+    assert_eq!(balance_of(&app, id).await.0, Decimal::from(1500));
+    let points = snapshots(&app, id).await;
+    assert_eq!(
+        (points[0].0, points[0].1),
+        (day(&app, 0), Decimal::from(1500)),
+        "{points:?}"
+    );
+}
+
+/// The file creates the account at 1,500 and holds its last row only. One expense typed by hand
+/// moves the balance; it does not replace it by the sum of the two rows.
+#[tokio::test]
+async fn a_manual_row_moves_the_balance_a_finary_file_gave() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let bytes = xlsx(&[
+        (
+            "Checkings",
+            vec![header(), account_row("Courant", 1500.0, "EUR")],
+        ),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row(day(&app, -1).to_string(), "Withdrawal", -50.0, "Courant"),
+            ],
+        ),
+    ]);
+    let body = preview(&client, &bytes).await.json();
+    let mut create = mapping(&body["accounts"][0], "CREATE_NEW");
+    create["newAccount"] = json!({"name": "Courant", "type": "CHECKING", "currency": "EUR"});
+    let response = import(
+        &client,
+        json!({"fileToken": body["fileToken"], "mappings": [create]}),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    let id = response.json()["importedAccounts"][0]["id"]
+        .as_i64()
+        .unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let row = client
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": day(&app, 0).to_string(), "description": "Entry", "amount": -10}))
+        .send()
+        .await;
+    assert_eq!(row.status, 201, "{}", row.text());
+
+    assert_eq!(balance_of(&app, id).await.0, Decimal::from(1490));
+}
+
+/// An account added by hand, mapped onto a file that says 1,500. The bank says 1,480: the member
+/// types it over the file's balance, then imports the same file again.
+#[tokio::test]
+async fn a_statement_typed_over_a_mapped_file_survives_the_next_import() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let created = client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "Compte courant", "type": "CHECKING", "currency": "EUR",
+                      "isManual": true, "currentBalance": 0}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    let bytes = xlsx(&[(
+        "Checkings",
+        vec![header(), account_row("Compte courant", 1500.0, "EUR")],
+    )]);
+    let run = || async {
+        app.clock.advance(std::time::Duration::from_secs(60));
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(id);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+    };
+    run().await;
+    app.clock.advance(std::time::Duration::from_secs(60));
+    let typed = client
+        .post(&format!("/api/accounts/{id}/history"))
+        .json(&json!({"date": day(&app, 0).to_string(), "balance": 1480}))
+        .send()
+        .await;
+    assert_eq!(typed.status, 201, "{}", typed.text());
+
+    run().await;
+
+    let points = snapshots(&app, id).await;
+    assert_eq!(
+        (points[0].0, points[0].1, points[0].2.as_str()),
+        (day(&app, 0), Decimal::from(1480), "MANUAL"),
+        "{points:?}"
+    );
+}
+
+/// Added at 1,000, typed again at 980 the same day, then mapped onto a file that says 980 too, today's
+/// 20 included. Ten more spent leave 970, as when 980 is typed with the account.
+#[tokio::test]
+async fn a_finary_file_counts_the_rows_of_the_day_a_balance_was_typed_once() {
+    for corrected in [false, true] {
+        let app = TestApp::with_admin().await;
+        let client = app.login_admin().await;
+        let created = client
+            .post("/api/accounts")
+            .json(
+                &json!({"name": "Courant", "type": "CHECKING", "currency": "EUR",
+                          "isManual": true, "currentBalance": if corrected { 1000 } else { 980 }}),
+            )
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+        let id = created.json()["id"].as_i64().unwrap();
+        app.clock.advance(std::time::Duration::from_secs(60));
+        if corrected {
+            let typed = client
+                .post(&format!("/api/accounts/{id}/history"))
+                .json(&json!({"date": day(&app, 0).to_string(), "balance": 980}))
+                .send()
+                .await;
+            assert_eq!(typed.status, 201, "{}", typed.text());
+            app.clock.advance(std::time::Duration::from_secs(60));
+        }
+
+        let bytes = xlsx(&[
+            (
+                "Checkings",
+                vec![header(), account_row("Courant", 980.0, "EUR")],
+            ),
+            (
+                "Transactions",
+                vec![
+                    vec![C::S("Category")],
+                    tx_row(day(&app, -1).to_string(), "Market", -50.0, "Courant"),
+                    tx_row(day(&app, 0).to_string(), "Bakery", -20.0, "Courant"),
+                ],
+            ),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(id);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        assert_eq!(balance_of(&app, id).await.0, Decimal::from(980));
+        app.clock.advance(std::time::Duration::from_secs(60));
+
+        let row = client
+            .post(&format!("/api/accounts/{id}/transactions"))
+            .json(&json!({"date": day(&app, 0).to_string(), "description": "Entry", "amount": -10}))
+            .send()
+            .await;
+        assert_eq!(row.status, 201, "{}", row.text());
+
+        assert_eq!(
+            balance_of(&app, id).await.0,
+            Decimal::from(970),
+            "typed again: {corrected}"
+        );
+    }
+}
+
+/// The first file gives 1,400 and no transaction; the one of two days later has a transaction of its
+/// own day only. What the first said stays.
+#[tokio::test]
+async fn a_file_keeps_the_balance_the_last_one_gave() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let current = manual_account(&app, member, "Courant", AccountType::Checking).await;
+    let (first, second) = (day(&app, 0), day(&app, 2));
+    for (balance, booked) in [(1400.0, None), (1500.0, Some(second))] {
+        let client = app.login_admin().await;
+        let mut rows = vec![vec![C::S("Category")]];
+        if let Some(date) = booked {
+            rows.push(tx_row(date.to_string(), "Salary", 60.0, "Courant"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Checkings",
+                vec![header(), account_row("Courant", balance, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(current);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        app.clock
+            .advance(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    }
+
+    let history: Vec<(NaiveDate, Decimal)> = snapshots(&app, current)
+        .await
+        .into_iter()
+        .map(|(date, balance, _)| (date, balance))
+        .collect();
+    assert_eq!(
+        history,
+        [(second, Decimal::from(1500)), (first, Decimal::from(1400))]
+    );
+}
+
+/// The file holds one row of a securities account. It draws its own day, and does not tell what the
+/// account was worth on the day recorded since.
+#[tokio::test]
+async fn a_file_keeps_the_recorded_days_of_a_securities_account() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let created = client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "CTO", "type": "COMPTE_TITRES", "currency": "EUR", "isManual": true,
+                      "currentBalance": 1400}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    let recorded = day(&app, -2);
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, 1300, 1300, $3, 'DERIVED')",
+    )
+    .bind(id)
+    .bind(recorded)
+    .bind(app.state.clock.now() - Duration::days(2))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let bytes = xlsx(&[
+        (
+            "Investments",
+            vec![header(), account_row("CTO", 1500.0, "EUR")],
+        ),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row(day(&app, -5).to_string(), "Fee", -50.0, "CTO"),
+            ],
+        ),
+    ]);
+    let body = preview(&client, &bytes).await.json();
+    let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+    mapped["targetAccountId"] = json!(id);
+    let response = import(
+        &client,
+        json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+
+    let history: Vec<(NaiveDate, Decimal)> = snapshots(&app, id)
+        .await
+        .into_iter()
+        .map(|(date, balance, _)| (date, balance))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            (day(&app, 0), Decimal::from(1500)),
+            (recorded, Decimal::from(1300)),
+            (day(&app, -5), Decimal::from(1500)),
+        ]
+    );
+}
+
+/// The file holds a CTO at 5,000 and a PEA at 1,500, each with a deposit ten days ago. The member maps the
+/// CTO onto the Picsou PEA by mistake, then imports the file again with the PEA: its past is the PEA's.
+#[tokio::test]
+async fn a_file_mapped_again_redraws_the_past_of_a_wrong_mapping() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member = admin_member(&app).await;
+    let pea = manual_account(&app, member, "My PEA", AccountType::Pea).await;
+    let deposit = day(&app, -10);
+    let bytes = xlsx(&[
+        (
+            "Investments",
+            vec![
+                header(),
+                account_row("CTO", 5000.0, "EUR"),
+                account_row("PEA", 1500.0, "EUR"),
+            ],
+        ),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row(deposit.to_string(), "Deposit", 4000.0, "CTO"),
+                tx_row(deposit.to_string(), "Deposit", 1000.0, "PEA"),
+            ],
+        ),
+    ]);
+
+    for name in ["CTO", "PEA"] {
+        let body = preview(&client, &bytes).await.json();
+        let rows = body["accounts"].as_array().unwrap();
+        let chosen = rows.iter().find(|r| r["finaryName"] == name).unwrap();
+        let mut mapped = mapping(chosen, "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(pea);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+    }
+
+    let history: Vec<(NaiveDate, Decimal)> = snapshots(&app, pea)
+        .await
+        .into_iter()
+        .map(|(date, balance, _)| (date, balance))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            (day(&app, 0), Decimal::from(1500)),
+            (deposit, Decimal::from(1500)),
+        ]
+    );
+}
+
+/// The member imports a first file in the morning, with a PEA at 500, and deposits 1,000 on it in the
+/// afternoon. The file of the next day holds that deposit too: the PEA was still worth 500 ten days ago.
+#[tokio::test]
+async fn a_deposit_made_after_the_first_file_does_not_lower_the_past() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let pea = manual_account(&app, member, "PEA", AccountType::Pea).await;
+    let (first, imported) = (day(&app, -10), day(&app, 0));
+    let files = [
+        (500.0, vec![(first, 500.0)]),
+        (1500.0, vec![(first, 500.0), (imported, 1000.0)]),
+    ];
+    for (balance, deposits) in files {
+        let client = app.login_admin().await;
+        let mut rows = vec![vec![C::S("Category")]];
+        for (date, amount) in deposits {
+            rows.push(tx_row(date.to_string(), "Deposit", amount, "PEA"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Investments",
+                vec![header(), account_row("PEA", balance, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(pea);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        app.clock
+            .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    }
+
+    let history = snapshots(&app, pea).await;
+    let ten_days_ago = history.iter().find(|(date, _, _)| *date == first);
+    assert_eq!(
+        ten_days_ago.map(|(_, balance, _)| *balance),
+        Some(Decimal::from(500)),
+        "{history:?}"
+    );
+}
+
+/// A current account at 3,000 and a PEA at 1,000 come from a file, and Picsou runs every day after it.
+/// The next day the member moves 2,000 to the PEA, which only the file of two days later says. The two
+/// accounts together hold 4,000 all along.
+#[tokio::test]
+async fn a_transfer_between_two_files_does_not_lower_the_net_worth() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let current = manual_account(&app, member, "Courant", AccountType::Checking).await;
+    let pea = manual_account(&app, member, "PEA", AccountType::Pea).await;
+    let (first, moved, after) = (day(&app, -10), day(&app, 1), day(&app, 2));
+    for (cash, invested, transfer) in [(3000.0, 1000.0, None), (1000.0, 3000.0, Some(2000.0))] {
+        let client = app.login_admin().await;
+        let mut rows = vec![
+            vec![C::S("Category")],
+            tx_row(first.to_string(), "Bakery", -50.0, "Courant"),
+            tx_row(first.to_string(), "Deposit", 1000.0, "PEA"),
+        ];
+        if let Some(amount) = transfer {
+            rows.push(tx_row(moved.to_string(), "To PEA", -amount, "Courant"));
+            rows.push(tx_row(moved.to_string(), "Deposit", amount, "PEA"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Checkings",
+                vec![header(), account_row("Courant", cash, "EUR")],
+            ),
+            (
+                "Investments",
+                vec![header(), account_row("PEA", invested, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mappings: Vec<Value> = body["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|account| {
+                let mut mapped = mapping(account, "MAP_EXISTING");
+                let target = if account["finaryName"] == "PEA" {
+                    pea
+                } else {
+                    current
+                };
+                mapped["targetAccountId"] = json!(target);
+                mapped
+            })
+            .collect();
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": mappings}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        if transfer.is_none() {
+            // The daily job of the file's day and of the two days after it, then the next file's day.
+            for _ in 0..3 {
+                picsou::jobs::scheduler::daily_snapshots(&app.state)
+                    .await
+                    .unwrap();
+                app.clock
+                    .advance(std::time::Duration::from_secs(24 * 60 * 60));
+            }
+        }
+    }
+
+    let client = app.login_admin().await;
+    let history = client
+        .get(&format!("/api/history?accountIds={current},{pea}&months=1"))
+        .send()
+        .await;
+    assert_eq!(history.status, 200, "{}", history.text());
+    let history = history.json();
+    // The curve holds its last figure until the next one, so read what it shows the day after.
+    let after = after.to_string();
+    let shown = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|point| {
+            point["date"]
+                .as_str()
+                .is_some_and(|date| date <= after.as_str())
+        })
+        .expect("a point");
+    assert_eq!(shown["total"].as_f64(), Some(4000.0), "{history}");
+}
+
+/// A first file gives a PEA at 1,000, with the deposit of ten days ago that made it. The bank had not told
+/// Finary yet of the 2,000 deposited the day before; the file of the next day holds them. Ten days ago the
+/// PEA was worth 1,000 all the same.
+#[tokio::test]
+async fn a_deposit_the_first_file_missed_does_not_lower_the_past() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let pea = manual_account(&app, member, "PEA", AccountType::Pea).await;
+    let (first, missed) = (day(&app, -10), day(&app, -1));
+    let files = [
+        (1000.0, vec![(first, 1000.0)]),
+        (3000.0, vec![(first, 1000.0), (missed, 2000.0)]),
+    ];
+    for (balance, deposits) in files {
+        let client = app.login_admin().await;
+        let mut rows = vec![vec![C::S("Category")]];
+        for (date, amount) in deposits {
+            rows.push(tx_row(date.to_string(), "Deposit", amount, "PEA"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Investments",
+                vec![header(), account_row("PEA", balance, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(pea);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        app.clock
+            .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    }
+
+    let history = snapshots(&app, pea).await;
+    let ten_days_ago = history.iter().find(|(date, _, _)| *date == first);
+    assert_eq!(
+        ten_days_ago.map(|(_, balance, _)| *balance),
+        Some(Decimal::from(1000)),
+        "{history:?}"
+    );
+}
+
+/// Three files ten days apart give a PEA at 10,000, 10,600 then 12,000, with a deposit of 500 between the
+/// first two. Its value only rose and nothing left it: no day may be worth less than the one before.
+#[tokio::test]
+async fn a_pea_that_only_rose_never_falls_on_its_curve() {
+    let app = TestApp::with_admin().await;
+    let member = admin_member(&app).await;
+    let pea = manual_account(&app, member, "PEA", AccountType::Pea).await;
+    let (first, second) = (day(&app, -10), day(&app, 5));
+    let files = [
+        (10000.0, vec![(first, 1000.0)]),
+        (10600.0, vec![(first, 1000.0), (second, 500.0)]),
+        (12000.0, vec![(first, 1000.0), (second, 500.0)]),
+    ];
+    for (balance, deposits) in files {
+        let client = app.login_admin().await;
+        let mut rows = vec![vec![C::S("Category")]];
+        for (date, amount) in deposits {
+            rows.push(tx_row(date.to_string(), "Deposit", amount, "PEA"));
+        }
+        let bytes = xlsx(&[
+            (
+                "Investments",
+                vec![header(), account_row("PEA", balance, "EUR")],
+            ),
+            ("Transactions", rows),
+        ]);
+        let body = preview(&client, &bytes).await.json();
+        let mut mapped = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapped["targetAccountId"] = json!(pea);
+        let response = import(
+            &client,
+            json!({"fileToken": body["fileToken"], "mappings": [mapped]}),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        app.clock
+            .advance(std::time::Duration::from_secs(10 * 24 * 60 * 60));
+    }
+
+    // Newest first.
+    let history = snapshots(&app, pea).await;
+    let fell = history.windows(2).any(|days| days[0].1 < days[1].1);
+    assert!(!fell, "{history:?}");
 }

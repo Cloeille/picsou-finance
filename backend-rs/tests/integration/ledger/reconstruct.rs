@@ -4740,9 +4740,15 @@ async fn past_balances_another_import_stored_never_count_the_cash_twice_when_it_
     .await
     .unwrap();
     let reported = [4, 2].map(|day| NewTransaction::new(pea.id, days_ago(day), "KEPT", d("0")));
-    transactions::replace_synced(&mut app.state.db.pool_handle(), pea.id, &reported, now())
-        .await
-        .unwrap();
+    transactions::replace_synced(
+        &mut app.state.db.pool_handle(),
+        pea.id,
+        &reported,
+        &HashMap::new(),
+        now(),
+    )
+    .await
+    .unwrap();
 
     let read = Some(cash(&[(7, "50"), (2, "500")]));
     sync_with_cash(&app, member, &pea, read).await;
