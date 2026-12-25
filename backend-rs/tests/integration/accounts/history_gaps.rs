@@ -575,3 +575,48 @@ async fn a_weekend_beside_the_days_left_out_is_not_a_long_run_without_a_price() 
 
     assert_eq!(gaps(&answer), vec![]);
 }
+
+/// Its cash known, an emptied account holds no share: GONE1, never priced, left without a trade and
+/// is taken off every day, as when the history is drawn. Naming it would offer a price to follow
+/// that draws no more days.
+#[tokio::test]
+async fn an_emptied_account_with_known_cash_does_not_name_a_line_that_left_without_a_trade() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = synced_account(&app, alice).await;
+    weekday_prices(&app, "LISTED", "2025-09-01", "2026-01-14", &[]).await;
+    for ticker in ["LISTED", "GONE1"] {
+        trade(&app, cto, "2025-09-01", TransactionType::Buy, ticker).await;
+    }
+    trade(&app, cto, "2025-10-01", TransactionType::Sell, "LISTED").await;
+    today_point(&app, cto).await;
+    let url = format!("/api/accounts/{cto}/history-gaps");
+
+    // Without known cash, nothing says the positions were read in full: the line is named.
+    let named = gaps(&get_json(&client, &url).await);
+    assert_eq!(named.len(), 1, "{named:?}");
+
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO account_cash_history (account_id, date, cash_eur) \
+             VALUES ({cto}, '2025-09-01', 100)"
+        ),
+    )
+    .await;
+    picsou::ledger::reconstruct::reconstruct_accounts(&app.state, alice, &[cto])
+        .await
+        .expect("reconstruction");
+    let drawn = history_dates(&client, cto).await;
+    assert!(drawn.contains(&"2025-09-02".to_owned()), "{drawn:?}");
+    assert_eq!(gaps(&get_json(&client, &url).await), vec![]);
+
+    // The price it would have offered to follow draws nothing more.
+    let answer = client
+        .put(&format!("/api/accounts/{cto}/holdings/GONE1/price-alias"))
+        .json(&json!({"target": "LISTED"}))
+        .send()
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(history_dates(&client, cto).await, drawn);
+}
