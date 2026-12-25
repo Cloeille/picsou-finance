@@ -53,6 +53,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/accounts/{}/history-gaps"),
     ("POST", "/api/accounts/{}/restore"),
     ("PUT", "/api/admin/settings/sync-schedule"),
+    ("PUT", "/api/admin/settings/bourso/proxy"),
     ("PUT", "/api/accounts/{}/pinned"),
     ("POST", "/api/setup/import-archive"),
     ("POST", "/api/admin/archive"),

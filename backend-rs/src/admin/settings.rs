@@ -23,6 +23,8 @@ pub const AI_MODEL: &str = "ai.model";
 pub const AI_BASE_URL: &str = "ai.base-url";
 pub const AI_API_KEY: &str = "ai.api-key";
 pub const AI_MAX_CONCURRENCY: &str = "ai.max-concurrency";
+/// The outbound HTTP proxy the BoursoBank connector goes through, read by the sync side.
+pub const BOURSO_PROXY_URL: &str = "bourso.proxy-url";
 
 /// Wire protocol shared by one or more AI providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,6 +366,14 @@ struct AiSettings {
     max_concurrency: i32,
 }
 
+/// The BoursoBank proxy as the admin page shows it: never the full URL nor its credentials.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoursoNetworkSettings {
+    proxy_configured: bool,
+    proxy_host: Option<String>,
+}
+
 #[derive(Serialize)]
 struct TelemetrySettings {
     available: bool,
@@ -384,8 +394,54 @@ pub struct SettingsResponse {
     enable_banking: EnableBankingView,
     integrations: serde_json::Map<String, serde_json::Value>,
     ai: AiSettings,
+    bourso_network: BoursoNetworkSettings,
     telemetry: TelemetrySettings,
     sync_schedule: SyncScheduleSettings,
+}
+
+/// host[:port] of a stored proxy URL, for the admin page: never the full URL or its credentials.
+/// None when the stored value is not a readable http(s) URL; callers keep "configured" true.
+pub fn proxy_host(value: &str) -> Option<String> {
+    let url = url::Url::parse(value.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = match url.host()? {
+        url::Host::Domain(host) => host.to_owned(),
+        url::Host::Ipv4(host) => host.to_string(),
+        // Keep brackets so an IPv6 host cannot be mistaken for host:port.
+        url::Host::Ipv6(host) => format!("[{host}]"),
+    };
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
+}
+
+/// The URL accepted by the admin endpoint: an explicit http(s) prefix, a host and no path beyond
+/// `/`, query or fragment. Parsing normalises dot segments (WHATWG), so the returned string is the
+/// canonical form the sidecar receives; a stored value cannot make a later sync fail on a
+/// technicality.
+pub fn canonical_proxy_url(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.encode_utf16().count() > 512 {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| !host.is_empty())
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then(|| url.to_string())
+}
+
+pub fn valid_proxy_url(value: &str) -> bool {
+    canonical_proxy_url(value).is_some()
 }
 
 pub async fn get_settings(
@@ -421,6 +477,15 @@ pub async fn get_settings(
     .iter()
     .map(|t| t.format("%H:%M").to_string())
     .collect();
+    let stored_proxy = settings::read(&state, BOURSO_PROXY_URL)
+        .await?
+        .filter(|v| !v.trim().is_empty());
+    let proxy_value = stored_proxy
+        .as_deref()
+        .and_then(|encrypted| state.crypto.decrypt(encrypted).ok());
+    if stored_proxy.is_some() && proxy_value.is_none() {
+        tracing::warn!("The stored BoursoBank proxy cannot be decrypted");
+    }
     Ok(axum::Json(SettingsResponse {
         security: SecuritySettings {
             allowed_origins: origins,
@@ -440,6 +505,10 @@ pub async fn get_settings(
                 .await?
                 .is_some_and(|k| !k.trim().is_empty()),
             max_concurrency: ai_max_concurrency(&state).await?,
+        },
+        bourso_network: BoursoNetworkSettings {
+            proxy_configured: stored_proxy.is_some(),
+            proxy_host: proxy_value.as_deref().and_then(proxy_host),
         },
         telemetry: TelemetrySettings {
             available: super::telemetry::is_available(&state),
@@ -557,6 +626,64 @@ pub async fn update_sync_schedule(
     )
     .await?;
     tracing::info!("admin.sync_schedule.updated times={value}");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// No Debug: the URL may carry proxy credentials.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoursoProxyRequest {
+    proxy_url: Option<String>,
+}
+
+impl Validate for BoursoProxyRequest {
+    fn validate(&self, e: &mut Errors) {
+        let Some(raw) = self
+            .proxy_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        else {
+            return;
+        };
+        if raw.encode_utf16().count() > 512 {
+            e.size("proxyUrl", Some(raw), 0, 512);
+            return;
+        }
+        if !valid_proxy_url(raw) {
+            let message = e.default_message(
+                "must be an absolute http or https URL with a host and no path, query or fragment",
+                "doit être une URL absolue http ou https avec un hôte, sans chemin, requête ni fragment",
+            );
+            e.add("proxyUrl", message);
+        }
+    }
+}
+
+/// SetupService.writeBoursoProxy: a null, empty or blank URL clears the stored proxy.
+pub async fn update_bourso_proxy(
+    State(state): State<AppState>,
+    body: crate::identity::common::JsonBody<BoursoProxyRequest>,
+) -> AppResult<StatusCode> {
+    let mut errors = body.errors();
+    let req = body.value;
+    req.validate(&mut errors);
+    errors.into_result()?;
+
+    let value = req.proxy_url.as_deref().map(str::trim).unwrap_or_default();
+    let stored = if value.is_empty() {
+        String::new()
+    } else {
+        let canonical = canonical_proxy_url(value)
+            .ok_or_else(|| AppError::BadRequest("Invalid proxy URL".to_owned()))?;
+        encrypt(&state.crypto, &canonical)?
+    };
+    settings::upsert(&state.db, BOURSO_PROXY_URL, &stored, state.clock.now()).await?;
+    // The URL may carry credentials: only whether one is set is logged.
+    tracing::info!(
+        "admin.bourso.proxy.updated configured={}",
+        !value.is_empty()
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1043,6 +1170,41 @@ mod tests {
             AiProvider::Gemini.api_root("https://generativelanguage.googleapis.com/v1beta/openai/"),
             "https://generativelanguage.googleapis.com/v1beta/openai"
         );
+    }
+
+    #[test]
+    fn proxy_host_keeps_only_the_host_and_port() {
+        assert_eq!(
+            proxy_host("http://proxy.example:8080"),
+            Some("proxy.example:8080".to_owned())
+        );
+        assert_eq!(
+            proxy_host("https://alice:secret@proxy.example"),
+            Some("proxy.example".to_owned())
+        );
+        assert_eq!(
+            proxy_host("http://[::1]:8080"),
+            Some("[::1]:8080".to_owned())
+        );
+        assert_eq!(proxy_host("not a url"), None);
+        assert_eq!(proxy_host("ftp://proxy.example"), None);
+        assert_eq!(proxy_host("https://"), None);
+    }
+
+    #[test]
+    fn proxy_url_validation_is_strict_about_the_wire_form() {
+        assert!(valid_proxy_url("http://proxy.example:8080"));
+        assert!(valid_proxy_url("HTTPS://proxy.example"));
+        assert!(valid_proxy_url("http://proxy.example/a/.."));
+        assert_eq!(
+            canonical_proxy_url("http://proxy.example/a/..").as_deref(),
+            Some("http://proxy.example/")
+        );
+        assert!(!valid_proxy_url("http:proxy.example"));
+        assert!(!valid_proxy_url("http://proxy.example/path"));
+        assert!(!valid_proxy_url("http://proxy.example/?a=1"));
+        assert!(!valid_proxy_url("http://proxy.example/#frag"));
+        assert!(!valid_proxy_url("proxy.example:8080"));
     }
 
     #[test]

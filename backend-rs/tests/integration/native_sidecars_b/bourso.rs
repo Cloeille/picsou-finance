@@ -1924,6 +1924,50 @@ async fn health_contract_errors_and_pending_lifecycle() {
     );
 }
 
+/// A proxy that refuses connections is an upstream outage, never a page-format change.
+#[tokio::test]
+async fn an_unreachable_proxy_is_reported_as_upstream_unavailable() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let proxy = format!("http://127.0.0.1:{port}");
+    let bourso = NativeBourso::new();
+
+    let initiate = bourso
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({
+                "customerId": "12345678",
+                "password": "***",
+                "proxy": proxy.clone(),
+            })),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        initiate,
+        (StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE".to_owned())
+    );
+
+    let accounts = bourso
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({
+                "sessionState": valid_session_state("127.0.0.1"),
+                "proxy": proxy,
+            })),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        accounts,
+        (StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE".to_owned())
+    );
+}
+
 #[tokio::test]
 async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
     let server = MockServer::start().await;

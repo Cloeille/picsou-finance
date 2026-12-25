@@ -8,6 +8,7 @@ without touching BoursoBank.
 import asyncio
 import json
 import re
+import socket
 import time
 import unittest
 from datetime import date
@@ -16,18 +17,23 @@ from unittest import mock
 
 import httpx
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from accounts_parser import AccountsFormatError
 from fixtures import DASHBOARD_HTML, MOVEMENTS_HTML, PER_HTML, PER_ID, RIB_HTML, dashboard_with_per
 from main import (
     BASE_URL,
     AccountsRequest,
+    InitiateRequest,
     SkippedAccount,
     _collect_accounts,
     _json_success,
+    _new_client,
     _strong_auth_params,
+    accounts,
     extract_brs_config,
     extract_form_token,
+    initiate,
     is_fraud_education_page,
     notice_dismiss_link,
     redirects_to_identity_selector,
@@ -230,6 +236,97 @@ class CookieStateTest(unittest.TestCase):
         source = httpx.Client(base_url=BASE_URL)
         source.cookies.set("brsxds_x", "jwt", domain=".boursobank.com", path="/")
         AccountsRequest(sessionState=serialize_cookies(source))
+
+
+class ProxySettingTest(unittest.TestCase):
+    def test_models_accept_a_null_or_string_proxy(self):
+        self.assertIsNone(InitiateRequest(customerId="1", password="p").proxy)
+        self.assertIsNone(InitiateRequest(customerId="1", password="p", proxy=None).proxy)
+        self.assertIsNone(InitiateRequest(customerId="1", password="p", proxy="  ").proxy)
+        self.assertEqual(
+            InitiateRequest(customerId="1", password="p", proxy="http://127.0.0.1:8080").proxy,
+            "http://127.0.0.1:8080",
+        )
+        self.assertIsNone(AccountsRequest(sessionState="ab").proxy)
+        self.assertEqual(
+            AccountsRequest(sessionState="ab", proxy=" https://proxy.example:8443 ").proxy,
+            "https://proxy.example:8443",
+        )
+
+    def test_models_refuse_a_non_http_proxy(self):
+        for build in (
+            lambda **kw: InitiateRequest(customerId="1", password="p", **kw),
+            lambda **kw: AccountsRequest(sessionState="ab", **kw),
+        ):
+            with self.assertRaises(ValidationError):
+                build(proxy="socks5://proxy:1080")
+
+    def test_models_refuse_a_malformed_http_proxy(self):
+        for build in (
+            lambda **kw: InitiateRequest(customerId="1", password="p", **kw),
+            lambda **kw: AccountsRequest(sessionState="ab", **kw),
+        ):
+            for proxy in ("http://", "http://[::1", "http://proxy:bad", "http://proxy/path"):
+                with self.assertRaises(ValidationError):
+                    build(proxy=proxy)
+
+    def test_models_refuse_a_proxy_over_512_characters(self):
+        for build in (
+            lambda **kw: InitiateRequest(customerId="1", password="p", **kw),
+            lambda **kw: AccountsRequest(sessionState="ab", **kw),
+        ):
+            with self.assertRaises(ValidationError):
+                build(proxy="http://" + "a" * 512)
+
+    def test_a_null_proxy_leaves_the_client_to_the_environment(self):
+        with mock.patch("main.httpx.AsyncClient") as async_client:
+            _new_client(None)
+        self.assertNotIn("proxy", async_client.call_args.kwargs)
+
+    def test_a_proxy_is_handed_to_httpx(self):
+        with mock.patch("main.httpx.AsyncClient") as async_client:
+            _new_client("http://127.0.0.1:8080")
+        self.assertEqual(
+            async_client.call_args.kwargs["proxy"], "http://127.0.0.1:8080"
+        )
+
+
+class UnreachableProxyTest(unittest.IsolatedAsyncioTestCase):
+    """An unreachable proxy is an upstream outage, never a page-format change."""
+
+    def closed_proxy(self) -> str:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        return f"http://127.0.0.1:{port}"
+
+    async def test_initiate_reports_an_unreachable_proxy_as_upstream_unavailable(self):
+        with self.assertRaises(HTTPException) as raised:
+            await initiate(
+                InitiateRequest(
+                    customerId="12345678",
+                    password="246810",
+                    proxy=self.closed_proxy(),
+                )
+            )
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+    async def test_accounts_reports_an_unreachable_proxy_as_upstream_unavailable(self):
+        source = httpx.AsyncClient(base_url=BASE_URL)
+        source.cookies.set("brsxds_x", "jwt", domain=".boursobank.com", path="/")
+        try:
+            with self.assertRaises(HTTPException) as raised:
+                await accounts(
+                    AccountsRequest(
+                        sessionState=serialize_cookies(source),
+                        proxy=self.closed_proxy(),
+                    )
+                )
+        finally:
+            await source.aclose()
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
 
 
 class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):

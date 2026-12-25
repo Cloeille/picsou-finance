@@ -5,6 +5,7 @@ import { useAdminSettings } from '@/features/admin/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { AiActivitySection } from './sections/AiActivitySection'
 import { AiCategorizationSection } from './sections/AiCategorizationSection'
+import { BoursoNetworkSection } from './sections/BoursoNetworkSection'
 import { EnableBankingDebugSection } from './sections/EnableBankingDebugSection'
 import { EnableBankingSection } from './sections/EnableBankingSection'
 import { MembersSection } from './sections/MembersSection'
@@ -37,7 +38,12 @@ export function AdminSettingsSection({ section }: { section: AdminSettingsSectio
         </>
       )}
       {/* The sync times live in Synchronisation only, beside the sync they set. */}
-      {section === 'integrations' && <EnableBankingSection settings={data.enableBanking} />}
+      {section === 'integrations' && (
+        <>
+          <EnableBankingSection settings={data.enableBanking} />
+          <BoursoNetworkSection settings={data.boursoNetwork} />
+        </>
+      )}
       {section === 'ai' && (
         <>
           <AiCategorizationSection settings={data.ai} />

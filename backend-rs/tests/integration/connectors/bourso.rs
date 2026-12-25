@@ -193,6 +193,53 @@ async fn initiate_without_mfa_stores_the_session_with_its_credentials_and_import
 }
 
 #[tokio::test]
+async fn the_stored_proxy_is_sent_on_initiate_and_accounts() {
+    const PROXY: &str = "http://proxy.internal:8080/";
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_json(json!({
+            "customerId": "12345678", "password": "246810", "proxy": PROXY
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "mfaRequired": false, "sessionState": "plain-state"
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(
+            json!({ "sessionState": "plain-state", "proxy": PROXY }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("10")])))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let encrypted = app.state.crypto.encrypt(PROXY).unwrap();
+    picsou::setup_auth::settings::upsert(
+        &app.state.db,
+        "bourso.proxy-url",
+        &encrypted,
+        app.state.clock.now(),
+    )
+    .await
+    .unwrap();
+    let (client, _) = admin(&app).await;
+
+    let response = client
+        .post("/api/bourso/auth/initiate")
+        .json(&json!({ "customerId": "12345678", "password": "246810" }))
+        .send()
+        .await;
+    settle(&app).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
 async fn completing_another_members_login_is_an_expired_attempt() {
     let sidecar = MockServer::start().await;
     answer(

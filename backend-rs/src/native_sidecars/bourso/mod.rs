@@ -104,7 +104,7 @@ fn civil_today(now: DateTime<Utc>, zone: chrono_tz::Tz) -> NaiveDate {
 }
 
 /// Configuration for `NativeBourso`, allowing tests to point at `wiremock` and tighten timeouts.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BoursoConfig {
     pub base_url: String,
     pub bootstrap_cookie_domain: String,
@@ -118,6 +118,9 @@ pub struct BoursoConfig {
     /// The application's civil time zone (APP_TIMEZONE): "today" for the movement window is the
     /// app's day, not the container's (often UTC while the app runs on Europe/Paris).
     pub zone: chrono_tz::Tz,
+    /// Admin-configured egress proxy for this connector; each request carries its own (the bank
+    /// refuses strong authentication from a hosting or VPN address).
+    pub proxy: Option<String>,
 }
 
 impl Default for BoursoConfig {
@@ -133,6 +136,7 @@ impl Default for BoursoConfig {
             max_pending: MAX_PENDING,
             today_override: None,
             zone: chrono_tz::UTC,
+            proxy: None,
         }
     }
 }
@@ -272,6 +276,7 @@ impl AccountPayload {
 struct ParsedInitiate {
     customer_id: String,
     password: String,
+    proxy: Option<String>,
 }
 
 struct ParsedComplete {
@@ -280,6 +285,37 @@ struct ParsedComplete {
 
 struct ParsedAccounts {
     session_state: String,
+    proxy: Option<String>,
+}
+
+/// The optional per-request proxy: absent or null is direct, a string of at most 512 characters
+/// is the URL. Anything else is refused, so a malformed setting never reaches `reqwest`.
+fn parse_proxy(obj: &serde_json::Map<String, Value>) -> Result<Option<String>, NativeError> {
+    match obj.get("proxy") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(proxy)) if proxy.chars().count() <= 512 => {
+            let proxy = proxy.trim();
+            if proxy.is_empty() {
+                return Ok(None);
+            }
+            let lower = proxy.to_ascii_lowercase();
+            if !lower.starts_with("http://") && !lower.starts_with("https://") {
+                return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
+            }
+            let parsed = url::Url::parse(proxy).ok().filter(|url| {
+                (url.scheme() == "http" || url.scheme() == "https")
+                    && url.host_str().is_some_and(|host| !host.is_empty())
+                    && url.path() == "/"
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            });
+            match parsed {
+                Some(url) => Ok(Some(url.to_string())),
+                None => Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA")),
+            }
+        }
+        Some(_) => Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA")),
+    }
 }
 
 fn parse_initiate_request(body: Option<Value>) -> Result<ParsedInitiate, NativeError> {
@@ -287,7 +323,10 @@ fn parse_initiate_request(body: Option<Value>) -> Result<ParsedInitiate, NativeE
     let obj = body
         .and_then(|v| v.as_object().cloned())
         .ok_or_else(invalid)?;
-    if obj.keys().any(|k| k != "customerId" && k != "password") {
+    if obj
+        .keys()
+        .any(|k| k != "customerId" && k != "password" && k != "proxy")
+    {
         return Err(invalid());
     }
     let customer_id = obj
@@ -303,6 +342,7 @@ fn parse_initiate_request(body: Option<Value>) -> Result<ParsedInitiate, NativeE
     Ok(ParsedInitiate {
         customer_id: customer_id.to_owned(),
         password: password.to_owned(),
+        proxy: parse_proxy(&obj)?,
     })
 }
 
@@ -338,7 +378,7 @@ fn parse_accounts_request(body: Option<Value>) -> Result<ParsedAccounts, NativeE
     let obj = body
         .and_then(|v| v.as_object().cloned())
         .ok_or_else(invalid)?;
-    if obj.keys().any(|k| k != "sessionState") {
+    if obj.keys().any(|k| k != "sessionState" && k != "proxy") {
         return Err(invalid());
     }
     let session_state = obj
@@ -348,6 +388,7 @@ fn parse_accounts_request(body: Option<Value>) -> Result<ParsedAccounts, NativeE
         .ok_or_else(invalid)?;
     Ok(ParsedAccounts {
         session_state: session_state.to_owned(),
+        proxy: parse_proxy(&obj)?,
     })
 }
 
@@ -376,13 +417,22 @@ impl SessionClient {
             http::HeaderValue::from_static("fr-FR,fr;q=0.9"),
         );
 
-        let no_redirect = reqwest::Client::builder()
-            .default_headers(headers)
-            .cookie_provider(cookies.clone())
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(config.request_timeout)
-            .build()
-            .map_err(|_| NativeError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"))?;
+        let no_redirect = {
+            let mut builder = reqwest::Client::builder()
+                .default_headers(headers)
+                .cookie_provider(cookies.clone())
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(config.request_timeout);
+            if let Some(proxy) = config.proxy.as_deref() {
+                let proxy = reqwest::Proxy::all(proxy).map_err(|_| {
+                    NativeError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
+                })?;
+                builder = builder.proxy(proxy);
+            }
+            builder.build().map_err(|_| {
+                NativeError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
+            })?
+        };
 
         Ok(Self {
             no_redirect,
@@ -871,10 +921,19 @@ impl NativeBourso {
 
     // ─── Auth flow ──────────────────────────────────────────────────────────
 
+    /// This request's configuration: the proxy comes from the request body, so one admin setting
+    /// applies without rebuilding the connector; everything else stays the instance's.
+    fn config_with_proxy(&self, proxy: Option<String>) -> BoursoConfig {
+        BoursoConfig {
+            proxy,
+            ..self.config.clone()
+        }
+    }
+
     async fn initiate(&self, req: ParsedInitiate) -> Result<InitiateResponse, NativeError> {
         self.expire_pending().await;
         let process_id = Uuid::new_v4().to_string();
-        let session = SessionClient::new(&self.config)?;
+        let session = SessionClient::new(&self.config_with_proxy(req.proxy))?;
 
         self.login(&session, &req.customer_id, &req.password)
             .await?;
@@ -954,7 +1013,7 @@ impl NativeBourso {
     }
 
     async fn accounts(&self, req: ParsedAccounts) -> Result<AccountsResponse, NativeError> {
-        let session = SessionClient::new(&self.config)?;
+        let session = SessionClient::new(&self.config_with_proxy(req.proxy))?;
         session.cookies.restore_json(&req.session_state)?;
         self.collect_accounts(&session).await
     }
@@ -1826,5 +1885,100 @@ mod civil_day_tests {
             civil_today(now, chrono_tz::UTC),
             NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+
+    fn initiate(proxy: Value) -> Result<ParsedInitiate, NativeError> {
+        parse_initiate_request(Some(json!({
+            "customerId": "1",
+            "password": "secret",
+            "proxy": proxy,
+        })))
+    }
+
+    fn accounts(proxy: Value) -> Result<ParsedAccounts, NativeError> {
+        parse_accounts_request(Some(json!({ "sessionState": "ab", "proxy": proxy })))
+    }
+
+    #[test]
+    fn a_missing_null_or_string_proxy_is_accepted() {
+        let no_key = parse_initiate_request(Some(json!({
+            "customerId": "1",
+            "password": "secret",
+        })))
+        .unwrap();
+        assert!(no_key.proxy.is_none());
+        assert!(initiate(Value::Null).unwrap().proxy.is_none());
+        assert_eq!(
+            initiate(json!("http://127.0.0.1:8080"))
+                .unwrap()
+                .proxy
+                .as_deref(),
+            Some("http://127.0.0.1:8080/")
+        );
+        assert!(accounts(Value::Null).unwrap().proxy.is_none());
+        assert_eq!(
+            accounts(json!("http://proxy.example:3128"))
+                .unwrap()
+                .proxy
+                .as_deref(),
+            Some("http://proxy.example:3128/")
+        );
+        assert_eq!(
+            initiate(json!("http://proxy.example/a/.."))
+                .unwrap()
+                .proxy
+                .as_deref(),
+            Some("http://proxy.example/")
+        );
+    }
+
+    #[test]
+    fn a_proxy_that_is_not_null_or_a_string_is_refused() {
+        for body in [json!(42), json!({"url": "http://x"}), json!(["http://x"])] {
+            assert!(initiate(body.clone()).is_err());
+            assert!(accounts(body).is_err());
+        }
+    }
+
+    #[test]
+    fn a_proxy_that_is_not_a_plain_http_url_is_refused() {
+        for proxy in [
+            "ftp://proxy.example",
+            "http:proxy.example",
+            "http://proxy/path",
+        ] {
+            assert!(initiate(json!(proxy)).is_err(), "{proxy}");
+            assert!(accounts(json!(proxy)).is_err(), "{proxy}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_longer_than_512_characters_is_refused() {
+        let long = Value::String("a".repeat(513));
+        assert!(initiate(long.clone()).is_err());
+        assert!(accounts(long).is_err());
+    }
+
+    #[test]
+    fn a_session_client_is_built_with_the_configured_proxy_without_a_request() {
+        let config = BoursoConfig {
+            proxy: Some("http://127.0.0.1:9".to_owned()),
+            ..BoursoConfig::default()
+        };
+        assert!(SessionClient::new(&config).is_ok());
+    }
+
+    #[test]
+    fn an_unparsable_proxy_is_refused_when_building_the_client() {
+        let config = BoursoConfig {
+            proxy: Some("://".to_owned()),
+            ..BoursoConfig::default()
+        };
+        assert!(SessionClient::new(&config).is_err());
     }
 }

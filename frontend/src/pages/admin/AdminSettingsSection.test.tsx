@@ -12,6 +12,7 @@ vi.mock('@/features/admin/hooks', () => ({ useAdminSettings: hooks.useAdminSetti
 vi.mock('./sections/MembersSection', () => ({ MembersSection: () => <p>members</p> }))
 vi.mock('./sections/SecuritySection', () => ({ SecuritySection: () => <p>sign-in policy</p> }))
 vi.mock('./sections/EnableBankingSection', () => ({ EnableBankingSection: () => <p>enable banking</p> }))
+vi.mock('./sections/BoursoNetworkSection', () => ({ BoursoNetworkSection: () => <p>bourso network</p> }))
 vi.mock('./sections/SyncScheduleSection', () => ({ SyncScheduleSection: () => <p>sync times</p> }))
 vi.mock('./sections/AiCategorizationSection', () => ({ AiCategorizationSection: () => <p>ai providers</p> }))
 vi.mock('./sections/AiActivitySection', () => ({ AiActivitySection: () => <p>ai activity</p> }))
@@ -20,7 +21,14 @@ vi.mock('./sections/TelemetrySection', () => ({ TelemetrySection: () => <p>telem
 
 const { AdminSettingsSection } = await import('./AdminSettingsSection')
 
-const SETTINGS = { security: {}, enableBanking: {}, ai: {}, telemetry: {}, syncSchedule: {} }
+const SETTINGS = {
+  security: {},
+  enableBanking: {},
+  ai: {},
+  telemetry: {},
+  syncSchedule: {},
+  boursoNetwork: { proxyConfigured: false, proxyHost: null },
+}
 
 describe('AdminSettingsSection', () => {
   beforeEach(() => {
@@ -37,6 +45,7 @@ describe('AdminSettingsSection', () => {
     // The sync times are set in Synchronisation, their one place.
     rerender(<AdminSettingsSection section="integrations" />)
     expect(screen.getByText('enable banking')).toBeInTheDocument()
+    expect(screen.getByText('bourso network')).toBeInTheDocument()
     expect(screen.queryByText('sync times')).not.toBeInTheDocument()
 
     rerender(<AdminSettingsSection section="ai" />)

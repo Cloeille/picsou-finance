@@ -3807,6 +3807,18 @@
       "invalid": "Fill in every time and use each one only once.",
       "saved": "Sync times saved"
     },
+    "boursoNetwork": {
+      "title": "BoursoBank network",
+      "description": "BoursoBank refuses connections coming from a hosting provider or a VPN. Route the BoursoBank connection through an optional HTTP proxy. Leave the field empty to use the server's default connection.",
+      "urlLabel": "Proxy URL",
+      "urlPlaceholder": "http://proxy.example.com:8080",
+      "configured": "Proxy configured: {{host}}",
+      "save": "Save",
+      "clear": "Clear",
+      "saved": "Proxy saved",
+      "cleared": "Proxy cleared",
+      "invalid": "Enter a URL starting with http:// or https://."
+    },
     "ebDebug": {
       "title": "Enable Banking log",
       "description": "The latest exchanges with Enable Banking, kept in memory until the server restarts, to understand a sync that fails.",

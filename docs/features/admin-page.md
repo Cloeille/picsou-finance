@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-12-17 (automatic categorisation as a summary and a dialog, the request logs in a side panel, the telemetry switch)
+> Last updated: 2026-12-18 (BoursoBank network proxy card)
 
 ## Context
 
@@ -41,6 +41,13 @@ The `GET /settings` endpoint returns one `AdminSettingsResponse` containing the 
 sub-sections so the page renders from a single query — no fan-out, single
 `adminKeys.settings()` cache key invalidated by every mutation.
 
+`GET /settings` also carries `boursoNetwork: { proxyConfigured, proxyHost }` for the
+BoursoBank network card. The stored proxy URL itself is never sent to the browser:
+only whether one exists and the host it points at. `PUT /settings/bourso/proxy`
+accepts `{ proxyUrl: string | null }` — `null` or an empty string clears the setting,
+an invalid URL is a 422 — and persists it encrypted in `app_setting` under
+`bourso.proxy-url`, like the AI API key.
+
 ### Key files
 
 Backend:
@@ -48,6 +55,7 @@ Backend:
   `GET /settings`, `PUT /settings/security`, `PUT /settings/sync-schedule` (1 to 4 distinct
   `HH:MM` daily bank sync times in `APP_TIMEZONE`, stored in `app_setting` under
   `scheduler.daily-sync-times` and applied without restart), `PUT /settings/enablebanking`,
+  `PUT /settings/bourso/proxy` (optional BoursoBank HTTP proxy URL, cleared with `null`),
   `PATCH /settings/integrations/{key}?enabled=...`, plus EB keypair management
   `POST /settings/enablebanking/keypair` (idempotent generate) and
   `/keypair/import` (422 on a bad PEM). `GET /settings` reads EB credentials from
@@ -107,6 +115,10 @@ Frontend:
 - `frontend/src/pages/admin/sections/IntegrationsSection.tsx` — five hardcoded keys
   (`enablebanking, boursobank, traderepublic, finary, crypto`) toggled via
   `useToggleIntegration`.
+- `frontend/src/pages/admin/sections/BoursoNetworkSection.tsx` — optional BoursoBank
+  HTTP proxy: URL field checked for an absolute `http://` / `https://` URL with no
+  path, query or fragment before sending, `proxyHost` shown when configured (never the
+  stored URL), Save and Clear buttons.
 - `frontend/src/pages/admin/sections/MembersSection.tsx` — Astryx card whose header holds
   « Ajouter un membre »; the add dialog (`DialogForm`, a `RadioList` for own access vs
   managed profile); one row per member (`MemberSummary`: avatar, name, status badge, login,
@@ -122,8 +134,8 @@ Frontend:
   slugifier (used by `generateActivationToken`) + member CRUD / token writers.
 - `frontend/src/features/admin/api.ts` — `adminApi` (typed endpoints).
 - `frontend/src/features/admin/hooks.ts` — `useAdminSettings`,
-  `useUpdateSecurity`, `useUpdateEnableBanking`, `useToggleIntegration` (all
-  invalidate `adminKeys.settings()`).
+  `useUpdateSecurity`, `useUpdateEnableBanking`, `useUpdateBoursoProxy`,
+  `useToggleIntegration` (all invalidate `adminKeys.settings()`).
 - `frontend/src/features/auth/guards.tsx` — appended `RequireAdmin`
   (`user.role !== 'ADMIN'` → `/error/403`).
 - `frontend/src/app/routes.tsx` — lazy route
@@ -308,6 +320,9 @@ so they stay at hand below a long list; the log is read only while the panel is 
   updates are taken in without rebuilding the fields, saves send normalized deduplicated
   origins and sleep, an address without scheme is refused, a failed save keeps the edits, the
   env reload behind Advanced keeps a pending HTTPS choice, and the plain-HTTP warning.
+- `frontend/src/pages/admin/sections/BoursoNetworkSection.test.tsx` — empty vs configured
+  card, `proxyHost` displayed without the stored URL, saving a trimmed `http(s)` URL,
+  clearing with `null`, and the client-side refusal of a non-`http(s)` URL.
 - `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop
   app's single member, the retry; `frontend/src/pages/admin/AdminPage.test.tsx` — the `/admin`
   redirect and the state it keeps.

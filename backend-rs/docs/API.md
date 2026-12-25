@@ -3028,7 +3028,15 @@ immediately (backend SDK initialised / closed in-process).
 
 **Errors:** 409 (enabling while no DSN is configured), 422
 
-`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }` and `syncSchedule: { "times": ["08:00"], "timezone": "Europe/Paris" }`.
+`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }`, `syncSchedule: { "times": ["08:00"], "timezone": "Europe/Paris" }` and `boursoNetwork: { "proxyConfigured": boolean, "proxyHost": string | null }`.
+
+#### `PUT /api/admin/settings/bourso/proxy`
+
+- **Auth:** ADMIN
+
+**Request body:** `{ "proxyUrl": "http://proxy.example:8080" }` or `{ "proxyUrl": null }` to clear it. The accepted URL is an absolute `http://` or `https://` address with a host and no path, query or fragment (max 512 characters). **Response `204`.** It is stored encrypted in `app_setting` (`bourso.proxy-url`) and read by the BoursoBank connector at each request, without a restart. `GET /api/admin/settings` exposes only `proxyConfigured` and the host, never the URL or its credentials.
+
+**Errors:** 401, 403, 422 (`errors.proxyUrl`)
 
 #### `PUT /api/admin/settings/sync-schedule`
 

@@ -62,6 +62,13 @@ export interface AdminSyncScheduleSettings {
   timezone: string
 }
 
+/** Read shape only: the stored proxy URL is never sent to the browser, only
+ *  whether one is configured and the host it points at. */
+export interface AdminBoursoNetworkSettings {
+  proxyConfigured: boolean
+  proxyHost: string | null
+}
+
 export interface AdminSettings {
   security: AdminSecuritySettings
   enableBanking: AdminEnableBankingSettings
@@ -69,6 +76,7 @@ export interface AdminSettings {
   ai: AdminAiSettings
   telemetry: TelemetrySettings
   syncSchedule: AdminSyncScheduleSettings
+  boursoNetwork: AdminBoursoNetworkSettings
 }
 
 export const adminApi = {
@@ -80,6 +88,10 @@ export const adminApi = {
 
   updateSyncSchedule: (times: string[]) =>
     api.put<void>('/admin/settings/sync-schedule', { times }).then(r => r.data),
+
+  /** `null` clears the stored proxy URL. */
+  updateBoursoProxy: (proxyUrl: string | null) =>
+    api.put<void>('/admin/settings/bourso/proxy', { proxyUrl }).then(r => r.data),
 
   updateEnableBanking: (body: AdminEnableBankingCredentials) =>
     api.put<void>('/admin/settings/enablebanking', body).then(r => r.data),

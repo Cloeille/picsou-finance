@@ -255,6 +255,10 @@ pub fn register(routes: &mut Routes) {
             settings::toggle_integration,
         )
         .put("/api/admin/settings/ai", settings::update_ai)
+        .put(
+            "/api/admin/settings/bourso/proxy",
+            settings::update_bourso_proxy,
+        )
         .post("/api/admin/settings/ai/test", ai::test)
         .post("/api/admin/settings/ai/models", ai::models)
         .get("/api/admin/ai-calls", ai::calls)

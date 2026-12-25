@@ -77,6 +77,7 @@ type MockHandler = (config: InternalAxiosRequestConfig, params: Record<string, s
 // Keys are `METHOD /path`; a `:name` segment matches any value and reaches the handler as
 // params.name. An exact key wins over a pattern, so one id can still override the default.
 const handlers = new Map<string, MockHandler>()
+let demoBoursoProxyHost: string | null = null
 
 function findHandler(k: string): { handler: MockHandler; params: Record<string, string> } | undefined {
   const exact = handlers.get(k)
@@ -2171,8 +2172,28 @@ handlers.set(key('GET', '/admin/settings'), () => ({
   ai: { ...demoAi },
   telemetry: { ...demoTelemetry },
   syncSchedule: { times: DEMO_EVERYTHING ? ['08:00', '19:00'] : ['08:00'], timezone: 'Europe/Paris' },
+  boursoNetwork: {
+    proxyConfigured: demoBoursoProxyHost !== null,
+    proxyHost: demoBoursoProxyHost,
+  },
 }))
 handlers.set(key('PUT', '/admin/settings/sync-schedule'), () => ({}))
+handlers.set(key('PUT', '/admin/settings/bourso/proxy'), (config) => {
+  const body = (typeof config.data === 'string' ? JSON.parse(config.data) : config.data) as {
+    proxyUrl?: string | null
+  } | null
+  const proxyUrl = body?.proxyUrl
+  if (!proxyUrl) {
+    demoBoursoProxyHost = null
+    return {}
+  }
+  try {
+    demoBoursoProxyHost = new URL(proxyUrl).host
+  } catch {
+    demoBoursoProxyHost = null
+  }
+  return {}
+})
 // With everything on, reporting is offered and the answer sticks, so the consent dialog and the
 // toggle can be walked. The demo still never reports: there is no address to send to.
 handlers.set(key('PUT', '/admin/settings/telemetry'), (config) => {
