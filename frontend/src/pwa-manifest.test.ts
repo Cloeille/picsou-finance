@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 import indexHtml from "../index.html?raw"
 import manifestRaw from "../public/manifest.webmanifest?raw"
+import themeSource from "./astryx/theme.ts?raw"
+
+// The surface under the top bar and the pages, light then dark: what the window's own bars and the
+// first paint of the installed app must match.
+const surface = /'--color-background-surface': \['(#[0-9A-F]{6})', '(#[0-9A-F]{6})'\]/i.exec(themeSource)
+if (!surface) throw new Error("no --color-background-surface pair in astryx/theme.ts")
+const [LIGHT_SURFACE, DARK_SURFACE] = surface.slice(1).map((hex) => hex.toLowerCase())
 
 const publicAssets = new Set(
   Object.keys(import.meta.glob("../public/*.{png,svg,webmanifest}")).map((p) =>
@@ -101,8 +108,8 @@ describe("PWA home-screen icons and web manifest", () => {
       content: el.getAttribute("content"),
     }))
     expect(themeColors).toEqual([
-      { media: "(prefers-color-scheme: light)", content: "#ffffff" },
-      { media: "(prefers-color-scheme: dark)", content: "#0a0a0a" },
+      { media: "(prefers-color-scheme: light)", content: LIGHT_SURFACE },
+      { media: "(prefers-color-scheme: dark)", content: DARK_SURFACE },
     ])
   })
 
@@ -112,8 +119,9 @@ describe("PWA home-screen icons and web manifest", () => {
     expect(manifest.short_name).toBe("Picsou")
     expect(manifest.start_url).toBe("/")
     expect(manifest.display).toBe("standalone")
-    expect(manifest.background_color).toBe("#ffffff")
-    expect(manifest.theme_color).toBe("#ffffff")
+    // One colour each: a manifest cannot give another for dark mode.
+    expect(manifest.background_color).toBe(LIGHT_SURFACE)
+    expect(manifest.theme_color).toBe(LIGHT_SURFACE)
 
     expect(manifest.icons).toEqual(
       expect.arrayContaining([

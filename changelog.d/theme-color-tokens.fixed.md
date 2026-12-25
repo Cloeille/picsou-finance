@@ -1,0 +1,1 @@
+- **The title bar of the installed app matches its page in dark mode (#1399).** Picsou opened as a web app, or in a browser that colours its bars, showed them nearly black above a dark grey page, and followed the system's theme even when Settings said otherwise.
