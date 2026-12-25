@@ -203,18 +203,18 @@ export function HoldingsTable({
       // A little wider than its neighbours for the freshness dot before the price.
       width: proportional(1.2, { minWidth: FIGURE_MIN }),
       align: 'end' as const,
-      renderCell: ({ h }: Row) => (
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <PriceFreshnessDot
-            priceUpdatedAt={h.priceUpdatedAt}
-            stale={h.priceStale}
-            staleAsOf={h.priceStale ? h.priceAsOf : null}
-          />
-          {h.currentPrice != null
-            ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices} />
-            : '—'}
-        </span>
-      ),
+      renderCell: ({ h }: Row) => (h.currentPrice != null
+        ? (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <PriceFreshnessDot
+              priceUpdatedAt={h.priceUpdatedAt}
+              stale={h.priceStale}
+              staleAsOf={h.priceStale ? h.priceAsOf : null}
+            />
+            <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices} />
+          </span>
+        )
+        : '—'),
     }] : []),
     {
       key: 'value',

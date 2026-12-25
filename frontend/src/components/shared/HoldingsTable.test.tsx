@@ -79,6 +79,13 @@ function rowFor(ticker: string) {
   return within(row)
 }
 
+it('does not call an absent quote live after a sync', () => {
+  const unknown = holding({ ticker: 'UNKNOWN', currentPrice: null, priceUpdatedAt: new Date().toISOString() })
+  render(<TooltipProvider><HoldingsTable holdings={[unknown]} /></TooltipProvider>)
+  expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
+  expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+})
+
 it('does not present an undated saved price as live after a recent sync', () => {
   const saved = { ...BTC, priceStale: true, priceAsOf: null, priceUpdatedAt: new Date().toISOString() }
   render(<TooltipProvider><HoldingsTable holdings={[saved]} /></TooltipProvider>)
