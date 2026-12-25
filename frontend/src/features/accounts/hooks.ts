@@ -5,7 +5,7 @@ import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/rea
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi, type PriceLine } from './api'
-import type { AccountRequest, Account, CrowdfundingLoan, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
+import type { AccountRequest, Account, CrowdfundingLoan, CrowdfundingLoanDetail, DebtRequest, ManualLoanRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
 import { HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -832,6 +832,43 @@ export function useCrowdfundingLoan(accountId: number, loanId: number | null) {
     retry: false,
     enabled: isValidAccountId(accountId) && loanId != null,
   })
+}
+
+/**
+ * The writes on a crowdfunding account's loans entered by hand. Each refreshes the account's loans,
+ * their coming instalments and repayments, all under `['accounts', accountId]`.
+ */
+export function useManualLoanMutations(accountId: number) {
+  const queryClient = useQueryClient()
+  const invalidates = [['accounts', accountId]]
+  // The answer is the loan as saved: the sheet shows it at once, before the refetch (which may fail).
+  const adopt = (detail: CrowdfundingLoanDetail, loanId: number) =>
+    queryClient.setQueryData(['accounts', accountId, 'loans', loanId], detail)
+  return {
+    create: useInvalidatingMutation({
+      mutationFn: (data: ManualLoanRequest) => accountsApi.createManualLoan(accountId, data),
+      invalidates,
+    }),
+    update: useInvalidatingMutation({
+      mutationFn: ({ loanId, data }: { loanId: number; data: ManualLoanRequest }) =>
+        accountsApi.updateManualLoan(accountId, loanId, data),
+      onSuccess: (detail, { loanId }) => adopt(detail, loanId),
+      invalidates,
+      awaitRefresh: true,
+    }),
+    remove: useInvalidatingMutation({
+      mutationFn: (loanId: number) => accountsApi.deleteManualLoan(accountId, loanId),
+      invalidates,
+    }),
+    // Pending until the loan has refetched: a second press never toggles what is already toggled.
+    setPaid: useInvalidatingMutation({
+      mutationFn: ({ loanId, number, paid }: { loanId: number; number: number; paid: boolean }) =>
+        accountsApi.setInstalmentPaid(accountId, loanId, number, paid),
+      onSuccess: (detail, { loanId }) => adopt(detail, loanId),
+      invalidates,
+      awaitRefresh: true,
+    }),
+  }
 }
 
 /** The instalments of a crowdfunding account due within `months`, the late loans' overdue ones included. */

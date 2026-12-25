@@ -4024,6 +4024,43 @@
       "error": "No se pudieron leer los reembolsos.",
       "interestSince": "de intereses desde {{month}}",
       "partial": "parcial: falta un importe"
+    },
+    "manual": {
+      "add": "Añadir un préstamo",
+      "addHint": "Picsou genera el calendario a partir de las condiciones; cada cuota cuenta como pagada en su fecha de vencimiento, y puede registrar un reembolso anticipado.",
+      "edit": "Editar el préstamo",
+      "editHint": "Las cuotas pagadas se conservan; las pendientes se recalculan con las nuevas condiciones.",
+      "emptyHint": "Esta plataforma no tiene conector: registre cada préstamo a mano para seguir su calendario y sus intereses. El valor de la cuenta sigue siendo el que usted introduce.",
+      "fields": {
+        "name": "Proyecto",
+        "ratePercent": "Tipo anual (%)",
+        "startOn": "Fecha de inicio",
+        "repayment": "Reembolso",
+        "bonus": "Bonificación de la plataforma"
+      },
+      "repayment": {
+        "BULLET": "Al vencimiento",
+        "MONTHLY": "Mensual",
+        "MONTHLY_INTEREST": "Intereses mensuales"
+      },
+      "validation": {
+        "name": "Introduzca el nombre del proyecto.",
+        "nameTooLong": "Como máximo {{max}} caracteres.",
+        "invested": "Introduzca un importe mayor que 0.",
+        "rate": "Introduzca un tipo entre 0 y 100.",
+        "startOn": "Introduzca la fecha de inicio.",
+        "maturityOn": "Introduzca la fecha de vencimiento.",
+        "maturityAfterStart": "El vencimiento es posterior al inicio.",
+        "bonus": "La bonificación no puede ser negativa."
+      },
+      "accrued": "Intereses devengados",
+      "accruedHint": "Desde la última cuota vencida (o el inicio del préstamo), hasta hoy. No se suman al valor de la cuenta.",
+      "markPaid": "Pago anticipado",
+      "markUnpaid": "Anular el pago anticipado",
+      "undo": "Anular",
+      "deleteTitle": "¿Eliminar este préstamo?",
+      "deleteConfirm": "Se eliminarán «{{name}}» y su calendario.",
+      "repaymentHint": "Al vencimiento: todo al final. Mensual: capital e intereses cada mes. Intereses mensuales: intereses cada mes, capital al final."
     }
   },
   "property": {

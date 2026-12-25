@@ -31,6 +31,8 @@ const hooks = vi.hoisted(() => ({
   useRealEstateSummary: vi.fn((): { data: unknown } => ({ data: undefined })),
   // Defaults to nothing loaded: only the tests of a loan to a relative give it one.
   usePeerLoan: vi.fn((): { data: unknown; isLoading: boolean } => ({ data: undefined, isLoading: false })),
+  // Defaults to no answer yet: only the tests of loans entered by hand give it one.
+  useCrowdfundingLoans: vi.fn((): { data: unknown; isLoading: boolean; isSuccess?: boolean } => ({ data: undefined, isLoading: false })),
   useUpdateAccount: vi.fn(() => mutation()),
 }))
 
@@ -57,7 +59,9 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useAccountHistory: hooks.useAccountHistory,
     useHoldingsWithLivePrices: hooks.useHoldingsWithLivePrices,
     useAccountPositions: hooks.useAccountPositions,
-    useCrowdfundingLoans: () => ({ data: undefined, isLoading: false }),
+    useCrowdfundingLoans: hooks.useCrowdfundingLoans,
+    useCrowdfundingLoan: () => ({ data: undefined, isError: false }),
+    useManualLoanMutations: () => ({ create: mutation(), update: mutation(), remove: mutation(), setPaid: mutation() }),
     useAccountTransactions: hooks.useAccountTransactions,
     useAddTransaction: hooks.useAddTransaction,
     useDeleteTransaction: hooks.useDeleteTransaction,
@@ -109,6 +113,10 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 vi.mock('@/components/shared/ValueChart', () => ({
   ValueChart: ({ points }: { points: unknown[] }) => <div data-testid="value-chart" data-points={points.length} />,
 }))
+// The loan views have tests of their own: here only whether the page shows them.
+vi.mock('@/components/crowdfunding/CrowdfundingLoansSection', () => ({ CrowdfundingLoansSection: () => <div data-testid="loans-section" /> }))
+vi.mock('@/components/crowdfunding/LoanInterestChange', () => ({ LoanInterestChange: () => null }))
+vi.mock('@/components/crowdfunding/LoanRepaymentsView', () => ({ LoanRepaymentsView: () => null }))
 vi.mock('@/components/shared/HoldingsTable', () => ({
   HoldingsTable: ({
     isManual,
@@ -385,6 +393,79 @@ describe('AccountDetailPage PER balance', () => {
     expect(fact('gain')).toHaveTextContent('0')
     expect(fact('invested')).toHaveTextContent(/1\s?500/)
     expect(fact('cash')).toBeNull()
+  })
+
+  it('offers to record a loan by hand in a manual crowdfunding account named after its platform', () => {
+    // The add-account form writes the platform's name in `provider`: it is no connector.
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'CROWDFUNDING', provider: 'Plateforme Synthétique', isManual: true, lastSyncedAt: null },
+      isLoading: false,
+    })
+    hooks.useCrowdfundingLoans.mockReturnValue({ data: [], isLoading: false, isSuccess: true })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // The loans section, offered with nothing recorded yet (its own tests cover what it shows).
+    expect(screen.getByTestId('loans-section')).toBeInTheDocument()
+    hooks.useCrowdfundingLoans.mockReset()
+    hooks.useCrowdfundingLoans.mockReturnValue({ data: undefined, isLoading: false })
+  })
+
+  it('offers no loan entry when the loans endpoint answers no list (demo mode)', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'CROWDFUNDING', provider: 'Plateforme Synthétique', isManual: true, lastSyncedAt: null },
+      isLoading: false,
+    })
+    hooks.useCrowdfundingLoans.mockReturnValue({ data: {}, isLoading: false, isSuccess: true })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.queryByTestId('loans-section')).toBeNull()
+    hooks.useCrowdfundingLoans.mockReset()
+    hooks.useCrowdfundingLoans.mockReturnValue({ data: undefined, isLoading: false })
+  })
+
+  it('keeps the lines typed in a manual crowdfunding account as positions once a loan is recorded', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'CROWDFUNDING', provider: 'Plateforme Synthétique', isManual: true, lastSyncedAt: null },
+      isLoading: false,
+    })
+    hooks.useCrowdfundingLoans.mockReturnValue({
+      data: [{ id: 30, provider: 'MANUAL', product: 'OPERATION', name: 'Prêt synthétique', repaid: false }],
+      isLoading: false,
+      isSuccess: true,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [{ ticker: 'LIGNE1', name: 'Ligne saisie' }] })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    // The positions (and their P&L) stay on: the typed line is not moved under "Other lines".
+    expect(hooks.useAccountPositions).toHaveBeenLastCalledWith(42, true)
+    expect(screen.getAllByTestId('holdings-table')).toHaveLength(1)
+    hooks.useCrowdfundingLoans.mockReset()
+    hooks.useCrowdfundingLoans.mockReturnValue({ data: undefined, isLoading: false })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [] })
   })
 
   it('forwards logoUrlFor from useMerchantLogoUrl to TransactionsList', () => {
