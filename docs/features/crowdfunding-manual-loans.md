@@ -92,6 +92,12 @@ Another member's account answers 404, as every account route does.
 - The repayment type is not stored: one instalment reads as bullet; several with capital only in
   the last one as monthly interest; any other as monthly.
 
+- Undoing an early payment after an edit leaves that instalment at the terms it was paid under
+  until the next edit regenerates it: the repayment type is not stored, and reading it back from
+  a schedule an edit has mixed would guess wrong. Storing it (a migration) would lift this.
+- Every write locks the account first (`accounts::lock_or_throw`) and reads the loan inside the
+  same transaction, so an edit and a payment never overwrite each other with a stale copy.
+
 ## Tests
 
 - `ledger::crowdfunding_schedule::tests` — bullet and monthly schedules, uneven terms, zero rate,

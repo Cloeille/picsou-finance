@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::AppState;
 use crate::accounts::crowdfunding_loans::{LoanDetail, load_detail};
 use crate::auth::Auth;
-use crate::db::AsDbHandle;
+use crate::db::{AsDbHandle, DbTx};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::accounts;
@@ -136,15 +136,17 @@ fn loan_not_found() -> AppError {
 /// The member's own account, refused unless it is a crowdfunding account no connector imports
 /// into: an import rewrites the account's lines and judges its loans `stale` by its last run.
 /// A manual account's `provider` is the platform's name as the member typed it, not a connector.
-async fn manual_account(state: &AppState, id: i64, member_id: i64) -> AppResult<Account> {
+/// The account, locked for the rest of the transaction: a loan's read and its write are never
+/// interleaved with another write to the account's loans.
+async fn manual_account(tx: &mut DbTx<'_>, id: i64, member_id: i64) -> AppResult<Account> {
     // The owner's: a crowdfunding account takes no co-owner (ownership shares are refused on it).
-    let account = accounts::get_or_throw(&state.db, id, member_id).await?;
+    let account = accounts::lock_or_throw(&mut *tx, id, member_id).await?;
     if account.account_type != AccountType::Crowdfunding {
         return Err(bad("Loans can only be recorded in a crowdfunding account"));
     }
     let imported = !account.is_manual
         || account.last_synced_at.is_some()
-        || crowdfunding_loans::has_imported(&state.db, account.id).await?;
+        || crowdfunding_loans::has_imported(&mut *tx, account.id).await?;
     if imported {
         return Err(bad(
             "This account is imported by a connector: its loans come from the import",
@@ -208,13 +210,13 @@ async fn create(
     Path(id): Path<i64>,
     Json(req): Json<ManualLoanRequest>,
 ) -> AppResult<(StatusCode, axum::Json<LoanDetail>)> {
-    let account = manual_account(&state, id, auth.member_id).await?;
     let terms = terms(&req)?;
     let schedule = crowdfunding_schedule::generate(&terms, &[]).map_err(|e| bad(e.message()))?;
     // The key only has to be unique in the account: the member may record two loans to one project.
     let key = format!("manual-{}", uuid::Uuid::new_v4().simple());
     let loan = record(&req, &terms, key, schedule);
     let mut tx = state.db.begin().await?;
+    let account = manual_account(&mut tx, id, auth.member_id).await?;
     let loan_id = crowdfunding_loans::save_manual(
         &mut tx.as_handle(),
         account.id,
@@ -231,19 +233,20 @@ async fn create(
 
 /// The manual loan `loan_id` of the account and its schedule.
 async fn manual_loan(
-    state: &AppState,
+    tx: &mut DbTx<'_>,
     account: &Account,
     loan_id: i64,
+    today: NaiveDate,
 ) -> AppResult<(crowdfunding_loans::StoredLoan, Vec<InstalmentRecord>)> {
-    let loan = crowdfunding_loans::find_one(&state.db, account.id, loan_id)
+    let loan = crowdfunding_loans::find_one(&mut *tx, account.id, loan_id)
         .await?
         .filter(|loan| loan.provider == Provider::Manual)
         .ok_or_else(loan_not_found)?;
     let mut instalments =
-        crowdfunding_loans::instalments(&state.db, account.id, Some(loan.id)).await?;
+        crowdfunding_loans::instalments(&mut *tx, account.id, Some(loan.id)).await?;
     // As the reads show it: what fell due is paid, so a write keeps it paid.
     let mut loans = [loan];
-    super::crowdfunding_loans::settle_manual(&mut loans, &mut instalments, state.clock.today());
+    super::crowdfunding_loans::settle_manual(&mut loans, &mut instalments, today);
     let [loan] = loans;
     Ok((
         loan,
@@ -262,13 +265,14 @@ async fn update(
     Path((id, loan_id)): Path<(i64, i64)>,
     Json(req): Json<ManualLoanRequest>,
 ) -> AppResult<axum::Json<LoanDetail>> {
-    let account = manual_account(&state, id, auth.member_id).await?;
-    let (stored, schedule) = manual_loan(&state, &account, loan_id).await?;
     let terms = terms(&req)?;
+    let mut tx = state.db.begin().await?;
+    let account = manual_account(&mut tx, id, auth.member_id).await?;
+    let (stored, schedule) = manual_loan(&mut tx, &account, loan_id, state.clock.today()).await?;
     let paid: Vec<InstalmentRecord> = schedule.into_iter().filter(|line| line.paid).collect();
     let schedule = crowdfunding_schedule::generate(&terms, &paid).map_err(|e| bad(e.message()))?;
     let loan = record(&req, &terms, stored.project_key, schedule);
-    save(&state, &account, stored.id, &loan).await
+    save(&state, tx, &account, stored.id, &loan).await
 }
 
 async fn delete(
@@ -276,8 +280,8 @@ async fn delete(
     auth: Auth,
     Path((id, loan_id)): Path<(i64, i64)>,
 ) -> AppResult<StatusCode> {
-    let account = manual_account(&state, id, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
+    let account = manual_account(&mut tx, id, auth.member_id).await?;
     if !crowdfunding_loans::delete_manual(&mut tx.as_handle(), account.id, loan_id).await? {
         return Err(loan_not_found());
     }
@@ -293,8 +297,10 @@ async fn set_paid(
     Path((id, loan_id, number)): Path<(i64, i64, i32)>,
     Json(req): Json<InstalmentPaidRequest>,
 ) -> AppResult<axum::Json<LoanDetail>> {
-    let account = manual_account(&state, id, auth.member_id).await?;
-    let (stored, mut schedule) = manual_loan(&state, &account, loan_id).await?;
+    let today = state.clock.today();
+    let mut tx = state.db.begin().await?;
+    let account = manual_account(&mut tx, id, auth.member_id).await?;
+    let (stored, mut schedule) = manual_loan(&mut tx, &account, loan_id, today).await?;
     let paid = req.paid.unwrap_or_default();
     let index = schedule
         .iter()
@@ -302,11 +308,15 @@ async fn set_paid(
         .ok_or_else(|| AppError::NotFound("Instalment not found".to_owned()))?;
     let first_owed = schedule.iter().position(|line| !line.paid);
     let last_paid = schedule.iter().rposition(|line| line.paid);
-    // A payment is dated after the loan started and after the payment before it.
-    let earliest = last_paid
-        .and_then(|i| schedule[i].paid_on)
-        .or(stored.collected_on);
-    let today = state.clock.today();
+    // A payment is dated after the loan started and after the payment before it: both, since an
+    // edit may move the start past a payment already made.
+    let earliest = [
+        last_paid.and_then(|i| schedule[i].paid_on),
+        stored.collected_on,
+    ]
+    .into_iter()
+    .flatten()
+    .max();
     let line = &mut schedule[index];
     if paid {
         if line.paid {
@@ -362,16 +372,16 @@ async fn set_paid(
         late: false,
         instalments: schedule,
     };
-    save(&state, &account, stored.id, &loan).await
+    save(&state, tx, &account, stored.id, &loan).await
 }
 
 async fn save(
     state: &AppState,
+    mut tx: DbTx<'_>,
     account: &Account,
     loan_id: i64,
     loan: &LoanRecord,
 ) -> AppResult<axum::Json<LoanDetail>> {
-    let mut tx = state.db.begin().await?;
     crowdfunding_loans::save_manual(
         &mut tx.as_handle(),
         account.id,

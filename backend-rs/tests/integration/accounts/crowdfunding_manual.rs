@@ -213,6 +213,32 @@ async fn instalments_paid_early_go_in_order_and_an_edit_keeps_them() {
 }
 
 #[tokio::test]
+async fn a_payment_is_not_dated_before_a_start_moved_past_the_previous_one() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let id = crowdfunding_account(&admin).await;
+    let loan_id = create(&admin, id, &monthly("6")).await["id"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = mark(&admin, id, loan_id, 1, json!({"paid": true})).await;
+    assert_eq!(status, 200);
+
+    // The start moved a month later, past the payment of 2026-01-15.
+    let mut later = monthly("6");
+    later["startOn"] = json!("2026-02-15");
+    let edited = admin
+        .put(&format!("/api/accounts/{id}/loans/{loan_id}"))
+        .json(&later)
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+
+    // Today (2026-01-15) is before the new start: no payment can be dated then.
+    let (status, body) = mark(&admin, id, loan_id, 2, json!({"paid": true})).await;
+    assert_eq!(status, 400, "{body}");
+}
+
+#[tokio::test]
 async fn an_instalment_is_paid_on_its_due_date_without_being_marked() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
