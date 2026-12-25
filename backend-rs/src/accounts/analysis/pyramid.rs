@@ -250,11 +250,14 @@ pub async fn pyramid(
 
         // The wrapper does not determine the asset: fetch quotes once, value the account and
         // each line without triggering logo lookups, then reconcile.
-        let quotes = valuation::quotes_for(prices, account, lines, today).await;
-        let live = valuation::valuation_with_quotes(prices, account, lines, &quotes, today)
-            .await
-            .live_eur;
-        let account_total = weigh(live, share) - debt;
+        let mut quotes = valuation::quotes_for(prices, account, lines, today).await;
+        let value = valuation::valuation_with_quotes(prices, account, lines, &quotes, today).await;
+        if account.is_synced_bitvavo() && !value.any_priced {
+            // The account kept its last complete import. Use those same saved unit prices
+            // for every tier, or a fresh quote on one line could make the residual negative.
+            quotes.clear();
+        }
+        let account_total = weigh(value.live_eur, share) - debt;
         let mut per_tier: [Option<Decimal>; 5] = [None; 5];
         let mut lines_total = Decimal::ZERO;
         for holding in lines {
