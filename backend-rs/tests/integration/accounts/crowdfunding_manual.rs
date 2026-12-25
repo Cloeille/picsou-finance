@@ -239,6 +239,54 @@ async fn a_payment_is_not_dated_before_a_start_moved_past_the_previous_one() {
 }
 
 #[tokio::test]
+async fn an_edit_never_drops_a_bonus_still_owed() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let id = crowdfunding_account(&admin).await;
+    let mut terms = monthly("0");
+    terms["bonusEur"] = json!(20);
+    let loan_id = create(&admin, id, &terms).await["id"].as_i64().unwrap();
+    let (status, _) = mark(&admin, id, loan_id, 1, json!({"paid": true})).await;
+    assert_eq!(status, 200);
+
+    // The amount invested corrected down to the 100 the paid instalment repaid: the instalments
+    // left stay, at no capital, and the last one still pays the bonus.
+    let mut corrected = terms.clone();
+    corrected["investedEur"] = json!(100);
+    let edited = admin
+        .put(&format!("/api/accounts/{id}/loans/{loan_id}"))
+        .json(&corrected)
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    let edited = edited.json();
+    assert_eq!(edited["repaid"], false, "{edited}");
+    let lines = edited["instalments"].as_array().unwrap();
+    assert_eq!(lines.len(), 12);
+    amount(&lines[11]["bonusEur"], 20.0);
+    amount(&lines[11]["capitalEur"], 0.0);
+
+    // Past maturity every instalment is paid: a bonus raised has nowhere to go and is refused,
+    // the loan left as it was.
+    app.clock.advance(Duration::from_secs(400 * 86_400));
+    let admin = app.login_admin().await;
+    let mut raised = corrected.clone();
+    raised["bonusEur"] = json!(25);
+    let refused = admin
+        .put(&format!("/api/accounts/{id}/loans/{loan_id}"))
+        .json(&raised)
+        .send()
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    let read: Value = admin
+        .get(&format!("/api/accounts/{id}/loans/{loan_id}"))
+        .send()
+        .await
+        .json();
+    amount(&read["instalments"][11]["bonusEur"], 20.0);
+}
+
+#[tokio::test]
 async fn an_instalment_is_paid_on_its_due_date_without_being_marked() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
