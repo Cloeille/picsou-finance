@@ -569,8 +569,8 @@ impl YahooFinance {
             .and_then(Value::as_array)
             .and_then(|stamps| stamps.last())
             .and_then(json_i64)
-            .and_then(|epoch| DateTime::from_timestamp(epoch, 0))
-            .map(|at| at.with_timezone(&zone).date_naive());
+            .and_then(|epoch| local_time(epoch, zone))
+            .map(|at| at.date());
         Ok(Some(ListingQuote {
             price,
             currency: meta
@@ -919,10 +919,7 @@ impl YahooFinance {
                     chart,
                     ticker,
                     "intraday",
-                    |epoch| {
-                        DateTime::from_timestamp(epoch, 0)
-                            .map(|t| t.with_timezone(&zone).naive_local())
-                    },
+                    |epoch| local_time(epoch, zone),
                     |at| *at >= from && *at <= to,
                 )
                 .await
@@ -961,18 +958,16 @@ impl YahooFinance {
             .unwrap_or_default()
     }
 
-    /// `historical_prices_eur` of a listing that must trade in `reference`: None when the answer
+    /// `historical_series_eur` of a listing that must trade in `reference`: None when the answer
     /// is in another currency, or names none.
-    pub async fn listing_history_eur(
+    pub async fn listing_series_eur(
         &self,
         symbol: &str,
         reference: &str,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Option<Vec<(NaiveDate, Decimal)>> {
-        self.closes_eur(symbol, Some(reference), from, to)
-            .await
-            .map(|(closes, _)| closes)
+    ) -> Option<(Vec<(NaiveDate, Decimal)>, Option<SplitReading>)> {
+        self.closes_eur(symbol, Some(reference), from, to).await
     }
 
     async fn closes_eur(
@@ -1029,9 +1024,7 @@ impl YahooFinance {
                 let zone = self.clock.zone();
                 // Before the exchange rate is awaited: the answer is evidence of this day.
                 let read_at = self.clock.now();
-                let day_of = |epoch| {
-                    DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&zone).date_naive())
-                };
+                let day_of = |epoch| local_time(epoch, zone).map(|at| at.date());
                 // A chart without a single bar vouches for nothing. Nor does it for the days before
                 // its first one: a named range, or a share listed later. The first day is not
                 // vouched for: an exchange ahead of this zone may have opened before the window did.
@@ -1041,7 +1034,8 @@ impl YahooFinance {
                     .and_then(|c| {
                         let first = first_covered(c).and_then(day_of)?;
                         Some(SplitReading {
-                            from: first.max(from) + chrono::Days::new(1),
+                            // Yahoo may date a bar at the end of the calendar.
+                            from: first.max(from).checked_add_days(chrono::Days::new(1))?,
                             read_at,
                             splits: splits::parse(c, read_at)?,
                         })
@@ -1087,14 +1081,17 @@ impl YahooFinance {
         match self.fetch_chart(ticker, &query, SERIES_TIMEOUT).await {
             Ok(chart) => chart
                 .and_then(|chart| {
-                    let first = DateTime::from_timestamp(first_covered(&chart)?, 0)?;
+                    let first = local_time(first_covered(&chart)?, zone)?.date();
                     let read_at = self.clock.now();
                     Some(SplitReading {
-                        from: first.with_timezone(&zone).date_naive().max(from),
+                        from: first.max(from),
                         read_at,
                         splits: splits::parse(&chart, read_at)?,
                     })
                 })
+                // A chart that starts after today vouches for no day: it must not start the
+                // period known again.
+                .filter(|reading| reading.from <= self.clock.today())
                 .ok_or_else(|| YahooError::Transport("empty or unreadable chart".to_owned())),
             Err(e) => {
                 if let YahooError::Status { retry_after, .. } = &e
@@ -1106,6 +1103,11 @@ impl YahooFinance {
             }
         }
     }
+}
+
+/// A Yahoo timestamp on the clock of `zone`; None out of the calendar.
+fn local_time(epoch: i64, zone: chrono_tz::Tz) -> Option<NaiveDateTime> {
+    num::local_time(DateTime::from_timestamp(epoch, 0)?, zone)
 }
 
 /// The epoch a chart covers from: its first bar, or the first trade when the share was listed after

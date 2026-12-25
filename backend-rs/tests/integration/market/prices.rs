@@ -433,7 +433,11 @@ async fn crypto_learning_guards_with_yahoo_dominance_and_drops_old_stock_snapsho
         read_at: app.state.clock.now(),
         splits: vec![split],
     };
-    picsou::market::splits::record(&app.state.db, app.state.clock.zone(), "NEWC", &reading)
+    let (zone, asked) = (
+        app.state.clock.zone(),
+        picsou::market::splits::Asked::Window,
+    );
+    picsou::market::splits::record(&app.state.db, zone, "NEWC", &reading, asked)
         .await
         .unwrap();
 

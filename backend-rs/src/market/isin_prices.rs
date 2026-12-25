@@ -24,6 +24,7 @@ use super::boursorama::symbol_from_location;
 
 use super::num::json_decimal;
 use super::openfigi::is_isin;
+use super::splits::SplitReading;
 use super::yahoo::{PATH_SEGMENT, YahooFinance, safe, transport_message};
 use crate::clock::AppClock;
 
@@ -90,7 +91,16 @@ pub trait IsinPriceSource: Send + Sync {
         from: NaiveDate,
         to: NaiveDate,
     ) -> BTreeMap<NaiveDate, Decimal>;
+
+    /// [`Self::daily_history`] with the splits the same answer lists, for a source that lists
+    /// them.
+    async fn daily_series(&self, isin: &str, from: NaiveDate, to: NaiveDate) -> DailySeries {
+        (self.daily_history(isin, from, to).await, None)
+    }
 }
+
+/// Daily closes in EUR, and the splits their answer listed: None when it says nothing of them.
+pub type DailySeries = (BTreeMap<NaiveDate, Decimal>, Option<SplitReading>);
 
 /// justETF's quote and chart endpoints, by ISIN, in EUR. Covers listed shares and ETFs; an
 /// unlisted fund answers `latestQuote: null`. The API is undocumented, which is why the service
@@ -369,11 +379,17 @@ impl IsinPriceSource for YahooIsinPriceSource {
         from: NaiveDate,
         to: NaiveDate,
     ) -> BTreeMap<NaiveDate, Decimal> {
+        self.daily_series(isin, from, to).await.0
+    }
+
+    /// The closes of the reference listing, with the splits Yahoo lists for it: both are the
+    /// ISIN's.
+    async fn daily_series(&self, isin: &str, from: NaiveDate, to: NaiveDate) -> DailySeries {
         let Some(isin) = normalize(isin) else {
-            return BTreeMap::new();
+            return DailySeries::default();
         };
         let Some(reference) = reference_currency(&isin) else {
-            return BTreeMap::new();
+            return DailySeries::default();
         };
         // Twice at most: a remembered listing that left the reference currency is searched again.
         for _ in 0..2 {
@@ -385,16 +401,16 @@ impl IsinPriceSource for YahooIsinPriceSource {
             };
             // The closes are stored for the ISIN: the currency is read on this very answer, since
             // the listing may have changed since its last quote.
-            if let Some(closes) = self
+            if let Some((closes, splits)) = self
                 .yahoo
-                .listing_history_eur(&symbol, reference, from, to)
+                .listing_series_eur(&symbol, reference, from, to)
                 .await
             {
-                return closes.into_iter().collect();
+                return (closes.into_iter().collect(), splits);
             }
             self.remember(&isin, None);
         }
-        BTreeMap::new()
+        DailySeries::default()
     }
 }
 
@@ -808,19 +824,24 @@ impl IsinPriceService {
         from: NaiveDate,
         to: NaiveDate,
     ) -> BTreeMap<NaiveDate, Decimal> {
+        self.daily_series(isin, from, to).await.0
+    }
+
+    /// [`Self::daily_history`] with the splits that source listed in the same answer.
+    pub async fn daily_series(&self, isin: &str, from: NaiveDate, to: NaiveDate) -> DailySeries {
         let Some(key) = normalize(isin) else {
-            return BTreeMap::new();
+            return DailySeries::default();
         };
         if from > to {
-            return BTreeMap::new();
+            return DailySeries::default();
         }
         for source in &self.sources {
-            let history = source.daily_history(&key, from, to).await;
-            if !history.is_empty() {
-                return history;
+            let series = source.daily_series(&key, from, to).await;
+            if !series.0.is_empty() {
+                return series;
             }
         }
-        BTreeMap::new()
+        DailySeries::default()
     }
 }
 

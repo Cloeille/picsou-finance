@@ -68,8 +68,9 @@ ticker, even when its holding carries an ISIN.
 distinct `account_holding.isin` on live non-crypto accounts.
 
 - **Daily backfill.** `price_backfill` calls `PriceService::backfill_isin_history`, which fills
-  twelve months from `IsinPriceService::daily_history` and skips an ISIN whose recorded series has
-  no hole wider than a week, as for tickers. A range of two weeks or less is always asked (a
+  twelve months from `IsinPriceService::daily_series` and skips an ISIN whose recorded series has
+  no hole wider than a week, as for tickers. When Yahoo gave the history, the splits its answer
+  lists are stored under the ISIN too ([share splits](./share-splits.md)). A range of two weeks or less is always asked (a
   connector's backfill from a recent first trade): the NAV the hourly refresh filed a day or two
   back must not pass for the days before it.
 - **Hourly refresh.** `scheduler::refresh_prices` calls `refresh_isin_prices`, which records the

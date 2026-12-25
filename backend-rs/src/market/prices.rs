@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use super::coingecko::CoinGecko;
 use super::isin_prices::{IsinPriceService, IsinQuote};
 use super::metals::{self, PreciousMetals};
-use super::splits::SplitReading;
+use super::splits::{Asked, SplitReading};
 use super::yahoo::{QuoteProbe, YahooFinance};
 use crate::clock::AppClock;
 use crate::ledger::prices::{self, MAX_FALLBACK_AGE_DAYS, PriceRead, Quote};
@@ -576,8 +576,14 @@ impl PriceService {
             }
             let (series, splits) = self.historical_prices(&ticker, &crypto, from, to).await;
             if let Some(reading) = splits
-                && let Err(e) =
-                    super::splits::record(&self.db, self.clock.zone(), &ticker, &reading).await
+                && let Err(e) = super::splits::record(
+                    &self.db,
+                    self.clock.zone(),
+                    &ticker,
+                    &reading,
+                    Asked::Window,
+                )
+                .await
             {
                 tracing::warn!("Could not record the splits of {ticker}: {e}");
             }
@@ -649,7 +655,20 @@ impl PriceService {
                     continue;
                 }
             }
-            let series = self.isin.daily_history(isin, from, to).await;
+            let (series, splits) = self.isin.daily_series(isin, from, to).await;
+            // Under the ISIN, as its prices are.
+            if let Some(reading) = splits
+                && let Err(e) = super::splits::record(
+                    &self.db,
+                    self.clock.zone(),
+                    isin,
+                    &reading,
+                    Asked::IsinHistory,
+                )
+                .await
+            {
+                tracing::warn!("Could not record the splits of an ISIN line: {e}");
+            }
             for (date, price) in &series {
                 match insert_snapshot_if_absent(&self.db, isin, *date, *price, self.clock.now())
                     .await
