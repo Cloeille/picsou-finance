@@ -45,6 +45,10 @@ address is sent without the spaces or line break a paste brings.
 
 ### Bitvavo adapter
 
+Already importing Bitvavo via the [snapshot hook](snapshot-hook.md#existing-bitvavo-senders)?
+Change only the provider label on that sender. The native connection creates its
+own account and does not transfer external history.
+
 Create an [API key](https://docs.bitvavo.com/docs/get-started/) with **View access** only.
 Leave trading and withdrawals disabled. In **Add account**, open **Exchanges**, choose **Bitvavo** and enter
 the key and secret. Picsou needs neither a region nor a passphrase.
