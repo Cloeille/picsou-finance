@@ -219,9 +219,10 @@ login says which site it is for.
   the new history, even before any account is imported. It also cannot match upgraded
   account keys. Follow the [recovery procedure](release-deployment.md#backup-rollback-and-api-verification)
   if the upgrade fails.
-  A version that predates Crédit Mutuel support ignores the stored `bank` and
-  would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
-  connected to Crédit Mutuel disconnects before the downgrade.
+  **Never start a version that predates Crédit Mutuel support on a backup containing
+  a Crédit Mutuel session.** It ignores the stored `bank` and could send Crédit Mutuel
+  credentials to `www.cic.fr` on its next unattended login. Check the restored copy itself.
+  Disconnecting after taking the backup leaves that session in the backup.
 - **One connection per member**: a member is connected to CIC or to Crédit Mutuel, not both, as a
   Banque Populaire member is connected to one regional bank.
 - **Not covered**: the federations whose customer space lives under a sub-path of

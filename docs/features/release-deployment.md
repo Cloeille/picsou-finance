@@ -169,9 +169,18 @@ that database. The same restriction applies to SQLite once V29 commits. It appli
 even if the new tables are empty and nobody has synced a bank account.
 
 If the upgrade stops there, block writes and check the migration history on a copy.
-Prefer fixing the new version to keep changes since the backup. To go back, follow the
-database restore procedure below with the earlier image and matching keys. Reconcile
-any later writes before reopening access.
+Prefer fixing the new version to keep changes since the backup. If you need to go back,
+preserve the failed upgrade separately and reconcile later writes before reopening access.
+
+- **PostgreSQL** follows the database restore procedure below. Use the pre-upgrade
+  archive, earlier image and matching keys.
+- **Docker with SQLite** needs an offline copy of the complete `/data` volume taken
+  before the upgrade. Stop the app. Restore that copy into a clean volume, including
+  any SQLite WAL files, `.secrets/` and `keys/`. Use the matching external secrets
+  if configured. Check the restored volume with the earlier image in isolation.
+- **Desktop** keeps its own backup. For a failed migration, use the
+  [Desktop restore procedure](desktop-app.md#updates-and-failed-migrations-588)
+  before reinstalling the previous version.
 
 The cutover passes the database user and password to the new `app` container through a temporary
 Compose override, so they appear in its environment (`docker inspect`) the same way as values from
