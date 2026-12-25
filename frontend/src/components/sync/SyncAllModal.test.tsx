@@ -87,7 +87,7 @@ function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, u
       case '/banque-populaire/status':
         return Promise.resolve({ data: banquePopulaireStatus })
       case '/caisse-epargne/sessions':
-        return Promise.resolve({ data: caisseEpargneConnections })
+        return caisseEpargneListAnswer?.() ?? Promise.resolve({ data: caisseEpargneConnections })
       case '/banque-populaire/sessions':
         return Promise.resolve({ data: banquePopulaireConnections })
       case '/corum/status':
@@ -151,6 +151,8 @@ const SIMPLEFIN_DISCONNECTED = {
 let amexStatus: Record<string, unknown>
 let caisseEpargneStatus: Record<string, unknown>
 let caisseEpargneConnections: unknown[] = []
+/** Overrides how the Caisse d'Epargne connection list answers, e.g. late or failing. */
+let caisseEpargneListAnswer: (() => Promise<unknown>) | null = null
 let banquePopulaireConnections: unknown[] = []
 let banquePopulaireStatus: Record<string, unknown>
 let corumStatus: Record<string, unknown>
@@ -250,6 +252,7 @@ function resetFixtures() {
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
   caisseEpargneConnections = []
+  caisseEpargneListAnswer = null
   banquePopulaireConnections = []
   banquePopulaireStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
   corumStatus = AMUNDI_INACTIVE
@@ -748,6 +751,8 @@ describe('SyncAllModal session providers', () => {
 
     const rows = () => screen.getAllByRole('button', { name: 'sync.all.syncOne' })
     await waitFor(() => expect(rows()).toHaveLength(ids.length))
+    // A bank holding several connections waits for its list before its row can sync.
+    await waitFor(() => rows().forEach(button => expect(button).not.toHaveAttribute('aria-disabled')))
     fireEvent.click(screen.getByRole('button', { name: /sync\.all\.syncAll/ }))
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(ids.length))
     for (const id of ids) expect(apiPost).toHaveBeenCalledWith(`/${id}/sync`)
@@ -924,6 +929,7 @@ describe('SyncAllModal session providers', () => {
     renderModal()
 
     const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+    await waitFor(() => expect(within(row).getByRole('button')).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
     expect(navigate).not.toHaveBeenCalled()
@@ -1067,6 +1073,53 @@ describe('SyncAllModal session providers', () => {
       expect(navigate).not.toHaveBeenCalled()
     })
 
+    it('offers neither the login nor Sync all\'s exclusion while the connection list is still being read', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      caisseEpargneListAnswer = () => gate.then(() => ({ data: caisseEpargneConnections }))
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      // Neither answer is known yet: no login, and nothing sent for the bank.
+      expect(within(row).queryByRole('button', { name: 'sync.all.reconnect' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('sync.all.syncAll'))
+      await act(async () => {})
+      expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
+      expect(navigate).not.toHaveBeenCalled()
+
+      await act(async () => { release() })
+      await waitFor(() => expect(within(row).getByRole('button', { name: /sync\.all\.syncOne/ })).toBeEnabled())
+      fireEvent.click(within(row).getByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+    })
+
+    it('offers a retry, not the login, when the connection list could not be read', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      let failing = true
+      caisseEpargneListAnswer = () => failing
+        ? Promise.reject(new Error('Network Error'))
+        : Promise.resolve({ data: caisseEpargneConnections })
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      const retry = await within(row).findByRole('button', { name: 'common.retry' })
+      expect(within(row).queryByRole('button', { name: 'sync.all.reconnect' })).not.toBeInTheDocument()
+
+      failing = false
+      fireEvent.click(retry)
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+    })
+
     it('still routes to the login when the unreadable connection is the only one', async () => {
       accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
       caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
@@ -1075,7 +1128,7 @@ describe('SyncAllModal session providers', () => {
 
       const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
       await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
-      fireEvent.click(within(row).getByRole('button', { name: 'sync.all.reconnect' }))
+      fireEvent.click(await within(row).findByRole('button', { name: 'sync.all.reconnect' }))
       await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=caisse-epargne'))
       expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
     })
@@ -1087,6 +1140,7 @@ describe('SyncAllModal session providers', () => {
     renderModal()
 
     const row = (await screen.findByText('Banque Populaire')).closest('li') as HTMLElement
+    await waitFor(() => expect(within(row).getByRole('button')).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/banque-populaire/sync'))
     expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')

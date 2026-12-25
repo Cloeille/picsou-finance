@@ -147,6 +147,11 @@ type SessionProvider = Pick<SyncConnection,
    * healthy one does not need.
    */
   healthyConnection?: boolean
+  /**
+   * The list says nothing yet, so whether another connection can sync is unknown (neither
+   * `healthyConnection` true nor false): the row decides between Sync and the login once it is read.
+   */
+  connectionsUnread?: boolean
 }
 
 const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{ className?: string }>> = {
@@ -279,20 +284,21 @@ function useSidecarRow(
 ): SessionProvider {
   const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useProviderStatus(id)
   const { mutate } = useProviderSync(id)
-  const connections = useBpceSessions(
-    id,
-    listConnections,
-    dataUpdatedAt,
-    data != null && (data.isActive === true || data.syncStatus !== 'IDLE'),
-  )
+  const listed = data != null && (data.isActive === true || data.syncStatus !== 'IDLE')
+  const connections = useBpceSessions(id, listConnections, dataUpdatedAt, listed)
   const unavailable = !data && isError
   const failed = data?.syncStatus === 'FAILED'
+  // Until the list is read nothing says whether another connection can sync, so the row neither
+  // offers the login nor syncs: it waits like a running one, or offers a retry if the read failed.
+  const unread = listConnections !== undefined && listed && !Array.isArray(connections.data)
+  const listUnavailable = unread && connections.isError
   return {
     type: SIDECAR_PROVIDER_TO_CONNECTOR_ID[id], name, provider, ownsAccount,
     active: data?.isActive === true,
     isLoading,
     // A failed status GET gives no evidence that the bank wants a fresh login.
-    retryStatus: unavailable ? () => { void refetch() } : undefined,
+    retryStatus: unavailable ? () => { void refetch() }
+      : listUnavailable ? () => { void connections.refetch() } : undefined,
     // A first import can fail before the connector has created a single account.
     hasSession: data != null && (data.syncStatus !== 'IDLE'
       || ('savedIdentifier' in data && data.savedIdentifier != null)),
@@ -300,10 +306,12 @@ function useSidecarRow(
     ...sessionDates(data),
     failed,
     failureCode: unavailable ? extractTypedErrorCode(error)
+      : listUnavailable ? extractTypedErrorCode(connections.error)
       : failed ? sanitizeConnectorErrorCode(data.lastSyncError) : undefined,
-    running: isJobRunning(data?.syncStatus),
+    running: isJobRunning(data?.syncStatus) || (unread && !listUnavailable),
     readingConnections: listConnections !== undefined && (connections.isFetching || connections.readPending),
     healthyConnection: Array.isArray(connections.data) && connections.data.some(isSyncableConnection),
+    connectionsUnread: unread,
     syncSidecar: mutate,
   }
 }
@@ -571,8 +579,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     const { retryStatus } = provider
     // A live session can have a failed job. Only a rejected session or an
     // explicit provider instruction should lead the user through login again, and not while
-    // another connection of the same bank works: its sync is what this dialog can run.
-    const needsReauth = !retryStatus && provider.healthyConnection !== true
+    // another connection of the same bank works: its sync is what this dialog can run. While
+    // that is unknown (the list is unread), the row decides nothing yet.
+    const needsReauth = !retryStatus && provider.connectionsUnread !== true && provider.healthyConnection !== true
       && (!provider.active || provider.reauth === true
         || failureCode === 'SESSION_EXPIRED' || failureCode === 'INVALID_SESSION_STATE')
     let status = provider.active ? 'active' : 'SESSION_EXPIRED'
