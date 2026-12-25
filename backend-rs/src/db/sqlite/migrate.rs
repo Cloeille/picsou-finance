@@ -76,6 +76,9 @@ const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
 
 const V31_SG_SIDECAR_SESSION: &str = include_str!("migrations/V31__sg_sidecar_session.sql");
 
+const V32_BIENPRETER_SIDECAR_SESSION: &str =
+    include_str!("migrations/V32__bienpreter_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -356,6 +359,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "sg sidecar session",
             sql: V31_SG_SIDECAR_SESSION,
             checksum: sha256_checksum(V31_SG_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "32",
+            description: "bienpreter sidecar session",
+            sql: V32_BIENPRETER_SIDECAR_SESSION,
+            checksum: sha256_checksum(V32_BIENPRETER_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1687,6 +1697,54 @@ mod tests {
         })
         .expect("v23");
         db.verify_schema().expect("schema parity after V23");
+    }
+
+    #[test]
+    fn v32_accepts_bienpreter_and_keeps_the_stored_sessions() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let sessions = "SELECT bank, session_state FROM sidecar_session ORDER BY id";
+        type Stored = (String, String);
+        let read = |conn: &Connection| -> Result<Vec<Stored>, rusqlite::Error> {
+            conn.prepare(sessions)?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        };
+        db.with_conn(|conn| {
+            let before_count = all.len() - 1;
+            assert_eq!(migrate_with(conn, &all[..before_count])?, before_count);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0), (2, 'Alice', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state)
+                     VALUES ('BRICKS', 1, 'a');",
+            )?;
+            let bienpreter =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('BIENPRETER', 1, 'b')";
+            assert!(
+                conn.execute(bienpreter, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(bienpreter, [])?;
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, sync_status, last_sync_error) \
+                 VALUES ('BIENPRETER', 2, 'c', 'FAILED', 'CAPTCHA_BLOCKED')",
+                [],
+            )
+            .expect_err("a code BienPrêter does not declare is refused");
+            conn.execute(
+                "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'SESSION_EXPIRED' \
+                 WHERE bank = 'BIENPRETER' AND member_id = 1",
+                [],
+            )?;
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v32");
     }
 
     #[test]

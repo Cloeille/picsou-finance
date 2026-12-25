@@ -10,6 +10,7 @@ const apis = vi.hoisted(() => ({
   corumApi: { getStatus: vi.fn(), authenticate: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
   cicApi: { getStatus: vi.fn(), reconnect: vi.fn() },
   amundiApi: { getStatus: vi.fn(), clearSession: vi.fn() },
+  bienpreterApi: { getStatus: vi.fn(), initiateAuth: vi.fn(), completeAuth: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
 }))
 
 vi.mock("./api", () => ({

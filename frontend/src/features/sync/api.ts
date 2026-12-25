@@ -59,6 +59,8 @@ import type {
   CmesBank,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
+  BienpreterSessionStatus,
+  BienpreterAuthInitResponse,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
   NatixisAuthInitResponse,
@@ -562,6 +564,16 @@ export const premiereBriqueApi = {
       .then(r => r.data),
 
   clearSession: () => api.delete('/premiere-brique/session'),
+}
+
+// --- BienPrêter (e-mail + password, then an e-mailed code) ---
+
+export const bienpreterApi = {
+  ...sidecarApi<BienpreterSessionStatus, BienpreterAuthInitResponse>('/bienpreter'),
+
+  // The backend's InitiateRequest names the login field `email`, not `login`.
+  initiateAuth: (email: string, password: string) =>
+    api.post<BienpreterAuthInitResponse>('/bienpreter/auth/initiate', { email, password }).then(r => r.data),
 }
 
 // --- Société Générale (client number + secret code on the bank's keypad, then app approval) ---

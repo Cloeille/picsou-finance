@@ -1383,6 +1383,7 @@
       "corum": "SCPI y seguro de vida CORUM Life: participaciones, valoración y operaciones",
       "sofidy": "Participaciones de SCPI Sofidy, al precio de reembolso",
       "premiereBrique": "Crowdlending inmobiliario de La Première Brique: préstamos, proyectos en financiación y monedero",
+      "bienpreter": "Crowdlending inmobiliario de BienPrêter: préstamos, proyectos en financiación y monedero",
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
       "property": "Casa, piso, terreno…",
@@ -2542,6 +2543,39 @@
         "formatChanged": "El formato del sitio de La Première Brique ha cambiado. Se han conservado sus datos existentes.",
         "invalidData": "La Première Brique ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
         "serverError": "No se puede conectar con La Première Brique. Vuelva a intentarlo."
+      }
+    },
+    "bienpreter": {
+      "title": "BienPrêter",
+      "login": "Correo electrónico",
+      "password": "Contraseña",
+      "otpCode": "Código de verificación",
+      "otpPrompt": "Introduzca el código enviado por correo electrónico por BienPrêter.",
+      "appValidationPrompt": "BienPrêter no pide ninguna validación en la aplicación.",
+      "appValidationHint": "Esta página se actualiza sola.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar",
+      "validating": "Validando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Sincronización de BienPrêter completada.",
+      "clearSession": "Desconectar",
+      "noSession": "Ninguna sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus préstamos de BienPrêter (capital pendiente, una línea por proyecto en una sola cuenta), sus suscripciones a proyectos aún en financiación y el saldo de su monedero.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espere un momento.",
+        "invalidCredentials": "Correo o contraseña de BienPrêter incorrectos.",
+        "invalidCode": "Código de verificación incorrecto o caducado.",
+        "authAttemptExpired": "La tentativa de conexión ha caducado. Vuelva a empezar.",
+        "sessionExpired": "La sesión de BienPrêter ha caducado. Vuelva a conectarse.",
+        "invalidSessionState": "La sesión de BienPrêter guardada es inutilizable. Vuelva a conectarse.",
+        "portfolioIncomplete": "Los préstamos de BienPrêter devueltos están incompletos. Se han conservado sus datos existentes.",
+        "formatChanged": "El formato del sitio de BienPrêter ha cambiado. Se han conservado sus datos existentes.",
+        "invalidData": "BienPrêter ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
+        "serverError": "No se puede conectar con BienPrêter. Vuelva a intentarlo."
       }
     },
     "louve": {

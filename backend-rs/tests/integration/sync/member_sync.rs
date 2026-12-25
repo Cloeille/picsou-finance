@@ -188,6 +188,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "sg",
             "bricks",
             "premiere-brique",
+            "bienpreter",
             "sofidy",
         ]
     );

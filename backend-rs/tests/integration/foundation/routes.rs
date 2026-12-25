@@ -66,6 +66,12 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/bricks/sync"),
     ("GET", "/api/bricks/status"),
     ("DELETE", "/api/bricks/session"),
+    // The BienPrêter connector, written after the Java backend.
+    ("POST", "/api/bienpreter/auth/initiate"),
+    ("POST", "/api/bienpreter/auth/complete"),
+    ("POST", "/api/bienpreter/sync"),
+    ("GET", "/api/bienpreter/status"),
+    ("DELETE", "/api/bienpreter/session"),
     ("PUT", "/api/amex/auto-reconnect"),
     ("DELETE", "/api/amex/auto-reconnect"),
     // The Linxea connector (#1134), written after the Java backend (status route lands with the

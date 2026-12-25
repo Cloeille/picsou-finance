@@ -22,3 +22,4 @@ premiere-brique-auth	PREMIERE_BRIQUE_AUTH_URL	http://premiere-brique-auth:8001	h
 sofidy-auth	SOFIDY_AUTH_URL	native://sofidy-auth	native://sofidy-auth
 credit-agricole-auth	CREDIT_AGRICOLE_AUTH_URL	http://credit-agricole-auth:8001	http://127.0.0.1:8020
 sg-auth	SG_AUTH_URL	http://sg-auth:8001	http://127.0.0.1:8021
+bienpreter-auth	BIENPRETER_AUTH_URL	http://bienpreter-auth:8001	http://127.0.0.1:8022

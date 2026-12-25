@@ -147,6 +147,7 @@
 | [Amundi Épargne Salariale sync](./features/amundi-epargne-salariale.md) |
 | [Bank Sync](./features/bank-sync.md) |
 | [Banque Populaire sync](./features/banque-populaire.md) |
+| [BienPrêter connector (`bienpreter-auth`)](./features/bienpreter.md) |
 | [BNP Paribas / Hello bank! (sidecar)](./features/bnp-paribas.md) |
 | [Bourse Direct sync](./features/bourse-direct.md) |
 | [BoursoBank sync](./features/bourso-bank.md) |

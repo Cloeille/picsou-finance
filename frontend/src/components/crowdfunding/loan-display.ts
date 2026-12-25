@@ -8,7 +8,7 @@ export function loanRate(loan: Pick<CrowdfundingLoan, 'ratePercent'>): string {
 }
 
 /** The platforms that write loans, by the code the API gives, to the provider name their mark is under. */
-const PLATFORM_NAMES: Record<string, string> = { PREMIERE_BRIQUE: 'La Première Brique' }
+const PLATFORM_NAMES: Record<string, string> = { PREMIERE_BRIQUE: 'La Première Brique', BIENPRETER: 'BienPrêter' }
 
 /** The platform's name, for a mark's accessible name: its code when it is not one we name. */
 export function platformName(loan: Pick<CrowdfundingLoan, 'provider'>): string {
@@ -46,7 +46,7 @@ export const LOAN_STATE_KEY: Record<LoanState, string> = {
 }
 
 /** The platforms that keep an account line per loan: the lines, not the loans, make the value. */
-const PLATFORMS_WITH_LINES = new Set(['PREMIERE_BRIQUE'])
+const PLATFORMS_WITH_LINES = new Set(['PREMIERE_BRIQUE', 'BIENPRETER'])
 
 /**
  * Whether a running loan is a position: on a platform with lines, only when the account holds the

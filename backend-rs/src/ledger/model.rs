@@ -244,6 +244,7 @@ string_enum!(
     /// `MANUAL`: recorded by the member in an account no connector imports into.
     LoanProvider {
         PremiereBrique = "PREMIERE_BRIQUE",
+        Bienpreter = "BIENPRETER",
         Manual = "MANUAL",
     }
 );

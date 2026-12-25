@@ -1628,6 +1628,24 @@ export type PremiereBriqueErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
+/** BienPrêter: e-mail + password, then an e-mailed code. */
+export type BienpreterSessionStatus = SidecarSessionStatusOf<BienpreterErrorCode>
+
+export type BienpreterErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'INVALID_OTP'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'RATE_LIMITED'
+  | 'SESSION_EXPIRED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+export type BienpreterAuthInitResponse = SidecarAuthInitResponse
+
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
 export type CmesErrorCode =

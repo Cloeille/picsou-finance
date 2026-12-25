@@ -1769,6 +1769,7 @@
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
       "premiereBrique": "Crowdfunding immobilier La Première Brique : prêts, projets en collecte et porte-monnaie",
+      "bienpreter": "Crowdfunding immobilier BienPrêter : prêts, projets en collecte et porte-monnaie",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
       "yomoni": "Assurance-vie Suravenir en gestion pilotée, avec le détail des supports",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
@@ -2863,6 +2864,39 @@
         "formatChanged": "Le format du site La Première Brique a changé. Vos données existantes ont été conservées.",
         "invalidData": "La Première Brique a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre La Première Brique. Veuillez réessayer."
+      }
+    },
+    "bienpreter": {
+      "title": "BienPrêter",
+      "login": "Adresse e-mail",
+      "password": "Mot de passe",
+      "otpCode": "Code de vérification",
+      "otpPrompt": "Saisissez le code envoyé par e-mail par BienPrêter.",
+      "appValidationPrompt": "BienPrêter ne demande aucune validation dans l'application.",
+      "appValidationHint": "Cette page se met à jour toute seule.",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "validate": "Valider",
+      "validating": "Validation…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation en cours…",
+      "syncSuccess": "Synchronisation BienPrêter terminée.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Synchronise vos prêts BienPrêter (capital restant dû, une ligne par projet dans un seul compte), vos souscriptions à des projets en collecte et le solde de votre porte-monnaie.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
+        "invalidCredentials": "Adresse e-mail ou mot de passe BienPrêter incorrect.",
+        "invalidCode": "Code de vérification incorrect ou expiré.",
+        "authAttemptExpired": "La tentative de connexion a expiré. Recommencez.",
+        "sessionExpired": "La session BienPrêter a expiré. Veuillez vous reconnecter.",
+        "invalidSessionState": "La session BienPrêter enregistrée est inutilisable. Reconnectez-vous.",
+        "portfolioIncomplete": "Les prêts BienPrêter renvoyés sont incomplets. Vos données existantes ont été conservées.",
+        "formatChanged": "Le format du site BienPrêter a changé. Vos données existantes ont été conservées.",
+        "invalidData": "BienPrêter a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre BienPrêter. Veuillez réessayer."
       }
     },
     "louve": {

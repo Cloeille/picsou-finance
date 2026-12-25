@@ -7,6 +7,7 @@ mod amex;
 pub(crate) mod amex_remote;
 mod amundi;
 mod banque_populaire;
+mod bienpreter;
 mod bnp;
 mod bourse_direct;
 mod bourso;

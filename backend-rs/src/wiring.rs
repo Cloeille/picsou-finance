@@ -746,6 +746,13 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
                 delete_sidecar(&state, &mut *conn, SidecarBank::PremiereBrique, member_id).await?
             }
+            K::Bienpreter => {
+                // As La Première Brique: a sign-in waiting on the sidecar must not bring the
+                // connection back.
+                crate::ledger::members::lock_or_throw(&mut *conn, member_id).await?;
+                crate::connectors::bienpreter::forget_member(&state, member_id);
+                delete_sidecar(&state, &mut *conn, SidecarBank::Bienpreter, member_id).await?
+            }
             K::SocieteGenerale => {
                 debug_assert!(lock.covers(K::SocieteGenerale));
                 state.connectors.sg_logins.forget_member(member_id);
@@ -805,6 +812,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
     match kind {
         K::Amundi => Some(SidecarBank::Amundi),
         K::Bnp => Some(SidecarBank::Bnp),
+        K::Bienpreter => Some(SidecarBank::Bienpreter),
         K::BourseDirect => Some(SidecarBank::BourseDirect),
         K::Bourso => Some(SidecarBank::Bourso),
         K::Bricks => Some(SidecarBank::Bricks),
@@ -1534,6 +1542,9 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
             Some(Bank::PremiereBrique) => {
                 connectors::premiere_brique::resync_reporting(state, member_id).await
+            }
+            Some(Bank::Bienpreter) => {
+                connectors::bienpreter::resync_reporting(state, member_id).await
             }
             Some(Bank::SocieteGenerale) => connectors::sg::resync_reporting(state, member_id).await,
             Some(Bank::Sofidy) => connectors::sofidy::resync_reporting(state, member_id).await,
