@@ -75,7 +75,7 @@ and security lookup requests.
 
 Enable the `groupama-es` Compose profile with the shared `APP_SIDECAR_API_KEY`.
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
-to the sidecar's loopback address (the dev default is `http://127.0.0.1:8021`).
+to the sidecar's loopback address (the dev default is `http://127.0.0.1:8023`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
 Migrations V184 (PostgreSQL) and V31 (SQLite) allow Groupama sessions and
 their error codes while disallowing stored credentials. In Helm the browser
