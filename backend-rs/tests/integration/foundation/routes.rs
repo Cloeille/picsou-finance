@@ -27,6 +27,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/mcp"),
     ("POST", "/mcp/message"),
     ("POST", "/mcp/hooks/transactions"),
+    ("POST", "/mcp/hooks/snapshots"),
     // Desktop-only local endpoints (return 404 unless APP_DESKTOP_MODE=true; loopback-only).
     ("POST", "/api/setup/desktop-quick-start"),
     ("GET", "/api/auth/desktop-bootstrap"),
@@ -49,6 +50,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/admin/settings/ai/models"),
     ("GET", "/api/accounts/deleted"),
     ("GET", "/api/accounts/holdings"),
+    ("GET", "/api/accounts/{}/history-gaps"),
     ("POST", "/api/accounts/{}/restore"),
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/accounts/{}/pinned"),
@@ -69,6 +71,11 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     // The Linxea connector (#1134), written after the Java backend (status route lands with the
     // schema plumbing to satisfy the SidecarBank::ALL status invariant).
     ("GET", "/api/linxea/status"),
+    // Loans entered by hand in a crowdfunding account (#1495).
+    ("POST", "/api/accounts/{}/loans"),
+    ("PUT", "/api/accounts/{}/loans/{}"),
+    ("DELETE", "/api/accounts/{}/loans/{}"),
+    ("PUT", "/api/accounts/{}/loans/{}/instalments/{}"),
     // The Société Générale connector (#1141), written after the Java backend.
     ("POST", "/api/sg/auth/initiate"),
     ("POST", "/api/sg/auth/complete"),

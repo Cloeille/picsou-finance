@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-21
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -61,6 +61,40 @@ sync day.
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
 
+- **Lines that keep the history undrawn (#1513).** `GET /api/accounts/{id}/history-gaps` (owner
+  or co-owner, who both see the curve; 404 otherwise) answers `[{ticker, name?, from, to}]`: the
+  lines whose missing prices keep a synced PEA's or securities account's past days undrawn, oldest
+  period first. A pushed account (`ext_` prefix) has none: its past is what its source states. Computed on each read by `reconstruct::unpriced_lines`, which replays the trades
+  against the stored prices up to the latest stored day, as the rebuild after an alias does, with
+  every rate at one (amounts are thrown away): it asks no provider and writes nothing. With its
+  `gaps` flag set, the replay records each day's held lines without a price. Each line's last
+  price is read under the exact tickers the replay reads, the line's spellings in the trades and
+  holdings and the instrument it follows, so the `(ticker, date)` index serves it. A long gap is at
+  least 45 days and three times the line's usual gap between prices, the median one. A run of
+  such days blocks when the line, or the instrument it follows, never had a price, when its prices
+  stopped before the run's end a long gap before the latest stored day (a delisted share), or when
+  the run itself lasts a long gap (a source that starts late, a long suspension). A weekend, a
+  holiday, a missed quote, a short outage, a fund still priced once a month or a quarter, or the
+  weekend before a latest stored day whose prices are not in yet, are never named. The days they leave
+  undrawn are cut from the periods, as are the days a row is stored on, which still count in a
+  run's length but do not break it.
+  A fund priced less than once in five days hides no other line: the days it shares with a blocking
+  line are listed for that line, though the fund alone leaves most of them undrawn.
+  Known limits: a line whose prices stopped is only named 45 days later, or three of its usual gaps
+  if longer, and a daily one hides until then the days it shares with a blocking line; a line sold
+  on a Monday and not priced since the Friday can be named for that weekend if no other line was
+  held; the days a rarely priced fund leaves undrawn stay empty once the other lines are settled,
+  and the fund is not named (nor is a line made to follow such a fund, unless it once had daily
+  prices of its own and the fund's are more than 45 days apart). The message shown to the owner
+  then says that no long period without a price is left to report, and that a day on which a
+  held line has no price stays empty; after a reload, or for a co-owner, nothing is shown.
+  Every blocking line of a day is named, so following one price never leaves the curve empty for
+  another blocking line without a word. The account page shows them under the summary with why the curve starts
+  late, in the four locales, and for the owner a "Follows the price of" field per line: saving it
+  rebuilds the history (above) and refreshes the list. A line settled that way keeps its field for
+  the rest of the visit, since a sold line has no holding panel to correct it from. Nothing is
+  estimated. Not reflected: a rebuild that fails for want of an FX rate (logged) leaves the days
+  undrawn while the line is no longer listed.
 - **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
   `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the
   ISIN when available. Daily prices for an aliased line use the requested instrument first,
@@ -135,6 +169,18 @@ sync day.
   overwritten, a reconstructed row on a day without a price goes, rows before the first trade
   stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
   draws nothing changes nothing; a trade without a quantity changes nothing.
+- `tests/integration/accounts/history_gaps.rs`: each unpriced line named with its period, weekends,
+  a holiday and an overlap included; a co-owner reads them, a stranger gets a 404; a checking,
+  manual or pushed account has none; following a price clears the line and draws its days, the other line
+  still named; no price at all still names the line; prices that start late are named, a later two-week outage
+  is not; a daily line whose prices stopped is named from 45 days on, a monthly or quarterly fund
+  with an older last price is not, and does not hide a line without a source, nor does a monthly
+  fund still priced; 40 lines over four years in one read.
+  `ledger::reconstruct::gaps` unit tests: a weekend, a missed quote or a monthly price is no gap,
+  a long run is named though priced later, a run within the usual gap or a short outage is not,
+  the usual gap is the median, a holiday is cut from a period, a delisting blocks from then, even
+  sold soon after, while the weekend before a latest stored day not priced yet does not, every
+  line of an overlap is named however brief, stored days are not listed and do not break a gap.
 - `tests/integration/accounts/price_alias_chart.rs`: a followed line charts the target's daily
   prices, its own price winning, and a request without `accountId` keeps the own prices; asked by
   ISIN, the alias of the line's ticker applies, and two tickers sharing an ISIN each draw their

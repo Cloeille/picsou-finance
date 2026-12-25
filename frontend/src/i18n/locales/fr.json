@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Saisissez l'un des codes de récupération notés quand vous avez activé la double authentification.",
     "mfaBackToLogin": "Revenir à la connexion"
   },
+  "christmas": {
+    "snowfall": "Neige",
+    "stopSnow": "Arrêter la neige",
+    "startSnow": "Faire tomber la neige",
+    "mode": "Mode Noël",
+    "modeHint": "De la neige et des cadeaux sur l'accueil et un sapin dans le menu.",
+    "bigGift": "Grand cadeau",
+    "smallGift": "Petit cadeau"
+  },
   "dashboard": {
     "title": "Accueil",
     "netWorth": "Patrimoine net",
@@ -445,6 +454,13 @@
       "amountInvalid": "Saisissez un montant positif ou nul.",
       "rateInvalid": "Saisissez un taux entre 0 et 100.",
       "scpiInEuros": "Une SCPI se suit en euros."
+    },
+    "historyGaps": {
+      "title": "Courbe incomplète : des titres sans cours",
+      "description": "Un jour où un titre détenu n'a pas de cours n'est pas tracé, pour ne jamais afficher un total faux : la courbe ne démarre, ou ne reprend, qu'ensuite. Aucun montant n'est estimé.",
+      "line": "{{name}} : sans cours du {{from}} au {{to}}",
+      "help": "Si un titre coté a le même cours (une autre ligne de la même action), indiquez-le : l'historique est recalculé aussitôt.",
+      "settled": "Il n'y a plus de longue période sans cours à signaler. Un jour où un titre détenu n'a pas de cours reste vide. Vous pouvez encore modifier ou retirer le cours suivi ci-dessous."
     }
   },
   "analysis": {
@@ -1256,6 +1272,7 @@
       "pickAccountFirst": "Choisissez d'abord le compte alimenté.",
       "noHoldings": "Ce compte ne détient encore aucune position.",
       "amountFor": "Montant mensuel sur {{ticker}}",
+      "unlistedLine": "Ligne non cotée",
       "unallocated": "Non alloué",
       "splitEqually": "Répartir équitablement",
       "summaryLeft": "{{allocated}} répartis, il reste {{left}}.",

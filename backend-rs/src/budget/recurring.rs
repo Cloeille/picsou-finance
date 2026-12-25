@@ -16,7 +16,7 @@ use super::repo::{amount_in_eur, column_scale};
 use super::{detection, jdec};
 use crate::AppState;
 use crate::auth::Auth;
-use crate::db::{DbExec, DbFromRow};
+use crate::db::{DbExec, DbFromRow, DbTx};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::accounts;
@@ -103,12 +103,16 @@ pub struct Series {
     pub previous_amount: Option<Decimal>,
     pub price_changed_at: Option<NaiveDate>,
     pub auto_confirmed: bool,
+    /// The member changed the figures, and no payment came since.
+    pub edited: bool,
+    /// The expected amount is the one the member typed, not one detected.
+    pub amount_typed: bool,
 }
 
 const SELECT: &str = "SELECT s.id, s.label, s.counterparty, s.expected_amount, s.cadence::text AS cadence, s.status, \
     s.next_due_date, s.last_seen_date, s.category_id, c.name AS category_name, c.color AS category_color, \
     c.icon AS category_icon, s.confidence, s.amount_min, s.amount_max, s.is_variable, s.previous_amount, \
-    s.price_changed_at, s.auto_confirmed FROM recurring_series s LEFT JOIN category c ON c.id = s.category_id";
+    s.price_changed_at, s.auto_confirmed, s.edited, s.amount_typed FROM recurring_series s LEFT JOIN category c ON c.id = s.category_id";
 
 impl Series {
     fn set_category(&mut self, category: Option<&Category>) {
@@ -119,14 +123,22 @@ impl Series {
     }
 }
 
-/// The member's series, optionally of one status, soonest due first (nulls last).
+/// A series without linked transactions, or with one the budget counts. A series whose
+/// every transaction sits in a hidden or deleted account, or is budget-neutral, is left out like
+/// those transactions: often a second connection's copy of a series already listed.
+const COUNTED: &str = "(NOT EXISTS (SELECT 1 FROM \"transaction\" t WHERE t.recurring_series_id = s.id) \
+    OR EXISTS (SELECT 1 FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL \
+    WHERE t.recurring_series_id = s.id AND a.hidden = false AND t.budget_neutral = false))";
+
+/// The member's series the budget counts (see [`COUNTED`]), optionally of one status, soonest due
+/// first (nulls last).
 pub async fn series_of_member<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
     status: Option<RecurringStatus>,
 ) -> sqlx::Result<Vec<Series>> {
     crate::db::query_as::<Series>(&format!(
-        "{SELECT} WHERE s.member_id = $1 AND ($2::recurring_status IS NULL OR s.status = $2) ORDER BY s.next_due_date ASC NULLS LAST"
+        "{SELECT} WHERE s.member_id = $1 AND ($2::recurring_status IS NULL OR s.status = $2) AND {COUNTED} ORDER BY s.next_due_date ASC NULLS LAST"
     ))
     .bind(member_id)
     .bind(status)
@@ -136,16 +148,20 @@ pub async fn series_of_member<'e>(
 }
 
 /// The member's series keyed by [`label_key`], the oldest series first when two labels match.
-/// One read for a whole detection pass instead of one per candidate.
-pub async fn by_label<'e>(
+/// One read for a whole detection pass instead of one per candidate. The rows stay locked: they are
+/// written back whole, and what the member does to one meanwhile (ignore, edit) must not be lost.
+/// `NO KEY` lets a sync that holds its transactions link one to a series, instead of each waiting
+/// for the other.
+pub async fn lock_by_label<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
 ) -> sqlx::Result<HashMap<String, Series>> {
-    let rows: Vec<Series> =
-        crate::db::query_as::<Series>(&format!("{SELECT} WHERE s.member_id = $1 ORDER BY s.id"))
-            .bind(member_id)
-            .fetch_all(db)
-            .await?;
+    let rows: Vec<Series> = crate::db::query_as::<Series>(&format!(
+        "{SELECT} WHERE s.member_id = $1 ORDER BY s.id FOR NO KEY UPDATE OF s"
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await?;
     let mut series = HashMap::with_capacity(rows.len());
     for row in rows {
         series
@@ -187,6 +203,29 @@ async fn require_series(state: &AppState, id: i64, member_id: i64) -> AppResult<
         .ok_or_else(series_not_found)
 }
 
+/// The member's series, locked: a detection that runs at the same time also writes it back whole.
+async fn lock_series<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> AppResult<Series> {
+    crate::db::query_as::<Series>(&format!(
+        "{SELECT} WHERE s.id = $1 AND s.member_id = $2 FOR NO KEY UPDATE OF s"
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await?
+    .map(with_column_scales)
+    .ok_or_else(series_not_found)
+}
+
+/// Lets the detection bring the series up to date again: a payment came that the member's edit did not
+/// know.
+pub async fn end_edit<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query("UPDATE recurring_series SET edited = FALSE WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Inserts (id 0) or updates the row; returns its id.
 pub async fn save<'e>(
     db: impl DbExec<'e>,
@@ -197,13 +236,14 @@ pub async fn save<'e>(
     let sql = if s.id == 0 {
         "INSERT INTO recurring_series (member_id, label, counterparty, expected_amount, cadence, next_due_date, \
          last_seen_date, category_id, status, confidence, amount_min, amount_max, is_variable, previous_amount, \
-         price_changed_at, auto_confirmed, created_at, updated_at) VALUES ($2, $3, $4, $5, $6::recurring_cadence, $7, \
-         $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18) RETURNING id"
+         price_changed_at, auto_confirmed, edited, amount_typed, created_at, updated_at) VALUES ($2, $3, $4, $5, \
+         $6::recurring_cadence, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20) RETURNING id"
     } else {
         "UPDATE recurring_series SET label = $3, counterparty = $4, expected_amount = $5, \
          cadence = $6::recurring_cadence, next_due_date = $7, last_seen_date = $8, category_id = $9, status = $10, \
          confidence = $11, amount_min = $12, amount_max = $13, is_variable = $14, previous_amount = $15, \
-         price_changed_at = $16, auto_confirmed = $17, updated_at = $18 WHERE id = $1 AND member_id = $2 RETURNING id"
+         price_changed_at = $16, auto_confirmed = $17, edited = $18, amount_typed = $19, updated_at = $20 \
+         WHERE id = $1 AND member_id = $2 RETURNING id"
     };
     crate::db::query_scalar::<i64>(sql)
         .bind(s.id)
@@ -223,6 +263,8 @@ pub async fn save<'e>(
         .bind(s.previous_amount)
         .bind(s.price_changed_at)
         .bind(s.auto_confirmed)
+        .bind(s.edited)
+        .bind(s.amount_typed)
         .bind(now)
         .fetch_one(db)
         .await
@@ -350,6 +392,16 @@ pub async fn list_for(
     let today = state.clock.today();
     let series = series_of_member(&state.db, member_id, status).await?;
     Ok(series.iter().map(|s| response(s, Some(today))).collect())
+}
+
+/// One series of the member, also when the budget leaves it out (see [`COUNTED`]).
+pub async fn get_for(
+    state: &AppState,
+    member_id: i64,
+    id: i64,
+) -> AppResult<RecurringSeriesResponse> {
+    let series = require_series(state, id, member_id).await?;
+    Ok(response(&series, Some(state.clock.today())))
 }
 
 async fn find_all(
@@ -579,7 +631,12 @@ impl Validate for RecurringSeriesRequest {
 }
 
 impl RecurringSeriesRequest {
-    async fn apply(&self, state: &AppState, member_id: i64, s: &mut Series) -> AppResult<()> {
+    async fn apply<'e>(
+        &self,
+        db: impl DbExec<'e>,
+        member_id: i64,
+        s: &mut Series,
+    ) -> AppResult<()> {
         s.label = java_trim(self.label.as_deref().unwrap_or_default()).to_owned();
         s.counterparty = self
             .counterparty
@@ -589,12 +646,33 @@ impl RecurringSeriesRequest {
         s.cadence = self.cadence.unwrap_or(RecurringCadence::Monthly);
         s.next_due_date = self.next_due_date;
         let category = match self.category_id {
-            Some(id) => Some(require(&state.db, id, member_id).await?),
+            Some(id) => Some(require(db, id, member_id).await?),
             None => None,
         };
         s.set_category(category.as_ref());
         Ok(())
     }
+}
+
+/// Saves what the member typed. A series left out of the list (see [`COUNTED`]) that holds the same
+/// label gives way to it: the label is unique per member, and nothing on screen would explain a
+/// refusal.
+async fn save_typed(
+    conn: &mut DbTx<'_>,
+    member_id: i64,
+    s: &Series,
+    now: DateTime<Utc>,
+) -> AppResult<i64> {
+    crate::db::query(&format!(
+        "DELETE FROM recurring_series AS s WHERE s.member_id = $1 AND s.id <> $2 \
+         AND lower(s.label) = lower($3) AND NOT {COUNTED}"
+    ))
+    .bind(member_id)
+    .bind(s.id)
+    .bind(&s.label)
+    .execute(&mut *conn)
+    .await?;
+    Ok(save(&mut *conn, member_id, s, now).await?)
 }
 
 pub async fn create(
@@ -622,9 +700,13 @@ pub async fn create(
         previous_amount: None,
         price_changed_at: None,
         auto_confirmed: false,
+        edited: false,
+        amount_typed: true,
     };
-    req.apply(&state, auth.member_id, &mut s).await?;
-    s.id = save(&state.db, auth.member_id, &s, state.clock.now()).await?;
+    let mut tx = state.db.begin().await?;
+    req.apply(&mut tx, auth.member_id, &mut s).await?;
+    s.id = save_typed(&mut tx, auth.member_id, &s, state.clock.now()).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, axum::Json(response(&s, None))))
 }
 
@@ -634,9 +716,21 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(req): Json<RecurringSeriesRequest>,
 ) -> AppResult<axum::Json<RecurringSeriesResponse>> {
-    let mut s = require_series(&state, id, auth.member_id).await?;
-    req.apply(&state, auth.member_id, &mut s).await?;
-    save(&state.db, auth.member_id, &s, state.clock.now()).await?;
+    let mut tx = state.db.begin().await?;
+    // All of them, in the detection's order: the save may delete another one ([`save_typed`]).
+    lock_by_label(&mut tx, auth.member_id).await?;
+    let mut s = lock_series(&mut tx, id, auth.member_id).await?;
+    let stored = s.clone();
+    req.apply(&mut tx, auth.member_id, &mut s).await?;
+    // A new name or category is no figure: the series keeps following its payments.
+    let new_amount = s.expected_amount != stored.expected_amount;
+    s.amount_typed |= new_amount;
+    s.edited |= new_amount
+        || s.cadence != stored.cadence
+        || s.next_due_date != stored.next_due_date
+        || s.counterparty != stored.counterparty;
+    save_typed(&mut tx, auth.member_id, &s, state.clock.now()).await?;
+    tx.commit().await?;
     Ok(axum::Json(response(&s, None)))
 }
 
@@ -646,9 +740,11 @@ async fn set_status(
     member_id: i64,
     status: RecurringStatus,
 ) -> AppResult<RecurringSeriesResponse> {
-    let mut s = require_series(state, id, member_id).await?;
+    let mut tx = state.db.begin().await?;
+    let mut s = lock_series(&mut tx, id, member_id).await?;
     s.status = status;
-    save(&state.db, member_id, &s, state.clock.now()).await?;
+    save(&mut tx, member_id, &s, state.clock.now()).await?;
+    tx.commit().await?;
     Ok(response(&s, None))
 }
 
@@ -679,7 +775,8 @@ pub async fn undo(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> AppResult<axum::Json<RecurringSeriesResponse>> {
-    let mut s = require_series(&state, id, auth.member_id).await?;
+    let mut tx = state.db.begin().await?;
+    let mut s = lock_series(&mut tx, id, auth.member_id).await?;
     if s.price_changed_at.is_some() {
         s.previous_amount = None;
         s.price_changed_at = None;
@@ -687,7 +784,8 @@ pub async fn undo(
         s.status = RecurringStatus::Ignored;
         s.auto_confirmed = false;
     }
-    save(&state.db, auth.member_id, &s, state.clock.now()).await?;
+    save(&mut tx, auth.member_id, &s, state.clock.now()).await?;
+    tx.commit().await?;
     Ok(axum::Json(response(&s, Some(state.clock.today()))))
 }
 
@@ -696,11 +794,14 @@ pub async fn delete(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> AppResult<StatusCode> {
-    let s = require_series(&state, id, auth.member_id).await?;
-    crate::db::query("DELETE FROM recurring_series WHERE id = $1")
-        .bind(s.id)
+    let deleted = crate::db::query("DELETE FROM recurring_series WHERE id = $1 AND member_id = $2")
+        .bind(id)
+        .bind(auth.member_id)
         .execute(&state.db)
         .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(series_not_found());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

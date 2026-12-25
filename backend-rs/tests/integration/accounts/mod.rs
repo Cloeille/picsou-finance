@@ -4,6 +4,8 @@ mod analysis;
 mod analysis_support;
 mod bank_value_over_quote;
 mod core;
+mod crowdfunding_manual;
+mod history_gaps;
 mod holdings;
 mod institution_logo;
 mod isin_history;

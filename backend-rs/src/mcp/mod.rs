@@ -3,6 +3,7 @@
 
 pub mod hook;
 pub mod protocol;
+pub mod snapshot_hook;
 pub mod sync_status;
 pub mod tools;
 pub mod transport;
@@ -12,6 +13,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use axum::extract::DefaultBodyLimit;
+use axum::handler::Handler;
 use chrono::{DateTime, SecondsFormat, Utc};
 use tokio::sync::mpsc;
 
@@ -34,7 +37,11 @@ pub fn register(routes: &mut Routes) {
         .post("/mcp", transport::post_mcp)
         .delete("/mcp", transport::delete_mcp)
         .post("/mcp/message", transport::post_message)
-        .post(hook::PATH, hook::add);
+        .post(hook::PATH, hook::add)
+        .post(
+            snapshot_hook::PATH,
+            snapshot_hook::push.layer(DefaultBodyLimit::max(snapshot_hook::MAX_BODY_BYTES)),
+        );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

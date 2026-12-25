@@ -2013,6 +2013,7 @@ export interface RulePreviewTransaction {
   date: string
   label: string
   amount: number
+  nativeCurrency: string
   currentCategoryName: string | null
 }
 
@@ -2526,6 +2527,14 @@ export interface LoanRepaymentMonth {
 }
 
 // --- Realized P&L (closed positions) ---
+
+/** A line without a price over days the account's history would otherwise have drawn. */
+export interface HistoryGap {
+  ticker: string
+  name?: string
+  from: string
+  to: string
+}
 
 export interface RealizedLot {
   ticker: string

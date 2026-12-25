@@ -1,0 +1,1 @@
+- **A pushed snapshot says the sector, the country and the tier of a position no market quotes (#1264).** The member's own classification wins, and nothing is written for a listed position.

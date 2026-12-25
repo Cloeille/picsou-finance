@@ -1,6 +1,6 @@
 # Feature: Savings livrets (interest projection)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-24
 > Status: **Implemented** (shipped 2026-06-28).
 
 ## Context
@@ -143,6 +143,9 @@ dated on or before `asOf` — including deposits made in the current quinzaine.)
    them twice.
 2. Fallback: `account.current_balance − net transaction flows of the year` (reverse-engineering
    the opening balance from the closing balance).
+
+A movement in another currency counts at its rate, as it does in the account's balance
+(`manual_ledger::sum_in_account_currency`); without a rate the endpoint answers HTTP 422, and the card says so with a retry button.
 
 **Tax model:**
 - Regulated products (`LIVRET_A`, `LDDS`, `LEP`): the configured rate is already net of tax

@@ -76,7 +76,9 @@ export function SidebarWhatsNewCard() {
         {/* Clipped only while collapsing: at rest, clipping would cut the focus ring, drawn
             outside the card, and the close button's touch area, which reaches past it. */}
         <div className={`min-h-0 ${closing ? 'overflow-hidden' : ''}`}>
-          <div className="group relative mb-2">
+          {/* The menu's colour behind the card: its hover is translucent, and the snow of the
+              Christmas mode falls behind the menu. */}
+          <div className="group relative mb-4 rounded-[var(--radius-container)] bg-background">
             <button
               type="button"
               onClick={handleOpen}

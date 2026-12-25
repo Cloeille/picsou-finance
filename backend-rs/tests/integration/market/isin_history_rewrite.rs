@@ -113,6 +113,25 @@ async fn the_683_pea_is_recomputed_from_its_isin_prices_once_and_manual_rows_are
     assert_eq!(again, want);
 }
 
+/// The past days of a pushed account (#1264) are what its source stated, never a ticker's value.
+#[tokio::test]
+async fn the_past_of_a_pushed_account_is_never_rewritten() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    sql(
+        &app,
+        &format!("UPDATE account SET external_account_id = 'ext_my-club_pea' WHERE id = {pea}"),
+    )
+    .await;
+    let before = balances(&app, pea).await;
+    let settings = SqlAppSettings(app.state.db.clone());
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(balances(&app, pea).await, before);
+}
+
 #[tokio::test]
 async fn an_account_with_no_recorded_isin_history_is_retried_at_the_next_run() {
     let app = TestApp::with_admin().await;

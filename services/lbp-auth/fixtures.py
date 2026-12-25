@@ -120,6 +120,30 @@ SYNTHESE_EP_HTML = """
 </ul>
 """
 
+# A life insurance card of the savings page: its link opens the insurer's page and carries no `compte.numero`.
+INSURANCE_CARD_HTML = """
+<li>
+<div class="account-resume2020 account-resume--cne">
+  <div class="cartridge">
+    <div class="account-data">
+      <h3 class="title">
+        <a href="https://voscomptesenligne.labanquepostale.fr/voscomptes/recupererPointEntree-identif.ea?entree=example&amp;nsi.module=example&amp;nsi.identifiantContrat=EXAMPLE1&amp;nsi.codeProduit=EX">
+          <span class="pseudo-h3" role="presentation">Assurance exemple&nbsp;</span>
+          <span role="presentation">N&deg;&nbsp;00000000009</span>
+        </a>
+      </h3>
+    </div>
+    <div class="account-amount">
+      <div class="account-amount-group">
+        <p class="amount-euro"><span class="lib sr-only">Solde </span> + 1 000,00&nbsp;&euro;</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+"""
+SYNTHESE_EP_WITH_INSURANCE_HTML = SYNTHESE_EP_HTML.replace("</ul>", INSURANCE_CARD_HTML + "</ul>")
+
 STATEMENT_HTML = """
 <table class="list operations table-version2020" id="mouvementsTable">
   <tr class="row head">

@@ -297,10 +297,12 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
     new_b.is_manual = false;
     let checking_b = accounts::insert(&app.state.db, &new_b, now).await.unwrap();
 
-    let tx_date = today - Days::new(2);
-    for (account_id, amount, ext_id) in [
-        (checking_a.id, Decimal::new(-25000, 2), "out-1"),
-        (checking_b.id, Decimal::new(25000, 2), "in-1"),
+    // The older pair is outside the usual window, but stored by this very sync.
+    for (account_id, amount, ext_id, age) in [
+        (checking_a.id, Decimal::new(-25000, 2), "out-1", 2),
+        (checking_b.id, Decimal::new(25000, 2), "in-1", 2),
+        (checking_a.id, Decimal::new(-4000, 2), "out-2", 200),
+        (checking_b.id, Decimal::new(4000, 2), "in-2", 200),
     ] {
         picsou::db::query(
             "INSERT INTO transaction (account_id, date, description, amount, native_currency, \
@@ -308,7 +310,7 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
              VALUES ($1, $2, 'Transfer', $3, 'EUR', $4, false, false, false, $5)",
         )
         .bind(account_id)
-        .bind(tx_date)
+        .bind(today - Days::new(age))
         .bind(amount)
         .bind(ext_id)
         .bind(now)
@@ -331,13 +333,7 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
     .fetch_all(&app.state.db)
     .await
     .unwrap();
-    assert_eq!(
-        paired_kinds,
-        vec![
-            CategoryKind::Transfer.as_str(),
-            CategoryKind::Transfer.as_str()
-        ]
-    );
+    assert_eq!(paired_kinds, vec![CategoryKind::Transfer.as_str(); 4]);
 }
 
 #[tokio::test]

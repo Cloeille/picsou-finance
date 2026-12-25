@@ -68,7 +68,8 @@ jobs:
                                  'backend-rs/migrations/**', 'backend-rs/src/main.rs',
                                  'backend-rs/src/db/release_cli.rs', 'backend-rs/src/db/flyway.rs',
                                  'backend-rs/src/db/schema.rs', 'backend-rs/src/db/schema.tsv']
-            docker-compose: [*workflows, 'docker/**']
+            # test_compose.py also reads the health check of the shared sidecar base.
+            docker-compose: [*workflows, 'docker/**', 'services/base/Dockerfile']
             backend-rs: &backend-rs [*workflows, 'backend-rs/**']
             frontend: [*workflows, 'frontend/**']
             # The entrypoint tests read each Camoufox sidecar's runtime parameters.

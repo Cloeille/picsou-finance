@@ -23,6 +23,7 @@ pub mod revolut;
 pub mod seams;
 pub mod sg;
 pub mod sidecar;
+pub mod snapshot;
 pub mod sofidy;
 pub mod trade_republic;
 

@@ -181,6 +181,18 @@ describe('PositionsCard', () => {
     expect(screen.getByText('common.noResults')).toBeInTheDocument()
   })
 
+  it('neither prints the internal code of an unlisted line nor finds the line by it', () => {
+    const unlisted = { ...holding, id: 'deal', name: 'Acme Robotics', ticker: 'UNLISTED-0A1B2C3D4E5F6071' }
+    setPortfolio([...manyLines(), unlisted])
+
+    const { container } = render(<PositionsCard accountIds={ids(1)} />)
+    expect(screen.getByText('Acme Robotics')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('UNLISTED')
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unlisted' } })
+    expect(screen.queryByText('Acme Robotics')).not.toBeInTheDocument()
+  })
+
   it('shows no search for a few lines, and drops a query typed on a longer tab', () => {
     setPortfolio([...manyLines(), coin])
 

@@ -1,5 +1,6 @@
 """Regression checks for published sidecar and image-test workflow coverage."""
 
+import ast
 from collections import Counter
 from functools import cache
 import json
@@ -435,6 +436,23 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"useradd -r -u 999 -g revoauth .*revoauth")
         self.assertRegex(dockerfile, r"(?m)^USER revoauth$")
 
+    def test_every_sidecar_is_probed_on_the_port_it_listens_on(self):
+        # The health check of the shared base probes 8001 unless the image sets SIDECAR_PORT.
+        dockerfiles = sorted(ROOT.glob("services/*-auth/Dockerfile"))
+        self.assertGreater(len(dockerfiles), 10)
+        for path in dockerfiles:
+            with self.subTest(sidecar=path.parent.name):
+                # One instruction per line, comments out. An ARG does not exist at run time: only ENV counts.
+                text = re.sub(r"(?m)^\s*#.*\n", "", path.read_text(encoding="utf-8")).replace("\\\n", " ")
+                env = " ".join(re.findall(r"(?m)^ENV\s(.*)", text))
+                command = " ".join(re.findall(r"(?m)^(?:CMD|ENTRYPOINT)\s(.*)", text))
+                probed = (re.findall(r'\bSIDECAR_PORT[= ]"?(\d+)', env) or ["8001"])[-1]
+                listened = re.findall(r'--port(?:=|\s+|",\s*")(\d+)', command)
+                if not listened and "/entrypoint.sh" in command:
+                    # It starts uvicorn on SIDECAR_PORT, 8001 by default, as the health check does.
+                    listened = [probed]
+                self.assertEqual(listened, [probed])
+
     def test_camoufox_sidecars_also_run_on_a_native_arm64_runner(self):
         # A native runner proves the image contains an ARM Firefox binary; QEMU can
         # build the manifest but cannot provide this runtime guarantee.
@@ -464,6 +482,27 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                     self.assertIn("python /opt/sidecar-base/smoke_camoufox.py", commands)
                     self.assertIn("-m unittest discover -v", commands)
         self.assertNotIn("smoke_camoufox.py", _sidecar_steps("tr-auth"))
+
+    def test_every_camoufox_launch_imitates_linux(self):
+        # The base image has the Linux fonts only: a browser that says it runs macOS or Windows would
+        # announce fonts a page cannot find. Tracked files only, so a virtualenv is never read.
+        entry_points = {"AsyncCamoufox", "Camoufox", "AsyncNewBrowser", "NewBrowser", "launch_options", "launch_server"}
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "services/*.py"], cwd=ROOT, capture_output=True, text=True, check=True)
+        launches = {}
+        for name in tracked.stdout.splitlines():
+            if Path(name).name.startswith("test"):
+                continue
+            for node in ast.walk(ast.parse((ROOT / name).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in entry_points:
+                    system = next((ast.unparse(k.value) for k in node.keywords if k.arg == "os"), None)
+                    launches[f"{name}:{node.lineno}"] = system
+                elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "camoufox":
+                    # Under another name, a launch would escape the check above.
+                    self.assertEqual([a.name for a in node.names if a.asname and a.name in entry_points], [], name)
+
+        self.assertGreaterEqual(len(launches), 4)
+        self.assertEqual({where: system for where, system in launches.items() if system != "'linux'"}, {})
 
     def test_every_shared_base_test_module_runs_in_the_camoufox_base(self):
         # The camoufox target inherits the python one: discovery there runs the
@@ -1143,7 +1182,7 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/Dockerfile": sidecars
-            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | {"docker-compose", "sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/picsou_sidecar/app.py": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
