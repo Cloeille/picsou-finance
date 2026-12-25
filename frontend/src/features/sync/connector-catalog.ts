@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
+import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
   AmexLogo,
@@ -50,13 +50,13 @@ export const SYNC_CATEGORIES: SyncCategory[] = ['banks', 'investing', 'cryptoAnd
 export const ADD_ACCOUNT_GROUPS: AddAccountGroup[] = ['banks', 'investing', 'cryptoAndWealth', 'other']
 
 export type SyncConnectorId =
-  | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
+  | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
   | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'bienpreter' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility' | 'yomoni'
 
 export type AddAccountSourceKey =
-  | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
+  | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
   | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
   | 'corum' | 'sofidy' | 'premiereBrique' | 'bienpreter' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
@@ -112,6 +112,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'caisse-epargne', syncCategory: 'banks', labelKey: 'sync.caisseEpargne.title', descKey: 'addAccount.desc.caisseEpargne', icon: CaisseEpargneLogo, keywords: 'caisse epargne', addAccount: { key: 'caisseEpargne' } },
   { id: 'banque-populaire', syncCategory: 'banks', labelKey: 'sync.banquePopulaire.title', descKey: 'addAccount.desc.banquePopulaire', icon: BanquePopulaireLogo, keywords: 'banque populaire', addAccount: { key: 'banquePopulaire' } },
   { id: 'cic', syncCategory: 'banks', labelKey: 'sync.cic.title', icon: CicLogo, keywords: 'cic credit mutuel' },
+  { id: 'sg', syncCategory: 'banks', labelKey: 'sync.sg.title', descKey: 'addAccount.desc.sg', icon: Bank, keywords: 'societe generale société sg', addAccount: { key: 'sg' } },
   { id: 'revolut', syncCategory: 'banks', labelKey: 'sync.revolut.title', descKey: 'addAccount.desc.revolut', icon: RevolutLogo, keywords: 'revolut neobanque', addAccount: { key: 'revolut' } },
   { id: 'amex', syncCategory: 'banks', labelKey: 'sync.amex.title', descKey: 'addAccount.desc.amex', icon: AmexLogo, keywords: 'amex american express carte', addAccount: { key: 'amex' } },
   { id: 'wise', syncCategory: 'banks', labelKey: 'sync.wise.title', descKey: 'addAccount.desc.wise', icon: WiseLogo, keywords: 'wise jars transferwise', addAccount: { key: 'wise' } },

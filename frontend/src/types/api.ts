@@ -1666,6 +1666,9 @@ export type CmesErrorCode =
 /** `mfaType` is `APP_PUSH` for a mobile confirmation, `SMS` for a code to type. */
 export type CmesAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
+/** The saver's site a CMES login is for: CIC Épargne Salariale runs the same platform on its own host. */
+export type CmesBank = 'CREDIT_MUTUEL' | 'CIC'
+
 interface CicReconnect {
   /** Credentials from the last login are stored, so a reconnect needs no typing. */
   canReconnect: boolean

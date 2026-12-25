@@ -160,6 +160,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   'banque-populaire': Bank,
   lbp: Bank,
   bnp: Bank,
+  sg: Bank,
   cmes: PiggyBank,
   natixis: PiggyBank,
   cic: PiggyBank,
@@ -335,6 +336,14 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider)),
     useSidecarRow('lbp', 'La Banque Postale'),
     useSidecarRow('bnp', 'BNP Paribas / Hello bank!', 'BNP Paribas'),
+    // Only session state or a synced `sg_` account establishes an SG sidecar connection; an
+    // Enable Banking or manual account labelled "Société Générale" never does.
+    useSidecarRow(
+      'sg',
+      'Société Générale',
+      null,
+      a => !a.isManual && a.externalAccountId?.startsWith('sg_') === true,
+    ),
     useSidecarRow('bourseDirect', 'Bourse Direct'),
     {
       type: 'degiro' as const, name: 'DEGIRO', provider: 'DEGIRO',

@@ -25,6 +25,7 @@ pub mod merchants;
 pub mod model;
 pub mod paypal;
 pub mod peer_loans;
+pub mod price_basis;
 pub mod prices;
 pub mod providers;
 pub mod purchase_history;

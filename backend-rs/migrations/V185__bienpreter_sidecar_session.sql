@@ -1,19 +1,13 @@
--- BienPrêter (crowdfunding loans) keeps its session in sidecar_session (V142), like Bricks
--- (V172): one row per member, the encrypted browser state in session_state and no stored login.
--- The two CHECKs are rebuilt from their latest definitions (V176 for the bank and the codes)
--- with BIENPRETER added; the sidecar codes test keeps them equal to SidecarBank.
-
-ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_credentials;
-ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_credentials
-    CHECK (encrypted_credentials IS NULL
-        OR bank IN ('AMEX', 'BANQUE_POPULAIRE', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM',
-                    'LINXEA'));
+-- Société Générale and BienPrêter join sidecar_session, like Linxea (V176): one row per member, encrypted
+-- sg.fr cookies in session_state and no stored credentials in this slice. Both CHECKs are rebuilt
+-- from the V176 definitions with SOCIETE_GENERALE and BIENPRETER added; the sidecar codes test keeps them equal
+-- to SidecarBank.
 
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_bank;
 ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_bank
     CHECK (bank IN ('AMEX', 'AMUNDI', 'BANQUE_POPULAIRE', 'BIENPRETER', 'BNP', 'BOURSE_DIRECT', 'BOURSO',
                     'BRICKS', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM', 'FORTUNEO', 'LINXEA',
-                    'NATIXIS', 'PREMIERE_BRIQUE', 'SOFIDY', 'TRADE_REPUBLIC'));
+                    'NATIXIS', 'PREMIERE_BRIQUE', 'SOCIETE_GENERALE', 'SOFIDY',, 'TRADE_REPUBLIC'));
 
 -- The codes each bank may store; the sidecar codes test keeps them equal to SidecarBank.
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_last_sync_error;
@@ -102,6 +96,12 @@ ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_last_sync_error
             'RATE_LIMITED', 'INVALID_SESSION_STATE', 'PORTFOLIO_INCOMPLETE',
             'UPSTREAM_FORMAT_CHANGED', 'UPSTREAM_UNAVAILABLE', 'INVALID_DATA',
             'INTERNAL_ERROR'))
+        OR (bank = 'SOCIETE_GENERALE' AND last_sync_error IN (
+            'SESSION_EXPIRED', 'INVALID_SESSION_STATE', 'INVALID_CREDENTIALS',
+            'KEYPAD_CHANGED', 'MFA_TYPE_UNSUPPORTED', 'APP_VALIDATION_TIMEOUT',
+            'APP_VALIDATION_CANCELLED', 'AUTH_ATTEMPT_EXPIRED', 'RATE_LIMITED',
+            'ACTION_REQUIRED', 'PORTFOLIO_INCOMPLETE', 'UPSTREAM_FORMAT_CHANGED',
+            'INVALID_DATA', 'UPSTREAM_UNAVAILABLE', 'INTERNAL_ERROR'))
         OR (bank = 'SOFIDY' AND last_sync_error IN (
             'INVALID_CREDENTIALS', 'MFA_INVALID', 'FIRST_VISIT_PENDING',
             'EMAIL_UNREACHABLE', 'ACCOUNT_INACTIVE', 'RATE_LIMITED',

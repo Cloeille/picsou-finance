@@ -177,4 +177,5 @@
 177	181	points a source gave	SQL	V181__points_a_source_gave.sql	959733244	t
 178	182	account cash history	SQL	V182__account_cash_history.sql	-1836935993	t
 179	183	price split	SQL	V183__price_split.sql	-1899356211	t
-180	184	bienpreter sidecar session	SQL	V184__bienpreter_sidecar_session.sql	1069803194	t
+180	184	sg sidecar session	SQL	V184__sg_sidecar_session.sql	93463708	t
+181	185	bienpreter sidecar session	SQL	V185__bienpreter_sidecar_session.sql	-697328822	t
