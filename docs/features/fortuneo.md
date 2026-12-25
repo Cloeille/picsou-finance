@@ -367,10 +367,12 @@ which never came from them, does not change.
 | several | outside, each order within 3/2 of it | stored prices divided by the median |
 | several | outside, one order further | days left out |
 
-An order "further" counts when it is the first or the last of the holding: a
-basis that changed while the line was held leaves the orders of before on one
-side. Between two orders that agree, it is one price that is off, and it is
-ignored. A day left out is a day the replay does not draw: its orders contradict
+With an even count whose two middle ratios are not both within 0.8 and 1.25, 3/2
+is the limit whatever their mean; when no order is further and the mean is within
+0.8 and 1.25, the stored prices stay. An order "further" counts when it is the
+first or the last of the holding: a basis that changed while the line was held
+leaves the orders of before on one side. Between two orders that agree, it is one
+price that is off, and it is ignored. A day left out is a day the replay does not draw: its orders contradict
 each other, most likely a split in the middle of the holding. A figure an earlier
 reconstruction drew on such a day stays, even through a rebuild, and the day is not
 listed among those a line without a price keeps undrawn

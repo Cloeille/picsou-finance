@@ -199,7 +199,9 @@ fn basis(ratios: &[Decimal]) -> Option<Basis> {
         1 => (!within(median, Decimal::ONE, AGREE)).then_some(Basis::Ratio(median)),
         _ if same => apart(BREAK).then_some(Basis::Unknown),
         _ if apart(AGREE) => Some(Basis::Unknown),
-        _ => Some(Basis::Ratio(median)),
+        // The two in the middle may agree around the same price without both being within [`SAME`]
+        // of it (1 and 1.4): the median still changes nothing, as for an odd count.
+        _ => (!within(median, Decimal::ONE, SAME)).then_some(Basis::Ratio(median)),
     }
 }
 
@@ -335,6 +337,18 @@ mod tests {
             judged(&orders, &stored),
             [period("2020-01-06", "2020-03-02", Basis::Ratio(d("6.5")))]
         );
+    }
+
+    #[test]
+    fn an_even_number_of_orders_whose_median_is_the_same_price_changes_nothing() {
+        // Bought at a 30 % discount (an employee offer), sold at the price of the day: the
+        // stored prices are the right ones, and dividing them by 1.21 would be wrong on every day.
+        let orders = [
+            buy("2020-01-06", "10", "70"),
+            sell("2020-03-02", "10", "100"),
+        ];
+        let stored = [("2020-01-06", "100"), ("2020-03-02", "100")];
+        assert_eq!(judged(&orders, &stored), []);
     }
 
     #[test]
