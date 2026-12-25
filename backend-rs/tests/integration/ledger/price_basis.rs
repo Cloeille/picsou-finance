@@ -16,7 +16,7 @@ use super::reconstruct::{
 use TransactionType::{Buy, Sell};
 
 /// A synced PEA worth `balance` today.
-async fn pea(app: &TestApp, member: i64, balance: &str) -> Account {
+pub(super) async fn pea(app: &TestApp, member: i64, balance: &str) -> Account {
     let account = synced_account(member, "PEA", AccountType::Pea, "EUR");
     let pea = insert_account(app, &account).await;
     anchor(app, pea.id, today(), balance).await;
@@ -24,7 +24,7 @@ async fn pea(app: &TestApp, member: i64, balance: &str) -> Account {
 }
 
 /// The stored prices of `ticker`, one per day: the first `first` days ago, the last yesterday.
-async fn stored(app: &TestApp, ticker: &str, first: u64, prices: &[&str]) {
+pub(super) async fn stored(app: &TestApp, ticker: &str, first: u64, prices: &[&str]) {
     assert_eq!(prices.len() as u64, first);
     for (day, eur) in (1..=first).rev().zip(prices) {
         price(app, ticker, days_ago(day), eur).await;
@@ -33,7 +33,7 @@ async fn stored(app: &TestApp, ticker: &str, first: u64, prices: &[&str]) {
 
 /// 10 KEPT bought at 80 `first` days ago, still held and worth 80 every day: the 800 of the
 /// account today.
-async fn kept_line(app: &TestApp, pea: &Account, first: u64) {
+pub(super) async fn kept_line(app: &TestApp, pea: &Account, first: u64) {
     stored(app, "KEPT", first, &vec!["80"; first as usize]).await;
     trade(app, pea.id, days_ago(first), Buy, "KEPT", "10", "80").await;
     hold_today(app, pea.id, "KEPT", "10").await;
@@ -58,7 +58,7 @@ async fn history(app: &TestApp, pea: &Account, balance: &str) -> Vec<(u64, Decim
     drawn(app, pea).await
 }
 
-async fn drawn(app: &TestApp, pea: &Account) -> Vec<(u64, Decimal, Decimal)> {
+pub(super) async fn drawn(app: &TestApp, pea: &Account) -> Vec<(u64, Decimal, Decimal)> {
     let ago = |date: &str| (0..30).find(|n| days_ago(*n).to_string() == date).unwrap();
     snapshots_of(app, pea.id)
         .await

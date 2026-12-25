@@ -7,6 +7,7 @@
 
 use super::catch_up::DAILY_BANK_SYNC;
 use crate::AppState;
+use crate::ledger::reconstruct::correct_drawn_history;
 use crate::market::runners::{
     SqlAppSettings, isin_ticker_repair, link_manual_holding_isins, price_backfill,
     price_fx_cleanup, rewrite_isin_history, schedule_isin_share_profile_recheck,
@@ -57,8 +58,12 @@ pub async fn on_startup_sync(state: &AppState) -> anyhow::Result<()> {
 /// 2. `market::runners::link_manual_holding_isins` — manual lines take their ticker's known ISIN
 ///    (#703), BEFORE `price_backfill` so their history is fetched by ISIN.
 /// 3. `market::runners::price_backfill` (lowest precedence) — 12-month price history gap fill.
-/// 4. `market::runners::rewrite_isin_history` — AFTER the backfill, which records the ISIN daily
-///    history it reads: past snapshots valued through a wrong ticker are corrected (#705).
+/// 4. `ledger::reconstruct::correct_drawn_history` — once per instance, past days drawn before
+///    #1651 at restated prices. AFTER the backfill, which may bring the stored price of an order's
+///    day, and BEFORE the rewrite below: it recognises the days as they were drawn, by ticker.
+/// 5. `market::runners::rewrite_isin_history` — AFTER the backfill, which records the ISIN daily
+///    history it reads: past snapshots valued through a wrong ticker are corrected (#705). It
+///    compares a day with its cost, which a holding drawn at restated prices would mislead.
 ///
 /// Every step logs and continues on error so a maintenance pass never fails the server.
 pub async fn run_background_maintenance(state: &AppState) {
@@ -71,6 +76,9 @@ pub async fn run_background_maintenance(state: &AppState) {
     }
     if let Err(e) = price_backfill(state).await {
         tracing::error!("Price backfill failed: {e}");
+    }
+    if let Err(e) = correct_drawn_history(state).await {
+        tracing::error!("Correcting the history of holdings sold since failed: {e}");
     }
     if let Err(e) = rewrite_isin_history(state, &settings).await {
         tracing::error!("Rewriting history valued through a wrong ticker failed: {e}");
