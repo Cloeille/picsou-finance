@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
 import { useAppStore } from '@/stores/app-store'
@@ -77,6 +78,13 @@ function rowFor(ticker: string) {
   if (!row) throw new Error(`no row for ${ticker}`)
   return within(row)
 }
+
+it('does not present an undated saved price as live after a recent sync', () => {
+  const saved = { ...BTC, priceStale: true, priceAsOf: null, priceUpdatedAt: new Date().toISOString() }
+  render(<TooltipProvider><HoldingsTable holdings={[saved]} /></TooltipProvider>)
+  expect(screen.getByLabelText('accounts.lastImportedPrice')).toBeInTheDocument()
+  expect(screen.queryByLabelText('accounts.priceLive')).not.toBeInTheDocument()
+})
 
 describe('HoldingsTable unlisted line', () => {
   it('prints its name and never its internal code', () => {

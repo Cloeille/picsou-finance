@@ -234,10 +234,12 @@ function PositionRow({ line, onOpen, loanGainPercent }: {
         <span className="flex flex-col gap-0.5">
           <span data-position-what>{what}</span>
           {/* Only a price that is not today's is worth a line: a live one needs none. */}
-          {line.priceStale && line.priceAsOf && (
+          {line.priceStale && (
             <span className={cn('flex items-center gap-1 text-xs', FRESHNESS_TEXT_CLASS.stale)}>
               <Warning className="size-3.5 shrink-0" aria-hidden />
-              {t('accounts.positions.priceFrom', { date: formatDate(line.priceAsOf) })}
+              {line.priceAsOf
+                ? t('accounts.positions.priceFrom', { date: formatDate(line.priceAsOf) })
+                : t('accounts.lastImportedPrice')}
             </span>
           )}
         </span>

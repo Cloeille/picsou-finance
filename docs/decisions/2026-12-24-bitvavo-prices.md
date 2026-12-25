@@ -50,8 +50,10 @@ An earlier request rechecks them under the session lock before writing its resul
 or changing the connection status.
 When a quote expires, the last successful import remains visible until pricing
 recovers or the asset leaves the wallet. A daily refresh cannot bypass that
-check and record a partial balance. The allocation by tier uses the same saved
-prices as the preserved total. The intraday chart can still show the last synced
+check and record a partial balance. Allocation, holdings, product positions and
+the account export use the same saved prices as the preserved total. A registry
+price saved without a date stays marked as stale. It cannot seed a new quote.
+The intraday chart can still show the last synced
 value of a line when its hourly series is empty. A line with no value contributes
 no cost at that hour. No schema or account key changes.
 

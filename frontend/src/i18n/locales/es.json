@@ -306,6 +306,7 @@
     "quantityCoins": "Monedas",
     "assetNamePlaceholder": "Ej.: iShares Core MSCI World",
     "priceLive": "Precio en directo",
+    "lastImportedPrice": "Último precio importado",
     "priceStale": "Precio actualizado {{time}}",
     "priceAsOf": "Precio del {{date}} — el proveedor de precios no respondió",
     "syncedSince": "Sincronizado {{time}}",

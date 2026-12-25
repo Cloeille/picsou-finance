@@ -86,8 +86,10 @@ During a price outage, Picsou can reuse this account's last Bitvavo unit price f
 to seven days. It keeps the original quote date and applies the price to the new quantity.
 If an asset is still held and had a price but no usable quote remains, the sync fails
 before changing balances, positions or daily history. A sale still removes the position.
-The daily job also skips that day. Both the dashboard total and the allocation by tier
-use the last complete import. On the 24-hour chart, a missing hourly price uses the
+The daily job also skips that day. The dashboard total, allocation by tier, holdings,
+product breakdown and account export use the last complete import. If the saved price
+has no quote date, the interface labels it as the last imported price.
+On the 24-hour chart, a missing hourly price uses the
 saved line value, including reserved euros. Actual hourly prices take priority. Each
 point includes the cost of a position only when it also includes that position's value.
 See the [Bitvavo pricing decision](../decisions/2026-12-24-bitvavo-prices.md).

@@ -205,7 +205,11 @@ export function HoldingsTable({
       align: 'end' as const,
       renderCell: ({ h }: Row) => (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <PriceFreshnessDot priceUpdatedAt={h.priceUpdatedAt} staleAsOf={h.priceStale ? h.priceAsOf : null} />
+          <PriceFreshnessDot
+            priceUpdatedAt={h.priceUpdatedAt}
+            stale={h.priceStale}
+            staleAsOf={h.priceStale ? h.priceAsOf : null}
+          />
           {h.currentPrice != null
             ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices} />
             : '—'}

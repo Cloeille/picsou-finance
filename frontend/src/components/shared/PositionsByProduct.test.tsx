@@ -82,6 +82,13 @@ describe('PositionsByProduct', () => {
     expect(sectionFor('SPOT').getByText('+25.0%')).toBeInTheDocument()
   })
 
+  it('identifies an imported staking price without guessing its date', () => {
+    const saved = { ...POSITIONS[1], priceStale: true, priceAsOf: null }
+    render(<TooltipProvider><PositionsByProduct positions={[saved]} /></TooltipProvider>)
+    expect(screen.getByLabelText('accounts.lastImportedPrice')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/accounts\.priceAsOf/)).not.toBeInTheDocument()
+  })
+
   it('names the recorded price’s own day, in a time zone behind UTC', () => {
     // `priceAsOf` is a LocalDate. Parsed as an instant it lands on UTC midnight, so anywhere west
     // of UTC the marker announced the day before the price was actually recorded — a figure the

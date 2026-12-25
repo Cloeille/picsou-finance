@@ -306,6 +306,7 @@
     "quantityCoins": "Münzen",
     "assetNamePlaceholder": "z. B. iShares Core MSCI World",
     "priceLive": "Live-Kurs",
+    "lastImportedPrice": "Zuletzt importierter Kurs",
     "priceStale": "Kurs aktualisiert {{time}}",
     "priceAsOf": "Kurs vom {{date}} — der Kursanbieter hat nicht geantwortet",
     "syncedSince": "Synchronisiert {{time}}",

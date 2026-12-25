@@ -158,7 +158,11 @@ export function PositionsByProduct({ positions }: PositionsByProductProps) {
       renderCell: ({ p }: Row) => (p.currentPriceEur != null
         ? (
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <PriceFreshnessDot priceUpdatedAt={null} staleAsOf={p.priceStale ? p.priceAsOf : null} />
+            <PriceFreshnessDot
+              priceUpdatedAt={null}
+              stale={p.priceStale}
+              staleAsOf={p.priceStale ? p.priceAsOf : null}
+            />
             <CurrencyDisplay value={p.currentPriceEur} />
           </span>
         )

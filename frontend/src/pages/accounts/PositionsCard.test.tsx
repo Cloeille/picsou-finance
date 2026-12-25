@@ -244,6 +244,12 @@ describe('PositionsCard', () => {
     expect(screen.queryByTestId('loan-sheet')).not.toBeInTheDocument()
   })
 
+  it('marks an undated imported price in the portfolio', () => {
+    setPortfolio([{ ...holding, priceStale: true, priceAsOf: null }])
+    render(<PositionsCard accountIds={ids(1)} />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('accounts.lastImportedPrice')
+  })
+
   it("flags a price that is not today's with its date, and says nothing of a live one", () => {
     setPortfolio([{ ...holding, id: 'stale', name: 'Stale fund', priceAsOf: '2026-08-18', priceStale: true }, holding])
 
