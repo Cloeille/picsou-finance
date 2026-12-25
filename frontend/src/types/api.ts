@@ -422,6 +422,8 @@ export interface Account {
   providerLocked?: boolean
   /** Only the source can remove holdings. Omitted when false. */
   holdingDeletionLocked?: boolean
+  /** The connector requires crypto-only quotes even when the member changes the account type. */
+  cryptoPricesOnly?: boolean
 }
 
 /**
