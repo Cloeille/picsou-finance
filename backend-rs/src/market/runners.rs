@@ -476,9 +476,11 @@ async fn apply_repair(
     );
 
     let affected_accounts = accounts::find_by_ids(&mut tx, &account_ids).await?;
+    // A manually entered trade can belong to a synced account. Repair its ticker,
+    // but only manual accounts derive their positions from the transaction ledger.
     let investment_ids: Vec<i64> = affected_accounts
         .iter()
-        .filter(|a| a.account_type.is_investment())
+        .filter(|a| a.is_manual && a.account_type.is_investment())
         .map(|a| a.id)
         .collect();
 
@@ -487,7 +489,7 @@ async fn apply_repair(
     // account, and resolved to a ticker other than itself.
     let held_as_security = affected_accounts
         .iter()
-        .any(|a| a.account_type.is_investment() && a.account_type != AccountType::Crypto);
+        .any(|a| a.account_type.is_investment() && !a.uses_crypto_prices());
     if let Some(isin) = crate::ledger::instrument::normalize_isin(isin)
         .filter(|i| !i.starts_with("XF000") && *i != resolved.ticker.to_uppercase())
         && held_as_security
