@@ -51,6 +51,9 @@ Employee savings (`cmes-auth`) has a separate session and still uses
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
   names accept straight and typographic apostrophes, including `&rsquor;`. Grouped balances
   accept named spaces such as `&numsp;`, `&NonBreakingSpace;` and `&hairsp;`.
+  Thousands must use consistent groups of three separated by spaces or dots. A comma
+  introduces one or two decimal places. An ambiguous balance such as `12.34 EUR`
+  rejects the entire listing before any account or history is changed.
   The connector recognizes the exact normalized captions "Crédits" and "Épargne financière"
   and skips those tables even when their rows carry balances. Loans and investments stay
   outside the import. Neither caption counts as a current or savings table, so its presence

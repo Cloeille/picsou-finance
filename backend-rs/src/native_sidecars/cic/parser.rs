@@ -103,9 +103,19 @@ static AMOUNT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)class="[^"]*\bei_sdsf_montant\b[^"]*"[^>]*>(?P<amount>.*?)</span>"#)
         .expect("static regex")
 });
+// Check the groups before removing separators. A decimal point in a new upstream
+// format (12.34 EUR) must never turn cents into whole euros.
 static MONEY_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?P<sign>[+-]?)\s*(?P<value>\d[\d\s.]*(?:,\d+)?)\s*(?P<currency>[A-Z]{3}|€)$")
-        .expect("static regex")
+    Regex::new(
+        r"(?x)
+        ^(?P<sign>[+-]?)\s*
+        (?P<value>
+            (?:[0-9]+|[0-9]{1,3}(?:\s[0-9]{3})+|[0-9]{1,3}(?:\.[0-9]{3})+)
+            (?:,[0-9]{1,2})?
+        )
+        \s*(?P<currency>[A-Z]{3}|€)$",
+    )
+    .expect("static regex")
 });
 static GROUPED_THOUSANDS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,3}(?:\s+\d{3})+$").expect("static regex"));
@@ -763,7 +773,7 @@ fn has_account_data(fragment: &str, contract: bool) -> bool {
 // ─── Public parser API ──────────────────────────────────────────────────────
 
 pub fn parse_amount(raw: &str) -> Result<Decimal, AccountsFormatError> {
-    let normalized = text_of(raw).replace(['\u{00A0}', '\u{202F}'], " ");
+    let normalized = text_of(raw);
     let cap = MONEY_RE
         .captures(&normalized)
         .ok_or(AccountsFormatError::UnreadableBalance)?;
@@ -771,14 +781,9 @@ pub fn parse_amount(raw: &str) -> Result<Decimal, AccountsFormatError> {
     if currency != "EUR" && currency != "€" {
         return Err(AccountsFormatError::ForeignCurrency);
     }
-    let digits: String = cap["value"]
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '.')
-        .map(|c| if c == ',' { '.' } else { c })
-        .collect();
-    let value: Decimal = digits
-        .parse()
-        .map_err(|_| AccountsFormatError::UnreadableBalance)?;
+    let digits = cap["value"].replace([' ', '.'], "").replace(',', ".");
+    let value =
+        Decimal::from_str_exact(&digits).map_err(|_| AccountsFormatError::UnreadableBalance)?;
     Ok(if &cap["sign"] == "-" { -value } else { value })
 }
 

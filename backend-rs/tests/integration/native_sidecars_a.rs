@@ -2141,6 +2141,37 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
 }
 
 #[test]
+fn cic_requires_consistent_thousands_groups_before_importing_any_balance() {
+    for (raw, expected) in [
+        ("+1.234,56 EUR", "1234.56"),
+        ("- 1.234.567,89 €", "-1234567.89"),
+        ("1&nbsp;234&#8239;567,8 EUR", "1234567.8"),
+        ("1234567 EUR", "1234567"),
+    ] {
+        assert_eq!(parser::parse_amount(raw).unwrap(), d(expected), "{raw}");
+    }
+    let page = cic_accounts_page();
+    for invalid in [
+        "12.34 EUR",
+        "0.05 €",
+        "1..000 EUR",
+        "1 2 EUR",
+        "1 23 456 EUR",
+        "1234.000,00 EUR",
+        "1.234 567,89 EUR",
+        "1,234 EUR",
+    ] {
+        // A bad amount in the last row must also reject the earlier, valid accounts.
+        let broken = page.replace("+3&nbsp;100,50 EUR", invalid);
+        assert_eq!(
+            parser::parse_accounts_listing(&broken),
+            Err(AccountsFormatError::UnreadableBalance),
+            "{invalid}",
+        );
+    }
+}
+
+#[test]
 fn cic_named_spaces_and_apostrophes_preserve_the_account_listing() {
     let page = cic_accounts_page();
     let expected = parser::parse_accounts_listing(&page).unwrap();
