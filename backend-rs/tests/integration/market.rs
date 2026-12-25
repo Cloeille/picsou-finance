@@ -9,5 +9,6 @@ mod isin_prices;
 mod justetf;
 mod nasdaq;
 mod openfigi;
+mod page_prices;
 mod prices;
 mod runners;

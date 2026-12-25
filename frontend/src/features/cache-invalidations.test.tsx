@@ -233,4 +233,11 @@ describe('cache invalidations across feature mutations', () => {
       expect.arrayContaining([['price-history'], ['security-insight'], ['dividends'], ['analysis']]),
     )
   })
+
+  it('a price alias refreshes the curves of the history it rebuilt', async () => {
+    const { spy, wrapper } = createHarness()
+    const { result } = renderHook(() => useSetPriceAlias(), { wrapper })
+    await result.current.mutateAsync({ accountId: 1, ticker: 'L', target: null })
+    expect(invalidatedKeys(spy)).toEqual(expect.arrayContaining([['accounts'], ['history'], ['pnl'], ['goals']]))
+  })
 })
