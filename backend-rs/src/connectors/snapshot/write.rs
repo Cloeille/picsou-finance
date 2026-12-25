@@ -2,10 +2,13 @@
 //! positions replaced and the day's balance point, through `sidecar::portfolio` as the built-in
 //! connectors do. The caller's transaction makes it all or nothing.
 
-use chrono::{DateTime, Utc};
+use std::collections::HashSet;
+
+use chrono::{DateTime, Days, Utc};
 use serde::Serialize;
 
 use super::model::SnapshotHolding;
+use super::operations::{self, OperationsWritten};
 use super::source::Target;
 use super::validate::{Checked, CheckedAccount, Refusal};
 use crate::AppState;
@@ -13,7 +16,9 @@ use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
 use crate::connectors::sidecar::{JobError, JobResult};
 use crate::db::DbHandle;
 use crate::error::AppError;
+use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::model::{Account, HoldingDraft};
+use crate::ledger::paypal;
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{accounts, holdings, members};
@@ -43,6 +48,9 @@ pub struct Written {
     /// Its id in Picsou, unless the member deleted it.
     pub account_id: Option<i64>,
     pub status: Outcome,
+    /// What became of its operations, when the snapshot carried some and the account was
+    /// written.
+    pub transactions: Option<OperationsWritten>,
 }
 
 /// Writes every account of the snapshot inside the caller's transaction, in the document's
@@ -56,9 +64,44 @@ pub async fn write(
     synced_at: DateTime<Utc>,
 ) -> JobResult<Vec<Written>> {
     members::lock_or_throw(&mut *conn, target.member_id).await?;
+    // The member's rules and categories, read once, when an account brings operations.
+    let carries_operations =
+        |checked: &CheckedAccount<'_>| checked.account().transactions.is_some();
+    let categorization = if snapshot.accounts().iter().any(carries_operations) {
+        let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;
+        let now = state.clock.now();
+        Some(categorize::load_context_on(&mut *conn, knowledge_base, target.member_id, now).await?)
+    } else {
+        None
+    };
     let mut written = Vec::with_capacity(snapshot.accounts().len());
     for checked in snapshot.accounts() {
-        written.push(write_account(state, conn, target, checked, synced_at).await?);
+        let ctx = categorization.as_ref();
+        written.push(write_account(state, conn, target, checked, ctx, synced_at).await?);
+    }
+    // The pass that follows an import reads recent and new rows alone. Once every account is written,
+    // this one leaves out the rows a PayPal account carries too since a correction, and gives back
+    // the redated ones alone. A row a few days before a corrected one may be the copy it hid.
+    let operations = || {
+        written
+            .iter()
+            .filter_map(|account| account.transactions.as_ref())
+    };
+    let corrected_from = operations()
+        .filter_map(|written| written.corrected_from)
+        .min();
+    let redated: HashSet<i64> = operations()
+        .flat_map(|written| written.redated.iter().copied())
+        .collect();
+    if let Some(day) = corrected_from {
+        paypal::leave_paypal_copies_out_of_budget(
+            &mut *conn,
+            target.member_id,
+            day - Days::new(paypal::MAX_DAY_GAP),
+            state.clock.today(),
+            |row| redated.contains(&row.id),
+        )
+        .await?;
     }
     Ok(written)
 }
@@ -104,6 +147,7 @@ async fn write_account(
     conn: &mut DbHandle<'_>,
     target: Target<'_>,
     checked: &CheckedAccount<'_>,
+    categorization: Option<&CategorizationContext>,
     synced_at: DateTime<Utc>,
 ) -> JobResult<Written> {
     let account = checked.account();
@@ -116,6 +160,7 @@ async fn write_account(
                 id: account.id.clone(),
                 account_id: Some(stored.id),
                 status: Outcome::SkippedManual,
+                transactions: None,
             });
         }
         // A new balance beside the positions of an earlier snapshot would show a wrong total.
@@ -168,6 +213,12 @@ async fn write_account(
         known.opened_at = Some(opened);
         *known = accounts::update(&mut *conn, known, state.clock.now()).await?;
     }
+    let transactions = match (&saved, &account.transactions, categorization) {
+        (Some(saved), Some(operations), Some(ctx)) => {
+            Some(operations::write(conn, target, saved, operations, ctx, state.clock.now()).await?)
+        }
+        _ => None,
+    };
     Ok(Written {
         id: account.id.clone(),
         account_id: saved.as_ref().map(|saved| saved.id),
@@ -176,6 +227,7 @@ async fn write_account(
             (Some(_), Some(_)) => Outcome::Updated,
             (Some(_), None) => Outcome::Created,
         },
+        transactions,
     })
 }
 

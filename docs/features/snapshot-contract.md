@@ -35,7 +35,14 @@ writes it is the [push hook](snapshot-hook.md).
       ]
     },
     { "id": "wallet", "name": "My Club wallet", "type": "CHECKING", "currency": "EUR",
-      "balance": "320.50" }
+      "balance": "320.50",
+      "transactions": [
+        { "externalId": "op-98211", "date": "2026-11-03", "description": "Top-up by transfer",
+          "amount": "5000.00", "type": "TRANSFER" },
+        { "externalId": "op-98240", "date": "2026-11-04",
+          "description": "Subscription Northwind Energy", "amount": "-5000.00",
+          "type": "INVESTMENT" }
+      ] }
   ]
 }
 ```
@@ -62,6 +69,7 @@ own `currency`. A field the table does not list is refused.
 | account `cash` | optional | uninvested cash, only with `holdings` and on a type that holds positions |
 | account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
 | account `holdings[]` | see below | at most 2,000 |
+| account `transactions[]` | optional | its operations, see [Operations](#operations) |
 | holding `id` | required | stable, unique in the account, same form as an account id |
 | holding `name` | required | at most 255 characters |
 | holding `isin`, `ticker` | optional | each instrument once per account; `ticker` is required on a `CRYPTO` account, which is priced by ticker alone |
@@ -76,6 +84,53 @@ nothing any more and empties it. Absent says the snapshot carries no positions f
 it is then written with its balance alone, and refused if positions are stored for it, since a
 new balance beside old positions would show a wrong total.
 
+### Operations
+
+`transactions` is read on `CHECKING` and `SAVINGS` accounts and on the regulated savings books
+(`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`): the posted operations of the cash a
+source holds (at most 5,000 an account). Absent says the snapshot carries none; a snapshot never
+removes an operation.
+
+| Field | | Notes |
+|---|---|---|
+| `externalId` | required | the source's own id, stable: 1 to 96 printable ASCII characters without spaces, unique in the account |
+| `date` | required | 1900 to 2100 |
+| `description` | required | at most 255 characters |
+| `amount` | required | signed and not zero: money leaving the account is negative, whatever the type |
+| `type` | required | one of the seven below |
+| `counterparty` | optional | at most 255 characters |
+
+| `type` | What it is | How it counts |
+|---|---|---|
+| `TRANSFER` | money moving between two accounts of the member | filed as an internal transfer, and paired with its other leg when that account is known |
+| `INVESTMENT` | cash going to, or coming back from, a position of the same source: a subscription, the capital of a loan | filed as an internal transfer, out of the budget, never paired: no account has the other leg |
+| `INTEREST`, `DIVIDEND` | what a position paid | capital income |
+| `TAX` | a withholding | a tax, counted as spending |
+| `FEE` | what the source charges | a fee; the member's rules file it |
+| `OTHER` | anything else | the member's rules decide |
+
+The type is required so that `OTHER` is a choice, not an omission. `TAX`, `FEE` and `INTEREST`
+take either sign: a refund or a cancellation is the same type with the other sign. A repayment
+that mixes capital and interest is two operations, each with its own `externalId`:
+
+```json
+{ "externalId": "rep-41-capital", "date": "2026-12-01", "description": "Repayment Villa des Pins (capital)",
+  "amount": "200.00", "type": "INVESTMENT" },
+{ "externalId": "rep-41-interest", "date": "2026-12-01", "description": "Repayment Villa des Pins (interest)",
+  "amount": "52.50", "type": "INTEREST" }
+```
+
+The source knows the split; a receiver does not guess it. `BUY` and `SELL` are reserved and
+refused: a trade will come with its quantity, price, fees and instrument together.
+
+An operation is known by its `externalId`. Sent again as it was, nothing changes. Sent again
+with another date, amount, description, counterparty or type, it is corrected in place: the
+source is the authority on its own operation, and it is never booked twice (a
+`counterparty` left out keeps the one stored). What the member set
+by hand stays (a category, a merchant), and an operation a peer loan is built on keeps its
+figures. A write says what it did with each account's operations: `created`, `updated`,
+`unchanged`, `skippedLinked`.
+
 ### Another currency
 
 An account that is a balance alone may be in another currency than the euro: a pocket in
@@ -86,10 +141,14 @@ by a built-in connector, and the day's point on its curve is its worth in euros 
 rate. When no rate is known, the balance is saved and no point is drawn: the next snapshot, or
 the daily job, draws it.
 
-Everything else a snapshot writes is stored in euros, and this version converts none of it:
-in another currency than the euro, an account whose type holds positions is refused on
-`currency` (422). A source that reads such an account converts it itself and sends it in `EUR`,
-or sends its balance alone under a type that holds none (`OTHER`).
+Everything else a snapshot writes is stored in euros, and this version converts none of it.
+In another currency than the euro:
+
+- an account whose type holds positions is refused on `currency` (422);
+- `transactions` is refused by its name (422).
+
+A source that reads such an account converts it itself and sends it in `EUR`, or sends its
+balance alone under a type that holds none (`OTHER`).
 
 ### The checks
 
@@ -158,6 +217,7 @@ The mention is lifted by a release's changelog. From that release on the rules o
 - `backend-rs/src/connectors/snapshot/validate.rs`: the rules on the document alone.
 - `backend-rs/src/connectors/snapshot/source.rs`: `ExternalSource` and `Target`, whose accounts
   a snapshot may write.
+- `backend-rs/src/connectors/snapshot/operations.rs`: the write of an account's operations.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 
@@ -174,11 +234,24 @@ The mention is lifted by a release's changelog. From that release on the rules o
 
 ## Gotchas / Pitfalls
 
-- `transactions` and `loans` are sections the contract names but this version does not read:
-  sending one is refused, never dropped in silence.
+- `loans` is a section the contract names but this version does not read: sending it is
+  refused, never dropped in silence.
+- When a corrected operation was one leg of an internal transfer, its other leg, on another
+  account, goes back to the member's rules, and pairing runs again, over the last 90 days and
+  what the snapshot booked; older, the two legs wait for a recategorization. With no single candidate for
+  that other leg (none, several of the same amount within three days, or another transfer that
+  close to it that may be its pair), nothing is changed and
+  a warning is logged: the member files the row left as a transfer by hand. The same goes for a leg
+  that changed while the snapshot was freeing it, and for a row entered by hand. A leg its own source
+  sent as a `TRANSFER` stays one.
+- No past day of an account's balance curve is drawn from its operations, whatever its `provider`
+  label (`no_sweep_draws_the_past_of_a_pushed_account`): the balance a
+  snapshot states makes the day's point, and correcting an operation rewrites no earlier point.
 - A currency Picsou finds no rate for leaves the account without a point on its curve, and its
   balance counts unconverted in the totals until a rate is known, as for any account in that
   currency.
+- The way an operation was paid (card, direct debit, cheque) is not in this version; it is
+  another dimension than the type, and can come as an optional field.
 - The list of built-in names (`BUILT_IN_NAMES`) is kept by hand; a unit test fails when a
   sidecar bank or a valuation list names a provider it lacks.
 - A `ticker` is trusted as a market symbol: a made-up one that happens to be quoted would be
@@ -198,13 +271,30 @@ Unit tests, in the files they test:
   unlisted position (its own, stable, never shared with another account).
 - `connectors/snapshot/source.rs`: the prefix of an external source, and the names it cannot take.
 
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
+- `operations_are_booked_once_and_each_type_counts_as_it_says`.
+- `an_operation_sent_again_with_other_figures_is_corrected_in_place`: a category chosen by hand
+  stays, an automatic one follows the type.
+- `a_category_filed_by_hand_while_a_snapshot_corrects_the_row_is_kept`: the member files a row
+  the snapshot has already read.
+- `an_operation_a_peer_loan_is_built_on_keeps_its_figures`,
+  `an_operation_linked_to_a_peer_loan_while_a_snapshot_arrives_keeps_its_figures`,
+  `a_repayment_that_has_not_written_the_operation_does_not_hold_the_snapshot`.
+- `a_transfer_that_moves_frees_its_other_leg_and_pairs_again_when_it_matches`,
+  `a_leg_edited_while_a_snapshot_frees_it_keeps_the_edit`,
+  `a_leg_that_changed_while_a_snapshot_frees_it_is_left_alone`,
+  `a_corrected_transfer_leaves_the_leg_of_another_row_of_its_account_alone`,
+  `a_corrected_transfer_leaves_a_hand_entered_row_as_the_member_filed_it`.
+- `an_old_copy_of_a_paypal_purchase_stays_out_of_the_budget_when_its_amount_is_corrected`.
+- `operations_need_their_own_scope`, `an_operation_outside_the_contract_names_its_field`.
+
 Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
 - `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
   follows when the source gives it in euros again.
 - `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
 - `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
-- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, and a code that
-  is no currency.
+- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, and
+  a code that is no currency.
 
 ## Links
 

@@ -45,6 +45,23 @@ pub async fn lock_by_id_and_account<'e>(
     .await
 }
 
+/// [`lock_by_id_and_account`] for a sync that corrects the row while it holds the member's. Not FOR
+/// UPDATE: a repayment being linked holds the row's key share, and may still wait for the member.
+pub async fn lock_to_correct<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR NO KEY UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// Those of the rows no member filed by hand, as they are now, locked until the transaction ends:
 /// what an automatic pass may still file. [`update`] writes the whole row, and a sync may have corrected
 /// it since the pass read it: the pass writes this version, or checks that the row is still the same.

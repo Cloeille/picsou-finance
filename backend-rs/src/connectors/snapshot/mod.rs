@@ -8,11 +8,15 @@
 //! the same document through the same [`validate`] and [`write`].
 
 pub mod model;
+pub mod operations;
 pub mod source;
 pub mod validate;
 pub mod write;
 
-pub use model::{Amount, Snapshot, SnapshotAccount, SnapshotHolding};
+pub use model::{
+    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction,
+};
+pub use operations::OperationsWritten;
 pub use source::{ExternalSource, Target};
 pub use validate::{Checked, CheckedAccount, Refusal, validate};
 pub use write::{Outcome, Written, rate_needs, write};

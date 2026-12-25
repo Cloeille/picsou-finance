@@ -4048,6 +4048,23 @@ async fn the_sweeps_follow_the_allow_list_by_id_prefix_and_provider_never_by_lab
     }
 }
 
+/// The past of a pushed account (#1264) is its source's.
+#[tokio::test]
+async fn no_sweep_draws_the_past_of_a_pushed_account() {
+    let (app, member) = app().await;
+    let mut draft = synced_account(member, "My Club wallet", AccountType::Checking, "EUR");
+    draft.external_account_id = Some("ext_my-club_wallet".to_owned());
+    let account = insert_account(&app, &draft).await;
+    anchor(&app, account.id, today(), "100").await;
+    book_synced(&app, account.id, days_ago(2), "-10", "EUR").await;
+
+    let swept = reconstruct_member_accounts(&app.state, member).await;
+    assert_eq!(swept.unwrap(), 0);
+    let asked = reconstruct_accounts(&app.state, member, &[account.id]).await;
+    assert_eq!(asked.unwrap(), 0);
+    assert_eq!(snapshots_of(&app, account.id).await.len(), 1);
+}
+
 #[tokio::test]
 async fn reconstruct_accounts_scopes_to_requested_ids_and_owner_only() {
     let (app, alice) = app().await;

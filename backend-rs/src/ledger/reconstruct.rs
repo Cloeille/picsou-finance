@@ -383,8 +383,11 @@ pub(crate) fn is_reconstructable_type(account_type: AccountType) -> bool {
         || (account_type.is_ledger() && !account_type.is_liability())
 }
 
+/// Never a pushed account: its past is what its source states.
 fn is_reconstructable_account(account: &Account) -> bool {
-    !account.is_manual && is_reconstructable_type(account.account_type)
+    !account.is_manual
+        && !super::providers::is_pushed(account)
+        && is_reconstructable_type(account.account_type)
 }
 
 /// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of

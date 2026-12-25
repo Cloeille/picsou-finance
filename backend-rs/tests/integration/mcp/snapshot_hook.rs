@@ -753,12 +753,7 @@ async fn a_field_the_contract_does_not_know_is_refused_by_name() {
             "snapshot.accounts[0].balance",
             "decimal string",
         ),
-        // Sections of the contract this version does not write are not swallowed.
-        (
-            club_with("/snapshot/accounts/1/transactions", json!([])),
-            "snapshot.accounts[1].transactions",
-            "not read",
-        ),
+        // A section of the contract this version does not write is not swallowed.
         (
             club_with(&format!("{portfolio}/loans"), json!([])),
             "snapshot.accounts[0].loans",
