@@ -889,6 +889,7 @@ export function AccountDetailPage() {
         defaultValues={editDefaultValues}
         fixedProvider={account?.providerLocked ? account.provider ?? undefined : undefined}
         canTakeOver={account?.canTakeOver}
+        allowLiabilities={!account?.cryptoPricesOnly}
         accounts={accounts}
         title={t('accounts.editAccount')}
         loading={updateAccount.isPending || updateDebt.isPending}

@@ -236,3 +236,34 @@ async fn neither_holding_delete_route_can_erase_a_bitvavo_price_or_edited_cost()
         history
     );
 }
+
+async fn reject_wallet_liability(kind: &str) {
+    let (app, client, _server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let db = &app.state.db;
+    let original = accounts::find_by_id(db, id).await.unwrap();
+    let history = snapshots::find_by_account(db, id).await.unwrap();
+    let before = holdings(&app, id).await;
+    let response = client
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name":"New label", "type":kind, "currency":"EUR", "isManual":false
+        }))
+        .send()
+        .await;
+    assert_eq!(response.status, 400, "{}", response.text());
+    assert!(response.text().contains("Bitvavo"), "{}", response.text());
+    assert_eq!(accounts::find_by_id(db, id).await.unwrap(), original);
+    assert_eq!(holdings(&app, id).await, before);
+    assert_eq!(snapshots::find_by_account(db, id).await.unwrap(), history);
+}
+
+#[tokio::test]
+async fn a_synced_bitvavo_wallet_cannot_become_a_loan() {
+    reject_wallet_liability("LOAN").await;
+}
+
+#[tokio::test]
+async fn a_synced_bitvavo_wallet_cannot_become_credit_card_debt() {
+    reject_wallet_liability("CREDIT_CARD").await;
+}

@@ -20,7 +20,7 @@ import { BankPicker } from '@/components/shared/BankPicker'
 import { ASSET_GROUP_OF, ASSET_GROUP_ORDER, assetGroupLabelKey } from '@/features/accounts/asset-groups'
 import { INSURER_ACCOUNT_TYPES } from '@/lib/provider-logos'
 import { editableAmount, getLocale, localeFromLanguage, parseAmount } from '@/lib/utils'
-import { ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
+import { ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
 
 /**
  * An amount field: the text typed, read like every amount in Picsou (a comma or a point), and
@@ -100,6 +100,8 @@ interface AccountFormProps {
   defaultValues?: Partial<AccountFormData>
   /** The bank name the server preserves on edit. A loan's lender remains independent. */
   fixedProvider?: string
+  /** An exchange wallet tracks owned assets even after a category change. */
+  allowLiabilities?: boolean
   /** True when editing a synced account the backend allows taking over by hand (#560). */
   canTakeOver?: boolean
   title?: string
@@ -138,7 +140,7 @@ const EMPTY_DEFAULTS: AccountFormData = {
   endDate: '',
 }
 
-export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, fixedProvider, canTakeOver, title, loading, error, accounts = [] }: AccountFormProps) {
+export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, fixedProvider, allowLiabilities = true, canTakeOver, title, loading, error, accounts = [] }: AccountFormProps) {
   return (
     <Dialog isOpen={open} onOpenChange={onOpenChange} width={640} padding={6} purpose="form">
       {/* Mount the form only while open so initial values come straight from props —
@@ -150,6 +152,7 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, fixed
           onSubmit={onSubmit}
           defaultValues={defaultValues}
           fixedProvider={fixedProvider}
+          allowLiabilities={allowLiabilities}
           canTakeOver={canTakeOver}
           loading={loading}
           error={error}
@@ -166,6 +169,7 @@ interface AccountFormBodyProps {
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
   fixedProvider?: string
+  allowLiabilities: boolean
   canTakeOver?: boolean
   loading?: boolean
   error?: string | null
@@ -182,7 +186,7 @@ function formValues(values: AccountFormData, locale: string): AccountFormValues 
   return out
 }
 
-function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, fixedProvider, canTakeOver, loading, error, accounts }: AccountFormBodyProps) {
+function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, fixedProvider, allowLiabilities, canTakeOver, loading, error, accounts }: AccountFormBodyProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
@@ -205,9 +209,10 @@ function AccountFormBody({ title, onOpenChange, onSubmit, defaultValues, fixedPr
   const typeOptions = useMemo<SelectorOptionType[]>(() => ASSET_GROUP_ORDER.flatMap((group) => {
     const options = ACCOUNT_TYPES
       .filter((at) => ASSET_GROUP_OF[at.value] === group)
+      .filter((at) => allowLiabilities || !LIABILITY_ACCOUNT_TYPES.includes(at.value))
       .map((at) => ({ value: at.value, label: t(at.labelKey) }))
     return options.length > 0 ? [{ type: 'section' as const, title: t(assetGroupLabelKey(group)), options }] : []
-  }), [t])
+  }), [allowLiabilities, t])
 
   // Build the currency dropdown options. Labels are resolved live via Intl.DisplayNames
   // (locale-aware, e.g. "EUR — Euro"). If the account being edited carries a code not in

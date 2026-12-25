@@ -84,7 +84,10 @@ The first available quote seeds the editable cost basis. The holdings form and t
 [MCP tool](mcp-server.md) update that cost independently of the quantity, price and quote date.
 Only a successful sync can remove a Bitvavo holding. The background ISIN repair updates
 manual trades without rebuilding imported positions. Changing a synced wallet's type or
-label keeps these protections and the crypto price source. A manual account stays editable.
+label keeps these protections and the crypto price source. A synced wallet can be
+classified as a brokerage account. Loan and credit card categories would count
+the balance as debt, so they are unavailable while the wallet is synced.
+A manual account stays editable.
 A conversion to a hand-managed account takes precedence over a waiting refresh.
 Later category changes keep it manual. Removing the connection leaves the
 converted account and its history visible.
