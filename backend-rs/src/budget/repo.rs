@@ -31,7 +31,7 @@ fn is_eur(currency: &str) -> bool {
     currency.is_empty() || currency.eq_ignore_ascii_case("EUR")
 }
 
-async fn amount_in_eur(
+pub(super) async fn amount_in_eur(
     prices: &dyn PriceRead,
     today: NaiveDate,
     amount: Decimal,
@@ -45,6 +45,26 @@ async fn amount_in_eur(
             .await
             .round_dp(2)
     }
+}
+
+/// The rows whose amount is known in euros, converted. For what gets stored: without a rate the
+/// amount would stay unconverted there after the rate is back.
+pub async fn known_in_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    rows: Vec<Transaction>,
+) -> Vec<Transaction> {
+    let mut known = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        if !is_eur(&row.native_currency) {
+            let currency = row.native_currency.trim();
+            let eur = prices.to_eur_if_known(row.amount, currency, None, today);
+            let Some(eur) = eur.await else { continue };
+            row.amount = eur.round_dp(2);
+        }
+        known.push(row);
+    }
+    known
 }
 
 /// Converts the amount of every non-EUR row to euros in place.
@@ -346,6 +366,29 @@ pub async fn save_categorization<'e>(db: impl DbExec<'e>, tx: &Transaction) -> s
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// [`save_categorization`] for a rule or the AI, unless a member filed the row by hand since it was
+/// read: their choice wins. A row without a category stays theirs to file, even flagged as filed
+/// by hand (the interest of a peer loan). false = left alone.
+pub async fn save_automatic_categorization<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+) -> sqlx::Result<bool> {
+    let saved = crate::db::query(
+        "UPDATE \"transaction\" SET merchant_label = $2, merchant_brand_id = $3, category_id = $4, \
+         ai_suggested_category_id = $5, ai_confidence = $6 \
+         WHERE id = $1 AND (category_manual = false OR category_id IS NULL)",
+    )
+    .bind(tx.id)
+    .bind(&tx.merchant_label)
+    .bind(tx.merchant_brand_id)
+    .bind(tx.category_id)
+    .bind(tx.ai_suggested_category_id)
+    .bind(tx.ai_confidence)
+    .execute(db)
+    .await?;
+    Ok(saved.rows_affected() > 0)
 }
 
 /// Categories by id, whoever owns them (a transaction's category is read through its id).

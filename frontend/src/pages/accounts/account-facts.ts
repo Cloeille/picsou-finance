@@ -30,21 +30,26 @@ export function nativeBalanceFact(
  * What came in and went out this month, the month named: a balance alone does not say whether
  * the month is going well. Neither is coloured: spending is not a loss.
  *
+ * The account's own currency always shows both ways, zero included; another one only the way it
+ * moved.
+ *
  * @param monthName the month as it reads inside a sentence ("décembre")
- * @param currency the account's own currency, which its transactions are in
  */
 export function monthFlowFacts(
   flows: MonthFlows,
   monthName: string,
-  currency: string,
   t: TFunction,
   money: MoneyFormatter,
 ): SummaryFact[] {
-  // A transaction's amount is in the account's own currency, not the converted balance's.
-  return [
-    { id: 'incoming', label: t('accounts.monthIncoming', { month: monthName }), value: money.amount(flows.incoming, currency) },
-    { id: 'outgoing', label: t('accounts.monthOutgoing', { month: monthName }), value: money.amount(flows.outgoing, currency) },
-  ]
+  // Each sum is in the currency of its transactions, not the converted balance's.
+  return flows.totals.flatMap(({ currency, incoming, outgoing }, index) => {
+    const own = index === 0
+    const facts: SummaryFact[] = [
+      { id: own ? 'incoming' : `incoming-${currency}`, label: t('accounts.monthIncoming', { month: monthName }), value: money.amount(incoming, currency) },
+      { id: own ? 'outgoing' : `outgoing-${currency}`, label: t('accounts.monthOutgoing', { month: monthName }), value: money.amount(outgoing, currency) },
+    ]
+    return own ? facts : facts.filter((_, way) => [incoming, outgoing][way] > 0)
+  })
 }
 
 /**
@@ -77,7 +82,7 @@ export function investmentFacts(
  * card whose debit date has passed, the last statement and the day it left the account.
  */
 export function cardFacts(
-  account: Pick<Account, 'cardNature' | 'paymentDueAmount' | 'paymentDueDate' | 'rewardPoints'>,
+  account: Pick<Account, 'currency' | 'cardNature' | 'paymentDueAmount' | 'paymentDueDate' | 'rewardPoints'>,
   today: string,
   locale: string,
   t: TFunction,
@@ -90,7 +95,7 @@ export function cardFacts(
     facts.push({
       id: 'due',
       label: t(settled ? 'accounts.amex.lastStatement' : 'accounts.amex.amountDue'),
-      value: money.amount(account.paymentDueAmount),
+      value: money.amount(account.paymentDueAmount, account.currency),
     })
   }
   if (account.paymentDueDate) {

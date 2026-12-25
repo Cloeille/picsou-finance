@@ -1,8 +1,10 @@
 //! The ingestion, deduplication and valuation subset of TransactionRepository. Budget and
 //! cashflow aggregates belong to track T3.
 
+use std::collections::{HashMap, VecDeque};
+
 use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 
 use super::model::{
     Account, NewTransaction, TRANSACTION_COLUMNS, TRANSACTION_RETURNING, Transaction,
@@ -24,6 +26,40 @@ pub async fn find_by_id_and_account<'e>(
         .bind(account_id)
         .fetch_optional(db)
         .await
+}
+
+/// [`find_by_id_and_account`] for a request that rewrites the row: it stays locked until the
+/// transaction ends. Taken before the account's lock, as an import changes rows, then balances.
+pub async fn lock_by_id_and_account<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Those of the rows no member filed by hand, as they are now, locked until the transaction ends:
+/// what an automatic pass may still file. [`update`] writes the whole row, and a sync may have corrected
+/// it since the pass read it: the pass writes this version, or checks that the row is still the same.
+pub async fn lock_not_filed_by_hand<'e>(
+    db: impl DbExec<'e>,
+    ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Transaction>> {
+    let rows: Vec<Transaction> = crate::db::query_as(&format!(
+        "{} ORDER BY t.id FOR UPDATE",
+        select("t.id = ANY($1) AND t.category_manual = false")
+    ))
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|t| (t.id, t)).collect())
 }
 
 /// A transaction on any account the member owns.
@@ -115,6 +151,7 @@ pub(super) struct StoredMovement {
     pub description: String,
     pub external_id: Option<String>,
     pub external_transaction_id: Option<String>,
+    pub native_currency: String,
 }
 
 pub(super) async fn synced_for_import<'e>(
@@ -123,7 +160,8 @@ pub(super) async fn synced_for_import<'e>(
     from: Option<NaiveDate>,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT date, amount, description, external_id, external_transaction_id, native_currency \
+         FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
     )
     .bind(account_id)
@@ -147,6 +185,23 @@ pub async fn find_by_accounts_between<'e>(
     .bind(from)
     .bind(to)
     .fetch_all(db)
+    .await
+}
+
+/// The date of the oldest synced row of the member's visible accounts stored since `since`.
+pub async fn oldest_synced_since<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    since: DateTime<Utc>,
+) -> sqlx::Result<Option<NaiveDate>> {
+    crate::db::query_scalar(
+        "SELECT MIN(t.date) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.hidden = false \
+         AND t.is_manual = false AND t.created_at >= $2",
+    )
+    .bind(member_id)
+    .bind(since)
+    .fetch_one(db)
     .await
 }
 
@@ -303,6 +358,28 @@ pub async fn sum_amount_by_currency_after_statement<'e>(
     .await
 }
 
+/// The sum, by currency, of the rows a sync stored on the account after `instant`; empty without any.
+pub async fn sum_synced_after<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    instant: DateTime<Utc>,
+) -> sqlx::Result<Vec<(String, Decimal)>> {
+    let sum = if db.is_sqlite() {
+        "COALESCE(dec_sum(amount), '0') AS amount"
+    } else {
+        "COALESCE(SUM(amount), 0)"
+    };
+    crate::db::query_as(&format!(
+        "SELECT native_currency, {sum} FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND created_at > $2 \
+         GROUP BY native_currency ORDER BY native_currency"
+    ))
+    .bind(account_id)
+    .bind(instant)
+    .fetch_all(db)
+    .await
+}
+
 /// The sum of the rows dated after date.
 pub async fn sum_amount_after<'e>(
     db: impl DbExec<'e>,
@@ -329,6 +406,7 @@ pub struct StoredExternalId {
     pub id: i64,
     pub external_id: String,
     pub account_id: i64,
+    pub description: String,
 }
 
 /// The member's rows carrying one of the external ids.
@@ -338,7 +416,8 @@ pub async fn stored_external_ids<'e>(
     external_ids: &[String],
 ) -> sqlx::Result<Vec<StoredExternalId>> {
     crate::db::query_as(
-        "SELECT t.id, t.external_id, t.account_id FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+        "SELECT t.id, t.external_id, t.account_id, t.description FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id \
          WHERE a.member_id = $1 AND a.deleted_at IS NULL AND t.external_id = ANY($2) ORDER BY t.id",
     )
     .bind(member_id)
@@ -438,42 +517,73 @@ pub(crate) async fn insert_batch(
 
 /// Writes every mutable column of a loaded row back (JPA save).
 pub async fn update<'e>(db: impl DbExec<'e>, tx: &Transaction) -> sqlx::Result<Transaction> {
-    crate::db::query_as(&format!(
+    write_back(db, tx, "category_id = $8, category_manual = $9", None).await
+}
+
+/// [`update`] for a bank sync, which rewrites rows it read a moment earlier. The category is
+/// written only when the sync changed it from `read_category`, the one it read, and nobody filed
+/// the row since: a member who files, corrects or clears a category meanwhile keeps that choice.
+pub async fn update_synced<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+    read_category: Option<i64>,
+) -> sqlx::Result<Transaction> {
+    // A row without a category is nobody's choice, even one flagged as filed by hand (the interest
+    // of a peer loan).
+    let filed_here = "$27 AND category_id IS NOT DISTINCT FROM $28 \
+                      AND (category_manual = false OR category_id IS NULL)";
+    let category = format!(
+        "category_id = CASE WHEN {filed_here} THEN $8 ELSE category_id END, \
+         category_manual = CASE WHEN {filed_here} THEN $9 ELSE category_manual END"
+    );
+    write_back(db, tx, &category, Some(read_category)).await
+}
+
+async fn write_back<'e>(
+    db: impl DbExec<'e>,
+    tx: &Transaction,
+    category: &str,
+    read_category: Option<Option<i64>>,
+) -> sqlx::Result<Transaction> {
+    let sql = format!(
         "UPDATE \"transaction\" SET account_id = $2, date = $3, description = $4, amount = $5, type = $6, \
-         category = $7, category_id = $8, category_manual = $9, counterparty = $10, merchant_label = $11, \
+         category = $7, {category}, counterparty = $10, merchant_label = $11, \
          merchant_brand_id = $12, ai_suggested_category_id = $13, ai_confidence = $14, external_id = $15, \
          recurring_series_id = $16, native_currency = $17, is_manual = $18, budget_neutral = $19, \
          external_transaction_id = $20, tx_type = $21, ticker = $22, name = $23, quantity = $24, \
          price_per_unit = $25, fees = $26 WHERE id = $1 RETURNING {TRANSACTION_RETURNING}"
-    ))
-    .bind(tx.id)
-    .bind(tx.account_id)
-    .bind(tx.date)
-    .bind(&tx.description)
-    .bind(tx.amount)
-    .bind(&tx.kind)
-    .bind(&tx.category)
-    .bind(tx.category_id)
-    .bind(tx.category_manual)
-    .bind(&tx.counterparty)
-    .bind(&tx.merchant_label)
-    .bind(tx.merchant_brand_id)
-    .bind(tx.ai_suggested_category_id)
-    .bind(tx.ai_confidence)
-    .bind(&tx.external_id)
-    .bind(tx.recurring_series_id)
-    .bind(&tx.native_currency)
-    .bind(tx.is_manual)
-    .bind(tx.budget_neutral)
-    .bind(&tx.external_transaction_id)
-    .bind(tx.tx_type)
-    .bind(&tx.ticker)
-    .bind(&tx.name)
-    .bind(tx.quantity)
-    .bind(tx.price_per_unit)
-    .bind(tx.fees)
-    .fetch_one(db)
-    .await
+    );
+    let mut query = crate::db::query_as(&sql)
+        .bind(tx.id)
+        .bind(tx.account_id)
+        .bind(tx.date)
+        .bind(&tx.description)
+        .bind(tx.amount)
+        .bind(&tx.kind)
+        .bind(&tx.category)
+        .bind(tx.category_id)
+        .bind(tx.category_manual)
+        .bind(&tx.counterparty)
+        .bind(&tx.merchant_label)
+        .bind(tx.merchant_brand_id)
+        .bind(tx.ai_suggested_category_id)
+        .bind(tx.ai_confidence)
+        .bind(&tx.external_id)
+        .bind(tx.recurring_series_id)
+        .bind(&tx.native_currency)
+        .bind(tx.is_manual)
+        .bind(tx.budget_neutral)
+        .bind(&tx.external_transaction_id)
+        .bind(tx.tx_type)
+        .bind(&tx.ticker)
+        .bind(&tx.name)
+        .bind(tx.quantity)
+        .bind(tx.price_per_unit)
+        .bind(tx.fees);
+    if let Some(read) = read_category {
+        query = query.bind(tx.category_id != read).bind(read);
+    }
+    query.fetch_one(db).await
 }
 
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
@@ -499,12 +609,13 @@ pub async fn earliest_synced_date<'e>(
 
 /// Leaves an immediate-debit card's synced rows out of every budget (#667): the current account
 /// it draws on carries each purchase too, and that line is the one counted. `drawn_on` are the
-/// current accounts this sync wrote that may be that account. Only the card's rows dated from
-/// the day all of them hold synced rows are left out: the card's own account is one of them, and
-/// any older purchase may have no copy there, so it stays the only trace. Every other synced row
-/// of the card counts again, so the rows come back once no such account remains (deleted here,
-/// taken over by hand). Manual rows are the member's own and keep counting. Nothing else sets the
-/// flag on such a card. Returns the date rows are left out from, None when none are.
+/// current accounts this sync wrote, in the card's currency, that may be that account. Only the
+/// card's rows dated from the day all of them hold synced rows are left out: the card's own
+/// account is one of them, and any older purchase may have no copy there, so it stays the only
+/// trace. Every other synced row of the card counts again, so the rows come back once no such
+/// account remains (deleted here, taken over by hand). Manual rows are the member's own and keep
+/// counting. Nothing else sets the flag on such a card. Returns the date rows are left out from,
+/// None when none are.
 pub async fn leave_card_copies_out_of_budget(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -531,18 +642,87 @@ pub async fn leave_card_copies_out_of_budget(
     Ok(since)
 }
 
-/// Deletes the account's synced rows (all, or dated from a day on), keeping manual ones.
-pub async fn delete_synced_by_account<'e>(
-    db: impl DbExec<'e>,
+/// Stored rows found again by day, amount and label, for a source that names its operations by no id.
+/// A row it still reports is updated where it stands, never deleted and inserted again: its category,
+/// recurring series, recognised dividend or peer loan is the member's, or a later pass's, and the
+/// source knows nothing of it.
+pub struct StoredByContent {
+    rows: HashMap<(NaiveDate, Decimal, String), VecDeque<Transaction>>,
+}
+
+/// The amount is compared at the column's scale, as both engines round it when they store it.
+fn content(date: NaiveDate, amount: Decimal, label: &str) -> (NaiveDate, Decimal, String) {
+    let stored = amount.round_dp_with_strategy(8, RoundingStrategy::MidpointAwayFromZero);
+    (date, stored.normalize(), label.to_owned())
+}
+
+impl StoredByContent {
+    pub fn of(mut stored: Vec<Transaction>) -> Self {
+        // Of identical rows, the one that carries the most is found first: the source may report
+        // fewer of them than before.
+        stored.sort_by_key(|row| {
+            (
+                !row.category_manual,
+                row.tx_type.is_none(),
+                row.category_id.is_none(),
+                row.recurring_series_id.is_none(),
+                row.id,
+            )
+        });
+        let mut rows: HashMap<_, VecDeque<_>> = HashMap::new();
+        for row in stored {
+            rows.entry(content(row.date, row.amount, &row.description))
+                .or_default()
+                .push_back(row);
+        }
+        Self { rows }
+    }
+
+    /// The stored copy of a reported row. Each is taken once.
+    pub fn take(&mut self, date: NaiveDate, amount: Decimal, label: &str) -> Option<Transaction> {
+        self.rows
+            .get_mut(&content(date, amount, label))?
+            .pop_front()
+    }
+
+    /// The rows the source no longer reports.
+    pub fn left(self) -> Vec<Transaction> {
+        self.rows.into_values().flatten().collect()
+    }
+}
+
+/// Makes the account's synced rows those a source without ids reports, all of them: see
+/// [`StoredByContent`]. Manual rows stay. A new row is stored at `now`, or on a day of `counted` at
+/// the instant it gives ([`super::manual_ledger::counted_days`]).
+pub async fn replace_synced(
+    conn: &mut DbHandle<'_>,
     account_id: i64,
-    from: Option<NaiveDate>,
-) -> sqlx::Result<u64> {
-    Ok(crate::db::query(
-        "DELETE FROM \"transaction\" WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2)",
-    )
-    .bind(account_id)
-    .bind(from)
-    .execute(db)
-    .await?
-    .rows_affected())
+    reported: &[NewTransaction],
+    counted: &HashMap<NaiveDate, DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let mut stored =
+        StoredByContent::of(find_synced_by_account(&mut *conn, account_id, None).await?);
+    for row in reported {
+        let Some(mut kept) = stored.take(row.date, row.amount, &row.description) else {
+            let at = counted.get(&row.date).copied().unwrap_or(now);
+            insert(&mut *conn, row, at).await?;
+            continue;
+        };
+        if kept.kind != row.kind
+            || kept.category != row.category
+            || kept.native_currency != row.native_currency
+        {
+            kept.kind.clone_from(&row.kind);
+            kept.category.clone_from(&row.category);
+            kept.native_currency.clone_from(&row.native_currency);
+            update_synced(&mut *conn, &kept, kept.category_id).await?;
+        }
+    }
+    let gone: Vec<i64> = stored.left().iter().map(|row| row.id).collect();
+    crate::db::query("DELETE FROM \"transaction\" WHERE id = ANY($1)")
+        .bind(&gone)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }

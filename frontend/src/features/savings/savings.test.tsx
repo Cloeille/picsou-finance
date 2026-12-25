@@ -273,6 +273,28 @@ describe('SavingsConfigSection — projection card', () => {
     expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument()
     expect(screen.queryByTestId('currency')).not.toBeInTheDocument()
   })
+
+  it('says why there is no estimate, and tries again', () => {
+    const refetch = vi.fn()
+    mockUseSavingsInterest.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: { response: { status: 422, data: { detail: 'No EUR rate for JPY' } } },
+      refetch,
+    })
+    const config: SavingsConfig = {
+      product: 'LIVRET_A',
+      annualRate: 2.4,
+      rateBasis: 'NET',
+      taxRatePct: null,
+      ceiling: null,
+    }
+    render(<SavingsConfigSection accountId={7} initialConfig={config} />)
+    expect(screen.getByText('No EUR rate for JPY')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(refetch).toHaveBeenCalled()
+  })
 })
 
 // ─── Test 3: Array.isArray guard on list rendering ───────────────────────────

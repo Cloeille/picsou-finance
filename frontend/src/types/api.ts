@@ -1104,6 +1104,8 @@ export type TrSessionStatus = SidecarSessionStatusOf<
   {
     /** Phone stored with the session (e.g. `+33 * ** ** ** 78`), `null` when none: reconnect needs it. */
     maskedPhone: string | null
+    /** When the login that stored this session ended, `null` without a session. A sync never moves it. */
+    connectedAt: string | null
   }
 >
 
@@ -1119,6 +1121,8 @@ export interface TrAuthInitResponse {
   flow: TrAuthFlow
   /** How long the member has to confirm in the app. */
   countdownInSeconds: number
+  /** On the clock of the status's `connectedAt`. */
+  startedAt: string
 }
 
 /**
@@ -1219,15 +1223,18 @@ interface SessionExpiry {
 
 export interface RevolutSessionStatus {
   connected: boolean
-  remembered: boolean
   lastSyncedAt: string | null
-  /** Present and true on Picsou Desktop where native OS WebView login is available. */
+  /** Present and true when an interactive login is available: the Desktop WebView or the remote browser. */
   webviewLoginSupported?: boolean
+  /** True in Docker/server remote-browser mode: no quick sync, every sync is a new interactive login. */
+  remoteLogin?: boolean
 }
 
 export interface RevolutWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the tab (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface RevolutWebviewStatusResponse {
@@ -1242,9 +1249,9 @@ export interface RevolutWebviewCancelResponse {
 
 /** An account the last BoursoBank sync listed but did not import or refresh (#632). */
 export interface BoursoSkippedAccount {
-  kind: 'PER_UNREADABLE' | 'THIRD_PARTY'
+  kind: 'PER_UNREADABLE' | 'ACCOUNT_UNREADABLE' | 'THIRD_PARTY'
   reason: string
-  /** The member's own account a skipped PER keeps stale; `null` when it is not in Picsou. */
+  /** The member's own account an unreadable one keeps stale; `null` when it is not in Picsou. */
   accountName: string | null
   lastSyncedAt: string | null
 }
@@ -2006,6 +2013,7 @@ export interface RulePreviewTransaction {
   date: string
   label: string
   amount: number
+  nativeCurrency: string
   currentCategoryName: string | null
 }
 

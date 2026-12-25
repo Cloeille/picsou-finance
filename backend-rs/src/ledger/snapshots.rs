@@ -182,7 +182,7 @@ pub async fn latest_before<'e>(
         return Ok(Vec::new());
     }
     if let [id] = ids {
-        // One contract needs only a direct lookup in the (account_id, date) index.
+        // One account needs only a direct lookup in the (account_id, date) index.
         return crate::db::query_as(
             "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
              WHERE account_id = $1 AND date < $2 ORDER BY date DESC LIMIT 1",
@@ -425,6 +425,27 @@ pub async fn insert_if_absent_batch(
     Ok(written)
 }
 
+/// Dates the day's DERIVED point at `now`: [`upsert`] rewrites a point in place and leaves the
+/// instant of its first figure. Taking the account over by hand reads that instant to tell the rows
+/// the figure counts from those booked after it.
+pub async fn record_anew<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET created_at = $3 \
+         WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,
@@ -441,6 +462,127 @@ pub async fn set_native_balance<'e>(
     .bind(entered_at)
     .fetch_one(db)
     .await
+}
+
+/// Marks a statement as the balance its account was added with.
+pub async fn mark_opening<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query("UPDATE balance_snapshot SET opening = 'GIVEN' WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The member typed another figure over the statement. Any but the opening stays as it is.
+pub async fn mark_corrected<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET opening = 'CORRECTED' WHERE id = $1 AND opening IS NOT NULL",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Writes the day's opening statement over its point, unless the member typed a statement that day.
+pub async fn open<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    balance: Decimal,
+    invested_amount: Decimal,
+    native: Decimal,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, \
+         native_balance, statement_entered_at, opening) VALUES ($1, $2, $3, $4, $5, 'MANUAL', $6, $7, 'GIVEN') \
+         ON CONFLICT (account_id, date) DO UPDATE SET balance = EXCLUDED.balance, \
+         invested_amount = EXCLUDED.invested_amount, source = EXCLUDED.source, \
+         native_balance = EXCLUDED.native_balance, \
+         statement_entered_at = EXCLUDED.statement_entered_at, opening = EXCLUDED.opening, \
+         carried_back = FALSE WHERE balance_snapshot.source = 'DERIVED'",
+    )
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .bind(now)
+    .bind(native)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The balance the account was added with, while it is still a statement, then those a source gave
+/// since the member corrected it.
+pub async fn find_openings<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<BalanceSnapshot>> {
+    crate::db::query_as(&format!(
+        "SELECT {SNAPSHOT_COLUMNS} FROM balance_snapshot s \
+         WHERE s.account_id = $1 AND s.opening IS NOT NULL ORDER BY s.date"
+    ))
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Makes the balance the account was added with a plain point again, for a source that brings its
+/// own balance: a file or a sync mapped onto the account. One the member corrected stays the opening,
+/// and one typed on a later day takes its place: the days before still lead up to it.
+/// `keep` leaves it the balance of its day ([`BalanceSnapshot::is_given`]): a source without the
+/// whole ledger cannot draw that day again.
+pub async fn forget_opening(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    today: NaiveDate,
+    keep: bool,
+) -> sqlx::Result<()> {
+    let forgotten: Vec<NaiveDate> = crate::db::query_scalar(
+        "UPDATE balance_snapshot SET source = 'DERIVED', native_balance = NULL, \
+         statement_entered_at = CASE WHEN $2 THEN statement_entered_at END, opening = NULL \
+         WHERE account_id = $1 AND opening = 'GIVEN' RETURNING date",
+    )
+    .bind(account_id)
+    .bind(keep)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(day) = forgotten.into_iter().min() else {
+        return Ok(());
+    };
+    if !find_openings(&mut *conn, account_id).await?.is_empty() {
+        return Ok(());
+    }
+    crate::db::query(
+        "UPDATE balance_snapshot SET opening = 'CORRECTED' WHERE id = (\
+         SELECT id FROM balance_snapshot WHERE account_id = $1 AND source = 'MANUAL' \
+         AND date > $2 AND date <= $3 ORDER BY date LIMIT 1)",
+    )
+    .bind(account_id)
+    .bind(day)
+    .bind(today)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// For an account that is valued or follows a schedule from now on: the balance it was added with is
+/// a point, and one the member typed since a statement like any other.
+pub async fn close_opening<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE balance_snapshot SET \
+         source = CASE WHEN opening = 'GIVEN' THEN 'DERIVED' ELSE source END, \
+         native_balance = CASE WHEN opening = 'GIVEN' THEN NULL ELSE native_balance END, \
+         statement_entered_at = CASE WHEN opening = 'GIVEN' THEN NULL ELSE statement_entered_at END, \
+         opening = NULL WHERE account_id = $1 AND opening IS NOT NULL",
+    )
+    .bind(account_id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {

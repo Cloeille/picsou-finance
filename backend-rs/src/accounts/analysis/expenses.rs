@@ -57,6 +57,15 @@ fn cents(amount: Decimal) -> i64 {
         .unwrap_or_default()
 }
 
+/// What the two legs of a transfer share: the currency and the amount. 50 zlotys received are not
+/// the other leg of 50 euros spent.
+fn leg_key(t: &Transaction) -> (String, i64) {
+    (
+        t.native_currency.trim().to_uppercase(),
+        cents(t.amount.abs()),
+    )
+}
+
 pub async fn estimate(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
@@ -89,13 +98,13 @@ pub async fn estimate(
     .await?;
 
     // Credits on every readable account: the other leg of a top-up lands on the livret.
-    let mut credits_by_cents: HashMap<i64, Vec<&Transaction>> = HashMap::new();
+    let mut credits_by_leg: HashMap<(String, i64), Vec<&Transaction>> = HashMap::new();
     let mut credits_by_external_id: HashMap<&str, Vec<&Transaction>> = HashMap::new();
     for t in &all {
         if t.budget_neutral || t.amount <= Decimal::ZERO {
             continue;
         }
-        credits_by_cents.entry(cents(t.amount)).or_default().push(t);
+        credits_by_leg.entry(leg_key(t)).or_default().push(t);
         if let Some(id) = t.external_id.as_deref().filter(|id| !java_is_blank(id)) {
             credits_by_external_id.entry(id).or_default().push(t);
         }
@@ -137,7 +146,7 @@ pub async fn estimate(
             continue;
         }
         if match_shared_id(t, &by_id, &credits_by_external_id, &mut consumed)
-            || match_counterparty(t, &credits_by_cents, &mut consumed)
+            || match_counterparty(t, &credits_by_leg, &mut consumed)
         {
             excluded += 1;
             continue;
@@ -177,13 +186,14 @@ fn within_match_window(a: NaiveDate, b: NaiveDate) -> bool {
     (a - b).num_days().abs() <= TRANSFER_MATCH_DAYS
 }
 
-/// A credit of the same amount on another account within a few days; consumed once matched.
+/// A credit of the same amount and currency on another account within a few days; consumed once
+/// matched.
 fn match_counterparty(
     debit: &Transaction,
-    credits: &HashMap<i64, Vec<&Transaction>>,
+    credits: &HashMap<(String, i64), Vec<&Transaction>>,
     consumed: &mut HashSet<i64>,
 ) -> bool {
-    let Some(candidates) = credits.get(&cents(debit.amount.abs())) else {
+    let Some(candidates) = credits.get(&leg_key(debit)) else {
         return false;
     };
     for credit in candidates {

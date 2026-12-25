@@ -1,6 +1,6 @@
 # Feature: Navigation (app frame, menu and tab bar)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -39,7 +39,9 @@ anchor.
 - **Top bar** (Astryx `TopNav`, landmark "Quick access"): the wordmark and the privacy eye, on
   every page. It only exists below 1024 px (`useMediaQuery('(width < 1024px)')`, AppShell's
   own switch point), since the menu carries both above. The logo and the privacy button
-  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px.
+  align with the page gutters, 16 px on phones and 24 px from 768 px to 1023 px, both plus the side safe
+  areas of a phone held sideways (#1444): AppShell adds them around the top bar, `AppLayout` to the page
+  column. The tab bar and the notices (`Toaster.tsx`) add them too.
 - **Tab bar** (`MobileBottomNav.tsx`, landmark "Main navigation", fixed, `z-40`): Home,
   Accounts, Budget, Goals (`TAB_BAR_ITEMS`, the first four `NAV_ITEMS`), each with its icon
   and its visible name, then **More**. A tab is at least 56 px tall; on a tablet the five sit
@@ -135,6 +137,12 @@ The dashboard and Budget routes share their JavaScript loaders with the sidebar,
 and Budget tabs. Hover, focus or touch can prepare a page without mounting it or querying
 financial data. Save-Data skips these preloads. The dashboard keeps its existing boot preload.
 Other top-level routes keep their normal React.lazy transitions.
+
+The sign-in page uses the same loader: React.lazy kept the fallback on screen for 300 ms after the
+code had arrived. A visitor without a session gets there from any page that needs one, once the
+server has refused the session. The boot prefetch (`app/boot-prefetch.ts`) therefore requests the
+page's code while the session is being checked, on every address where it checks one. A signed-in
+member who opens a new tab downloads it for nothing, about 30 kB once per release.
 
 `app/preloadable.tsx` shares one import per page. A prepared page renders on its first commit.
 On a direct visit, the page displays the delayed `RouteFallback` while the import resolves.
@@ -243,4 +251,5 @@ The app shell scrolls one element: AppShell's main region (`role="main"`,
 
 - Related: `docs/features/demo-mode.md` — the account row shows "Demo" in demo mode
 - Related: `docs/features/privacy-mode.md` — what the eye masks
+- Related: `docs/features/christmas-mode.md` — the tree above the release card
 - Decision: [2026-12-16-astryx-redesign.md](../decisions/2026-12-16-astryx-redesign.md) — Astryx, the fonts and the redesign's lots

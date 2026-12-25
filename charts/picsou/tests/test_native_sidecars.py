@@ -45,9 +45,9 @@ def _extract_define(text: str, name: str) -> str:
 class NativeSidecarsContractTest(unittest.TestCase):
     """Static contract checks that run without helm/yq binaries."""
 
-    def test_values_yaml_declares_native_sidecars_false_by_default(self):
+    def test_values_yaml_declares_native_sidecars_true_by_default(self):
         values = VALUES_FILE.read_text(encoding="utf-8")
-        self.assertRegex(values, r"(?m)^nativeSidecars:\s*false\s*$")
+        self.assertRegex(values, r"(?m)^nativeSidecars:\s*true\s*$")
         for sidecar, url_env in {**NATIVE_SIDECARS, **BROWSER_AND_OTHER_SIDECARS}.items():
             with self.subTest(sidecar=sidecar):
                 self.assertRegex(values, rf"(?m)^  {re.escape(sidecar)}:\s*$")
@@ -65,12 +65,12 @@ class NativeSidecarsContractTest(unittest.TestCase):
         self.assertIn(".ctx.Values.nativeSidecars", is_native_block)
         self.assertIn("has .name $native", is_native_block)
 
-        # defaultEnv emits APP_NATIVE_SIDECARS="true" when enabled and skips default URLs for native sidecars.
+        # defaultEnv always emits APP_NATIVE_SIDECARS and skips default URLs for native sidecars.
         default_env_idx = helpers.index('define "picsou.app.defaultEnv"')
         default_env_section = helpers[default_env_idx:]
         self.assertRegex(
             default_env_section,
-            r"\{\{-?\s*if\s+\.Values\.nativeSidecars\s*-?\}\}\s*- name:\s*APP_NATIVE_SIDECARS\s+value:\s*\"true\"",
+            r"- name:\s*APP_NATIVE_SIDECARS\s+value:\s*\{\{\s*\.Values\.nativeSidecars \| quote\s*\}\}",
         )
         self.assertIn(
             'if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name))',
@@ -128,10 +128,11 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         )
         return {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
 
-    def test_default_native_sidecars_false_deploys_all_sidecars(self):
-        resources = self.resources()
+    def test_native_sidecars_false_deploys_all_sidecars(self):
+        resources = self.resources("--set", "nativeSidecars=false")
         env = self._app_env(resources)
-        self.assertNotIn("APP_NATIVE_SIDECARS", env)
+        # Said out loud: the binary runs these banks in-process when the variable is missing.
+        self.assertEqual(env["APP_NATIVE_SIDECARS"]["value"], "false")
 
         by_kind = {(r["kind"], r["metadata"]["name"]) for r in resources}
         for sidecar, url_env in NATIVE_SIDECARS.items():
@@ -141,9 +142,8 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
 
-    def test_native_sidecars_true_omits_five_http_sidecars_and_keeps_overrides_and_browsers(self):
+    def test_the_default_omits_five_http_sidecars_and_keeps_overrides_and_browsers(self):
         resources = self.resources(
-            "--set", "nativeSidecars=true",
             "--set", "app.env.BOURSO_AUTH_URL=https://custom-bourso.example",
         )
         env = self._app_env(resources)
@@ -175,14 +175,19 @@ class NativeSidecarsRenderTest(unittest.TestCase):
                 self.assertNotIn("SOFIDY_AUTH_URL", env)
                 self.assertNotIn(None, env)
 
-    def _amex_policy(self, *args):
+    def _egress_policy(self, name, *args):
         return next(
             r for r in self.resources(*args)
-            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == "picsou-amex-auth"
+            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == f"picsou-{name}"
         )
 
-    def test_amex_auth_egress_is_limited_to_dns_and_public_https(self):
-        policy = self._amex_policy()
+    def _amex_policy(self, *args):
+        return self._egress_policy("amex-auth", *args)
+
+    def _revolut_policy(self, *args):
+        return self._egress_policy("revolut-auth", *args)
+
+    def _assert_dns_and_public_https_only(self, policy):
         self.assertEqual(sorted(policy["spec"]["policyTypes"]), ["Egress", "Ingress"])
         dns, internet = policy["spec"]["egress"]
         self.assertEqual({(p["protocol"], p["port"]) for p in dns["ports"]}, {("UDP", 53), ("TCP", 53)})
@@ -198,21 +203,49 @@ class NativeSidecarsRenderTest(unittest.TestCase):
         )
         self.assertGreaterEqual(blocks["::/0"], {"fc00::/7", "fe80::/10", "::1/128"})
 
+    def test_amex_auth_egress_is_limited_to_dns_and_public_https(self):
+        self._assert_dns_and_public_https_only(self._amex_policy())
+
+    def test_revolut_auth_egress_is_limited_to_dns_and_public_https(self):
+        self._assert_dns_and_public_https_only(self._revolut_policy())
+
     def test_amex_auth_egress_extra_blocked_cidrs_are_appended(self):
         policy = self._amex_policy("--set", "networkPolicy.amexEgress.extraBlockedCidrs={198.51.100.0/24}")
         internet = policy["spec"]["egress"][1]
         v4 = next(b["ipBlock"] for b in internet["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0")
         self.assertIn("198.51.100.0/24", v4["except"])
 
+    def test_revolut_auth_egress_extra_blocked_cidrs_are_appended(self):
+        policy = self._revolut_policy("--set", "networkPolicy.revolutEgress.extraBlockedCidrs={198.51.100.0/24}")
+        internet = policy["spec"]["egress"][1]
+        v4 = next(b["ipBlock"] for b in internet["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0")
+        self.assertIn("198.51.100.0/24", v4["except"])
+        amex_v4 = next(
+            b["ipBlock"]
+            for b in self._amex_policy("--set", "networkPolicy.revolutEgress.extraBlockedCidrs={198.51.100.0/24}")[
+                "spec"
+            ]["egress"][1]["to"]
+            if b["ipBlock"]["cidr"] == "0.0.0.0/0"
+        )
+        self.assertNotIn("198.51.100.0/24", amex_v4["except"])
+
     def test_other_sidecars_keep_unrestricted_egress(self):
+        restricted = {"picsou-amex-auth", "picsou-revolut-auth"}
         for r in self.resources():
-            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] != "picsou-amex-auth":
+            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] not in restricted:
                 with self.subTest(policy=r["metadata"]["name"]):
                     self.assertNotIn("Egress", r["spec"]["policyTypes"])
 
     def test_amex_egress_policy_can_be_switched_off(self):
         policy = self._amex_policy("--set", "networkPolicy.amexEgress.enabled=false")
         self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
+        self.assertEqual(sorted(self._revolut_policy("--set", "networkPolicy.amexEgress.enabled=false")["spec"]["policyTypes"]), ["Egress", "Ingress"])
+
+    def test_revolut_egress_policy_can_be_switched_off(self):
+        policy = self._revolut_policy("--set", "networkPolicy.revolutEgress.enabled=false")
+        self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
+        self.assertNotIn("egress", policy["spec"])
+        self.assertEqual(sorted(self._amex_policy("--set", "networkPolicy.revolutEgress.enabled=false")["spec"]["policyTypes"]), ["Egress", "Ingress"])
 
 
 if __name__ == "__main__":

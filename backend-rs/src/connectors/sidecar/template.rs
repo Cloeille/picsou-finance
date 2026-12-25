@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use super::client::SidecarClient;
 use super::error::{JobError, JobResult, SyncError};
 use super::jobs::Pool;
+use super::removals::SignIn;
 use super::session::{self, NewSession, SidecarSession, SidecarSyncStatus};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
@@ -415,13 +416,41 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         Ok(current)
     }
 
+    /// Take it before asking the bank for a session, for `replace_and_queue`.
+    pub fn sign_in(&self, state: &AppState, member_id: i64) -> SignIn {
+        let removals = &state.connectors.removals;
+        removals.sign_in(self.bank.as_str(), member_id)
+    }
+
+    /// Keeps a sign-in the bank answered with a request for a code, for `resume_sign_in`.
+    pub fn wait_for_code(
+        &self,
+        state: &AppState,
+        member_id: i64,
+        process_id: Option<&str>,
+        sign_in: SignIn,
+    ) {
+        if let Some(process_id) = process_id {
+            let removals = &state.connectors.removals;
+            removals.wait_for_code(self.bank.as_str(), member_id, process_id, sign_in);
+        }
+    }
+
+    /// `sign_in` for the request that brings the code.
+    pub fn resume_sign_in(&self, state: &AppState, member_id: i64, process_id: &str) -> SignIn {
+        let removals = &state.connectors.removals;
+        removals.resume(self.bank.as_str(), member_id, process_id)
+    }
+
     /// Replaces the member's session with a freshly authenticated one and queues its first import;
     /// `prepare` sets the bank-specific columns before the row is written. Returns the queued
-    /// session captured before job submission so callers never race with `mark_running`.
+    /// session captured before job submission so callers never race with `mark_running`. A
+    /// connection removed since the sign-in started stays removed.
     pub async fn replace_and_queue(
         &self,
         state: &AppState,
         member_id: i64,
+        sign_in: SignIn,
         plain_state: String,
         history: bool,
         prepare: impl FnOnce(&mut NewSession) -> AppResult<()>,
@@ -440,7 +469,21 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let stored = session::find(&mut tx, self.bank, member_id)
             .await?
             .ok_or_else(|| AppError::internal("queued sidecar session missing after insert"))?;
+        // Last, because replacing the row waited for any removal that held it.
+        let removals = &state.connectors.removals;
+        let storing = removals.storing().await;
+        if removals.removed_since(sign_in, self.bank.as_str(), member_id) {
+            return Err(error(
+                SidecarErrorCode::AuthAttemptExpired,
+                format!(
+                    "The {} connection was removed during the login",
+                    self.bank.label()
+                ),
+            )
+            .into());
+        }
         tx.commit().await?;
+        drop(storing);
         self.submit(state, job)?;
         Ok(stored)
     }
@@ -491,12 +534,14 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let mut tx = state.db.begin().await?;
         self.lock_member_if_needed(&mut tx.as_handle(), member_id)
             .await?;
-        let existing = session::find_for_update(&mut tx, self.bank, member_id).await?;
-        if let Some(existing) = &existing {
-            session::delete(&mut tx, existing.id).await?;
-        }
+        session::find_for_update(&mut tx, self.bank, member_id).await?;
+        let removals = &state.connectors.removals;
+        removals.record(self.bank.as_str(), member_id).await;
+        // By member, not by the row locked above: on PostgreSQL that lock may have waited for a
+        // login that replaced the row, and then finds none.
+        let removed = session::delete_of_member(&mut tx, self.bank, member_id).await?;
         tx.commit().await?;
-        Ok(existing.is_some())
+        Ok(removed)
     }
 
     /// Browser-backed jobs cannot survive a restart: persisted QUEUED/RUNNING states become a
@@ -629,6 +674,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
 
     async fn execute(&self, state: &AppState, job: SyncJob) {
         let label = self.bank.label();
+        let started = state.clock.now();
         match self.mark_running(state, &job).await {
             Ok(true) => {}
             Ok(false) => return,
@@ -680,6 +726,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     &state.db,
                     &*state.ledger.dividends,
                     job.member_id,
+                    started,
                     state.clock.today(),
                     state.clock.now(),
                 )

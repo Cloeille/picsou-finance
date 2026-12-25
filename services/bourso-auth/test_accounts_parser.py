@@ -340,6 +340,14 @@ class TradingSummaryTest(unittest.TestCase):
             parse_trading_summary(summary(positions=[position(amount="400.00")]), "acc")
         self.assertEqual(raised.exception.code, INCOMPLETE)
 
+    def test_positions_the_backend_would_refuse_are_refused_here(self):
+        # Within 0.1 % of a total that is nearly all cash, but 5 % off what the positions are worth.
+        with self.assertRaises(AccountsFormatError) as raised:
+            parse_trading_summary(
+                summary(cash="99000.00", valuation="1050.00", total="100000.00",
+                        positions=[position(amount="1050.00")]), "acc")
+        self.assertEqual(raised.exception.code, INCOMPLETE)
+
     def test_an_empty_portfolio_of_pure_cash_reconciles(self):
         parsed = parse_trading_summary(
             summary(cash="1000.00", valuation="0", total="1000.00", positions=[]), "acc"

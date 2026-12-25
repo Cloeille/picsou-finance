@@ -95,10 +95,11 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
 
 /// WiseSyncService.deleteConnection, for account deletion: whether a connection was removed.
 pub async fn delete_connection<'e>(
+    state: &AppState,
     db: impl crate::db::DbExec<'e>,
     member_id: i64,
 ) -> sqlx::Result<bool> {
-    service::delete_connection(db, member_id).await
+    service::delete_connection(state, db, member_id).await
 }
 
 /// WiseConnectionRepository.findByMemberId, for the sync status lines.
@@ -172,7 +173,7 @@ async fn sync(
 
 /// Forgets the stored token; imported jars stay.
 async fn clear_connection(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCode> {
-    service::delete_connection(&state.db, auth.member_id).await?;
+    service::delete_connection(&state, &state.db, auth.member_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

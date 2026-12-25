@@ -509,7 +509,8 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS: default the 5 pure-HTTP bank connectors to `native://<service>`.
+    /// APP_NATIVE_SIDECARS, true by default: the 5 pure-HTTP bank connectors run in-process
+    /// (`native://<service>`). `false` sends them back to their Python sidecars for one release.
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
@@ -678,8 +679,8 @@ pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Sidecars with built-in native Rust implementations (opted into via `APP_NATIVE_SIDECARS=true`
-/// or individually via `<BANK>_AUTH_URL=native://<service>`).
+/// Sidecars with built-in native Rust implementations, used unless `APP_NATIVE_SIDECARS=false`
+/// or an explicit `<BANK>_AUTH_URL` says otherwise.
 pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "bourso-auth",
     "cic-auth",
@@ -902,7 +903,7 @@ impl Config {
             None => proxy_ip.map_or(TrustedProxies::None, TrustedProxies::Exact),
         };
 
-        let native_sidecars = bool_or(env, "APP_NATIVE_SIDECARS", false)?;
+        let native_sidecars = bool_or(env, "APP_NATIVE_SIDECARS", true)?;
         let sidecars = sidecars()
             .map(|[name, var, prod, dev_url]| {
                 let value = match env.get(var) {
@@ -1189,8 +1190,10 @@ mod tests {
     }
 
     #[test]
-    fn native_sidecars_flag_defaults_off_and_opts_in_the_five_http_banks() {
-        let off = Config::load(&base_env()).unwrap();
+    fn native_sidecars_default_on_and_opt_out_for_the_five_http_banks() {
+        let mut env = base_env();
+        env.set("APP_NATIVE_SIDECARS", "false");
+        let off = Config::load(&env).unwrap();
         assert!(!off.native_sidecars);
         assert_eq!(
             off.sidecar_url("bourso-auth"),
@@ -1203,7 +1206,6 @@ mod tests {
         assert_eq!(off.sidecar_url("tr-auth"), Some("http://tr-auth:8001"));
 
         let mut env = base_env();
-        env.set("APP_NATIVE_SIDECARS", "true");
         let on = Config::load(&env).unwrap();
         assert!(on.native_sidecars);
         for service in NATIVE_SIDECAR_SERVICES {
@@ -1217,7 +1219,7 @@ mod tests {
         assert_eq!(on.sidecar_url("tr-auth"), Some("http://tr-auth:8001"));
         assert_eq!(on.sidecar_url("bnp-auth"), Some("http://bnp-auth:8001"));
 
-        // Explicit per-bank URL overrides APP_NATIVE_SIDECARS.
+        // An explicit per-bank URL wins over the default.
         env.set("BOURSO_AUTH_URL", "http://127.0.0.1:8004");
         let overridden = Config::load(&env).unwrap();
         assert_eq!(

@@ -4,12 +4,12 @@
 use std::str::FromStr;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use picsou::db::Db;
 use picsou::error::{AppError, AppResult};
 use picsou::ledger::model::{AccountType, Category, NewTransaction, Transaction, TransactionType};
 use picsou::ledger::transfers::{
-    DividendClassifier, NoDividendClassifier, after_import, pair_recent,
+    DividendClassifier, LOOKBACK_DAYS, NoDividendClassifier, after_import, pair_between,
 };
 use picsou::ledger::{accounts, categorize, transactions};
 use picsou::testing::{ADMIN_USERNAME, TestApp, epoch};
@@ -88,9 +88,17 @@ impl Fixture {
     }
 
     async fn pair(&self) -> usize {
-        pair_recent(self.db(), self.member, today(), epoch())
-            .await
-            .unwrap()
+        let recent = today() - Days::new(LOOKBACK_DAYS);
+        pair_between(
+            self.db(),
+            self.member,
+            recent,
+            today(),
+            |_, _| true,
+            epoch(),
+        )
+        .await
+        .unwrap()
     }
 }
 
@@ -171,6 +179,155 @@ async fn a_manually_categorised_leg_is_never_overridden_nor_paired() {
     assert_eq!(f.category_of(hand_out).await, Some(f.courses.id));
     assert_eq!(f.category_of(inc).await, None);
     assert_eq!(f.category_of(hand_in).await, None);
+}
+
+/// A sync writes back rows it read earlier (La Banque Postale and Natixis, every known one).
+#[tokio::test]
+async fn a_row_a_sync_writes_back_keeps_the_category_the_member_chose_since_it_was_read() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let id = f.tx(checking, "2026-11-02", "-50").await;
+    let file = async |category: Option<i64>| {
+        picsou::db::query(
+            "UPDATE \"transaction\" SET category_id = $2, category_manual = $3 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(category)
+        .bind(category.is_some())
+        .execute(f.db())
+        .await
+        .unwrap();
+        f.load(id).await
+    };
+
+    // The sync files a row that the member files too: theirs stays, the bank's label is saved.
+    let mut read = f.load(id).await;
+    file(Some(f.courses.id)).await;
+    read.description = "VIR SHOP".to_owned();
+    read.category_id = Some(f.epargne.id);
+    let written = transactions::update_synced(f.db(), &read, None)
+        .await
+        .unwrap();
+    assert_eq!(written.description, "VIR SHOP");
+    assert_eq!(written.category_id, Some(f.courses.id));
+    assert!(written.category_manual);
+
+    // A category filed by hand, then corrected or cleared, does not come back.
+    for since in [Some(f.epargne.id), None] {
+        let read = file(Some(f.courses.id)).await;
+        file(since).await;
+        let written = transactions::update_synced(f.db(), &read, read.category_id)
+            .await
+            .unwrap();
+        assert_eq!(written.category_id, since);
+        assert_eq!(written.category_manual, since.is_some());
+    }
+
+    // Nobody touched the row: the sync files it.
+    let mut read = f.load(id).await;
+    read.category_id = Some(f.epargne.id);
+    transactions::update_synced(f.db(), &read, None)
+        .await
+        .unwrap();
+    assert_eq!(f.category_of(id).await, Some(f.epargne.id));
+}
+
+/// The member's request is written and not committed when the pass reads the rows, so the pass sees
+/// the old category, then waits for the row.
+#[tokio::test]
+async fn a_leg_filed_by_hand_while_the_pairing_runs_keeps_its_category_and_its_partner_waits() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let out = f.tx(checking, "2026-11-02", "-500").await;
+    let inc = f.tx(livret, "2026-11-02", "500").await;
+
+    let mut by_hand = f.db().begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = $2, category_manual = true WHERE id = $1",
+    )
+    .bind(out)
+    .bind(f.courses.id)
+    .execute(&mut by_hand)
+    .await
+    .unwrap();
+    let (paired, ()) = tokio::join!(f.pair(), async {
+        f.app.wait_for_blocked(1).await;
+        by_hand.commit().await.unwrap();
+    });
+
+    assert_eq!(paired, 0);
+    assert_eq!(f.category_of(out).await, Some(f.courses.id));
+    assert_eq!(f.category_of(inc).await, None);
+}
+
+/// Another bank's sync rewrites a leg between the read and the lock: the pass keeps what it wrote,
+/// and pairs the leg only when it still fits.
+#[tokio::test]
+async fn a_leg_a_sync_rewrites_while_the_pairing_runs_keeps_what_the_sync_wrote() {
+    for (amount, legs_paired) in [(-400, 0), (-500, 2)] {
+        let f = Fixture::new().await;
+        let checking = f.account(AccountType::Checking).await;
+        let livret = f.account(AccountType::LivretA).await;
+        let out = f.tx(checking, "2026-11-02", "-500").await;
+        let inc = f.tx(livret, "2026-11-02", "500").await;
+
+        let mut sync = f.db().begin().await.unwrap();
+        picsou::db::query(
+            "UPDATE \"transaction\" SET amount = $2, description = 'VIR LIVRET' WHERE id = $1",
+        )
+        .bind(out)
+        .bind(Decimal::from(amount))
+        .execute(&mut sync)
+        .await
+        .unwrap();
+        let (paired, ()) = tokio::join!(f.pair(), async {
+            f.app.wait_for_blocked(1).await;
+            sync.commit().await.unwrap();
+        });
+
+        assert_eq!(paired, legs_paired);
+        let leg = f.load(out).await;
+        assert_eq!(leg.amount, Decimal::from(amount));
+        assert_eq!(leg.description, "VIR LIVRET");
+        let category = (legs_paired > 0).then_some(f.virement.id);
+        assert_eq!(leg.category_id, category);
+        assert_eq!(f.category_of(inc).await, category);
+    }
+}
+
+/// Another bank's import locks the member and stores a second credit that fits the debit, on an
+/// account it creates, not committed yet when the pass starts.
+#[tokio::test]
+async fn a_rival_an_import_stores_while_the_pairing_waits_makes_its_group_ambiguous() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let out = f.tx(checking, "2026-11-02", "-500").await;
+    f.tx(livret, "2026-11-02", "500").await;
+
+    let mut import = f.db().begin().await.unwrap();
+    picsou::db::query("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
+        .bind(f.member)
+        .execute(&mut import)
+        .await
+        .unwrap();
+    let account = accounts::NewAccount::new(f.member, "New", AccountType::Checking);
+    let account = accounts::insert(&mut import, &account, epoch())
+        .await
+        .unwrap()
+        .id;
+    let rival = Fixture::row(account, "2026-11-03", "500");
+    transactions::insert(&mut import, &rival, epoch())
+        .await
+        .unwrap();
+    let (paired, ()) = tokio::join!(f.pair(), async {
+        f.app.wait_for_blocked(1).await;
+        import.commit().await.unwrap();
+    });
+
+    assert_eq!(paired, 0);
+    assert_eq!(f.category_of(out).await, None);
 }
 
 #[tokio::test]
@@ -458,7 +615,15 @@ async fn after_import_pairs_internal_transfers_after_dividends() {
     dividend.description = "DIVIDENDE".to_owned();
     let dividend = f.insert(dividend).await;
 
-    after_import(f.db(), &LabelClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &LabelClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     let dividend = f.load(dividend).await;
     assert_eq!(dividend.tx_type, Some(TransactionType::Dividend));
@@ -474,7 +639,15 @@ async fn transfer_pairing_runs_when_dividend_classification_fails() {
     let out = f.tx(checking, "2026-11-02", "-500").await;
     let inc = f.tx(livret, "2026-11-02", "500").await;
 
-    after_import(f.db(), &FailingClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &FailingClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert_eq!(f.category_of(out).await, Some(f.virement.id));
     assert_eq!(f.category_of(inc).await, Some(f.virement.id));
@@ -488,7 +661,46 @@ async fn without_the_dividend_feature_after_import_still_pairs() {
     let out = f.tx(checking, "2026-11-02", "-500").await;
     f.tx(livret, "2026-11-02", "500").await;
 
-    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        epoch(),
+        today(),
+        epoch(),
+    )
+    .await;
 
     assert_eq!(f.category_of(out).await, Some(f.virement.id));
+}
+
+/// A connector that reads a year at once brings the other leg of rows an earlier sync stored.
+#[tokio::test]
+async fn after_import_pairs_back_to_the_oldest_row_of_the_import() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let stored = f.tx(checking, "2026-03-02", "-500").await;
+    let before = f.tx(checking, "2026-01-05", "-70").await;
+    f.tx(livret, "2026-01-05", "70").await;
+    let started = epoch() + Days::new(1);
+    let row = Fixture::row(livret, "2026-03-05", "500");
+    let imported = transactions::insert(f.db(), &row, started)
+        .await
+        .unwrap()
+        .id;
+
+    after_import(
+        f.db(),
+        &NoDividendClassifier,
+        f.member,
+        started,
+        today(),
+        started,
+    )
+    .await;
+
+    assert_eq!(f.category_of(stored).await, Some(f.virement.id));
+    assert_eq!(f.category_of(imported).await, Some(f.virement.id));
+    assert_eq!(f.category_of(before).await, None, "older than the import");
 }

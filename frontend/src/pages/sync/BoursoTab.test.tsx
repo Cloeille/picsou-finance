@@ -74,7 +74,7 @@ describe('BoursoTab', () => {
     )
   })
 
-  it('lists what the last sync skipped: each PER on its own line, other banks as a count', async () => {
+  it('lists what the last sync skipped: each unreadable account on its own line, other banks as a count', async () => {
     apiGet.mockResolvedValue({
       data: {
         ...DISCONNECTED,
@@ -84,6 +84,8 @@ describe('BoursoTab', () => {
         skipped: [
           { kind: 'PER_UNREADABLE', reason: 'PORTFOLIO_INCOMPLETE', accountName: 'PER Bourso', lastSyncedAt: '2026-11-12T08:00:00Z' },
           { kind: 'PER_UNREADABLE', reason: 'UPSTREAM_FORMAT_CHANGED', accountName: null, lastSyncedAt: null },
+          { kind: 'ACCOUNT_UNREADABLE', reason: 'UPSTREAM_FORMAT_CHANGED', accountName: 'Assurance vie', lastSyncedAt: '2026-11-12T08:00:00Z' },
+          { kind: 'ACCOUNT_UNREADABLE', reason: 'PORTFOLIO_INCOMPLETE', accountName: null, lastSyncedAt: null },
           { kind: 'THIRD_PARTY', reason: 'OUT_OF_SCOPE', accountName: null, lastSyncedAt: null },
           { kind: 'THIRD_PARTY', reason: 'OUT_OF_SCOPE', accountName: null, lastSyncedAt: null },
         ],
@@ -94,8 +96,9 @@ describe('BoursoTab', () => {
 
     expect(await screen.findByText('sync.bourso.skipped.title')).toBeInTheDocument()
     expect(screen.getByText('sync.bourso.skipped.count')).toBeInTheDocument()
-    expect(screen.getByText('sync.bourso.skipped.per')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.bourso.skipped.account')).toHaveLength(2)
     expect(screen.getByText('sync.bourso.skipped.perNew')).toBeInTheDocument()
+    expect(screen.getByText('sync.bourso.skipped.accountNew')).toBeInTheDocument()
     expect(screen.getAllByText('sync.bourso.skipped.thirdParty')).toHaveLength(1)
   })
 

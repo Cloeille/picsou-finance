@@ -250,7 +250,8 @@ pub trait PriceRead: Send + Sync {
 
     /// PriceService.toEur: an account balance in EUR, from its currency, or its ticker when it
     /// holds one. Without a rate the balance comes back unconverted, as Java does: throwing would
-    /// fail every page, and zero would understate net worth just as silently.
+    /// fail every page, and zero would understate net worth just as silently. What gets stored goes
+    /// through [`Self::to_eur_if_known`] instead.
     async fn to_eur(
         &self,
         balance: Option<Decimal>,
@@ -261,33 +262,39 @@ pub trait PriceRead: Send + Sync {
         let Some(balance) = balance else {
             return Decimal::ZERO;
         };
-        let ticker = ticker.filter(|t| !java_is_blank(t));
-        let Some(ticker) = ticker else {
-            if currency.eq_ignore_ascii_case("EUR") {
-                return balance;
-            }
-            return match self.fx_rate_eur(currency).await {
-                Some(rate) => balance * rate,
-                None => {
-                    tracing::error!(
-                        "No EUR rate for {currency} -- returning the balance UNCONVERTED, so any total \
-                         including it is wrong until the rate is available"
-                    );
-                    balance
-                }
-            };
-        };
-        match self.quote(ticker, false, today).await {
-            Some(quote) => balance * quote.price,
+        match self.to_eur_if_known(balance, currency, ticker, today).await {
+            Some(eur) => eur,
             None => {
-                tracing::error!(
-                    "No EUR rate for {ticker} -- returning the balance UNCONVERTED, so any total \
-                     including it is wrong until the rate is available"
-                );
+                log_unconverted(currency, ticker);
                 balance
             }
         }
     }
+
+    /// [`Self::to_eur`], None without a rate.
+    async fn to_eur_if_known(
+        &self,
+        balance: Decimal,
+        currency: &str,
+        ticker: Option<&str>,
+        today: NaiveDate,
+    ) -> Option<Decimal> {
+        let rate = match ticker.filter(|t| !java_is_blank(t)) {
+            Some(ticker) => self.quote(ticker, false, today).await?.price,
+            None if currency.eq_ignore_ascii_case("EUR") => return Some(balance),
+            None => self.fx_rate_eur(currency).await?,
+        };
+        Some(balance * rate)
+    }
+}
+
+/// The trace of a balance that stands unconverted among euros.
+pub(super) fn log_unconverted(currency: &str, ticker: Option<&str>) {
+    let unit = ticker.filter(|t| !java_is_blank(t)).unwrap_or(currency);
+    tracing::error!(
+        "No EUR rate for {unit} -- returning the balance UNCONVERTED, so any total including it is \
+         wrong until the rate is available"
+    );
 }
 
 /// Prices from price_snapshot only, as PriceService answers when every provider is down: no live

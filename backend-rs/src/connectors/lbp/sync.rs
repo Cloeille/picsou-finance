@@ -81,7 +81,7 @@ struct LoginMaps {
 pub struct Logins {
     maps: Mutex<LoginMaps>,
     /// sessionWriteLock: a session write and a disconnect never interleave.
-    write: tokio::sync::Mutex<()>,
+    write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Logins {
@@ -1017,6 +1017,7 @@ async fn upsert_account(
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, PROVIDER) => return Ok(None),
         Some(account) => account,
         None => {
             if accounts::exists_soft_deleted_by_external_id(
@@ -1129,7 +1130,7 @@ async fn upsert_transactions(
                 row.date = line.date;
                 row.description = line.label.clone();
                 row.amount = line.amount;
-                transactions::update(&mut *conn, &row).await?;
+                transactions::update_synced(&mut *conn, &row, row.category_id).await?;
             }
             None => {
                 let mut row =
@@ -1220,13 +1221,8 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionSt
 /// Forgets the stored session in Picsou only (the bank session is not revoked); cancels any login
 /// in flight. Whether a stored session was there to delete.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    let logins = logins(state);
-    let _write = logins.write.lock().await;
-    {
-        let mut maps = logins.maps();
-        *maps.generations.entry(member_id).or_insert(0) += 1;
-        maps.pending.retain(|_, p| p.member_id != member_id);
-    }
+    let _write = write_lock_owned(state).await;
+    forget_member(state, member_id);
     let mut tx = state.db.begin().await?;
     let existing = session::find_by_member_for_update(&mut tx, member_id).await?;
     if let Some(existing) = &existing {
@@ -1234,6 +1230,25 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     }
     tx.commit().await?;
     Ok(existing.is_some())
+}
+
+/// Held while a removal runs, so no login stores its session in between.
+pub async fn write_lock_owned(state: &AppState) -> tokio::sync::OwnedMutexGuard<()> {
+    Arc::clone(&logins(state).write).lock_owned().await
+}
+
+/// Voids the member's logins in flight; the caller holds the write lock.
+pub fn forget_member(state: &AppState, member_id: i64) {
+    let logins = logins(state);
+    let mut maps = logins.maps();
+    *maps.generations.entry(member_id).or_insert(0) += 1;
+    maps.pending.retain(|_, p| p.member_id != member_id);
+}
+
+/// The member's session row, locked until the caller's transaction ends.
+pub async fn lock_session(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<()> {
+    session::find_by_member_for_update(conn, member_id).await?;
+    Ok(())
 }
 
 /// LbpSyncRecovery: queued jobs live in a process-local executor and cannot survive a restart.

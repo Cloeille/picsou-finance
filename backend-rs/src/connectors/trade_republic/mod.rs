@@ -8,8 +8,7 @@ mod multipart;
 mod sync;
 pub mod ws;
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, RwLock};
+use std::sync::{LazyLock, RwLock};
 
 use axum::Json as AxumJson;
 use axum::extract::{Request, State};
@@ -48,11 +47,10 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/tr/session", clear);
 }
 
-/// Trade Republic's process-local state: where the portfolio WebSocket lives, and the login
-/// generation every disconnect bumps so a login that was waiting meanwhile stores nothing.
+/// Trade Republic's process-local state: where the portfolio WebSocket lives, and the lock under
+/// which a login stores its session or a removal deletes it.
 pub struct Runtime {
     ws_url: RwLock<String>,
-    auth_generations: Mutex<HashMap<i64, u64>>,
     pub(crate) session_write: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -60,7 +58,6 @@ impl Default for Runtime {
     fn default() -> Self {
         Self {
             ws_url: RwLock::new(adapter::DEFAULT_WS_URL.to_owned()),
-            auth_generations: Mutex::new(HashMap::new()),
             session_write: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         }
     }
@@ -79,24 +76,6 @@ impl Runtime {
     /// Points the portfolio read at another WebSocket server (a local stub in tests).
     pub fn set_ws_url(&self, url: impl Into<String>) {
         *self.ws_url.write().expect("ws url lock") = url.into();
-    }
-
-    fn generation(&self, member_id: i64) -> u64 {
-        self.auth_generations
-            .lock()
-            .expect("generation lock")
-            .get(&member_id)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    pub(crate) fn bump_generation(&self, member_id: i64) {
-        *self
-            .auth_generations
-            .lock()
-            .expect("generation lock")
-            .entry(member_id)
-            .or_insert(0) += 1;
     }
 }
 
@@ -155,13 +134,15 @@ impl Validate for CompleteRequest {
 
 async fn initiate(
     State(state): State<AppState>,
+    auth: Auth,
     ip: ClientIp,
     Json(req): Json<InitiateRequest>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::TR_AUTH, &ip, AUTH_RATE_LIMITED)?;
     let phone = req.phone_number.unwrap_or_default();
     let pin = req.pin.unwrap_or_default();
-    Ok(AxumJson(sync::initiate_auth(&state, &phone, &pin).await?))
+    let started = sync::initiate_auth(&state, &phone, &pin, auth.member_id).await?;
+    Ok(AxumJson(started))
 }
 
 async fn reconnect(
@@ -179,7 +160,8 @@ async fn reconnect(
         ));
     };
     let pin = req.pin.unwrap_or_default();
-    Ok(AxumJson(sync::initiate_auth(&state, &phone, &pin).await?))
+    let started = sync::initiate_auth(&state, &phone, &pin, auth.member_id).await?;
+    Ok(AxumJson(started))
 }
 
 async fn complete(

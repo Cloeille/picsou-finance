@@ -1,6 +1,6 @@
 //! Ports of MerchantNormalizerTest and MerchantKnowledgeBaseTest, plus the seeded knowledge base.
 
-use picsou::ledger::merchants::{KnowledgeBase, match_key, normalize};
+use picsou::ledger::merchants::{KnowledgeBase, match_key, normalize, order_payee};
 use picsou::ledger::model::{AliasMatchType, MerchantAlias, MerchantBrand};
 use picsou::testing::TestApp;
 
@@ -12,6 +12,70 @@ fn strips_payment_processor_wrapper_keeping_the_real_merchant() {
         normalize(Some("SUMUP *BOULANGERIE DUPONT"), None),
         "Boulangerie Dupont"
     );
+}
+
+#[test]
+fn keeps_the_name_in_front_of_the_star_unless_it_is_a_processor() {
+    for (description, label) in [
+        ("CB ANTHROPIC* CLAU FACT 010126 123456******3", "Anthropic"),
+        ("CB AIRBNB * ABCDEF FACT 010126 123456******3", "Airbnb"),
+        ("CB UBER *LIME HELP FACT 010126 123456******3", "Uber"),
+        ("CARTE 01/01/26 UBER * TRIP", "Uber"),
+        ("CARTE X1234 01/01 AIRBNB * ABCDEF", "Airbnb"),
+        ("PAIEMENT PSC 0101 UBER *TRIP", "Uber"),
+        ("PAIEMENT CB 0101 UBER *TRIP", "Uber"),
+        ("AMZN Mktp FR*2K4AB1", "Amzn Mktp Fr"),
+        // A holding group or an acquirer, on no shopfront.
+        (
+            "CB ADEO*LEROY MERL FACT 010126 123456******3",
+            "Leroy Merl Fact",
+        ),
+        (
+            "CB PPG*DOMADOO     FACT 010126 123456******3",
+            "Domadoo Fact",
+        ),
+        ("CB ADEO*LEROY MERL 123456******3", "Leroy Merl"),
+        ("01/01 PAYPAL *SPOTIFY", "Spotify"),
+        ("PAYPAL EUROPE *SPOTIFY", "Spotify"),
+        ("SQUARE *BOULANGERIE X", "Boulangerie X"),
+        ("LEMONWAY*BOULANGERIE X", "Boulangerie X"),
+        ("ALMA *BOULANGERIE X", "Boulangerie X"),
+        ("VIVA WALLET *BOULANGERIE X", "Boulangerie X"),
+        ("BKG*BOOKING.COM", "Booking.com"),
+        (
+            "REMBOURSEMENT CB 01/01 WL *STEAM PURCHASE",
+            "Steam Purchase",
+        ),
+        // A short code nobody listed, alone in front of the star or behind the kind of operation.
+        ("ZZZ*BOULANGERIE X", "Boulangerie X"),
+        ("01/01 ZZZ *BOULANGERIE X", "Boulangerie X"),
+        ("PAIEMENT CARTE 01/01 ZZZ *BOULANGERIE X", "Boulangerie X"),
+        ("REMBOURSEMENT CB 01/01 ZZZ *BOULANGERIE X", "Boulangerie X"),
+        ("REMBOURSEMENT CB 01/01 *BOULANGERIE X", "Boulangerie X"),
+        ("REMBOURSEMENT CB 01/01 AIRBNB * ABCDEF", "Airbnb"),
+        ("PRLV SEPA PAYPAL EUROPE *SPOTIFY", "Spotify"),
+        ("STUDIO 54 123456*ABCDEF", "Studio 54"),
+        (
+            "FACTURE CARTE DU 010126 ZZZ *BOULANGERIE X",
+            "Boulangerie X",
+        ),
+        // The card's last digits behind a star of their own.
+        ("CARTE 01/01/26 AIRBNB * ABCDEF CB*1234", "Airbnb"),
+        ("CARTE 01/01/26 BOULANGERIE X CB*1234", "Boulangerie X"),
+        ("FACTURE CARTE DU 01/01/26 AIRBNB * ABCDEF", "Airbnb"),
+        ("01/01 CB AIRBNB * ABCDEF", "Airbnb"),
+        ("CB ZETTLE_*BOULANGERIE X", "Boulangerie X"),
+        ("GOOGLE *YouTube", "Youtube"),
+        // Uber Eats and Uber are two merchants, as are Amazon Prime and Amazon.
+        ("UBER *EATS PENDING", "Uber Eats"),
+        ("UBER *ONE MEMBERSHIP", "Uber One"),
+        ("UBER BV *EATS", "Uber Eats"),
+        ("AMZN *PRIME VIDEO", "Amazon Prime"),
+        // Nothing but the kind of operation in front of the star.
+        ("CB *BOULANGERIE X", "Boulangerie X"),
+    ] {
+        assert_eq!(normalize(None, Some(description)), label, "{description}");
+    }
 }
 
 #[test]
@@ -208,6 +272,34 @@ fn strips_sepa_transfer_prefix_from_description_when_no_counterparty() {
         normalize(None, Some("PRLV SEPA NETFLIX.COM")),
         "Netflix.com"
     );
+}
+
+#[test]
+fn the_payee_of_a_bank_order_stops_at_its_first_reference() {
+    for (text, expected) in [
+        (
+            "PRLV SEPA EXAMPLE TELECOM FR26100000000001",
+            "Example Telecom",
+        ),
+        (
+            "PRLV SEPA EXAMPLE TELECOM EXAMPLE TELE 04xxxxx000",
+            "Example Telecom",
+        ),
+        ("VIR SEPA O2 STUDIO 54 Réf ABCDEF", "O2 Studio 54"),
+        ("VIREMENT CANAL+ 08/2026", "Canal+"),
+        ("prelevement sepa REFLET RUMBA RUM X", "Reflet Rumba"),
+    ] {
+        assert_eq!(order_payee(text).as_deref(), Some(expected), "{text}");
+    }
+    // A card label keeps its digits, and references alone name nobody.
+    for text in [
+        "CB STORE 24 PARIS X1234",
+        "NETFLIX 123456",
+        "VIR SEPA 123456 ACME",
+        "",
+    ] {
+        assert_eq!(order_payee(text), None, "{text}");
+    }
 }
 
 #[test]

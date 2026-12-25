@@ -149,9 +149,9 @@ fn tag(
 }
 
 impl Write<'_> {
-    /// The account's upserted rows, or nothing when the user deleted it. The provider label is
-    /// rewritten on every sync; a logo is set on a new account and only filled on one that has
-    /// none.
+    /// The account's upserted rows, or nothing when the user deleted it or keeps it by hand. The
+    /// provider label is rewritten on every sync; a logo is set on a new account and only filled on
+    /// one that has none.
     async fn upsert_account(
         &mut self,
         conn: &mut DbHandle<'_>,
@@ -164,6 +164,9 @@ impl Write<'_> {
             accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id)
                 .await?;
         let mut account = match existing {
+            Some(account) if accounts::kept_by_hand(&account, self.bank.provider()) => {
+                return Ok(());
+            }
             Some(account) => account,
             None => {
                 if accounts::exists_soft_deleted_by_external_id(
@@ -327,6 +330,7 @@ impl Write<'_> {
                 self.member_id,
             )
             .await?
+            .filter(|a| !a.is_kept_by_hand())
             .map(|a| a.id)),
             [only] if !only.iban_ambiguous => Ok(self.saved.get(&only.external_id).map(|a| a.id)),
             _ => Ok(None),
@@ -342,7 +346,8 @@ impl Write<'_> {
         if let Some(rows) = self.rows.get(account_external_id) {
             for id in changed {
                 if let Some(row) = rows.get(id) {
-                    transactions::update(&mut *conn, row).await?;
+                    // `tag` only files rows it read without a category.
+                    transactions::update_synced(&mut *conn, row, None).await?;
                 }
             }
         }
@@ -627,7 +632,7 @@ async fn upsert_transactions(
                 row.date = tx.date;
                 row.description.clone_from(&tx.label);
                 row.amount = tx.amount;
-                transactions::update(&mut *conn, &row).await?
+                transactions::update_synced(&mut *conn, &row, row.category_id).await?
             }
             None => {
                 let mut draft =

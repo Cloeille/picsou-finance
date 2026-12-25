@@ -20,7 +20,7 @@ use crate::ledger::manual_transactions::{
 };
 use crate::ledger::model::{
     Account, AccountType, PeerLoanRatePeriod, PeerLoanRepayment, PeerLoanRepaymentKind,
-    PeerLoanTerms, TransactionType,
+    PeerLoanTerms, Transaction, TransactionType,
 };
 use crate::ledger::peer_loans::{self, PeerLoanError};
 use crate::ledger::snapshots;
@@ -90,6 +90,7 @@ impl<'a> WriteContext<'a> {
             prices: &*self.state.ledger.prices,
             today: self.today,
             now: self.state.clock.now(),
+            zone: self.state.clock.zone(),
         }
     }
 
@@ -306,6 +307,7 @@ pub async fn create_from_transaction(
         return Err(bad("Only a cash movement can fund a peer loan"));
     }
     require_eur(&source, "fund a peer loan")?;
+    require_eur_row(&transaction, "fund a peer loan")?;
     if repo::lending_transaction_linked(&mut tx, transaction.id).await? {
         return Err(bad("This transaction is already linked to a peer loan"));
     }
@@ -588,6 +590,7 @@ pub async fn add_repayment_from_transaction(
         return Err(bad("Only a cash movement can repay a peer loan"));
     }
     require_eur(&source, "repay a peer loan")?;
+    require_eur_row(&transaction, "repay a peer loan")?;
     if repo::cash_transaction_linked(&mut tx, transaction.id).await? {
         return Err(bad("This transaction is already linked to a repayment"));
     }
@@ -1090,6 +1093,17 @@ fn require_eur(account: &Account, action: &str) -> AppResult<()> {
         return Err(bad(format!(
             "Only a EUR cash account can {action} (this one is in {})",
             account.currency
+        )));
+    }
+    Ok(())
+}
+
+/// A euro account can hold a row in another currency, and the loan would take its amount for euros.
+fn require_eur_row(transaction: &Transaction, action: &str) -> AppResult<()> {
+    let currency = transaction.native_currency.trim();
+    if !currency.is_empty() && !currency.eq_ignore_ascii_case("EUR") {
+        return Err(bad(format!(
+            "Only a EUR transaction can {action} (this one is in {currency})"
         )));
     }
     Ok(())

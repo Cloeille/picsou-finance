@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::db::AsDbHandle;
-use crate::db::DbHandle;
+use crate::db::{DbExec, DbHandle};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
@@ -76,14 +76,27 @@ fn member_not_found() -> AppError {
 }
 
 /// Claims the token and stores the access URL. The member is checked first, so a request for
-/// an unknown member never spends the single-use token.
+/// an unknown member never spends the single-use token. A connection removed while the bridge
+/// answers stays removed, and the token is spent.
 pub async fn connect(state: &AppState, setup_token: &str, member_id: i64) -> AppResult<()> {
     if !member_exists(state, member_id).await? {
         return Err(member_not_found());
     }
+    let removals = &state.connectors.removals;
+    let sign_in = removals.sign_in(SOURCE, member_id);
     let access_url = client::claim(&state.sync.simplefin, setup_token).await?;
     let encrypted = state.crypto.encrypt(&access_url)?;
-    connection::save_access(&state.db, member_id, &encrypted, state.clock.now()).await?;
+    let mut tx = state.db.begin().await?;
+    connection::save_access(&mut tx, member_id, &encrypted, state.clock.now()).await?;
+    if !removals
+        .commit_unless_removed(tx, sign_in, SOURCE, member_id)
+        .await?
+    {
+        return Err(SyncError::new(
+            "The SimpleFIN connection was removed during the sign-in. Connect again with a new setup token.",
+        )
+        .into());
+    }
     tracing::info!("SimpleFIN access stored for member {member_id}");
     Ok(())
 }
@@ -121,8 +134,14 @@ pub async fn connection_status(state: &AppState, member_id: i64) -> AppResult<Co
 }
 
 /// Clears the stored connection; imported accounts stay. True when there was one.
-pub async fn delete_connection(state: &AppState, member_id: i64) -> AppResult<bool> {
-    let deleted = connection::delete_by_member(&state.db, member_id).await?;
+pub async fn delete_connection<'e>(
+    state: &AppState,
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> AppResult<bool> {
+    let removals = &state.connectors.removals;
+    removals.record(SOURCE, member_id).await;
+    let deleted = connection::delete_by_member(db, member_id).await?;
     tracing::info!("SimpleFIN connection cleared for member {member_id}");
     Ok(deleted)
 }
@@ -266,6 +285,10 @@ async fn do_sync(
     state.ledger.prices.prefetch(&needs, today).await;
 
     let mut tx = state.db.begin().await?;
+    // The connection first, then its accounts: the order an account deletion takes them in.
+    if !connection::lock(&mut tx, stored.id).await? {
+        return Err(SyncError::new("The SimpleFIN connection was removed during the sync.").into());
+    }
     let kb = state.ledger.knowledge_base_on(&mut tx.as_handle()).await?;
     let categories =
         categorize::load_context_on(&mut tx.as_handle(), kb, member_id, state.clock.now()).await?;
@@ -317,6 +340,11 @@ async fn upsert_account(
             "SimpleFIN: skipping resurrection of soft-deleted account {} for member {member_id}",
             data.external_id
         );
+        return Ok(None);
+    }
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, PROVIDER)
+    {
         return Ok(None);
     }
     let currency = data.currency.as_deref().unwrap_or_default().to_uppercase();
@@ -373,7 +401,7 @@ async fn upsert_account(
         account.cash_balance = saved.cash_balance;
     }
     let ctx = SnapshotContext { prices, today, now };
-    valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, data.balance, today).await?;
+    valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, data.balance, today).await?;
     let rows = to_transactions(&data.transactions, &account.currency);
     bank_import::import_provided(
         &mut *conn,

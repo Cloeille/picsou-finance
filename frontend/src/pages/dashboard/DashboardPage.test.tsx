@@ -9,6 +9,7 @@ import type { DashboardData, GoalProgress } from '@/types/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
 import { escapeRegExp } from '@/test/escape-regexp'
+import { useAppStore } from '@/stores/app-store'
 
 const allocationSpy = vi.hoisted(() => vi.fn())
 const wealthChartSpy = vi.hoisted(() => vi.fn())
@@ -486,5 +487,94 @@ describe('DashboardPage lazy modals', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'desktop.emptyDashboard.cta' }))
     expect(await screen.findByTestId('add-account-modal')).toHaveAttribute('data-open', 'true')
+  })
+})
+
+describe('DashboardPage Christmas mode', () => {
+  const decor = () => ['snowfall', 'snow-cap', 'christmas-gifts'].filter((id) => screen.queryByTestId(id))
+  const flake = () => screen.queryByRole('button', { name: 'christmas.snowfall' })
+
+  beforeEach(() => {
+    useAppStore.setState({ christmasMode: useAppStore.getInitialState().christmasMode })
+  })
+
+  it('snows by default, over the settled snow and the presents', () => {
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
+    // In the page's root, the snow would take its `space-y` margin and stop short of the window.
+    expect(screen.getByTestId('snowfall').parentElement).not.toHaveClass('space-y-6')
+    // Tab reaches the presents, drawn above the card, before what the card holds.
+    const present = screen.getByRole('button', { name: 'christmas.smallGift' })
+    expect(present.compareDocumentPosition(radio('dashboard.modes.net')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leaves the presents out of an empty space, where they would cover the first-account card', () => {
+    serve({ ...EMPTY, totalNetWorth: 0 })
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap'])
+  })
+
+  it('stops the falling snow in one click, keeps the decor, and starts it again', () => {
+    renderDashboard()
+    expect(flake()).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(flake()!)
+    expect(decor()).toEqual(['snow-cap', 'christmas-gifts'])
+    expect(flake()).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(flake()!)
+    expect(decor()).toContain('snowfall')
+  })
+
+  it('leaves nothing of it once the mode is off, the button included', () => {
+    useAppStore.setState({ christmasMode: 'off' })
+    renderDashboard()
+    expect(decor()).toEqual([])
+    expect(flake()).not.toBeInTheDocument()
+  })
+
+  it('keeps everything up after the holidays: a release takes the mode down, not the date', () => {
+    vi.setSystemTime(new Date(2027, 1, 10, 10))
+    renderDashboard()
+    expect(decor()).toEqual(['snowfall', 'snow-cap', 'christmas-gifts'])
+    expect(flake()).toBeInTheDocument()
+  })
+
+  it('drops nothing for a member who asked the system for less motion', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+    renderDashboard()
+    expect(decor()).toEqual(['snow-cap', 'christmas-gifts'])
+    expect(flake()).not.toBeInTheDocument()
+
+    // The present still opens, without its confetti.
+    fireEvent.click(screen.getByRole('button', { name: 'christmas.bigGift' }))
+    expect(screen.getByRole('button', { name: 'christmas.bigGift' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
+  })
+
+  it('opens a present with a burst of confetti, taken off the page once it has flown', () => {
+    renderDashboard()
+    const present = screen.getByRole('button', { name: 'christmas.bigGift' })
+
+    fireEvent.click(present)
+    expect(present).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'christmas.smallGift' })).toHaveAttribute('aria-pressed', 'false')
+
+    // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+    const animationEnds = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+    // A piece that lands is not the end of the burst.
+    animationEnds(screen.getByTestId('confetti').firstElementChild!)
+    expect(screen.getByTestId('confetti')).toBeInTheDocument()
+    animationEnds(screen.getByTestId('confetti'))
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
+
+    fireEvent.click(present)
+    expect(present).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('confetti')).not.toBeInTheDocument()
   })
 })

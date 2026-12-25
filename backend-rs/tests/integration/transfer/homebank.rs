@@ -636,3 +636,195 @@ async fn replay_uses_the_preloaded_existing_set_instead_of_per_row_exists_querie
         );
     }
 }
+
+/// The member adds the account at the 1,000 the bank shows, today's 20 already spent, then maps the
+/// complete file onto it: 1,100 at the start, 80 then 20 spent. File and bank agree on 1,000.
+#[tokio::test]
+async fn a_complete_file_does_not_count_the_rows_of_the_day_the_balance_was_typed_twice() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let created = client
+        .post("/api/accounts")
+        .json(
+            &json!({"name": "Mapped", "type": "CHECKING", "currency": "EUR", "isManual": true,
+                      "currentBalance": 1000}),
+        )
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let target = created.json()["id"].as_i64().unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    let source = "e12b3c4d-1111-4111-8111-111111111111";
+    let payload = json!({
+        "data": {
+            "accounts": [{"id": source, "name": "Mapped", "type": "bank", "currency": {"code": "EUR"},
+                          "initialAmount": {"amount": 1100, "currencyCode": "EUR"}, "isClosed": false}],
+            "categories": [],
+            "payees": [],
+            "transactions": [
+                {"id": "f12b3c4d-1111-4111-8111-111111111111", "accountID": source,
+                 "amount": {"amount": -80, "currencyCode": "EUR"},
+                 "date": {"year": 2026, "month": 1, "day": 10}, "isForecast": false},
+                {"id": "f12b3c4d-2222-4222-8222-222222222222", "accountID": source,
+                 "amount": {"amount": -20, "currencyCode": "EUR"},
+                 "date": {"year": 2026, "month": 1, "day": 15}, "isForecast": false},
+            ],
+        },
+        "manifest": {"schemaVersion": 3, "platform": "iOS"},
+    });
+    let preview = preview_hbk(&client, &payload.to_string()).await;
+    let imported = execute(
+        &client,
+        &json!({"fileToken": preview["fileToken"], "categoryMappings": [], "accountMappings": [
+            {"sourceId": source, "action": "MAP_EXISTING", "targetAccountId": target}]}),
+    )
+    .await;
+    assert_eq!(imported.status, 201, "{}", imported.text());
+
+    let balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
+            .bind(target)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balance, Decimal::from(1000));
+}
+
+/// Added at 1,000, sometimes corrected to 990 the same day, then a QIF is mapped onto it. A QIF never
+/// says what the account held at the start: its rows, the one of the day included, are in the balance
+/// typed.
+#[tokio::test]
+async fn a_file_without_an_opening_keeps_the_balance_typed_the_day_the_account_is_added() {
+    for corrected in [None, Some(990)] {
+        let app = TestApp::with_admin().await;
+        let client = app.login_admin().await;
+        let account = |balance: i64| {
+            json!({"name": "Mapped", "type": "CHECKING", "currency": "EUR", "isManual": true,
+                   "currentBalance": balance})
+        };
+        let created = client
+            .post("/api/accounts")
+            .json(&account(1000))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+        let target = created.json()["id"].as_i64().unwrap();
+        app.clock.advance(std::time::Duration::from_secs(60));
+        if let Some(balance) = corrected {
+            let typed = client
+                .put(&format!("/api/accounts/{target}"))
+                .json(&account(balance))
+                .send()
+                .await;
+            assert_eq!(typed.status, 200, "{}", typed.text());
+            app.clock.advance(std::time::Duration::from_secs(60));
+        }
+
+        let qif = "!Account\nNMapped\nTBank\n^\n!Type:Bank\nD2026/01/10\nT-50.00\nPSynthetic Market\n^\n\
+                   D2026/01/15\nT-20.00\nPSynthetic Bakery\n^\n";
+        let preview = upload(
+            &client,
+            "desktop.qif",
+            qif.as_bytes(),
+            &[("currency", "EUR")],
+        )
+        .await;
+        assert_eq!(preview.status, 200, "{}", preview.text());
+        let preview = preview.json();
+        let imported = execute(
+            &client,
+            &json!({"fileToken": preview["fileToken"], "categoryMappings": [], "accountMappings": [
+                {"sourceId": preview["accounts"][0]["sourceId"], "action": "MAP_EXISTING",
+                 "targetAccountId": target}]}),
+        )
+        .await;
+        assert_eq!(imported.status, 201, "{}", imported.text());
+        assert_eq!(imported.json()["transactionsImported"], 2);
+
+        let balance: Decimal =
+            picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
+                .bind(target)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(balance, Decimal::from(corrected.unwrap_or(1000)));
+    }
+}
+
+/// Added at 1,000, sometimes corrected to 990 the same day or since, then a complete file is mapped
+/// onto it. Its rows draw the days before in all cases, as those of a QIF do.
+#[tokio::test]
+async fn a_balance_corrected_before_a_complete_file_does_not_hide_its_history() {
+    for (corrected, since) in [(None, false), (Some(990), false), (Some(990), true)] {
+        let app = TestApp::with_admin().await;
+        let client = app.login_admin().await;
+        let account = |balance: i64| {
+            json!({"name": "Mapped", "type": "CHECKING", "currency": "EUR", "isManual": true,
+                   "currentBalance": balance})
+        };
+        let created = client
+            .post("/api/accounts")
+            .json(&account(1000))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+        let target = created.json()["id"].as_i64().unwrap();
+        app.clock.advance(std::time::Duration::from_secs(60));
+        if since {
+            picsou::db::query(
+                "UPDATE balance_snapshot SET date = '2026-01-02' WHERE account_id = $1",
+            )
+            .bind(target)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+        if let Some(balance) = corrected {
+            let typed = client
+                .put(&format!("/api/accounts/{target}"))
+                .json(&account(balance))
+                .send()
+                .await;
+            assert_eq!(typed.status, 200, "{}", typed.text());
+            app.clock.advance(std::time::Duration::from_secs(60));
+        }
+
+        let source = "e12b3c4d-1111-4111-8111-111111111111";
+        let payload = json!({
+            "data": {
+                "accounts": [{"id": source, "name": "Mapped", "type": "bank", "currency": {"code": "EUR"},
+                              "initialAmount": {"amount": 1090, "currencyCode": "EUR"}, "isClosed": false}],
+                "categories": [],
+                "payees": [],
+                "transactions": [
+                    {"id": "f12b3c4d-1111-4111-8111-111111111111", "accountID": source,
+                     "amount": {"amount": -80, "currencyCode": "EUR"},
+                     "date": {"year": 2026, "month": 1, "day": 5}, "isForecast": false},
+                    {"id": "f12b3c4d-2222-4222-8222-222222222222", "accountID": source,
+                     "amount": {"amount": -20, "currencyCode": "EUR"},
+                     "date": {"year": 2026, "month": 1, "day": 10}, "isForecast": false},
+                ],
+            },
+            "manifest": {"schemaVersion": 3, "platform": "iOS"},
+        });
+        let preview = preview_hbk(&client, &payload.to_string()).await;
+        let imported = execute(
+            &client,
+            &json!({"fileToken": preview["fileToken"], "categoryMappings": [], "accountMappings": [
+                {"sourceId": source, "action": "MAP_EXISTING", "targetAccountId": target}]}),
+        )
+        .await;
+        assert_eq!(imported.status, 201, "{}", imported.text());
+
+        let drawn: i64 = picsou::db::query_scalar(
+            "SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1 \
+             AND date IN ('2026-01-05', '2026-01-10')",
+        )
+        .bind(target)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(drawn, 2, "corrected to {corrected:?}, since: {since}");
+    }
+}
