@@ -1,6 +1,6 @@
 # Feature: Optional AI transaction categorization
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -55,11 +55,12 @@ the chunk's results in its own transaction. Progress increments after every chun
 ### Providers and defaults
 
 The admin page shows the saved service as a summary (name, model, and the address only when it
-differs from the service's default) with « Tester la connexion », « Modifier » and a bin that
-removes it after a confirmation; with none saved, a line says the rules alone sort operations and
-« Choisir un service » opens the same dialog. The dialog asks for the service, the model and the
-key; the address and the number of requests at once sit behind « Avancé », except for the custom
-service, whose address is required and stays in view. A success of the connection test shows
+differs from the service's default) with « Modifier » and a bin that removes it after a
+confirmation; with none saved, a line says the rules alone sort operations and « Choisir un
+service » opens the same dialog. The dialog asks for the service, the model and the key; the
+address and the number of requests at once sit behind « Avancé », except for the custom service,
+whose address is required and stays in view. « Tester la connexion » lives in that dialog only,
+where it checks the values being entered before they are saved. A success of the test shows
 « Le service répond. » alone, since the server words its outcome in English; a failure keeps the
 server's words, which carry the provider's reason. Saving closes the dialog with a notification.
 
