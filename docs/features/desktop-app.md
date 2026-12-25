@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -156,11 +156,10 @@ no external database process, and no bundled PostgreSQL server.
 
 ### Bank connectors & sidecars (#589)
 
-- **Six pure-HTTP connectors run natively in-process in Rust** (`bourso-auth`, `cic-auth`,
-  `cmes-auth`, `degiro-auth`, `natixis-auth`, `sofidy-auth`): `supervisor.rs` enables
-  `APP_NATIVE_SIDECARS=true` (and explicit `<BANK>_AUTH_URL` overrides still take precedence), so
-  Desktop runs them with zero Python processes and `fetch_runtime.py` does not bundle them or
-  `euro_information`.
+- **Six connectors run in the backend itself, as on every install** (`bourso-auth`, `cic-auth`,
+  `cmes-auth`, `degiro-auth`, `natixis-auth`, `sofidy-auth`): they have no Python version.
+  `supervisor.rs` sets their `<BANK>_AUTH_URL` to `native://…`; a non-blank user variable still
+  overrides one bank.
 - **Three browser-protected connectors run through native OS WebViews** (`webview_bank/` for
   Revolut, BNP Paribas / Hello bank!, and American Express): the shell opens a loopback HTTP
   bridge on an ephemeral `127.0.0.1` port authenticated by `X-Picsou-Sidecar-Key` (constant-time

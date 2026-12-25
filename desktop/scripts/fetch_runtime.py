@@ -55,17 +55,7 @@ TARGETS = {
         "platform": "darwin",
     },
 }
-# The 6 pure-HTTP bank sidecars run natively in-process inside backend-rs (`native://<service>`):
-# Desktop no longer ships Python copies of them.
-NATIVE_SIDECARS = frozenset({
-    "bourso-auth",
-    "cic-auth",
-    "cmes-auth",
-    "degiro-auth",
-    "natixis-auth",
-})
-# The shared packages of services/base needed by the remaining Chromium sidecars.
-# `euro_information` was only used by cic-auth and cmes-auth (both now native Rust).
+# The shared packages of services/base needed by the Chromium sidecars.
 SHARED_LIBS = ("picsou_sidecar", "bpce")
 
 
@@ -267,11 +257,7 @@ def sidecars(manifest, target):
     for lib in SHARED_LIBS:
         shutil.copytree(ROOT / "services/base" / lib, out / "lib" / lib, ignore=tests)
     # Chromium itself is not bundled: the app downloads it on the first Chromium sidecar start.
-    # Pure-HTTP sidecars in NATIVE_SIDECARS run natively in Rust and are not shipped as Python.
-    shipped = [
-        s for s in manifest["sidecars"]
-        if s["desktop"] and s["base"] == "chromium" and s["service"] not in NATIVE_SIDECARS
-    ]
+    shipped = [s for s in manifest["sidecars"] if s["desktop"] and s["base"] == "chromium"]
     for sidecar in shipped:
         folder = ROOT / "services" / sidecar["service"]
         (out / sidecar["service"]).mkdir(parents=True)

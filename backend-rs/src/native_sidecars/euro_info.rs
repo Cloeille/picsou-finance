@@ -1,7 +1,6 @@
 //! Login, MFA, and session client for Euro-Information banking sites (CMES, CIC).
 //!
-//! Faithful port of `services/base/euro_information/{forms.py,client.py}`:
-//! plain HTML login form (`bloc_ident`), SMS OTP or mobile app confirmation polling,
+//! Plain HTML login form (`bloc_ident`), SMS OTP or mobile app confirmation polling,
 //! remembered-device cookie (`auth_client_state`) replay, and strict same-origin redirects.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -68,7 +67,7 @@ const LOGIN_WORDS: &[&str] = &[
     "espace",
 ];
 
-// ─── HTML Form parser (euro_information/forms.py) ───────────────────────────
+// ─── HTML Form parser ───────────────────────────────────────────────────────
 
 static FORM_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<form\b(?P<attrs>[^>]*)>(?P<body>.*?)</form>").expect("static regex")

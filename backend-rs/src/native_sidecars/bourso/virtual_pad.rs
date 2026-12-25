@@ -1,6 +1,5 @@
 //! Decodes BoursoBank's virtual keyboard into a digit -> key-code mapping.
 //!
-//! Faithful port of `services/bourso-auth/virtual_pad.py`:
 //! - Each button carries a rotating 3-letter `data-matrix-key` and a base64 SVG data URI.
 //! - Digits are recovered strictly by SHA-256 of the base64 payload (whitespace stripped).
 //! - Never guesses: missing, unknown, duplicated digits or reused key codes fail closed.

@@ -1,6 +1,6 @@
 # Feature: Admin instance-status alert
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -23,18 +23,17 @@ pop-up for both.
   "update": { "latestVersion": "1.2.0", "releaseUrl": "https://github.com/Cloeille/picsou-finance/releases/tag/1.2.0" },
   "issues": [
     { "code": "SIDECAR_UNREACHABLE", "sidecar": "corum-auth", "expectedBase": "sidecar-chromium" },
-    { "code": "SIDECAR_OUTDATED", "sidecar": "bourso-auth", "expectedBase": "sidecar-python" }
+    { "code": "SIDECAR_OUTDATED", "sidecar": "amex-auth", "expectedBase": "sidecar-python" }
   ]
 }
 ```
 
-**Sidecar check.** The registry covers all seventeen authentication sidecars, including
-`cic-auth` (CIC online banking), separately from `cmes-auth` (employee savings),
-plus `banque-populaire-auth`, `lbp-auth` (La Banque Postale), `natixis-auth` (Natixis Interépargne)
-and `bnp-auth` (BNP Paribas and Hello bank!).
+**Sidecar check.** The registry (`SIDECARS` in `backend-rs/src/admin/status.rs`) covers the fourteen
+sidecars that a connector calls. A bank that the app serves itself (BoursoBank, CIC, CMES, DEGIRO,
+Natixis, Sofidy, Linxea) has no entry: there is no container to probe.
 Only sidecars the household uses are probed: one with at least one row in its session table,
 including an expired session. Each in-use sidecar gets `GET /health` (2 s per probe, in
-parallel, 3 s overall). CIC uses `app.sidecars.cic-auth.url` (`CIC_AUTH_URL`) and expects `sidecar-python`.
+parallel, 3 s overall).
 The session counts run one after another in the background under the same 3 s deadline (one
 DB connection at a time): a sidecar whose count is not known by the deadline reports nothing,
 since it is unknown whether the household uses it. Only one count run is in flight at a time
@@ -101,7 +100,7 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Probe only sidecars with a session row | An install that never uses a bank may run without its sidecar; warning it forever is noise. | Probe all seventeen (false alarms on lean installs). |
+| Probe only sidecars with a session row | An install that never uses a bank may run without its sidecar; warning it forever is noise. | Probe every sidecar (false alarms on lean installs). |
 | Base reported by `/health` from an image `ENV` | The only signal that tells "new image" from "old container still running", without Docker socket access. | Reading the Docker API from the app (needs the socket, a privilege escalation). |
 | Backend calls GitHub, not the browser | The CSP keeps `connect-src 'self'`, and one cached call serves every admin. | Browser `fetch` to api.github.com (CSP change, one call per page load). |
 | Failure cached for 6 h too | An offline install would otherwise call GitHub on every admin page load. | Cache successes only. |
@@ -119,7 +118,7 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 
 ## Tests
 
-- `InstanceStatusServiceTest` — all seventeen registry targets, including CIC's, Banque Populaire's, LBP's, Natixis' and BNP's base, URL and
+- `InstanceStatusServiceTest` — all registry targets, including Banque Populaire's, LBP's and BNP's base, URL and
   session-count supplier; classification against stub HTTP servers, not-in-use sidecars never probed;
   session counts run one at a time; a slow count stays within the deadline and neither reports
   its own sidecar nor marks an already counted one unreachable; a count still blocked on the

@@ -1100,7 +1100,7 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .mount(&sidecar)
         .await;
     let app = TestApp::builder()
-        .env("BOURSO_AUTH_URL", sidecar.uri())
+        .env("AMEX_AUTH_URL", sidecar.uri())
         .env("TR_AUTH_URL", "http://127.0.0.1:9")
         .with_admin()
         .spawn()
@@ -1109,8 +1109,17 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    // SOFIDY is in use but runs in-process: it has no registry entry, so no container is probed.
-    for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY"] {
+    // The banks after TRADE_REPUBLIC are in use but run in-process: they have no registry entry, so
+    // no container is probed.
+    for bank in [
+        "AMEX",
+        "TRADE_REPUBLIC",
+        "BOURSO",
+        "CIC",
+        "CMES",
+        "NATIXIS",
+        "SOFIDY",
+    ] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)
             .bind(member)
@@ -1127,7 +1136,7 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
     assert_eq!(
         status["issues"],
         json!([
-            {"code": "SIDECAR_OUTDATED", "sidecar": "bourso-auth", "expectedBase": "sidecar-python"},
+            {"code": "SIDECAR_OUTDATED", "sidecar": "amex-auth", "expectedBase": "sidecar-python"},
             {"code": "SIDECAR_UNREACHABLE", "sidecar": "tr-auth", "expectedBase": "sidecar-chromium"},
         ])
     );

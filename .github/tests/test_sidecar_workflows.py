@@ -25,7 +25,6 @@ APP_DOCKERFILE = ROOT / "docker/Dockerfile"
 DOCKER_COMPOSE = ROOT / "docker/docker-compose.yml"
 SQLITE_COMPOSE = ROOT / "docker/compose.sqlite.yml"
 SIDECAR_URLS = ROOT / "backend-rs/src/sidecars.tsv"
-BACKEND_CONFIG = ROOT / "backend-rs/src/config.rs"
 BASE_DOCKERFILE = "services/base/Dockerfile"
 
 
@@ -217,33 +216,39 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                     with self.subTest(service=name):
                         self.assertEqual(services[name]["environment"]["APP_SIDECAR_API_KEY"], "${APP_SIDECAR_API_KEY:-}")
 
-    def test_sqlite_compose_wires_every_non_native_browser_sidecar_behind_profiles(self):
-        # The app runs only the pure-HTTP connectors of NATIVE_SIDECAR_SERVICES by itself.
-        # Every browser-based connector (Chromium and Camoufox, including tr-auth) must be defined
-        # identically to docker-compose.yml behind its opt-in profile so SQLite installs can sync it.
-        config_text = BACKEND_CONFIG.read_text(encoding="utf-8")
-        match = re.search(
-            r"pub const NATIVE_SIDECAR_SERVICES: &\[&str\] = &\[(.*?)\];",
-            config_text,
-            re.DOTALL,
+    def test_a_bank_the_backend_serves_itself_has_no_container(self):
+        # sidecars.tsv decides: a `native://` row must leave no image, service or profile behind.
+        rows = [line.split("\t") for line in SIDECAR_URLS.read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#")]
+        native = {name for name, _, default, _ in rows if default.startswith("native://")}
+        self.assertLessEqual(
+            {"bourso-auth", "cic-auth", "cmes-auth", "degiro-auth", "natixis-auth", "sofidy-auth"}, native
         )
-        self.assertIsNotNone(match, "NATIVE_SIDECAR_SERVICES not found in backend-rs/src/config.rs")
-        native_services = set(re.findall(r'"([^"]+)"', match.group(1)))
+        for name, _, default, dev in rows:
+            if name in native:
+                with self.subTest(sidecar=name):
+                    self.assertEqual((default, dev), (f"native://{name}", f"native://{name}"))
+                    self.assertFalse((ROOT / "services" / name / "Dockerfile").exists())
+        for path in (DOCKER_COMPOSE, SQLITE_COMPOSE):
+            services = _load(path)["services"]
+            profiles = {profile for service in services.values() for profile in service.get("profiles", [])}
+            with self.subTest(compose_file=path.relative_to(ROOT)):
+                self.assertEqual(native & set(services), set())
+                self.assertEqual({name.removesuffix("-auth") for name in native} & profiles, set())
 
+    def test_sqlite_compose_wires_every_sidecar_behind_profiles(self):
+        # Every connector container (Chromium and Camoufox, including tr-auth) must be defined
+        # identically to docker-compose.yml behind its opt-in profile so SQLite installs can sync it.
         pg_doc = _load(DOCKER_COMPOSE)
         sqlite_doc = _load(SQLITE_COMPOSE)
         pg_services = pg_doc["services"]
         sqlite_services = sqlite_doc["services"]
 
-        expected_browser_sidecars = sorted(
-            name for name in pg_services if name.endswith("-auth") and name not in native_services
-        )
+        expected_browser_sidecars = sorted(name for name in pg_services if name.endswith("-auth"))
         actual_sqlite_sidecars = sorted(name for name in sqlite_services if name.endswith("-auth"))
 
         self.assertIn("tr-auth", expected_browser_sidecars)
         self.assertEqual(actual_sqlite_sidecars, expected_browser_sidecars)
-        for services in (pg_services, sqlite_services):
-            self.assertEqual(services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
         self.assertNotIn("depends_on", sqlite_services["app"])
         self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net", "revolut-auth-net"})
 
@@ -373,7 +378,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             "name": "demo", "image": "Owner/repo/demo", "context": ".",
             "dockerfile": "docker/Dockerfile.demo", "versioned": True,
         })
-        for service in ("amex-auth", "degiro-auth"):
+        for service in ("amex-auth", "tr-auth"):
             with self.subTest(service=service):
                 entry = next(item for item in matrix if item.get("name") == service)
                 self.assertEqual(entry["context"], f"services/{service}")
@@ -532,11 +537,10 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         for service in services:
             with self.subTest(service=service):
                 commands = _sidecar_steps(service)
-                for helper in ("picsou_sidecar/contract.py", "euro_information/testing.py", "bpce/testing.py"):
+                for helper in ("picsou_sidecar/contract.py", "bpce/testing.py"):
                     self.assertIn(f"services/base/{helper}:/opt/sidecar-base/lib/{helper}:ro", commands)
         ignored = (ROOT / "services/base/.dockerignore").read_text(encoding="utf-8").split()
         self.assertIn("picsou_sidecar/contract.py", ignored)
-        self.assertIn("euro_information/testing.py", ignored)
         self.assertIn("bpce/testing.py", ignored)
 
     def test_publish_workflow_keeps_both_platforms_and_branch_tagging(self):
@@ -1075,7 +1079,7 @@ class CiJobSelectionTest(unittest.TestCase):
         jobs = workflow["jobs"]
         every = sorted(_selectable(jobs))
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(every))
-        draft = _select_sidecars(["services/degiro-auth/main.py"], changes=every, draft=True)
+        draft = _select_sidecars(["services/amex-auth/main.py"], changes=every, draft=True)
         self.assertEqual(json.loads(draft["matrix"]), [])
         self.assertEqual(
             set(json.loads(draft["jobs"])),
@@ -1086,7 +1090,7 @@ class CiJobSelectionTest(unittest.TestCase):
         # Without the path filter every job runs, so the sidecar matrix stays full.
         huge = _select_sidecars([], every=True, changes=(), draft=True)
         self.assertEqual(json.loads(huge["matrix"]), _batches())
-        ready = _select_sidecars(["services/degiro-auth/main.py"], changes=every)
+        ready = _select_sidecars(["services/amex-auth/main.py"], changes=every)
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
@@ -1166,7 +1170,6 @@ class CiJobSelectionTest(unittest.TestCase):
                 "desktop", "desktop-windows", "desktop-macos", "workflow-inventory",
             },
             "charts/picsou/templates/sidecars.yaml": {"helm-chart"},
-            "services/degiro-auth/main.py": {"sidecar:degiro-auth"} | services,
             "services/tr-auth/main.py": {"sidecar:tr-auth"} | services,
             # On the python base, but the desktop serves AMEX natively: no macOS or Windows run.
             "services/amex-auth/main.py": {"sidecar:amex-auth"} | services,
@@ -1219,8 +1222,8 @@ class CiJobSelectionTest(unittest.TestCase):
                 legs = {job for job in _selected(jobs, f"services/{service}/test_main.py") if job.startswith("sidecar:")}
                 arm = {f"sidecar:{service}:arm64"} if _sidecar_base(service) == "camoufox" else set()
                 self.assertEqual(legs, {f"sidecar:{service}"} | arm)
-        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/cic-auth/main.py"])["matrix"]))
-        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("cic-auth", "x86_64"), ("tr-auth", "x86_64")])
+        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/amex-auth/main.py"])["matrix"]))
+        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("amex-auth", "x86_64"), ("tr-auth", "x86_64")])
         mixed = _select_sidecars(["services/tr-auth/main.py", "services/base/requirements.txt"])
         self.assertEqual(json.loads(mixed["matrix"]), _batches())
 
@@ -1356,7 +1359,7 @@ class CiJobSelectionTest(unittest.TestCase):
             "e2e": ("make test-e2e",),
             "sidecar-base": ("make test-sidecar-base SKIP_BASE_BUILD=1",),
             "sidecar": ('make test-sidecar SIDECAR="$service" ARCH="$ARCH" SKIP_BASE_BUILD=1 || failed=1',),
-            "compose-sidecar-build": ('make build SERVICES="tr-auth bourso-auth amex-auth"',),
+            "compose-sidecar-build": ('make build SERVICES="tr-auth credit-agricole-auth amex-auth"',),
         }
         for job, commands in expected.items():
             with self.subTest(job=job):

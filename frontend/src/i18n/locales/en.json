@@ -3979,7 +3979,7 @@
         },
         "boursobank": {
           "title": "BoursoBank",
-          "description": "Direct sync via the bundled bourso-auth container. No external account needed."
+          "description": "Directly sync your BoursoBank current accounts, savings accounts and portfolios."
         },
         "traderepublic": {
           "title": "Trade Republic",
@@ -4105,12 +4105,11 @@
     },
     "bourso": {
       "title": "BoursoBank",
-      "body": "Picsou reads your BoursoBank accounts through a separate connector. It first checks that the connector answers.",
+      "body": "Picsou reads your BoursoBank accounts itself. It first checks that its connector answers.",
       "pinging": "Checking the connector…",
       "ok": "The BoursoBank connector answers.",
       "downTitle": "The BoursoBank connector does not answer",
-      "downHint": "Check that the bourso-auth service is running in your Docker setup, then try again.",
-      "downHintDesktop": "BoursoBank runs natively inside Picsou Desktop. Check your internet connection and try again.",
+      "downHint": "Picsou connects to BoursoBank itself, without a separate service. Check your connection, then try again.",
       "retry": "Retry",
       "continue": "Continue",
       "skip": "Skip for now"

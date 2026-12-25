@@ -1,6 +1,6 @@
-//! Native Rust port of `services/cmes-auth/` (Crédit Mutuel Épargne Salariale), which also
-//! serves CIC Épargne Salariale: `www.cic-ere.fr` is the same platform on another host, with its
-//! own accounts, whose pages are still in the former saver space (`LEGACY_SAVER_SPACE`).
+//! Crédit Mutuel Épargne Salariale (CMES), served in-process, which also serves CIC Épargne
+//! Salariale: `www.cic-ere.fr` is the same platform on another host, with its own accounts,
+//! whose pages are still in the former saver space (`LEGACY_SAVER_SPACE`).
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -9,7 +9,7 @@
 //! - `POST /positions` `{sessionState}` -> `[{externalId, legacyExternalIds, name, planKind, employer, balanceEur, positions, snapshotComplete}]`
 //!
 //! Every `POST` body takes an optional `bank`, `"CREDIT_MUTUEL"` (the default) or `"CIC"`: the
-//! site the request is for. The Python sidecar takes the same field.
+//! site the request is for.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -470,7 +470,7 @@ pub fn legacy_external_ids(name: &str, plan_kind: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-// ─── Situation parser (services/cmes-auth/situation_parser.py) ──────────────
+// ─── Situation parser ───────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct SituationFormatError {
@@ -743,7 +743,7 @@ pub fn parse_situation(page: &str) -> Result<Vec<SituationPlan>, SituationFormat
     Ok(plans)
 }
 
-// ─── Fund parser (services/cmes-auth/fund_parser.py) ────────────────────────
+// ─── Fund parser ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FundSavingsDetails {

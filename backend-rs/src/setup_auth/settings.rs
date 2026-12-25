@@ -15,7 +15,6 @@ pub const SECURE_COOKIES: &str = "app.secure-cookies";
 pub const ENABLEBANKING_APP_ID: &str = "enablebanking.application-id";
 pub const ENABLEBANKING_KEY_ID: &str = "enablebanking.key-id";
 pub const ENABLEBANKING_REDIRECT_URI: &str = "enablebanking.redirect-uri";
-pub const BOURSO_AUTH_URL: &str = "bourso-auth.url";
 pub const DESKTOP_LOCK_ENABLED: &str = "desktop.lock.enabled";
 
 pub async fn read(state: &AppState, key: &str) -> Result<Option<String>, sqlx::Error> {

@@ -3560,7 +3560,7 @@
         },
         "boursobank": {
           "title": "BoursoBank",
-          "description": "Sincronización directa mediante el contenedor bourso-auth incluido. No necesitas ninguna cuenta externa."
+          "description": "Sincroniza directamente tus cuentas corrientes, cuentas de ahorro y carteras de BoursoBank."
         },
         "boursedirect": {
           "title": "Bourse Direct",
@@ -3686,12 +3686,11 @@
     },
     "bourso": {
       "title": "BoursoBank",
-      "body": "Picsou lee tus cuentas de BoursoBank a través de un conector aparte. Primero comprueba que responde.",
+      "body": "Picsou lee tus cuentas de BoursoBank por sí mismo. Primero comprueba que su conector responde.",
       "pinging": "Comprobando el conector…",
       "ok": "El conector de BoursoBank responde.",
       "downTitle": "El conector de BoursoBank no responde",
-      "downHint": "Comprueba que el servicio bourso-auth está en marcha en tu configuración de Docker y vuelve a intentarlo.",
-      "downHintDesktop": "BoursoBank funciona de forma nativa en Picsou Desktop. Comprueba tu conexión a Internet e inténtalo de nuevo.",
+      "downHint": "Picsou se conecta por sí mismo a BoursoBank, sin un servicio aparte. Comprueba tu conexión y vuelve a intentarlo.",
       "retry": "Reintentar",
       "continue": "Continuar",
       "skip": "Omitir por ahora"

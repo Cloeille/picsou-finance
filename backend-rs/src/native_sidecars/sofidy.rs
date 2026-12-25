@@ -1,4 +1,4 @@
-//! Native Rust port of `services/sofidy-auth/` (Sofidy Espace Associé SCPI portal).
+//! Sofidy Espace Associé (SCPI portal), served in-process.
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -88,7 +88,7 @@ impl NativeSofidy {
 
     /// Sends a GET or form POST, following up to `MAX_REDIRECTS` same-origin redirects.
     /// Rejects any cross-origin, wrong-scheme, wrong-port, or credentialed redirect BEFORE
-    /// sending a request (matching `_check_request_origin` in Python).
+    /// sending a request.
     async fn send_same_origin(
         &self,
         client: &reqwest::Client,
@@ -427,7 +427,7 @@ impl NativeSidecar for NativeSofidy {
     }
 }
 
-// ─── Portfolio parser (port of services/sofidy-auth/positions_parser.py) ────
+// ─── Portfolio parser ───────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct PositionsFormatError {

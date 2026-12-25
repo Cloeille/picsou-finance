@@ -1,12 +1,12 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
 > (`AddAccountModal` → `DegiroPanel`, mirroring `BourseDirectPanel`).
-> The app runs the connector itself; the `degiro-auth` service of `docker/docker-compose.yml`
-> serves only with `APP_NATIVE_SIDECARS=false`.
+> The app runs the connector itself, without a container. The test and bug history below
+> dates from the Python sidecar it was ported from.
 > See "Known limitations" below for the couple of things still worth
 > double-checking, and "Fixed during live testing" for what a first real
 > account run actually caught.
@@ -15,9 +15,9 @@
 
 DEGIRO is a compte-titres-only broker (no PEA envelope in France) with no
 official public API. Picsou imports its valuation and open positions through
-`services/degiro-auth`, an isolated FastAPI sidecar that speaks DEGIRO's
-unofficial, reverse-engineered trading API — the same pattern already used for
-Trade Republic and Bourse Direct.
+`backend-rs/src/native_sidecars/degiro.rs`, an in-process connector that speaks
+DEGIRO's unofficial, reverse-engineered trading API. "The sidecar" in this note
+means this module.
 
 ## How it works
 
@@ -25,13 +25,12 @@ Trade Republic and Bourse Direct.
 
 ```text
 Client → DegiroController → DegiroSyncService
-      → DegiroAdapter → degiro-auth (FastAPI, httpx — no browser needed) → trader.degiro.nl
+      → native_sidecars/degiro.rs (in-process, no browser needed) → trader.degiro.nl
 ```
 
-Unlike `tr-auth`/`bourse-direct-auth`, `degiro-auth` does **not** use
-Playwright: DEGIRO's undocumented API is JSON-over-HTTPS with a session
-cookie, closer in shape to BoursoBank's `httpx`-only sidecar than to a
-browser-automation one.
+Unlike `tr-auth`/`bourse-direct-auth`, it needs no browser: DEGIRO's
+undocumented API is JSON-over-HTTPS with a session cookie, closer in shape to
+the BoursoBank connector than to a browser-automation one.
 
 ### Auth flow
 
@@ -98,10 +97,9 @@ position. Holdings that resolve to the same ticker are merged with
 
 ### Key files
 
-- `services/degiro-auth/main.py` — FastAPI sidecar: `/initiate`, `/complete`, `/portfolio`, `/health`
-- `services/degiro-auth/portfolio_parser.py` — dependency-free parsing of DEGIRO's
-  `{"value": [{"name", "value"}, ...]}` row shape, unit-tested in isolation
-  (mirrors `services/bourse-direct-auth/portfolio_parser.py`)
+- `backend-rs/src/native_sidecars/degiro.rs` — the connector (`/initiate`, `/complete`, `/portfolio`,
+  `/health`) and the parsing of DEGIRO's `{"value": [{"name", "value"}, ...]}` row shape, tested in
+  `backend-rs/tests/integration/native_sidecars_a.rs`
 - `backend-rs/src/connectors/degiro/mod.rs` — authentication, session checks and portfolio import
 - `backend-rs/src/sync/member_sync.rs` — scheduled and full member sync
 - `backend-rs/migrations/V71__degiro_session.sql`
@@ -114,12 +112,11 @@ position. Holdings that resolve to the same ticker are merged with
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| `httpx`-only sidecar, no Playwright | DEGIRO's unofficial API is plain JSON-over-HTTPS; no browser fingerprinting known to be required | Playwright, matching TR/Bourse Direct |
+| Plain HTTP, no browser | DEGIRO's unofficial API is plain JSON-over-HTTPS; no browser fingerprinting known to be required | Playwright, matching TR/Bourse Direct |
 | Session-only storage, no stored TOTP secret | See [ADR](../decisions/2026-08-05-degiro-session-only-no-stored-totp.md) | Storing the TOTP secret for unattended daily sync |
 | [Scheduled portfolio read](../decisions/2026-12-14-scheduled-sidecars.md) | Reuse an active session without prompting for a code | Keeping the session alive with extra requests |
 | Single fixed-ID account per member | DEGIRO's unofficial API exposes one portfolio per login | Per-sub-account modeling (not exposed by the API used here) |
 | Sidecar resolves ISIN before Java sees positions | Reuses the sidecar-owns-provider-quirks pattern; Java stays a typed contract | Passing raw `productId` to Java and resolving there |
-| Shared `APP_SIDECAR_API_KEY` on every route except `/health`, checked before routing; missing key refuses startup | Same contract as every `*-auth` sidecar, see [docker-deployment.md](./docker-deployment.md#sidecar-shared-secret--app_sidecar_api_key) | Trusting the Compose network alone |
 
 ## Known limitations
 
@@ -216,13 +213,9 @@ keeping an eye on across future syncs, especially the 2FA response shape.
 
 ## Tests
 
-- `services/degiro-auth/test_portfolio_parser.py` — pure parsing logic
-  (value-pair flattening, cash/position extraction, product-info merge with
-  graceful fallback, `FLATEX_EUR`-style pseudo-position filtering, `"NULL"`
-  literal sanitization, `closePrice`/`breakEvenPrice` sourcing, and an
-  end-to-end regression test for the int/string product-id key mismatch that
-  caused every "NULL" ticker seen live), run with `python3 -m unittest` —
-  30/30 passing.
+- `backend-rs/tests/integration/native_sidecars_a.rs` — login, portfolio and parsing
+  (value-pair flattening, cash and position extraction, product-info merge with
+  graceful fallback, pseudo-position filtering, `"NULL"` literal sanitization).
 - `DegiroSyncServiceTest.java` —
   auth flow, sync upsert + holding dedup, expired-session → `REAUTH_REQUIRED`
   transition (asserted through `DegiroSessionStatusWriter`, since an
@@ -242,4 +235,4 @@ keeping an eye on across future syncs, especially the 2FA response shape.
 - ADR: [Session-only, no stored TOTP secret](../decisions/2026-08-05-degiro-session-only-no-stored-totp.md)
 - Related ADR: [Ports and adapters](../decisions/2026-01-01-ports-and-adapters.md)
 - Related ADR: [Bourse Direct isolated sidecar](../decisions/2026-07-21-bourse-direct-isolated-atomic-sync.md) (the "fail closed, never overwrite last known good" discipline this integration follows)
-- Sibling integration: [bourso-bank.md](bourso-bank.md) (closest architectural analog — `httpx`-only sidecar, no browser)
+- Sibling integration: [bourso-bank.md](bourso-bank.md) (closest architectural analog: in-process, no browser)

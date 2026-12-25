@@ -8,22 +8,21 @@ import { Text } from '@astryxdesign/core/Text'
 import { BoursoBankLogo } from '../components/IntegrationLogos'
 import { SetupHeader } from '../components/SetupHeader'
 import { useBoursoBankHealth } from '@/features/setup/hooks'
-import { useAppStore } from '@/stores/app-store'
 import { useSetupFlowStore } from '@/stores/setup-flow-store'
 import { nextIntegrationRoute } from './navigation'
 
 type Phase = 'checking' | 'ok' | 'ko'
 
 /**
- * Auto-pings the sidecar on mount. The backend flips the enabled flag on
+ * Checks the connector on mount. The backend flips the enabled flag on
  * success, so we only need to mark the integration done in the local store
- * and route forward. On failure we stay on this screen so the user can
- * start the container and retry without losing wizard position.
+ * and route forward. The backend serves BoursoBank itself, so only a lost
+ * request or a BOURSO_AUTH_URL that points at a dead sidecar fails here: we
+ * stay on this screen so the user can retry without losing wizard position.
  */
 export function SetupStepBoursoBank() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const desktopMode = useAppStore((s) => s.desktopMode)
   const health = useBoursoBankHealth()
   // Pull out the referentially-stable mutate fn so the check callback can
   // depend on it directly — depending on `health.mutate` makes exhaustive-deps
@@ -90,7 +89,7 @@ export function SetupStepBoursoBank() {
           status="error"
           role="alert"
           title={t('setup.bourso.downTitle')}
-          description={detail ?? (desktopMode ? t('setup.bourso.downHintDesktop') : t('setup.bourso.downHint'))}
+          description={detail ?? t('setup.bourso.downHint')}
         />
       )}
 

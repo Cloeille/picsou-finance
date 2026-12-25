@@ -1,6 +1,4 @@
 //! Maps Natixis Interépargne operations to Picsou BUY / SELL lines.
-//!
-//! Faithful port of `services/natixis-auth/operations_parser.py`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;

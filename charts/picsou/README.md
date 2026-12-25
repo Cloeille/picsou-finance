@@ -403,31 +403,23 @@ sidecars:
     enabled: false
 ```
 
-### Native Rust connectors (`nativeSidecars`)
+### Banks that run inside the app
 
-Five pure-HTTP bank connectors (`bourso-auth`, `cic-auth`, `cmes-auth`,
-`degiro-auth`, and `natixis-auth`) are compiled natively into the Rust app
-binary and run there by default. Set `nativeSidecars: false` to deploy and use their
-Python sidecar pods instead, for example if one of these banks stops syncing; the next
-release removes these pods. Sofidy
-always runs in-process, with no sidecar pod (an
-explicit `app.env.SOFIDY_AUTH_URL=http://…` still routes it to a service you run yourself):
+BoursoBank, CIC, CMES, DEGIRO, Natixis Interépargne and Sofidy have no sidecar pod: the app
+talks to them itself. Their Python sidecars (`bourso-auth`, `cic-auth`, `cmes-auth`,
+`degiro-auth`, `natixis-auth`, `sofidy-auth`) and the `nativeSidecars` value were removed.
+What an older values file still sets for them is harmless:
 
-```yaml
-nativeSidecars: false
-```
+- A `sidecars.<name>` entry for one of these names renders no Deployment, Service,
+  NetworkPolicy or URL variable.
+- `nativeSidecars` is ignored; when it is `false`, the release notes that Helm prints after an
+  install or upgrade say so.
 
-With the default, `nativeSidecars: true`:
+`app.env.<BANK>_AUTH_URL` or `app.extraEnv` still routes one of these banks to a sidecar you run
+yourself. Delete an override that names a removed `<release>-<bank>-auth` Service: the app would
+keep calling it.
 
-- The app container receives `APP_NATIVE_SIDECARS="true"`.
-- No Deployment, Service, NetworkPolicy, or default `<BANK>_AUTH_URL` variable
-  is rendered for those five connectors.
-- Explicit `app.env.<BANK>_AUTH_URL` or `app.extraEnv` overrides still take
-  precedence if you want to route one of them to an external sidecar.
-- Browser-based and remaining Python sidecars (`bnp-auth`, `amex-auth`,
-  `revolut-auth`, `tr-auth`, `fortuneo-auth`, etc.) are unaffected.
-
-Sidecar Service names stay single-label (`<release>-bourso-auth`) and the app
+Sidecar Service names stay single-label (`<release>-tr-auth`) and the app
 reaches them in its own namespace: the backend accepts plain HTTP to a sidecar
 on such a name or loopback; other hosts require HTTPS. Fullnames must start with
 a lowercase letter so Java parses these hosts; set `fullnameOverride` when a
@@ -532,8 +524,8 @@ The test pod uses `global.imagePullSecrets` and the app's `nodeSelector`,
 - **Pod Security `baseline` with bundled PostgreSQL or sidecars.** The app, the
   migration Job and the `test-health` pod run as numeric non-root UIDs with
   `runAsNonRoot`, `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`
-  (meeting `restricted`), so a deployment with `postgresql.enabled=false`,
-  `nativeSidecars=true` and browser sidecars disabled complies with `restricted`.
+  (meeting `restricted`), so a deployment with `postgresql.enabled=false` and
+  every sidecar disabled complies with `restricted`.
   Bundled PostgreSQL starts as root before dropping privileges and sidecar images
   declare non-numeric users, so `baseline` is still required when they are enabled.
 - **`/data` ownership.** The app pod sets `fsGroup: 1000` with
@@ -582,7 +574,6 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `app.enableBanking.existingSecret` | `""` | Secret holding the Enable Banking private key, mounted `0440` root:`fsGroup`; rendering fails without `app.podSecurityContext.fsGroup` |
 | `app.persistence.size` | `1Gi` | `/data` volume (generated secrets, keys) |
 | `ingress.*` / `httpRoute.*` | disabled | Exposure, TLS on the controller |
-| `nativeSidecars` | `true` | Run the 5 pure-HTTP bank connectors in the app; `false` deploys their Python sidecar pods instead |
 | `sidecars.<name>.enabled` | `true` | Deploy this sidecar |
 | `postgresql.enabled` | `true` | Bundled single-instance PostgreSQL |
 | `postgresql.pgdata` | `/var/lib/postgresql/data/pgdata` | Data directory inside the volume; set `/var/lib/postgresql/data` for Compose root-layout imports |

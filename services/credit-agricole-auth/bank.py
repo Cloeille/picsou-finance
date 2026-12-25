@@ -70,7 +70,7 @@ POLL_RESERVE_SECONDS = 20
 ERRORS = {
     "auth_keypad_ko": (401, "INVALID_CREDENTIALS"),
     "auth_keypad_expired": (408, "KEYPAD_EXPIRED"),
-    # A locked or suspended access: retyping cannot help. Reported like euro_information's locked access.
+    # A locked or suspended access: retyping cannot help.
     "auth_account_locked": (401, "INVALID_CREDENTIALS"),
     "auth_suspended": (401, "INVALID_CREDENTIALS"),
     "strong_auth_securipass_locked": (401, "INVALID_CREDENTIALS"),

@@ -1,6 +1,6 @@
 //! Natixis Interépargne native sidecar tests (parsers, operations, wiremock end-to-end, log hygiene).
 //!
-//! All upstream fixtures are synthetic, ported directly from `services/natixis-auth/`.
+//! All upstream fixtures are synthetic, with zero internet access.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;

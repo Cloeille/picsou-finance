@@ -1,6 +1,6 @@
 //! Comprehensive unit, parser, and wiremock HTTP flow tests for `NativeBourso`.
 //!
-//! Ported from `services/bourso-auth/test_*.py`. Synthetic fixtures only; zero internet access.
+//! Synthetic fixtures only; zero internet access.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

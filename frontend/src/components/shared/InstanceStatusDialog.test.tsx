@@ -78,10 +78,10 @@ describe('instanceStatusFingerprint', () => {
     expect(instanceStatusFingerprint({
       issues: [
         { code: 'SIDECAR_UNREACHABLE', sidecar: 'corum-auth', expectedBase: 'sidecar-chromium' },
-        { code: 'SIDECAR_OUTDATED', sidecar: 'bourso-auth', expectedBase: 'sidecar-python' },
+        { code: 'SIDECAR_OUTDATED', sidecar: 'amex-auth', expectedBase: 'sidecar-python' },
       ],
       update: { latestVersion: '1.2.0', releaseUrl: RELEASE },
-    })).toBe('SIDECAR_OUTDATED:bourso-auth,SIDECAR_UNREACHABLE:corum-auth|1.2.0')
+    })).toBe('SIDECAR_OUTDATED:amex-auth,SIDECAR_UNREACHABLE:corum-auth|1.2.0')
   })
 
   it('omits the version when there is no update, and ignores the expected base', () => {

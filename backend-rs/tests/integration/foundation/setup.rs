@@ -4,6 +4,8 @@ use serde_json::json;
 use wiremock::matchers::{header_exists, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use crate::native_sidecars_a::euro_info_login::capture_logs;
+
 #[tokio::test]
 async fn status_before_setup() {
     let app = TestApp::spawn().await;
@@ -473,7 +475,7 @@ async fn bourso_sidecar_health() {
     assert_eq!(
         down["hint"],
         format!(
-            "Sidecar at {} did not respond within 3s. Make sure the bourso-auth container is running, or override the URL below.",
+            "Sidecar at {} did not respond within 3s. Check the sidecar that BOURSO_AUTH_URL points at, or delete this setting: BoursoBank then runs inside the app.",
             sidecar.uri()
         )
     );
@@ -490,6 +492,33 @@ async fn bourso_sidecar_health() {
         up.text(),
         format!(r#"{{"ok":true,"url":"{}"}}"#, sidecar.uri())
     );
+}
+
+/// An install upgraded without touching docker/.env: it starts, says so in its log, and every bank
+/// whose container was removed runs in-process.
+#[tokio::test]
+async fn settings_left_for_the_removed_containers_are_reported_and_ignored() {
+    let (logs, _capture) = capture_logs();
+    let app = TestApp::builder()
+        .env("APP_NATIVE_SIDECARS", "false")
+        .env("BOURSO_AUTH_URL", "http://bourso-auth:8001")
+        .env("COMPOSE_PROFILES", "tr,bourso,cic")
+        .spawn()
+        .await;
+    let health = app
+        .client()
+        .get("/api/setup/integrations/boursobank/health")
+        .send()
+        .await;
+    assert_eq!(health.text(), r#"{"ok":true,"url":"native://bourso-auth"}"#);
+    let logs = logs.text();
+    for warning in [
+        "APP_NATIVE_SIDECARS is ignored",
+        "BOURSO_AUTH_URL is ignored",
+        "COMPOSE_PROFILES lists profiles that no longer exist: bourso, cic.",
+    ] {
+        assert!(logs.contains(warning), "{warning:?} missing from {logs}");
+    }
 }
 
 #[tokio::test]

@@ -4105,12 +4105,11 @@
     },
     "bourso": {
       "title": "BoursoBank",
-      "body": "Picsou lit vos comptes BoursoBank par un connecteur à part. Il vérifie d'abord qu'il répond.",
+      "body": "Picsou lit lui-même vos comptes BoursoBank. Il vérifie d'abord que son connecteur répond.",
       "pinging": "Vérification du connecteur…",
       "ok": "Le connecteur BoursoBank répond.",
       "downTitle": "Le connecteur BoursoBank ne répond pas",
-      "downHint": "Vérifiez que le service bourso-auth est démarré dans votre configuration Docker, puis réessayez.",
-      "downHintDesktop": "BoursoBank fonctionne directement dans Picsou Desktop. Vérifiez votre connexion Internet puis réessayez.",
+      "downHint": "Picsou se connecte lui-même à BoursoBank, sans service à part. Vérifiez votre connexion puis réessayez.",
       "retry": "Réessayer",
       "continue": "Continuer",
       "skip": "Ignorer pour l'instant"

@@ -1,5 +1,5 @@
-//! Native Rust port of `services/cic-auth/` (CIC online banking accounts & balances), which also
-//! serves Crédit Mutuel: `www.creditmutuel.fr` is the same platform on another host.
+//! CIC online banking accounts and balances, served in-process. The module also serves
+//! Crédit Mutuel: `www.creditmutuel.fr` is the same platform on another host.
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -9,7 +9,7 @@
 //! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"]}`
 //!
 //! Every `POST` body takes an optional `bank`, `"CIC"` (the default) or `"CREDIT_MUTUEL"`: the
-//! site the request is for. The Python sidecar takes the same field.
+//! site the request is for.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -253,7 +253,7 @@ pub struct AccountsResponse {
     pub categories_read: Vec<&'static str>,
 }
 
-// ─── Accounts parser (port of services/cic-auth/accounts_parser.py) ─────────
+// ─── Accounts parser ────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct AccountsFormatError {

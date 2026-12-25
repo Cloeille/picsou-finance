@@ -1,7 +1,7 @@
 //! Wire contract types and strict input/output validation for the Natixis native sidecar.
 //!
-//! Mirrors the Pydantic models (`extra="forbid"`) and FastAPI `otp_field_detail` validation
-//! behavior of `services/natixis-auth/main.py`.
+//! Same rules as the Pydantic models of the Python sidecars: an unknown field is refused
+//! (`extra="forbid"`), and a bad code answers like their `otp_field_detail`.
 
 use std::sync::LazyLock;
 

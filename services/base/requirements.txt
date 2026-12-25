@@ -8,9 +8,9 @@
 fastapi==0.168.3
 uvicorn==0.58.0
 pydantic==2.14.4
-# Production dependency for the browserless sidecars (BoursoBank,
-# DEGIRO, Caisse d'Epargne replay); fastapi.testclient needs it for the
-# contract tests of the others.
+# Production dependency for the sidecars that call a bank over plain HTTP (AMEX,
+# Caisse d'Epargne and Banque Populaire replay); fastapi.testclient needs it for
+# the contract tests of the others.
 httpx==0.29.0
 # Transitive dependency of fastapi 0.165.0 (declared as opentelemetry-api>=1.44.0).
 # Pin below 1.46: 1.46.0 made _logs.get_logger() parameters keyword-only, breaking

@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -21,7 +21,11 @@ One release creates:
   the Compose file), each toggled by `enabled`. The app receives the matching
   `*_AUTH_URL` for every sidecar: the release Service when enabled, loopback
   (`http://127.0.0.1:<port>`) when disabled, preventing fallback to unrelated Services.
-  Explicit app environment overrides still take precedence. `revolut-auth` gets a PVC for its browser profiles.
+  Explicit app environment overrides still take precedence. The banks that the app serves itself
+  (`picsou.sidecar.isNative` in `_helpers.tpl`, held to the `native://` rows of `sidecars.tsv` by a test)
+  have no entry, and one kept from an older values file renders nothing: neither a pod whose image is
+  no longer published nor a URL that would send the app to it. `nativeSidecars` was removed; NOTES say
+  so when an older values file still sets it to `false`. `revolut-auth` gets a PVC for its browser profiles.
   Its pod sets `fsGroup: 1000` so the non-root process can write to a fresh volume through
   a supplemental group, including with an existing claim. This requires storage that supports
   `fsGroup` permissions, or a directory provisioned with write access for that group.
@@ -266,7 +270,7 @@ helm upgrade
   (PostgreSQL starts as root and sidecar images declare non-numeric users). The app, migration
   Job and `test-health` pod run as numeric non-root UIDs with `runAsNonRoot`,
   `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`, meeting `restricted` when
-  `postgresql.enabled=false`, `nativeSidecars=true` (the default) and browser sidecars are disabled; the app
+  `postgresql.enabled=false` and every sidecar is disabled; the app
   pod sets `fsGroup: 1000` with `OnRootMismatch` for `/data`.
 - **Annotation values are quoted** in pod templates: `--set app.podAnnotations.x=1` would
   otherwise send a number, which the API server rejects.

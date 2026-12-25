@@ -1107,8 +1107,7 @@ async fn a_credit_mutuel_login_names_its_site_to_the_sidecar_and_its_accounts_af
     );
 }
 
-/// The Python sidecar refuses a field it does not know, and a session stored before Crédit
-/// Mutuel has no site: a CIC login stays exactly what it was.
+/// A session stored before Crédit Mutuel has no site: a CIC login stays exactly what it was.
 #[tokio::test]
 async fn a_cic_login_neither_sends_nor_stores_a_site() {
     let sidecar = MockServer::start().await;

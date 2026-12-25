@@ -1,4 +1,4 @@
-//! Native Rust port of `services/degiro-auth/` (DEGIRO authentication & portfolio fetching).
+//! DEGIRO authentication and portfolio, served in-process.
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -499,7 +499,7 @@ impl NativeSidecar for NativeDegiro {
     }
 }
 
-// ─── Pure portfolio parser (port of services/degiro-auth/portfolio_parser.py) ─
+// ─── Pure portfolio parser ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductInfo {

@@ -740,7 +740,7 @@ jobs:
           docker compose -f docker/docker-compose.yml config --quiet
           docker compose -f docker/compose.sqlite.yml config --quiet
           COMPOSE_PROFILES=all-connectors docker compose -f docker/compose.sqlite.yml config --quiet
-          make build SERVICES="tr-auth bourso-auth amex-auth"
+          make build SERVICES="tr-auth credit-agricole-auth amex-auth"
       - name: The sidecars run on their base
         run: >-
           docker compose -f docker/docker-compose.yml run --rm --no-deps

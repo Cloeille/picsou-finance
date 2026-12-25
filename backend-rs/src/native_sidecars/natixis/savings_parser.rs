@@ -1,6 +1,4 @@
 //! Maps Natixis Interépargne `savings` and `products` responses to Picsou plans.
-//!
-//! Faithful port of `services/natixis-auth/savings_parser.py`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
