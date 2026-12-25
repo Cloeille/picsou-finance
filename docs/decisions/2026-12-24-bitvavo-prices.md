@@ -47,7 +47,11 @@ finishes writing its holdings before the edit or reads the new cost. Neither edi
 replaces a price, its date or the imported quantity. Both delete routes reject
 removing a synced Bitvavo holding. A new login replaces the encrypted credentials.
 An earlier request rechecks them under the session lock before writing its result
-or changing the connection status.
+or changing the connection status. When two requests read the same connection,
+the first commit advances the session's internal write timestamp. A later
+response for that older version is discarded even when both used the same
+key. The timestamp advances at least one microsecond per write. The displayed
+sync time and daily snapshot date still use the clock.
 When a quote expires, the last successful import remains visible until pricing
 recovers or the asset leaves the wallet. A daily refresh cannot bypass that
 check and record a partial balance. Allocation, holdings, product positions and

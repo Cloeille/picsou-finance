@@ -418,7 +418,7 @@ async fn run_sync(
             today,
         )
         .await?;
-        store::mark_connected(&mut tx, session_id, now).await?;
+        store::mark_connected(&mut tx, session_id, expected, now).await?;
         Ok::<_, Failure>(account)
     }
     .await;

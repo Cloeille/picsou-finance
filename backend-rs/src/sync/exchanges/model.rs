@@ -152,6 +152,7 @@ pub struct SessionRow {
     pub region: Option<String>,
     pub status: String,
     pub last_synced_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// A crypto_exchange_position row.

@@ -1,4 +1,4 @@
-//! A response from a superseded API key cannot change a newly connected wallet.
+//! A late reply cannot change a newer import, even with the same API key.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,12 +16,14 @@ const OLD_WALLET: &str = r#"[{"symbol":"EUR","available":"1","inOrder":"0"}]"#;
 #[derive(Default)]
 struct Pause {
     armed: AtomicBool,
+    newer: AtomicBool,
     waiting: Notify,
     release: Notify,
 }
 
 enum Attempt {
     Sync,
+    SameKey,
     Replace,
     FirstLogin,
 }
@@ -37,10 +39,12 @@ async fn race_replacement(attempt: Attempt, old_reply: &'static str) {
             match headers["bitvavo-access-key"].to_str().unwrap() {
                 "replacement" => NEW_WALLET,
                 KEY if signal.armed.swap(false, Ordering::SeqCst) => {
+                    signal.newer.store(true, Ordering::SeqCst);
                     signal.waiting.notify_one();
                     signal.release.notified().await;
                     old_reply
                 }
+                KEY if signal.newer.load(Ordering::SeqCst) => NEW_WALLET,
                 KEY => OLD_WALLET,
                 _ => panic!("unexpected synthetic key"),
             }
@@ -72,15 +76,18 @@ async fn race_replacement(attempt: Attempt, old_reply: &'static str) {
     let client = app.login_admin().await;
     let status = format!("{EXCHANGE}/status");
     let session = get(&client, &status).await;
+    let sync_path = format!("{EXCHANGE}/{}/sync", session[0]["id"]);
+    let same_key = matches!(attempt, Attempt::SameKey);
+    if same_key {
+        // Keep the clock fixed across this successful sync and the two racing reads.
+        // Timestamps rounded to database precision can be identical.
+        let baseline = client.post(&sync_path).send().await;
+        assert_eq!(baseline.status, 200, "{}", baseline.text());
+    }
     pause.armed.store(true, Ordering::SeqCst);
     let late = async {
         match attempt {
-            Attempt::Sync => {
-                client
-                    .post(&format!("{EXCHANGE}/{}/sync", session[0]["id"]))
-                    .send()
-                    .await
-            }
+            Attempt::Sync | Attempt::SameKey => client.post(&sync_path).send().await,
             Attempt::Replace | Attempt::FirstLogin => {
                 let mut other = credentials();
                 other["apiSecret"] = json!("superseded");
@@ -90,9 +97,13 @@ async fn race_replacement(attempt: Attempt, old_reply: &'static str) {
     };
     let current = async {
         pause.waiting.notified().await;
-        let mut new = credentials();
-        new["apiKey"] = json!("replacement");
-        let added = add(&client, new).await;
+        let added = if same_key {
+            client.post(&sync_path).send().await
+        } else {
+            let mut new = credentials();
+            new["apiKey"] = json!("replacement");
+            add(&client, new).await
+        };
         assert_eq!(added.status, 200, "{}", added.text());
         let id = added.json()["id"].as_i64().unwrap();
         let edited = client
@@ -120,6 +131,14 @@ async fn race_replacement(attempt: Attempt, old_reply: &'static str) {
         assert_eq!(session[0]["id"], session_id);
     }
     assert_eq!(holdings(&app, id).await, [("ETH".into(), d("3"))]);
+    let products: Vec<(String, String, Decimal)> = picsou::db::query_as(
+        "SELECT product, ticker, quantity FROM crypto_exchange_position WHERE account_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(products, [("SPOT".into(), "ETH".into(), d("3"))]);
     let lines = get(&client, &format!("/api/accounts/{id}/holdings")).await;
     assert_eq!(d(&lines[0]["averageBuyIn"].to_string()), d("7"));
     assert_eq!(
@@ -128,6 +147,16 @@ async fn race_replacement(attempt: Attempt, old_reply: &'static str) {
     );
     assert_eq!(late.status, 422, "{}", late.text());
     task.abort();
+}
+
+#[tokio::test]
+async fn late_same_key_refresh_cannot_prune_a_new_holding_and_its_edited_cost() {
+    race_replacement(Attempt::SameKey, OLD_WALLET).await;
+}
+
+#[tokio::test]
+async fn late_same_key_failure_cannot_mark_a_successful_refresh_as_failed() {
+    race_replacement(Attempt::SameKey, "invalid response").await;
 }
 
 #[tokio::test]
