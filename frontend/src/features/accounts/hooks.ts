@@ -877,6 +877,16 @@ function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[
   return results.map(result => result.data)
 }
 
+/** Read apart from the page: the replay behind it never delays the account's own figures. */
+export function useAccountHistoryGaps(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'history-gaps'],
+    queryFn: () => accountsApi.historyGaps(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
 export function useRealizedPnl(accountId: number, enabled = true) {
   return useQuery({
     queryKey: ['accounts', accountId, 'realized-pnl'],

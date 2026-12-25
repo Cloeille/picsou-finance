@@ -599,10 +599,12 @@ async fn intraday_batches_insurer_snapshots_today_cash_snapshots_and_live_fallba
     assert_eq!(num(&points[0]["total"]), "1600.00000000");
     assert_eq!(num(&points[0]["invested"]), "1700.00000000");
 
-    // Current hour: insurer switches to live valuation (1050 / invested 900).
+    // Current hour: insurer switches to live valuation (1050 / invested 900), and a cash account
+    // with a stale snapshot does too (400, not the 500 of this morning's snapshot, #1447) — the
+    // same live value the daily chart's point for today carries.
     let last = points.last().unwrap();
-    assert_eq!(num(&last["total"]), "1650.00000000");
-    assert_eq!(num(&last["invested"]), "1700.00000000");
+    assert_eq!(num(&last["total"]), "1550.00000000");
+    assert_eq!(num(&last["invested"]), "1600.00000000");
 }
 
 #[tokio::test]

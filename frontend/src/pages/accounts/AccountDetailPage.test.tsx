@@ -136,6 +136,11 @@ vi.mock('@/components/shared/HoldingDetailSheet', () => ({
 vi.mock('@/pages/analysis/HoldingClassificationModal', () => ({ HoldingClassificationModal: () => null }))
 vi.mock('@/components/shared/PositionsByProduct', () => ({ PositionsByProduct: () => null }))
 vi.mock('@/components/shared/RealizedPnlSection', () => ({ RealizedPnlSection: () => null }))
+vi.mock('@/components/shared/HistoryGapsNotice', () => ({
+  HistoryGapsNotice: ({ accountId, canFollow }: { accountId: number; canFollow: boolean }) => (
+    <div data-testid="history-gaps-notice">{`${accountId}:${canFollow}`}</div>
+  ),
+}))
 const transactionsListProps = vi.hoisted(() => ({
   last: null as {
     accountProvider?: string | null
@@ -844,6 +849,22 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
       expect(hooks.useAccountPositions).toHaveBeenCalledWith(42, true)
     },
   )
+
+  it.each([
+    ['PEA', false, undefined, '42:true'],
+    ['COMPTE_TITRES', false, false, '42:false'],
+    ['PEA', true, undefined, null],
+    ['CRYPTO', false, undefined, null],
+  ] as const)('shows the unpriced lines of a %s account (manual: %s, owner: %s) as %s', (type, isManual, isOwner, shown) => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type, isManual, isOwner },
+      isLoading: false,
+    })
+
+    renderPath('/accounts/42')
+
+    expect(screen.queryByTestId('history-gaps-notice')?.textContent ?? null).toBe(shown)
+  })
 
   it('disables holdings, positions and history queries on an invalid route id', () => {
     hooks.useAccount.mockReturnValue({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() })

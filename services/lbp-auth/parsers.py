@@ -20,26 +20,20 @@ class FormatError(Exception):
     code = "UPSTREAM_FORMAT_CHANGED"
 
 
-# The `span.pseudo-h3` product label, lower-cased and accent-insensitive enough
-# for the labels the bank actually shows.
+# The `span.pseudo-h3` product label, as `_label_key` spells it.
 _PRODUCTS = {
     "livret a": "LIVRET_A",
-    "livret d'epargne populaire": "LEP",
-    "livret d'épargne populaire": "LEP",
+    "livret epargne populaire": "LEP",
     "lep": "LEP",
     "ldds": "LDDS",
-    "livret de developpement durable": "LDDS",
-    "livret de développement durable": "LDDS",
-    "livret de developpement durable et solidaire": "LDDS",
-    "livret de développement durable et solidaire": "LDDS",
+    "livret developpement durable": "LDDS",
+    "livret developpement durable solidaire": "LDDS",
     "compte sur livret": "CSL",
     "livret jeune": "LIVRET_JEUNE",
     "pel": "PEL",
-    "plan d'epargne logement": "PEL",
-    "plan d'épargne logement": "PEL",
+    "plan epargne logement": "PEL",
     "cel": "CEL",
     "compte epargne logement": "CEL",
-    "compte épargne logement": "CEL",
     "compte bancaire": "CURRENT_ACCOUNT",
 }
 
@@ -50,6 +44,18 @@ _SPACES = re.compile(r"\s+")
 def text(fragment: str) -> str:
     """Visible text of an HTML fragment, entities decoded, whitespace collapsed."""
     return _SPACES.sub(" ", html_module.unescape(_TAG.sub(" ", fragment))).strip()
+
+
+def _label_key(label: str) -> str:
+    """A product label without case, accents, punctuation or linking words.
+
+    The bank does not spell a product the same way everywhere ("Plan Épargne Logement",
+    "Plan d'Épargne Logement"). Only the spelling is loosened: the words must still be a known product's,
+    so letters of any alphabet and a "+" stay in the key instead of being dropped.
+    """
+    plain = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
+    words = re.findall(r"(?:[^\W_]|\+)+", plain.casefold())
+    return " ".join(word for word in words if word not in ("d", "de", "et"))
 
 
 # The euro is the only currency this sidecar accepts. `_money` allow-lists it:
@@ -233,16 +239,15 @@ def _without_inert_markup(source: str) -> str:
         position = open_end + 1 + closing.end()
 
 
-def parse_account_cards(source: str) -> list[dict]:
-    """Accounts shown on a synthesis page, with balance and statement coordinates.
+# A life insurance card opens the insurer's contract page, not a statement of the bank.
+_INSURANCE_LINK = re.compile(
+    r'href="[^"]*recupererPointEntree-identif\.ea\?[^"]*\bnsi\.identifiantContrat=[^"]*"', re.I
+)
+_DISPLAYED_NUMBER = re.compile(r"N°\s*([0-9A-Za-z]+)")
 
-    Cardless pages are accepted only with an explicit empty-state marker and a
-    recognised account-list container, or with both observed savings-page
-    identity markers for the no-savings-products case.
-    """
-    # Comments, scripts and styles are not active page markup. Escaped markup is
-    # not decoded either: text must not turn into synthetic tags for this test.
-    source = _without_inert_markup(source)
+
+def _card_blocks(source: str) -> list[str]:
+    """The markup of each account card of a page already stripped of its inert markup."""
     starts = [
         m.start()
         for m in re.finditer(
@@ -251,13 +256,59 @@ def parse_account_cards(source: str) -> list[dict]:
             re.I,
         )
     ]
+    blocks = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else source.find("</li>", start)
+        blocks.append(source[start:end if end >= 0 else len(source)])
+    return blocks
+
+
+def _own_item(block: str) -> str:
+    """A block runs to the next known card: keep the card's own list item, not what follows it."""
+    return re.split(r"</li\s*>", block, maxsplit=1, flags=re.I)[0]
+
+
+def _insurance_contract_number(block: str) -> str | None:
+    """The displayed number of a life insurance card, None for any other card."""
+    card = _own_item(block)
+    if re.search(r"compte\.numero=", block, re.I) or not _INSURANCE_LINK.search(card):
+        return None
+    number = _DISPLAYED_NUMBER.search(text(card))
+    return number.group(1) if number else None
+
+
+def parse_unsupported_contracts(source: str) -> list[dict]:
+    """The life insurance contracts of a synthesis page: listed as not imported, never read as accounts."""
+    numbers = (_insurance_contract_number(block) for block in _card_blocks(_without_inert_markup(source)))
+    return [
+        {"externalId": hashlib.sha1(number.encode("utf-8")).hexdigest(), "familyCode": "ASSURANCE_VIE"}
+        for number in dict.fromkeys(numbers)
+        if number
+    ]
+
+
+def parse_account_cards(source: str) -> list[dict]:
+    """Accounts shown on a synthesis page, with balance and statement coordinates.
+
+    Cardless pages are accepted only with an explicit empty-state marker and a
+    recognised account-list container, or with both observed savings-page
+    identity markers for the no-savings-products case. Life insurance cards are
+    left to `parse_unsupported_contracts`; any other card must be a known account.
+    """
+    # Comments, scripts and styles are not active page markup. Escaped markup is
+    # not decoded either: text must not turn into synthetic tags for this test.
+    source = _without_inert_markup(source)
     accounts: list[dict] = []
     seen: set[str] = set()
     saw_linkless_card = False
-    for index, start in enumerate(starts):
-        end = starts[index + 1] if index + 1 < len(starts) else source.find("</li>", start)
-        block = source[start:end if end >= 0 else len(source)]
-
+    saw_insurance_card = False
+    # The page without its insurance cards, to find an account card the parser does not recognise.
+    remainder = source
+    for block in _card_blocks(source):
+        if _insurance_contract_number(block):
+            saw_insurance_card = True
+            remainder = remainder.replace(_own_item(block), " ", 1)
+            continue
         link = re.search(r'href="([^"]*compte\.numero=[^"]*)"', block, re.I)
         if not link:
             # A recognised card block without its statement link must fail
@@ -280,7 +331,7 @@ def parse_account_cards(source: str) -> list[dict]:
 
         product = re.search(r'class="pseudo-h3"[^>]*>(.*?)</span>', block, re.S | re.I)
         label = text(product.group(1)) if product else ""
-        kind = _PRODUCTS.get(label.casefold().rstrip(" ."))
+        kind = _PRODUCTS.get(_label_key(label))
         if not kind:
             # Never skip a recognized account card: a supported account with an
             # unrecognized label must not be dropped from an otherwise "successful"
@@ -291,7 +342,7 @@ def parse_account_cards(source: str) -> list[dict]:
         # differs between two logins. The bank's displayed account number does
         # not, so the connector keys on a hash of it and keeps the UUID only for
         # the statement URL of this session.
-        number = re.search(r"N°\s*([0-9A-Za-z]+)", text(block))
+        number = _DISPLAYED_NUMBER.search(text(block))
         if not number:
             raise FormatError()
         stable_id = hashlib.sha1(number.group(1).encode("utf-8")).hexdigest()
@@ -337,6 +388,15 @@ def parse_account_cards(source: str) -> list[dict]:
         return []
     if saw_linkless_card:
         raise FormatError()
+    if saw_insurance_card:
+        # A savings card may be missing from a page that is cut, or be there in a shape not read above.
+        if (
+            not _COMPLETE_DOCUMENT_END.search(source)
+            or _UNPARSED_ACCOUNT_MARKER.search(remainder)
+            or _UNAVAILABLE_PAGE.search(visible_text)
+        ):
+            raise FormatError()
+        return []
     if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
         if (
             not _COMPLETE_DOCUMENT_END.search(source)

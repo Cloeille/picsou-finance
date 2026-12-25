@@ -315,6 +315,120 @@ where
     }
 }
 
+/// The path segment of the key serde_json gives a number it carries at arbitrary precision.
+const NUMBER_SEGMENT: &str = ".$serde_json::private::Number";
+/// The longest path and the longest message a refused field answers: serde quotes the name or
+/// the value it refused.
+const STRICT_TEXT_MAX: usize = 200;
+
+/// A document read with [`parse_strict`], declared with [`strict_body!`](crate::strict_body).
+/// It answers with part of what it refused: a body that carries a secret stays on a reader that
+/// echoes nothing (`connectors::sidecar::keypad::StrictBody`).
+pub trait StrictDocument: DeserializeOwned {}
+
+/// Declares the structs of a strict body: each denies unknown fields and is read from a JSON
+/// object only. serde's derive alone also reads a struct from an array, field by field in
+/// declaration order, which `deny_unknown_fields` does not stop; the derive here writes the
+/// reading as an inherent function (`remote = "Self"`), called for an object and nothing else.
+/// Every struct of the body goes through the macro, nested ones included; an enum or a map
+/// among its fields keeps serde's own rules.
+#[macro_export]
+macro_rules! strict_body {
+    ($($(#[$meta:meta])* $vis:vis struct $name:ident { $($fields:tt)* })+) => {$(
+        #[derive(serde::Deserialize)]
+        #[serde(remote = "Self", deny_unknown_fields)]
+        $(#[$meta])*
+        $vis struct $name { $($fields)* }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<__D: serde::Deserializer<'de>>(
+                deserializer: __D,
+            ) -> Result<Self, __D::Error> {
+                struct __StrictBodyVisitor;
+                impl<'de> serde::de::Visitor<'de> for __StrictBodyVisitor {
+                    type Value = $name;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("an object")
+                    }
+
+                    fn visit_map<__A: serde::de::MapAccess<'de>>(
+                        self,
+                        map: __A,
+                    ) -> Result<$name, __A::Error> {
+                        <$name>::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    }
+                }
+                deserializer.deserialize_map(__StrictBodyVisitor)
+            }
+        }
+
+        impl $crate::http::json::StrictDocument for $name {}
+    )+};
+}
+
+/// A JSON document read to the letter: text that is not JSON is a 400, and a field that is
+/// unknown, missing or of the wrong type a 422 whose errors map says where (`accounts[0].iban`;
+/// the object a missing field belongs to, `body` at the top) and what.
+pub fn parse_strict<T: StrictDocument>(body: &[u8]) -> Result<T, AppError> {
+    let not_json = || AppError::BadRequest("Failed to read request".into());
+    // JSON is UTF-8: checked once here, since a reader that skips a value skips its bytes.
+    let text = std::str::from_utf8(body).map_err(|_| not_json())?;
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    let parsed = serde_path_to_error::deserialize(&mut deserializer)
+        .map_err(|error| {
+            // The document itself has no segment; its rendering would read as a field's name.
+            let path = match error.path().iter().next() {
+                Some(_) => error.path().to_string(),
+                None => String::new(),
+            };
+            (path, error.into_inner())
+        })
+        .and_then(|value: T| match deserializer.end() {
+            Ok(()) => Ok(value),
+            Err(error) => Err((String::new(), error)),
+        });
+    parsed.map_err(|(path, error)| {
+        // The strict read stops at the first field it refuses, and serde_json reports a number
+        // too large for its field as a syntax error: whether the text is JSON at all is asked
+        // of a reader that refuses nothing else.
+        if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+            return not_json();
+        }
+        let message = error.to_string();
+        // A number travels as a one-key object under serde_json's arbitrary precision: that
+        // key is no part of the document, unless it is a field the sender wrote and the
+        // contract does not know.
+        let path = match path.strip_suffix(NUMBER_SEGMENT) {
+            Some(field) if !message.starts_with("unknown field") => field,
+            _ => path.as_str(),
+        };
+        let field = if path.is_empty() { "body" } else { path };
+        AppError::Validation(FieldErrors::from([(
+            field.chars().take(STRICT_TEXT_MAX).collect(),
+            strict_message(&message),
+        )]))
+    })
+}
+
+/// serde's message for a refused field, without what only the code can read: where serde_json
+/// stopped (the path says it) and the Rust type it wanted. "expected one of" lists JSON names
+/// and is kept.
+fn strict_message(message: &str) -> String {
+    // The one message that names a type with no "expected" to cut it at.
+    if message.starts_with("data did not match any variant") {
+        return "does not have the expected shape".to_owned();
+    }
+    let message = message
+        .rfind(" at line ")
+        .map_or(message, |end| &message[..end]);
+    let message = match message.rsplit_once(", expected ") {
+        Some((what, _)) if !what.starts_with("unknown ") => what,
+        _ => message,
+    };
+    message.chars().take(STRICT_TEXT_MAX).collect()
+}
+
 /// A path variable, rejected like Spring's MethodArgumentTypeMismatchException.
 #[derive(Debug, Clone)]
 pub struct Path<T>(pub T);
@@ -374,4 +488,190 @@ where
 {
     use serde::Deserialize;
     Ok(Some(Option::<T>::deserialize(deserializer)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::Decimal;
+
+    crate::strict_body! {
+        #[derive(Debug)]
+        #[serde(rename_all = "camelCase")]
+        struct Order {
+            id: String,
+            lines: Vec<Line>,
+        }
+
+        #[derive(Debug)]
+        struct Line {
+            quantity: u32,
+            price: Option<Decimal>,
+            unit: Option<Unit>,
+        }
+    }
+
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[serde(untagged)]
+    enum Unit {
+        Pieces(u32),
+        Loose(bool),
+    }
+
+    /// The errors map of a 422, or the status of anything else.
+    fn refusal(body: &str) -> Result<FieldErrors, StatusCode> {
+        match parse_strict::<Order>(body.as_bytes()) {
+            Err(AppError::Validation(errors)) => Ok(errors),
+            Err(other) => Err(other.problem().status),
+            Ok(order) => panic!("accepted: {order:?}"),
+        }
+    }
+
+    #[test]
+    fn a_strict_body_is_read_when_every_field_is_known() {
+        let order: Order = parse_strict(
+            br#"{"id": "a", "lines": [{"quantity": 2, "price": 12.50, "unit": true}]}"#,
+        )
+        .expect("an order");
+        let line = &order.lines[0];
+        assert_eq!((order.id.as_str(), line.quantity), ("a", 2));
+        assert_eq!(line.price, Some(Decimal::new(1250, 2)));
+        assert_eq!(line.unit, Some(Unit::Loose(true)));
+    }
+
+    #[test]
+    fn an_unknown_missing_or_mistyped_field_is_named_with_its_path() {
+        for (body, path, message) in [
+            (
+                r#"{"id": "a", "lines": [], "note": 1}"#,
+                "note",
+                "unknown field `note`, expected `id` or `lines`",
+            ),
+            (
+                r#"{"id": "a", "lines": [{"quantity": 2}, {"quantity": 1, "size": "kg"}]}"#,
+                "lines[1].size",
+                "unknown field `size`, expected one of `quantity`, `price`, `unit`",
+            ),
+            (r#"{"lines": []}"#, "body", "missing field `id`"),
+            // What serde wanted is a Rust type: only what it got is answered.
+            (
+                r#"{"id": "a", "lines": [{"quantity": "two, expected three"}]}"#,
+                "lines[0].quantity",
+                "invalid type: string \"two, expected three\"",
+            ),
+            (
+                r#"{"id": "a", "lines": [{"quantity": 1, "unit": "a struct"}]}"#,
+                "lines[0].unit",
+                "does not have the expected shape",
+            ),
+        ] {
+            let errors = refusal(body).expect(body);
+            assert_eq!(
+                errors.get(path).map(String::as_str),
+                Some(message),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_number_too_large_for_its_field_is_named_like_any_other_field() {
+        for (field, value) in [("price", "1e40"), ("quantity", "1e400")] {
+            let mut line = serde_json::json!({"quantity": 1});
+            line[field] = serde_json::from_str(value).expect("a JSON number");
+            let body = serde_json::json!({"id": "a", "lines": [line]}).to_string();
+            let errors = refusal(&body).expect(&body);
+            assert!(
+                errors.contains_key(&format!("lines[0].{field}")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_array_is_never_read_as_an_object_field_by_field() {
+        for (body, path) in [
+            (r#"["a", []]"#, "body"),
+            (r#"[]"#, "body"),
+            (r#"{"id": "a", "lines": [[2, null, null]]}"#, "lines[0]"),
+        ] {
+            let errors = refusal(body).expect(body);
+            assert_eq!(
+                errors.get(path).map(String::as_str),
+                Some("invalid type: sequence"),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_quotes_a_bounded_part_of_what_was_sent() {
+        let long = "9".repeat(5_000);
+        let value = format!(r#"{{"id": "a", "lines": [{{"quantity": "{long}"}}]}}"#);
+        let errors = refusal(&value).expect("a refusal");
+        assert_eq!(errors["lines[0].quantity"].chars().count(), STRICT_TEXT_MAX);
+        let name = format!(r#"{{"id": "a", "lines": [], "{long}": 1}}"#);
+        let errors = refusal(&name).expect("a refusal");
+        let (path, message) = errors.iter().next().expect("one error");
+        assert_eq!(path.chars().count(), STRICT_TEXT_MAX);
+        assert_eq!(message.chars().count(), STRICT_TEXT_MAX);
+    }
+
+    #[test]
+    fn a_field_name_is_answered_as_it_was_sent() {
+        for name in ["note.", ".", "$serde_json::private::Number"] {
+            let body = format!(r#"{{"id": "a", "lines": [], "{name}": 1}}"#);
+            let errors = refusal(&body).expect(&body);
+            assert!(errors.contains_key(name), "{errors:?}");
+            // In a nested object too, where serde_json's own key for a number would sit.
+            let body = format!(r#"{{"id": "a", "lines": [{{"quantity": 1, "{name}": 1}}]}}"#);
+            let errors = refusal(&body).expect(&body);
+            assert!(
+                errors.contains_key(&format!("lines[0].{name}")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    crate::strict_body! {
+        /// Named like the macro's own generic parameters once were.
+        #[derive(Debug)]
+        struct A {
+            d: D,
+        }
+
+        #[derive(Debug)]
+        struct D {
+            x: u32,
+        }
+    }
+
+    #[test]
+    fn a_body_struct_may_take_any_name() {
+        let a: A = parse_strict(br#"{"d": {"x": 7}}"#).expect("a body");
+        assert_eq!(a.d.x, 7);
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_are_a_bad_request() {
+        let body = b"{\"id\": \"\xff\", \"lines\": []}";
+        let status = parse_strict::<Order>(body)
+            .err()
+            .map(|error| error.problem().status);
+        assert_eq!(status, Some(StatusCode::BAD_REQUEST));
+    }
+
+    #[test]
+    fn text_that_is_not_one_json_document_is_a_bad_request() {
+        for body in [
+            "",
+            r#"{"id": "a", "#,
+            r#"{"id": "a", "lines": []} trailing"#,
+            // Cut after a field the strict read would refuse: still not a document.
+            r#"{"id": "a", "lines": [], "note": 1"#,
+            r#"{"id": 1, "lines": [}"#,
+        ] {
+            assert_eq!(refusal(body), Err(StatusCode::BAD_REQUEST), "{body}");
+        }
+    }
 }

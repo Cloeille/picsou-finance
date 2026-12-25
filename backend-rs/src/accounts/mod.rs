@@ -7,6 +7,7 @@ pub mod crowdfunding_loans;
 pub mod dashboard;
 pub mod dto;
 pub mod history;
+pub mod history_gaps;
 pub mod holdings;
 pub mod institution_logo;
 pub mod instrument_logo;
@@ -29,6 +30,7 @@ pub use seams::Seams;
 use crate::routes::Routes;
 
 pub fn register(routes: &mut Routes) {
+    history_gaps::register(routes);
     holdings::register(routes);
     classification::register(routes);
     price_alias::register(routes);

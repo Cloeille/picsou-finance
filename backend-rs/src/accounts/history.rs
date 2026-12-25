@@ -438,7 +438,9 @@ pub async fn get_intraday(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             if lines.is_empty() {
-                return !today_empty_snaps.contains_key(&account.id);
+                // The current hour is valued live even when a snapshot exists, so the FX
+                // rate of the account's currency may be needed.
+                return true;
             }
             let crypto = account.account_type == AccountType::Crypto;
             let never_market_priced = providers::is_never_market_priced(account);
@@ -456,6 +458,7 @@ pub async fn get_intraday(
     let mut holdings_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut cash: HashMap<i64, Decimal> = HashMap::new();
     let mut bank_balance: HashMap<i64, Decimal> = HashMap::new();
+    let mut bank_live: HashMap<i64, Decimal> = HashMap::new();
     let mut per_live_balance: HashMap<i64, Decimal> = HashMap::new();
     let mut per_live_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut all_series: BTreeSet<(String, bool)> = BTreeSet::new();
@@ -478,15 +481,19 @@ pub async fn get_intraday(
             continue;
         }
         if lines.is_empty() {
+            // Earlier hours hold the day at its snapshot when there is one; the current hour
+            // is always valued live, so a refresh that left the snapshot alone (an
+            // available-balance XPCD refresh never writes one, #1447) is still reflected here,
+            // as it already is in the daily chart's point for today.
+            let live = valuation::valuation_from_batch(prices, account, &batch, today)
+                .await
+                .live_eur;
             let balance = match today_empty_snaps.get(&id) {
                 Some(s) => s.balance,
-                None => {
-                    valuation::valuation_from_batch(prices, account, &batch, today)
-                        .await
-                        .live_eur
-                }
+                None => live,
             };
             bank_balance.insert(id, weigh(balance, &shares, id));
+            bank_live.insert(id, weigh(live, &shares, id));
             account_holdings.insert(id, Vec::new());
             holdings_invested.insert(id, Decimal::ZERO);
             continue;
@@ -624,7 +631,11 @@ pub async fn get_intraday(
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             if lines.is_empty() {
-                let balance = bank_balance.get(&id).copied().unwrap_or(Decimal::ZERO);
+                let balance = if ts == current_hour {
+                    bank_live.get(&id).copied().unwrap_or(Decimal::ZERO)
+                } else {
+                    bank_balance.get(&id).copied().unwrap_or(Decimal::ZERO)
+                };
                 let value = if is_loan { -balance } else { balance };
                 agg_total = add(agg_total, value);
                 if !account.account_type.is_liability()

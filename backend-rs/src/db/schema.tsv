@@ -44,6 +44,9 @@ column	account	ticker	varchar
 column	account	tracked_isin	varchar
 column	account	type	account_type
 column	account	updated_at	timestamptz
+column	account_cash_history	account_id	int8
+column	account_cash_history	cash_eur	numeric
+column	account_cash_history	date	date
 column	account_display_pref	account_id	int8
 column	account_display_pref	created_at	timestamptz
 column	account_display_pref	dashboard_pinned	bool

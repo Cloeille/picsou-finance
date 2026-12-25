@@ -55,7 +55,7 @@ use crate::ledger::model::{
     Account, AccountType, AssetClass, CategoryKind, TRANSACTION_COLUMNS, Transaction,
     TransactionType, WealthTier,
 };
-use crate::ledger::prices::PriceRead;
+use crate::ledger::prices::{PriceRead, prefetch_rates};
 use crate::ledger::sync_values::java_is_blank;
 
 const WINDOW_MONTHS: usize = 6;
@@ -763,6 +763,8 @@ pub async fn detect(
         peer_loan_tx_ids: &peer_loan_tx_ids,
     };
     let by_id: HashMap<i64, &Account> = readable.iter().map(|a| (a.id, a)).collect();
+    let currencies = rows.iter().map(|r| r.native_currency.as_str());
+    prefetch_rates(prices, today, currencies).await;
     let mut fx = FxCache::new(prices);
 
     let member_debits = if candidate_broker_cash.is_empty() {

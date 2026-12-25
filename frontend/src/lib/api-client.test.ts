@@ -17,7 +17,7 @@ function memoryStorage(): Storage {
 vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('sessionStorage', memoryStorage())
 
-const { api, isSetupRequiredResponse, registerImpersonationResetHandler } = await import('./api-client')
+const { api, isSetupRequiredResponse, registerImpersonationResetHandler, registerPricesPendingHandler } = await import('./api-client')
 const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useConnectivityStore } = await import('@/stores/connectivity-store')
@@ -155,6 +155,23 @@ describe('api-client memberId interceptor', () => {
       await expect(api.post('/accounts', { name: 'Test' })).rejects.toMatchObject({ response: { status: 403 } })
       expect(useProfileStore.getState().activeMemberId).toBeNull()
       expect(onReset).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+    }
+  })
+
+  it('reports a page read whose prices are still being looked up', async () => {
+    const onPending = vi.fn()
+    const unregister = registerPricesPendingHandler(onPending)
+    try {
+      const answer = (headers: Record<string, string>): AxiosAdapter => async (config) =>
+        ({ data: [], status: 200, statusText: 'OK', headers, config })
+      api.defaults.adapter = answer({})
+      await api.get('/accounts')
+      expect(onPending).not.toHaveBeenCalled()
+      api.defaults.adapter = answer({ 'x-prices-pending': 'true' })
+      await api.get('/accounts')
+      expect(onPending).toHaveBeenCalledTimes(1)
     } finally {
       unregister()
     }
