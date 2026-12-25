@@ -40,8 +40,11 @@ fn synced_account(member: i64, name: &str, kind: AccountType, currency: &str) ->
     let mut account = NewAccount::new(member, name, kind);
     account.is_manual = false;
     account.currency = currency.to_owned();
-    // An allow-listed provider (COMPLETE_LEDGER_PROVIDERS): the member sweep skips unlabelled ones.
+    // An allow-listed source id (COMPLETE_LEDGER_ID_PREFIXES): the member sweep matches the
+    // external id prefix, never the provider label (#1447); unlabelled accounts are skipped.
     account.provider = Some("Revolut".to_owned());
+    account.external_account_id =
+        Some(format!("revolut_{}", name.to_lowercase().replace(' ', "-")));
     account
 }
 
@@ -3998,8 +4001,9 @@ async fn enable_banking_rows_are_member_swept_and_sidecar_prefixes_are_not() {
 async fn the_sweeps_follow_the_allow_list_by_id_prefix_and_provider_never_by_label() {
     let (app, member) = app().await;
     let mut ids = Vec::new();
-    // (name, provider label, external id): only the Bourso id prefix is job-swept, only the
-    // Revolut label is member-swept (see COMPLETE_LEDGER_PREFIXES / COMPLETE_LEDGER_PROVIDERS).
+    // (name, provider label, external id): only the Bourso id prefix is job-swept, only a
+    // revolut_ id prefix is member-swept (see COMPLETE_LEDGER_PREFIXES /
+    // COMPLETE_LEDGER_ID_PREFIXES) — never the provider label.
     for (name, provider, external) in [
         ("Bourso", Some("BoursoBank"), "bourso_chk"),
         ("Trade Republic", Some("Trade Republic"), "tr_cash"),
@@ -4187,5 +4191,95 @@ async fn waiting_sweep_sees_movements_committed_by_concurrent_member_lock_holder
             (today().to_string(), d("120"), d("120")),
         ],
         "waiting sweep must observe the freshly committed movement and anchor after lock release"
+    );
+}
+
+#[tokio::test]
+async fn revolut_accounts_are_member_swept_by_id_prefix_never_by_provider_label() {
+    let (app, member) = app().await;
+    // Prefixed id, provider label renamed by the member: still swept (#1447).
+    let mut renamed = synced_account(member, "Pocket", AccountType::Checking, "EUR");
+    renamed.provider = Some("My custom label".to_owned());
+    renamed.external_account_id = Some("revolut_pocket-1".to_owned());
+    let renamed = insert_account(&app, &renamed).await;
+    // Prefixed id with the stock label: swept as well.
+    let mut stock = synced_account(member, "Wallet", AccountType::Checking, "EUR");
+    stock.provider = Some("Revolut".to_owned());
+    stock.external_account_id = Some("revolut_wallet-1".to_owned());
+    let stock = insert_account(&app, &stock).await;
+    // The editable label alone no longer covers an account: a legacy raw id under the
+    // "Revolut" label is left out until its next sync stores the prefixed id.
+    let mut legacy = synced_account(member, "Legacy", AccountType::Checking, "EUR");
+    legacy.provider = Some("Revolut".to_owned());
+    legacy.external_account_id = Some("raw-legacy-id".to_owned());
+    let legacy = insert_account(&app, &legacy).await;
+    for account in [&renamed, &stock, &legacy] {
+        anchor(&app, account.id, today(), "100").await;
+        book_synced(&app, account.id, days_ago(2), "-10", "EUR").await;
+    }
+
+    let created = reconstruct_member_accounts(&app.state, member)
+        .await
+        .unwrap();
+
+    assert_eq!(created, 2, "only the prefixed-id accounts are member-swept");
+    for account in [&renamed, &stock] {
+        assert_eq!(
+            snapshots_of(&app, account.id).await,
+            vec![
+                (days_ago(2).to_string(), d("100"), d("100")),
+                (today().to_string(), d("100"), d("100")),
+            ]
+        );
+    }
+    assert_eq!(
+        snapshots_of(&app, legacy.id).await.len(),
+        1,
+        "a label-only match keeps no sweep coverage"
+    );
+}
+
+#[tokio::test]
+async fn a_foreign_account_with_a_pre_window_snapshot_is_not_rejected_on_a_rate_move() {
+    // The opening-balance guard compares in EUR only for EUR accounts: on a foreign account
+    // the stored pre-window snapshot is in EUR at its write-time rate, so a rate move must not
+    // reject an otherwise reconciling ledger (#1447 review).
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "USD", AccountType::Checking, "USD"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "100").await; // 100 USD at today's 1.0
+    // Pre-window snapshot stored at the old rate 1.2 (100 USD -> 120 EUR)...
+    anchor(&app, account.id, days_ago(10), "120").await;
+    book_synced(&app, account.id, days_ago(3), "10", "USD").await;
+    book_synced(&app, account.id, days_ago(2), "-10", "USD").await;
+
+    // ...while today's rate moved to 1.0: the guard would compare 100 EUR against 120 EUR.
+    let prices = FakePrices::with(&[("USD", "1.0")]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    let created = reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &prices,
+        d("100"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(created, 2, "the rate move must not reject the account");
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            (days_ago(10).to_string(), d("120"), d("120")), // pre-window row kept as it was
+            (days_ago(3).to_string(), d("110"), d("110")),  // 110 USD at today's 1.0
+            (days_ago(2).to_string(), d("100"), d("100")),  // 100 USD
+            (today().to_string(), d("100"), d("100")),
+        ]
     );
 }

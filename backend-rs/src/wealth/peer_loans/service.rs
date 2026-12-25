@@ -90,6 +90,7 @@ impl<'a> WriteContext<'a> {
             prices: &*self.state.ledger.prices,
             today: self.today,
             now: self.state.clock.now(),
+            zone: self.state.clock.zone(),
         }
     }
 

@@ -23,6 +23,7 @@ const loadAdmin = () => import('@/pages/admin/AdminPage')
 const ROUTE_LOADERS: Record<string, readonly RouteLoader[]> = {
   '/': [pages.DashboardPage.preload],
   '/accounts': [loadAccounts],
+  '/login': [pages.LoginPage.preload],
   '/analysis': [loadAnalysis],
   '/goals': [loadGoals],
   '/budget': [pages.BudgetLayout.preload, pages.BudgetOverviewPage.preload],

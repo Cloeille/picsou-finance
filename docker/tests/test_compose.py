@@ -243,7 +243,8 @@ class DockerfileHealthcheckTest(unittest.TestCase):
         self.assertIn("SIDECAR_PORT", body)
         self.assertIn("8001", body)
         self.assertIn("/health", body)
-        self.assertIn("ProxyHandler({})", body)
+        # A direct connection to the loopback, which no HTTP_PROXY can capture.
+        self.assertIn("socket.create_connection(('127.0.0.1'", body)
 
     def test_demo_dockerfile_defines_healthcheck_for_port_8080(self):
         dockerfile = DEMO_DOCKERFILE.read_text(encoding="utf-8")

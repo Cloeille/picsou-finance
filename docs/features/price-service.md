@@ -1,6 +1,6 @@
 # Feature: Price Service
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -9,6 +9,55 @@ Picsou needs EUR prices for crypto assets (BTC, ETH, SOL, etc.) and stocks/ETFs 
 Because those providers can and do refuse to answer, the service is built so that a refusal degrades the *age* of a price rather than its existence: a 15-minute in-memory cache, then a batched provider call, then the last price recorded in `price_snapshot`. See [ADR 2026-08-01](../decisions/2026-08-01-last-known-price-fallback.md) for why valuing from a dated price beats valuing from nothing.
 
 ## How it works
+
+### A page waits two seconds at most
+
+Every `GET` under `/api/` runs in a `PageRead` (`backend-rs/src/market/page_prices.rs`), one
+deadline shared by all the prices the request asks for, counted from the first one:
+
+- **After 2 s** (`PAGE_WAIT`), a price still being looked up is answered from `price_snapshot`,
+  `live: false` with its own date, exactly as when a provider fails.
+- **A line with nothing to stand in** (no recorded price in seven days, no value from the bank)
+  and a currency whose rate was never read wait **up to 10 s** (`NO_FALLBACK_WAIT`): leaving one
+  out would lower the total, or count dollars as euros. These 10 s count from each question, so one
+  asked late is not given up on because of an earlier one. A read that converts row by row must
+  therefore ask for its prices together first (`prefetch`, `prefetch_rates`). One that forgets shows
+  no wrong amount, but its waits add up past 10 s when the sources are down.
+- Sixteen rates, and four lookups of each other kind, run at once, those without a fallback first. When more than four such lines
+  are silent together (a portfolio just imported, sources down), the next ones may not be asked in
+  time: they are missing from that answer, which is marked pending, and come with a later one.
+- **The ticker an account is counted in** waits until its lookup ends, which the timeouts of the
+  sources bound, as before this deadline: its balance is a number of units, and without a price the
+  page would show it as euros.
+- **One answer, one wait**: a request that has such a price to wait for answers as a whole when it
+  comes, its other lines included. The other tickers asked with it take a price that arrives
+  meanwhile; ISIN lines, coins on crypto accounts and rates keep what they were settled with. An
+  account the answer leaves out (hidden, say) counts too when a line shown has the same ticker.
+  Other requests are not held back.
+- **The lookup goes on** in its own task and fills the usual caches. Lookups were already shared
+  per ticker, ISIN and currency, so ten pages asking at once cost one.
+- The response carries **`X-Prices-Pending: true`** when it left a lookup running. The web client
+  then reads its active views again after 5 s, then 15 s, then 60 s, and stops there or as soon
+  as an answer is complete (`lib/pending-prices.ts`). A page opened during one of the longer waits
+  starts it over from 5 s, once. A view that polls starts a new round at its next pending answer.
+  Views left meanwhile are marked stale.
+- Each price is settled once per request, so a response's lines and total agree.
+- The last rate of each currency is kept in memory for seven days and stands in for a slow or
+  failed one on a page. It is lost on restart: no rate is stored.
+- During a Yahoo pause (429), a page does not ask Yahoo for a ticker it has a recorded price for.
+  Tickers without one, ISIN lines whose Yahoo listing is known (justETF comes first) and exchange
+  rates are still asked.
+  `GET /api/prices` asks Yahoo for nothing during a pause: the lines on screen are already priced.
+- A page joins a lookup already in flight, the hourly refresh's included. That refresh publishes
+  its tickers all at once, so a page that meets a slow one may wait its full time.
+- Crypto logos follow the same deadline; a late one comes with the next read.
+- **Intraday series are not bounded**: the 24-hour charts (`/api/history/net-worth/intraday`,
+  `/api/prices/{ticker}/intraday`) still wait for their provider. No total depends on them.
+
+**Writes are not bounded.** Syncs, imports, the hourly refresh and the daily snapshot run outside
+a `PageRead` and wait as long as before: a stored figure is never computed from a price the
+deadline cut short. Keep it that way: never open a `PageRead` around code that records a balance.
+MCP calls are `POST`s and are not bounded either.
 
 ### Provider routing
 
@@ -150,8 +199,9 @@ Update cache + upsert fetched price_snapshot rows + insert-if-absent for warm ca
   never store that figure: they go through `to_eur_if_known` (`upsert_synced_snapshot`,
   `Valuation::any_priced`) and leave the day without a point. A stored one would stay on the curve,
   and the history rebuild, which must agree with every stored point, would skip the account for good.
-  A balance the member types without a rate is still stored as typed. Taking a synced
-  account over by hand allows for the missing point ([manual-transactions](manual-transactions.md)).
+  A balance the member types follows the same rule, and is refused where it would be kept as a
+  statement. Taking a synced account over by hand allows for the missing point
+  ([manual-transactions](manual-transactions.md)).
 - **A long Yahoo history uses a date range**: `historical_prices_eur` uses a named range (`5d`, `1mo`, `3mo`, `1y`) up to a year, and past a year `period1`/`period2`, local midnight on the first of the month and on the day after the last requested day. Yahoo and justETF both receive a month boundary to keep the exact date of a first trade local. Each reader drops quotes outside the original interval. A named range stops at `5y`, so a ledger replayed from a first trade older than that (IBKR, Fortuneo) would never read as covered and would be re-requested on every sync.
 - **Historical/intraday series use today's FX**: `getHistoricalPricesEur` and `getIntradayPricesEur` fetch the FX rate once per call and apply it to every candle in the series. Per-day FX would multiply API calls ~250× for a one-year backfill with marginal accuracy gain — see [ADR 2026-05-19](../decisions/2026-05-19-yahoo-fx-conversion.md) for the trade-off.
 - **Snapshots from before the FX fix were wiped**: `PriceFxCleanupRunner` purges `price_snapshot` once at boot (guarded by the `price.fx_fix_cleanup_done` app_setting flag from `V31`) so `PriceBackfillRunner` rebuilds 12 months of history with FX-corrected prices.

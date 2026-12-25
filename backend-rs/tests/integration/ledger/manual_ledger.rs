@@ -3,12 +3,14 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
+use chrono_tz::Tz;
 use http::StatusCode;
 use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::manual_ledger::{
-    compute_manual_ledger_balance, plan_reconstruction, reconstruct_snapshots_from_db,
+    compute_manual_ledger_balance, held_before, kept_points, plan_reconstruction,
+    reconstruct_snapshots_from_db,
 };
 use picsou::ledger::model::{
     Account, AccountType, BalanceSnapshot, NewTransaction, SnapshotSource,
@@ -72,6 +74,7 @@ fn row(id: i64, date: NaiveDate, balance: &str, source: SnapshotSource) -> Balan
         source,
         native_balance: None,
         statement_entered_at: None,
+        opening: None,
     }
 }
 
@@ -84,6 +87,8 @@ fn reconstruct_snapshots_from_db_records_the_end_of_day_balance_under_each_day()
     let plan = plan_reconstruction(
         d("1000"),
         &[(days_ago(1), d("-50")), (days_ago(2), d("200"))],
+        &[],
+        &[],
         &[],
         today(),
     );
@@ -102,7 +107,14 @@ fn reconstruct_snapshots_from_db_preserves_hand_entered_statements() {
         row(1, days_ago(40), "1000", SnapshotSource::Manual),
         row(2, days_ago(10), "1200", SnapshotSource::Manual),
     ];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(3), d("50"))], &stored, today());
+    let plan = plan_reconstruction(
+        d("1250"),
+        &[(days_ago(3), d("50"))],
+        &stored,
+        &[],
+        &[],
+        today(),
+    );
     assert!(plan.delete_ids.is_empty());
     let saved = by_date(&plan.inserts);
     // Only today's anchor and the transaction date are rebuilt; the statements stand.
@@ -118,6 +130,8 @@ fn reconstruct_snapshots_from_db_no_derived_row_before_the_oldest_manual_stateme
         d("1250"),
         &[(days_ago(3), d("50")), (days_ago(60), d("200"))],
         &stored,
+        &[],
+        &[],
         today(),
     );
     let dates: Vec<NaiveDate> = plan.inserts.iter().map(|(date, _)| *date).collect();
@@ -127,7 +141,14 @@ fn reconstruct_snapshots_from_db_no_derived_row_before_the_oldest_manual_stateme
 #[test]
 fn reconstruct_snapshots_from_db_manual_today_wins_over_the_anchor() {
     let stored = [row(1, today(), "1300", SnapshotSource::Manual)];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(1), d("50"))], &stored, today());
+    let plan = plan_reconstruction(
+        d("1250"),
+        &[(days_ago(1), d("50"))],
+        &stored,
+        &[],
+        &[],
+        today(),
+    );
     // No anchor, and every transaction date falls before the oldest statement.
     assert!(plan.inserts.is_empty());
 }
@@ -139,7 +160,7 @@ fn reconstruct_snapshots_from_db_no_transaction_left_drops_stale_derived_rows_an
         row(1, days_ago(7), "999", SnapshotSource::Derived),
         row(2, days_ago(10), "1200", SnapshotSource::Manual),
     ];
-    let plan = plan_reconstruction(d("1200"), &[], &stored, today());
+    let plan = plan_reconstruction(d("1200"), &[], &stored, &[], &[], today());
     assert_eq!(plan.delete_ids, [1]);
     assert_eq!(plan.inserts, [(today(), d("1200"))]);
 }
@@ -151,10 +172,160 @@ fn reconstruct_snapshots_from_db_future_statement_keeps_past_derived_history() {
         row(1, future, "2000", SnapshotSource::Manual),
         row(2, days_ago(20), "1100", SnapshotSource::Derived),
     ];
-    let plan = plan_reconstruction(d("1250"), &[(days_ago(7), d("50"))], &stored, today());
+    let plan = plan_reconstruction(
+        d("1250"),
+        &[(days_ago(7), d("50"))],
+        &stored,
+        &[],
+        &[],
+        today(),
+    );
     assert_eq!(plan.delete_ids, [2]);
     let dates: Vec<NaiveDate> = plan.inserts.iter().map(|(date, _)| *date).collect();
     assert_eq!(dates, [today(), days_ago(7)]);
+}
+
+#[test]
+fn the_balance_typed_with_the_account_does_not_cut_the_days_before_it() {
+    let opening = row(1, days_ago(3), "1000", SnapshotSource::Manual);
+    let later = row(2, today(), "1500", SnapshotSource::Manual);
+    let ledger = [
+        (days_ago(2), d("-20")),
+        (days_ago(5), d("400")),
+        (days_ago(9), d("600")),
+    ];
+    let plan = plan_reconstruction(
+        d("1500"),
+        &ledger,
+        &[opening, later],
+        &[],
+        &[(days_ago(3), d("1000"))],
+        today(),
+    );
+    assert_eq!(
+        plan.inserts,
+        [
+            (days_ago(2), d("1500")),
+            (days_ago(5), d("1000")),
+            (days_ago(9), d("600")),
+        ]
+    );
+}
+
+#[test]
+fn a_statement_older_than_the_balance_typed_with_the_account_still_cuts() {
+    let stored = [
+        row(1, days_ago(3), "1000", SnapshotSource::Manual),
+        row(2, days_ago(7), "700", SnapshotSource::Manual),
+    ];
+    let plan = plan_reconstruction(
+        d("1000"),
+        &[(days_ago(5), d("300")), (days_ago(9), d("600"))],
+        &stored,
+        &[],
+        &[(days_ago(3), d("1000"))],
+        today(),
+    );
+    assert_eq!(
+        plan.inserts,
+        [(today(), d("1000")), (days_ago(5), d("1000"))]
+    );
+}
+
+/// The source gave the day before yesterday and the day five days ago. The row of three days ago does
+/// not say what the account holds today, and the one of the first day given does not move it.
+#[test]
+fn the_days_a_source_gave_stay_and_the_rows_before_lead_up_to_them() {
+    let given = |id: i64, days: u64, balance: &str| BalanceSnapshot {
+        statement_entered_at: Some(now()),
+        ..row(id, days_ago(days), balance, SnapshotSource::Derived)
+    };
+    let stored = [
+        given(1, 5, "1300"),
+        row(2, days_ago(4), "11300", SnapshotSource::Derived),
+        given(3, 2, "1400"),
+        given(4, 1, "1450"),
+    ];
+    let ledger = [
+        (days_ago(3), d("-10")),
+        (days_ago(5), d("300")),
+        (days_ago(7), d("50")),
+    ];
+    let known = [(days_ago(5), d("1000")), (days_ago(2), d("1400"))];
+    let reported = [(days_ago(1), d("50"), now())];
+    let kept = kept_points(AccountType::LivretA, &stored, &reported, today(), Tz::UTC);
+    let plan = plan_reconstruction(d("1500"), &ledger, &stored, &kept, &known, today());
+    assert_eq!(plan.delete_ids, [2, 4]);
+    assert_eq!(
+        plan.inserts,
+        [
+            (today(), d("1500")),
+            (days_ago(3), d("1400")),
+            (days_ago(7), d("1000")),
+        ]
+    );
+}
+
+fn recorded(id: i64, days: u64, balance: &str) -> BalanceSnapshot {
+    BalanceSnapshot {
+        created_at: now() - Days::new(days),
+        ..row(id, days_ago(days), balance, SnapshotSource::Derived)
+    }
+}
+
+/// The rows tell what a securities account moved, not what it was worth: its recorded values stay, and
+/// the rows, given since, draw the other days from today's balance.
+#[test]
+fn the_recorded_values_of_a_securities_account_stay() {
+    let stored = [
+        // Added before it had a balance.
+        recorded(1, 6, "0"),
+        recorded(2, 5, "1300"),
+        // Drawn today, from rows since replaced.
+        row(3, days_ago(4), "5000", SnapshotSource::Derived),
+        recorded(4, 2, "1450"),
+        // The daily job writes the last value known.
+        recorded(5, 1, "1450"),
+        recorded(6, 0, "1500"),
+    ];
+    // The first movements came with the sync of today: the values recorded before held them.
+    let reported = [
+        (days_ago(7), d("50"), now()),
+        (days_ago(8), d("1000"), now()),
+    ];
+    let kept = kept_points(AccountType::Pea, &stored, &reported, today(), Tz::UTC);
+    let ledger = [(days_ago(7), d("50")), (days_ago(8), d("1000"))];
+    let plan = plan_reconstruction(d("1510"), &ledger, &stored, &kept, &[], today());
+    assert_eq!(plan.delete_ids, [1, 3, 5, 6]);
+    assert_eq!(
+        plan.inserts,
+        [
+            (today(), d("1510")),
+            (days_ago(7), d("1510")),
+            (days_ago(8), d("1460")),
+        ]
+    );
+}
+
+/// The source told yesterday of a deposit made three days ago: the values recorded in between miss it.
+#[test]
+fn a_recorded_value_that_misses_a_late_row_goes() {
+    let stored = [
+        recorded(1, 5, "1300"),
+        recorded(2, 3, "1310"),
+        recorded(3, 2, "1320"),
+        recorded(4, 1, "2330"),
+    ];
+    let reported = [
+        (days_ago(3), d("1000"), now() - Days::new(1)),
+        (days_ago(7), d("50"), now() - Days::new(7)),
+    ];
+    let kept = kept_points(AccountType::Pea, &stored, &reported, today(), Tz::UTC);
+    // The rows before each lead up to it.
+    let known = held_before(AccountType::Pea, &kept, &reported, &reported);
+    assert_eq!(known, [(days_ago(5), d("1300")), (days_ago(1), d("2330"))]);
+    let kept: Vec<i64> = kept.iter().map(|s| s.id).collect();
+    assert_eq!(kept, [1, 4]);
 }
 
 async fn ledger_account_for(app: &TestApp, member: i64, currency: &str, balance: &str) -> Account {
@@ -397,7 +568,7 @@ async fn reconstruct_snapshots_from_db_writes_the_history_in_eur_converting_the_
 
     let mut conn = app.state.db.acquire().await.unwrap();
     let written =
-        reconstruct_snapshots_from_db(&mut conn.as_handle(), &account, &prices, today(), now())
+        reconstruct_snapshots_from_db(&mut conn.as_handle(), &account, &prices, now(), Tz::UTC)
             .await
             .unwrap();
 
@@ -432,8 +603,8 @@ async fn reconstruct_snapshots_from_db_aborts_rather_than_writing_an_unconverted
         &mut conn.as_handle(),
         &account,
         &FakePrices::default(),
-        today(),
         now(),
+        Tz::UTC,
     )
     .await;
 
@@ -473,8 +644,8 @@ async fn reconstruct_snapshots_from_db_replaces_derived_rows_and_keeps_statement
         &mut conn.as_handle(),
         &account,
         &FakePrices::default(),
-        today(),
         now(),
+        Tz::UTC,
     )
     .await
     .unwrap();
@@ -513,8 +684,8 @@ async fn reconstruct_snapshots_from_db_handles_transactions_dated_before_2000() 
             &mut conn.as_handle(),
             &account,
             &FakePrices::default(),
-            today(),
             now(),
+            Tz::UTC,
         )
         .await
         .unwrap();
@@ -530,8 +701,8 @@ async fn reconstruct_snapshots_from_db_handles_transactions_dated_before_2000() 
             &mut conn.as_handle(),
             &account,
             &FakePrices::default(),
-            today(),
             now(),
+            Tz::UTC,
         )
         .await
         .unwrap();

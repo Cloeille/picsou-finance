@@ -927,6 +927,24 @@ pub async fn signed_live_balance_eur(
     })
 }
 
+/// What a balance cost, from its lines alone: a source that just stored them awaits no price inside
+/// its transaction. Cash costs what it is worth, and so does the whole when a line does not say what
+/// was paid.
+pub async fn cost_from_lines(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    balance_eur: Decimal,
+) -> sqlx::Result<Decimal> {
+    let lines = holdings::find_by_account(conn, account_id).await?;
+    let paid = |h: &AccountHolding| {
+        provider_cost_basis_eur(h).or(h.average_buy_in.map(|price| price * h.quantity))
+    };
+    let cost: Option<Decimal> = lines.iter().map(paid).sum();
+    let worth: Option<Decimal> = lines.iter().map(|h| h.provider_value_eur).sum();
+    let cash = worth.map_or(Decimal::ZERO, |v| (balance_eur - v).max(Decimal::ZERO));
+    Ok(cost.map_or(balance_eur, |cost| cost + cash))
+}
+
 /// AccountService.calculateInvestedAmount.
 pub async fn invested_amount(
     conn: &mut DbHandle<'_>,
@@ -1088,9 +1106,10 @@ async fn statement_invested(
     Ok(Some(kept.unwrap_or(balance_eur)))
 }
 
-/// [`upsert_snapshot_from_native`] for a balance a sync read. Without a EUR rate no point is
-/// stored: the amount would stand unconverted on the curve, and no history rebuild would agree with
-/// it, so the past would never be drawn. The next sync, or the daily job, writes the point.
+/// [`upsert_snapshot_from_native`] for a balance a sync read, or one typed on an account that keeps
+/// no statement (a property, a securities account). Without a EUR rate no point is stored: the
+/// amount would stand unconverted on the curve, and no history rebuild would agree with it, so the
+/// past would never be drawn. The next sync, or the daily job, writes the point.
 pub async fn upsert_synced_snapshot(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,

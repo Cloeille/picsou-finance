@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-12-19 (empty savings synthesis page)
+> Last updated: 2026-12-24 (life insurance cards and product label spelling)
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -50,7 +50,8 @@ of a connection removes that connection too.
 
 **Out of scope (first slice)**
 
-- Life insurance and PER (separate insurer flows, like Caisse d'Epargne's).
+- Life insurance and PER (separate insurer flows, like Caisse d'Epargne's). A life insurance card on the
+  savings page is listed under "Products not imported" and does not stop the other accounts.
 - PEA and securities accounts.
 - Automatic re-login when the session expires (no credentials are stored).
 - Bank logout on disconnect.
@@ -98,11 +99,15 @@ bank-specific.
 | `transactions` | `{externalId, date, dueDate, amount, currency, label, typeCode}` |
 | `snapshotComplete` | The sidecar read the whole account, not a partial page |
 
-`unsupported` is part of the snapshot contract but La Banque Postale currently
-always emits `[]`: any product the bank shows but the sidecar does not import
-refuses the whole sync as a format change instead of being listed — nothing is
-partially imported. (When provisional kinds are introduced for LBP, they will
-be listed here like the BPCE parser does.)
+`unsupported` lists the life insurance contracts of the savings page (`familyCode`
+`ASSURANCE_VIE`, `externalId` a hash of the displayed number). They are recognised by
+their link, which opens the insurer's page (`nsi.identifiantContrat`) and carries no
+`compte.numero`. Any other product the sidecar does not import still refuses the whole
+sync as a format change: nothing is partially imported. A savings page that shows only an
+insurance contract counts as "no savings account" when the page is complete and holds no
+other account markup; otherwise it is refused, since a savings card may be missing. Product labels are compared
+without case, accents, punctuation or linking words ("Plan Épargne Logement" and "Plan
+d'Épargne Logement" are the same product); a label with any other word is refused.
 
 An imported account a complete snapshot no longer lists is closed at zero, not
 soft-deleted, so it can come back. It is found by its `lbp_` external id, since the
@@ -242,8 +247,8 @@ since #478 share `sidecar_session`; moving La Banque Postale there is a follow-u
 `session_state` encrypted with `CryptoEncryption`, `encrypted_identifier` (the
 optional remembered 10-digit identifier, also encrypted), `last_validated_at`,
 `is_active`, `sync_status`, `last_sync_started_at`, `last_sync_completed_at`,
-`last_sync_error` (CHECK on the error codes), `unsupported_products` (reserved,
-always empty today). Deliberately no password or keypad-position column.
+`last_sync_error` (CHECK on the error codes), `unsupported_products` (the life
+insurance contracts not imported). Deliberately no password or keypad-position column.
 
 A session the bank rejects (`SESSION_EXPIRED`) or that cannot be decrypted
 (`INVALID_SESSION_STATE`) becomes inactive and must be renewed by the user. A
