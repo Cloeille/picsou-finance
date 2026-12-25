@@ -376,8 +376,11 @@ class AccountsTest(unittest.TestCase):
             {"rs": {"list": [{"tickerSymbol": "EXMP", "sharesObtained": "1"}]}},
             {"options": {"list": [{"tickerSymbol": "EXMP"}]}},
             {"cash": {"balance": 10}},
+            {"cash": {"count": 0, "list": [], "balance": 10}},
             {"ospc": {"count": 1, "totalAmount": 10, "list": None}},
             {"futureClass": {"list": [{"tickerSymbol": "EXMP"}]}},
+            {"futureClass": {"holdings": [{"tickerSymbol": "EXMP"}]}},
+            {"futureClass": {"count": 0, "balance": 10}},
         ):
             with self.subTest(extra=extra):
                 response = self.call(transport(holdings_payload=holding(tab(**extra))))
@@ -386,9 +389,28 @@ class AccountsTest(unittest.TestCase):
 
     def test_unknown_metadata_does_not_fail_the_snapshot(self):
         response = self.call(
-            transport(holdings_payload=holding(tab(planName="Example Corp ESPP")))
+            transport(
+                holdings_payload=holding(
+                    tab(planName="Example Corp ESPP", planMeta={"count": 0, "list": []})
+                )
+            )
         )
         self.assertEqual(response.status_code, 200, response.text)
+
+    def test_non_finite_numbers_are_upstream_format_changed(self):
+        for raw_lots in (
+            [lot("EXMP", "NaN", "8")],
+            [lot("EXMP", "1", "Infinity")],
+            [lot("EXMP", "1", "NaN")],
+        ):
+            with self.subTest(raw_lots=raw_lots):
+                response = self.call(
+                    transport(holdings_payload=holding(tab(espp=raw_lots)))
+                )
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(
+                    response.json(), {"detail": "UPSTREAM_FORMAT_CHANGED"}
+                )
 
     def test_an_empty_account_list_is_a_complete_empty_portfolio(self):
         payload = overview([])

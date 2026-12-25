@@ -246,10 +246,46 @@ class LoginDetectionTest(AttemptTestCase):
 
     async def test_a_dead_browser_fails_the_attempt(self):
         attempt = await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        write_etrade_cookie(profile)
         self.launcher.displays[0]._alive = False
         body = await self.until(attempt.process_id, {"FAILED"})
         self.assertEqual(body["errorCode"], "UPSTREAM_UNAVAILABLE")
         self.assertEqual(self.launcher.displays[0].stopped, 1)
+        self.assertFalse(os.path.exists(profile))
+
+    async def test_a_cancelled_attempt_deletes_its_profile(self):
+        attempt = await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        write_etrade_cookie(profile)
+        self.assertTrue(await self.attempts.cancel(attempt.process_id))
+        self.assertFalse(os.path.exists(profile))
+
+    async def test_an_expired_attempt_deletes_its_profile(self):
+        attempt = await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        write_etrade_cookie(profile)
+        with patch.object(shared, "ATTEMPT_TTL_SECONDS", 0):
+            body = await self.attempts.status(attempt.process_id)
+        self.assertEqual(body, {"status": "FAILED", "errorCode": "AUTH_ATTEMPT_EXPIRED"})
+        self.assertFalse(os.path.exists(profile))
+
+    async def test_a_new_attempt_starts_from_a_clean_profile(self):
+        first = await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        write_etrade_cookie(profile)
+        await self.attempts.start("member-1", 412, 860)
+        self.assertFalse(os.path.exists(profile))
+        self.assertEqual(
+            (await self.attempts.status(first.process_id))["status"], "CANCELLED"
+        )
+
+    async def test_close_all_deletes_the_profiles_of_live_attempts(self):
+        await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        write_etrade_cookie(profile)
+        await self.attempts.close_all()
+        self.assertFalse(os.path.exists(profile))
 
     async def test_logs_never_carry_cookie_values_or_tokens(self):
         with self.assertLogs("etrade-auth", level="DEBUG") as captured:

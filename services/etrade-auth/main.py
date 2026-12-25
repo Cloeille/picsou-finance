@@ -131,9 +131,12 @@ def _decimal(value: Any, field: str) -> Decimal:
     if isinstance(value, bool):
         raise EtradeFormatError(f"{field} was not a number")
     try:
-        return Decimal(str(value))
+        parsed = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise EtradeFormatError(f"{field} was not a parseable number") from exc
+    if not parsed.is_finite():
+        raise EtradeFormatError(f"{field} was not a finite number")
+    return parsed
 
 
 def _clean_ticker(raw: Any) -> str:
@@ -148,19 +151,16 @@ def _clean_ticker(raw: Any) -> str:
 def _plan_empty(value: Any) -> bool:
     if value is None or value is False:
         return True
+    if value is True:
+        return False
+    if isinstance(value, (int, float, Decimal)):
+        return value == 0
+    if isinstance(value, str):
+        return not value.strip()
     if isinstance(value, dict):
-        if not value:
-            return True
-        if not any(key in value for key in ("count", "totalAmount", "list")):
-            return False
-        if value.get("count") not in (None, 0):
-            return False
-        if value.get("totalAmount") not in (None, 0):
-            return False
-        items = value.get("list")
-        return items is None or (isinstance(items, list) and not items)
+        return all(_plan_empty(item) for item in value.values())
     if isinstance(value, list):
-        return not value
+        return all(_plan_empty(item) for item in value)
     return False
 
 
@@ -173,15 +173,11 @@ def _check_supported_classes(tab: dict[str, Any]) -> None:
     for key in UNSUPPORTED_CLASSES:
         if not _plan_empty(tab.get(key)):
             raise EtradeIncomplete(f"unsupported stock-plan holding class {key}")
-    # Fail closed on a new holding class too, while ignoring unknown metadata fields.
+    # Fail closed on a new holding class too, while ignoring primitive metadata fields.
     for key, value in tab.items():
         if key in KNOWN_CLASSES:
             continue
-        looks_like_class = isinstance(value, list) or (
-            isinstance(value, dict)
-            and any(field in value for field in ("list", "count", "totalAmount"))
-        )
-        if looks_like_class and not _plan_empty(value):
+        if isinstance(value, (dict, list)) and not _plan_empty(value):
             raise EtradeIncomplete(f"unsupported stock-plan holding class {key}")
 
 
@@ -195,7 +191,7 @@ def _lot_count(container: dict[str, Any], key: str) -> int | None:
         value = Decimal(str(raw))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise EtradeFormatError(f"{key} count was not a number") from exc
-    if value < 0 or value != value.to_integral_value():
+    if not value.is_finite() or value < 0 or value != value.to_integral_value():
         raise EtradeFormatError(f"{key} count was invalid")
     return int(value)
 

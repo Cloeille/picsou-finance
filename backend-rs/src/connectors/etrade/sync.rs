@@ -49,13 +49,17 @@ const LOT_ID_PREFIX: &str = "etrade_lot_";
 const SALE_ID_PREFIX: &str = "etrade_sale_";
 const MAX_LOT_ID_LENGTH: usize = 80;
 
+fn is_desktop(state: &AppState) -> bool {
+    state.config.desktop.eq_ignore_ascii_case("true")
+}
+
 fn remote_browser_available(state: &AppState) -> bool {
     let base = state.connectors.base_url(BANK.service_name());
     !base.is_empty() && !is_native_url(base)
 }
 
 fn webview_supported(state: &AppState) -> bool {
-    remote_browser_available(state)
+    !is_desktop(state) && remote_browser_available(state)
 }
 
 fn status_of(state: &AppState, session: &SidecarSession) -> SessionStatusResponse {
@@ -106,7 +110,6 @@ struct AccountData {
     account_type: Option<String>,
     currency: Option<String>,
     positions: Option<Vec<Option<Position>>>,
-    #[serde(default)]
     lots: Option<Vec<Option<Lot>>>,
     #[serde(default)]
     snapshot_complete: Option<bool>,
@@ -116,7 +119,7 @@ pub struct PreparedAccount {
     external_id: String,
     name: String,
     positions: Vec<PreparedPosition>,
-    lots: Option<Vec<PreparedLot>>,
+    lots: Vec<PreparedLot>,
 }
 
 #[derive(Debug, Clone)]
@@ -213,7 +216,6 @@ impl SyncStrategy for Strategy {
     async fn after_commit(&self, state: &AppState, job: &SyncJob, prepared: &Vec<PreparedAccount>) {
         let history_external_ids: Vec<String> = prepared
             .iter()
-            .filter(|account| account.lots.is_some())
             .map(|account| account.external_id.clone())
             .collect();
         if history_external_ids.is_empty() {
@@ -280,10 +282,10 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
             return Err(invalid("E*TRADE returned incomplete positions"));
         };
         let positions = prepare_positions(raw_positions)?;
-        let lots = match account.lots {
-            None => None,
-            Some(raw_lots) => Some(prepare_lots(raw_lots)?),
+        let Some(raw_lots) = account.lots else {
+            return Err(invalid("E*TRADE returned no purchase history"));
         };
+        let lots = prepare_lots(raw_lots)?;
         prepared.push(PreparedAccount {
             external_id,
             name: limit(account.name.as_deref(), 100, "E*TRADE Stock Plan"),
@@ -540,7 +542,16 @@ async fn reconcile_lot_sale(
     }
     if let Some(mut sale) = sales.remove(raw_lot_id) {
         if sale.quantity != Some(sold_quantity) {
+            let ticker = buy.ticker.clone().unwrap_or_default();
             sale.quantity = Some(sold_quantity);
+            sale.description = limit(
+                Some(&format!(
+                    "Sell {} {ticker} (lot quantity reduced)",
+                    sold_quantity.normalize()
+                )),
+                255,
+                "Sell",
+            );
             let read_category = sale.category_id;
             transactions::update_synced(&mut *conn, &sale, read_category).await?;
         }
@@ -576,10 +587,8 @@ async fn backfill_lot_prices(
 ) {
     let mut first: BTreeMap<String, NaiveDate> = BTreeMap::new();
     for account in prepared {
-        if let Some(lots) = &account.lots {
-            for lot in lots {
-                note_first_day(&mut first, &lot.ticker, lot.date);
-            }
+        for lot in &account.lots {
+            note_first_day(&mut first, &lot.ticker, lot.date);
         }
     }
     let mut conn = state.db.pool_handle();
@@ -756,9 +765,7 @@ async fn upsert_account(
         })
         .collect();
     holdings::replace_all(&mut *conn, account.id, &drafts, synced_at).await?;
-    if let Some(lots) = &data.lots {
-        sync_lot_transactions(&mut *conn, account.id, lots, today, synced_at).await?;
-    }
+    sync_lot_transactions(&mut *conn, account.id, &data.lots, today, synced_at).await?;
     let prices = &*state.ledger.prices;
     let live_eur = if drafts.is_empty() {
         Decimal::ZERO

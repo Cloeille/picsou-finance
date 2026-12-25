@@ -26,7 +26,8 @@ profile. No password, trusted-device cookie, `ETSESSION`, analytics cookie or pa
 stored.
 
 The sidecar keeps no profile between logins: `POST /remote/reconcile` is always called with
-an empty keep list, and the member's account gets a fresh profile every time. The login
+an empty keep list, every start deletes any stale profile first, and the profile is deleted
+when a login ends for any reason (success, cancel, failure, expiry or shutdown). The login
 dialog accepts the standard `POST /remote/start`, `GET /remote/status/{id}`,
 `POST /remote/cancel/{id}`, `POST /remote/forget` and `WS /remote/view/{id}` routes, all
 behind `X-Picsou-Sidecar-Key`.
@@ -177,7 +178,8 @@ Member -> remote logs in at us.etrade.com in a plain Firefox (VNC)
   contract, malformed/duplicate lot rejection, unsupported classes, session errors, format
   changes and upstream faults
 - `services/etrade-auth/test_remote.py` — remote login detection, single-cookie capture,
-  profile deletion, session-check retries, logs without secrets, routes behind the key
+  profile deletion on success/cancel/failure/expiry/close and fresh starts, session-check
+  retries, logs without secrets, routes behind the key
 - `services/etrade-auth/test_firefox_profile.py` / `test_firefox_policy.py` — cookie filter,
   URL detection and Firefox allow-list
 - `backend-rs/tests/integration/connectors/etrade.rs` — remote login through the API,

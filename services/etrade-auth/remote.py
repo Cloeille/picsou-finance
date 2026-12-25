@@ -63,6 +63,7 @@ class Attempts(shared.Attempts):
                 is_signed_in=is_stockplan_url,
                 cookies=etrade_cookies,
                 complete=self._complete,
+                discard_profile=True,
             )
         )
         # Tests replace it; None is the real network.
@@ -86,17 +87,6 @@ class Attempts(shared.Attempts):
             )
             return shared.Retry()
         return shared.Done({"sessionState": session.serialize_cookies(cookies)})
-
-    async def _finish(self, attempt: shared.Attempt, outcome: shared.Done) -> None:
-        # The session state is in memory now: delete the profile and its cookies at once,
-        # so nothing trusted or authenticating stays on the volume.
-        await super()._finish(attempt, outcome)
-        try:
-            await self.forget(attempt.profile_key)
-        except Exception as exc:
-            log.warning(
-                "E*TRADE profile cleanup failed error_type=%s", type(exc).__name__
-            )
 
 
 attempts = Attempts()

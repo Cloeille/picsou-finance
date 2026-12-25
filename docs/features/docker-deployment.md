@@ -35,7 +35,7 @@ an immutable URL and verifies its SHA-256 digest before extracting or moving it
 into place: both `x86_64` and `arm64` Camoufox archives and each default addon
 XPI at a fixed AMO version. Download or digest verification failures fail the
 build; no token is baked into the image and no IP-geolocation database is
-installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly).
+installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly; E*TRADE keeps the default).
 A version tag `1.1.0` publishes `:1.1.0`; `:latest` and `:stable` move only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
@@ -123,7 +123,7 @@ since every sidecar launches with `os="linux"`; `.github/tests/test_sidecar_work
 A page still finds the same font families. At a normal weight they measure the same; five of them
 (Armenian, Kannada, Myanmar twice, Oriya) differ in light and bold weights, which used to come from the
 macOS file of the same name. A sidecar that must imitate another system needs that system's fonts back in the base.
-AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
+AMEX, E*TRADE and Revolut use `python` and add Firefox, TigerVNC and the `websockets` pin in their own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
 The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
 running its Node downloader under QEMU when building ARM64 images on AMD64.
@@ -174,7 +174,7 @@ Firefox and Xvnc in the sidecar's own image, not in the base: see [AMEX](amex-si
 
 The publish workflow pushes `sidecar-python`, `sidecar-chromium` and
 `sidecar-camoufox` first, then passes their immutable digests to the sidecar
-builds. AMEX and Revolut therefore share exactly the same base layers. With
+builds. AMEX, E*TRADE and Revolut therefore share exactly the same base layers. With
 `docker compose up --build`, the three build-only base services (`scale: 0`,
 never started) are built first; this needs Compose v2.33+
 (`additional_contexts: service:`), tested on 5.6.0. Each base carries the profiles
@@ -302,7 +302,7 @@ connector is enabled: the app starts without it, and each sidecar refuses to sta
 when it is missing or empty. Sidecar URLs are set in one place,
 `backend-rs/src/sidecars.tsv` (the Compose service name, and one `127.0.0.1` port per
 sidecar under the dev profile). Compose and the
-entrypoint set none. The AMEX, BNP Paribas and Revolut services use `init: true` so an init process reaps orphaned
+entrypoint set none. The AMEX, BNP Paribas, E*TRADE and Revolut services use `init: true` so an init process reaps orphaned
 browser children during repeated logins. The app does not generate the
 shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.

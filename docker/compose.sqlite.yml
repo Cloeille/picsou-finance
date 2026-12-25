@@ -9,7 +9,7 @@
 #   docker compose -f docker/compose.sqlite.yml pull
 #   docker compose -f docker/compose.sqlite.yml up -d
 #
-# Browser-based connectors (Chromium and Camoufox, plus the Firefox AMEX one, including Trade
+# Browser-based connectors (Chromium and Camoufox, plus the Firefox-over-VNC AMEX, E*TRADE and Revolut ones, including Trade
 # Republic) are not covered by `APP_NATIVE_SIDECARS=true` and are opt-in via Compose profiles.
 # Set `COMPOSE_PROFILES` (e.g. `tr` or `all-connectors`) and `APP_SIDECAR_API_KEY`
 # in `docker/.env`, then pull and start as above.

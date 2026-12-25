@@ -75,6 +75,7 @@ fn plan_account() -> Value {
                 "quoteCurrency": "USD"
             }
         ],
+        "lots": [],
         "snapshotComplete": true
     })
 }
@@ -98,6 +99,31 @@ async fn status_without_a_session_is_inactive_and_offers_the_remote_login() {
             "webviewLoginSupported": true
         })
     );
+}
+
+#[tokio::test]
+async fn desktop_does_not_offer_the_sidecar_login() {
+    let sidecar = MockServer::start().await;
+    let yahoo = yahoo().await;
+    let app = picsou::testing::TestApp::builder()
+        .env(URL, sidecar.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("PICSOU_DESKTOP", "true")
+        .with_admin()
+        .spawn()
+        .await;
+    let (client, _) = admin(&app).await;
+
+    assert_eq!(
+        status(&client).await,
+        json!({ "isActive": false, "syncStatus": "IDLE" })
+    );
+    let started = client
+        .post("/api/etrade/webview/start")
+        .json(&json!({}))
+        .send()
+        .await;
+    assert_eq!(started.status, 404, "{}", started.text());
 }
 
 #[tokio::test]
@@ -466,6 +492,86 @@ async fn a_partial_lot_sale_keeps_the_purchase_and_records_only_the_missing_shar
     .await
     .unwrap();
     assert_eq!(held, d("4"));
+
+    mount_accounts(
+        &sidecar,
+        json!([plan_lots(
+            vec![(
+                "p-1",
+                NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+                "2",
+                "8",
+                "Employee Contribution"
+            )],
+            "2",
+            "8",
+        )]),
+    )
+    .await;
+    assert_eq!(client.post("/api/etrade/sync").send().await.status, 202);
+    settle(&app).await;
+    let (sale_quantity, description): (Decimal, String) = picsou::db::query_as(
+        "SELECT quantity, description FROM \"transaction\" \
+         WHERE external_id = 'etrade_sale_p-1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(sale_quantity, d("8"));
+    assert!(description.contains("Sell 8 EXMP"), "{description}");
+}
+
+#[tokio::test]
+async fn a_response_without_lots_fails_and_keeps_the_purchase_history() {
+    let sidecar = MockServer::start().await;
+    let yahoo = yahoo().await;
+    mount_accounts(
+        &sidecar,
+        json!([plan_lots(
+            vec![(
+                "p-1",
+                NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+                "10",
+                "8",
+                "Employee Contribution"
+            )],
+            "10",
+            "8",
+        )]),
+    )
+    .await;
+    let app = etrade_app(&sidecar, &yahoo).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "plain-state").await;
+    assert_eq!(client.post("/api/etrade/sync").send().await.status, 202);
+    settle(&app).await;
+
+    let mut missing = plan_lots(
+        vec![(
+            "p-1",
+            NaiveDate::from_ymd_opt(2026, 1, 12).unwrap(),
+            "10",
+            "8",
+            "Employee Contribution",
+        )],
+        "10",
+        "8",
+    );
+    missing.as_object_mut().unwrap().remove("lots");
+    mount_accounts(&sidecar, json!([missing])).await;
+    assert_eq!(client.post("/api/etrade/sync").send().await.status, 202);
+    settle(&app).await;
+
+    let after = status(&client).await;
+    assert_eq!(after["syncStatus"], "FAILED");
+    assert_eq!(after["lastSyncError"], "INVALID_DATA");
+    let count: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM \"transaction\" WHERE external_id = 'etrade_lot_p-1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[tokio::test]

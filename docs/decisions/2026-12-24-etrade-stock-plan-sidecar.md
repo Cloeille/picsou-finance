@@ -18,9 +18,10 @@ Firefox a person drives passes.
 Use a dedicated Python sidecar (`services/etrade-auth`) with the shared remote-browser
 machinery: the member signs in in a plain Firefox over VNC, the sidecar reads the profile
 and keeps **only the `SMSESSION` cookie** for `etrade.com`, verifies it against the stock-plan
-account-list endpoint, and returns it as the session state. The profile is deleted as soon
-as the session is captured; no password, trusted-device cookie or automatic relogin is
-stored. The backend calls `/accounts` with the stored cookie, fetches the page token fresh
+account-list endpoint, and returns it as the session state. The profile is deleted when an
+attempt ends for any reason (captured, cancelled, failed or expired) and before a new login;
+no password, trusted-device cookie or automatic relogin is stored. The backend calls
+`/accounts` with the stored cookie, fetches the page token fresh
 on every sync, reads the account-list and holdings JSON, and keeps only ESPP/DRIP lots for
 active holdings; unsupported holding classes make the snapshot incomplete. Holdings merge by
 ticker, cost basis is converted from USD to EUR, and the account is valued through the
