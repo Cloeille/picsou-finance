@@ -514,6 +514,8 @@ pub struct Config {
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
+    /// PEM trust roots for the Groupama sidecar only. A present but empty value must fail.
+    pub groupama_es_ca_cert: Option<String>,
     pub mcp_enabled: bool,
     pub mcp_protocol: crate::mcp::ProtocolMode,
     pub mcp_keep_alive_interval: String,
@@ -1054,6 +1056,7 @@ impl Config {
             sidecars,
             native_sidecars,
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
+            groupama_es_ca_cert: env.raw("GROUPAMA_ES_CA_CERT").map(str::to_owned),
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
             mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))
                 .map_err(invalid)?,

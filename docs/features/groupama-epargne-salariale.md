@@ -87,8 +87,15 @@ For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8023`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
 Migrations V184 (PostgreSQL) and V31 (SQLite) allow Groupama sessions and
-their error codes while disallowing stored credentials. In Helm the browser
-service is optional. Set `sidecars.groupama-es-auth.enabled=true` to enable it.
+their error codes while disallowing stored credentials.
+
+In Kubernetes the optional browser requires HTTPS. Follow the
+[chart instructions](../../charts/picsou/README.md#groupama-employee-savings)
+to provide a certificate for the Service and enable Groupama. When configuring
+the browser separately, use HTTPS outside loopback and the private Compose
+service `groupama-es-auth`. For a private issuer, set `GROUPAMA_ES_CA_CERT` to
+the PEM trust roots. This disables HTTP and limits trust to those roots for
+Groupama browser requests, including health checks.
 
 Earlier development builds used V172/V19, V179/V26, V180/V27, V181/V28 or V182/V29.
 The main branch now uses those versions for BRICKS, recurring series edits,

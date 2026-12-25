@@ -385,6 +385,25 @@ sidecars:
     enabled: false
     urlEnv: GROUPAMA_ES_AUTH_URL
     port: 8001
+    # Existing Secret with ca.crt, tls.crt and tls.key. The leaf certificate
+    # must cover the Service name used by the app. Required when enabled.
+    tlsSecret: ""
+    podSecurityContext:
+      fsGroup: 1000
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: https
+        scheme: HTTPS
+      periodSeconds: 15
+    livenessProbe:
+      httpGet:
+        path: /health
+        port: https
+        scheme: HTTPS
+      initialDelaySeconds: 20
+      periodSeconds: 30
+      failureThreshold: 3
   fortuneo-auth:
     enabled: true
     urlEnv: FORTUNEO_AUTH_URL

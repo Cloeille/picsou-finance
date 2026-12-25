@@ -3,6 +3,7 @@
 
 mod identity;
 mod sync;
+pub(super) mod transport;
 
 use identity::{Binding, Choice, LegacyAccount, legacy_accounts};
 pub(crate) use identity::{PlanRemovals, owns_session};

@@ -70,6 +70,7 @@ pub struct Connectors {
     bases: HashMap<&'static str, String>,
     api_key: Option<String>,
     sidecar_http: reqwest::Client,
+    groupama_es_http: reqwest::Client,
     pub jobs: Jobs,
     pub seams: Seams,
     /// The connections members removed, for the banks that keep no record of their own.
@@ -97,11 +98,23 @@ impl Connectors {
                 .iter()
                 .find(|bank| bank.service_name() == *service)
                 .map_or_else(|| sidecar_name(service), |bank| bank.label());
-            let base = sidecar::base_url::validate(name, url).map_err(anyhow::Error::msg)?;
+            let base = sidecar::base_url::validate(name, url).map_err(|message| {
+                if *service == SidecarBank::GroupamaEs.service_name() {
+                    anyhow::anyhow!("Invalid GROUPAMA_ES_AUTH_URL")
+                } else {
+                    anyhow::Error::msg(message)
+                }
+            })?;
             bases.insert(*service, base);
         }
+        let groupama = bases
+            .get(SidecarBank::GroupamaEs.service_name())
+            .ok_or_else(|| anyhow::anyhow!("Missing GROUPAMA_ES_AUTH_URL"))?;
+        let groupama_es_http =
+            groupama_es::transport::client(groupama, config.groupama_es_ca_cert.as_deref())?;
         Ok(Self {
             bases,
+            groupama_es_http,
             api_key: config.sidecar_api_key.clone(),
             // Only the configured endpoint may receive the sidecar key and request body.
             // Reuse a dedicated pool so provider calls keep their own redirect policy.
@@ -119,6 +132,15 @@ impl Connectors {
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),
         })
+    }
+
+    /// Health checks must verify the same server as sign-in and sync.
+    pub(crate) fn sidecar_client(&self, service: &str) -> &reqwest::Client {
+        if service == SidecarBank::GroupamaEs.service_name() {
+            &self.groupama_es_http
+        } else {
+            &self.sidecar_http
+        }
     }
 
     /// The validated base URL of a sidecar by its compose service name.

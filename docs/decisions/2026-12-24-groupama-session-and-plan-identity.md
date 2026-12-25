@@ -21,6 +21,14 @@ deployment secret. Pair this reference with the existing normalized plan
 digest. Password changes leave the account key unchanged. Neither credentials
 nor SMS codes go into storage. Only the browser state goes to `/positions`.
 
+The browser receives credentials, scoped cookies and a shared service key.
+Compose puts its API on a dedicated network with the app and reserves a
+second bridge for its outbound access. In Kubernetes, an ingress policy
+limits which pods may connect, but it does not authenticate the destination
+or encrypt the traffic. Use HTTPS with the Service name and a dedicated
+trust store. The app reads only the CA bundle. The server key stays with
+the browser. See the [certificate setup and rotation guide](../../charts/picsou/README.md#groupama-employee-savings).
+
 Before a new login, the member identifies any earlier plans that belong to
 this number, including deleted plans. Verify the choices against the member's
 rows. Recheck the plan keys and update only those external identifiers in the

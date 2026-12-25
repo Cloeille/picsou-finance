@@ -29,7 +29,7 @@ spec:
             matchLabels:
               {{- $app | nindent 14 }}
       ports:
-        - port: http
+        - port: {{ ternary "https" "http" (eq $name "groupama-es-auth") }}
           protocol: TCP
   {{- if $restrictEgress }}
   {{- /* A member drives a real browser in this pod: it may reach the public internet on 443

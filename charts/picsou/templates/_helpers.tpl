@@ -248,7 +248,15 @@ Image reference. Call with (dict "ctx" $ "image" .Values.app.image).
 {{- if not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name)) }}
 - name: {{ $sc.urlEnv }}
 {{- if $sc.enabled }}
-  value: {{ printf "http://%s:%v" (include "picsou.sidecarName" (dict "ctx" $ "name" $name)) $sc.port | quote }}
+{{- $tls := eq $name "groupama-es-auth" }}
+  value: {{ printf "%s://%s:%v" (ternary "https" "http" $tls) (include "picsou.sidecarName" (dict "ctx" $ "name" $name)) $sc.port | quote }}
+{{- if $tls }}
+- name: GROUPAMA_ES_CA_CERT
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "Set sidecars.groupama-es-auth.tlsSecret to a Secret with ca.crt, tls.crt and tls.key" $sc.tlsSecret | quote }}
+      key: ca.crt
+{{- end }}
 {{- else }}
   # Never let a disabled integration resolve a different stack's Service.
   value: {{ printf "http://127.0.0.1:%v" $sc.port | quote }}

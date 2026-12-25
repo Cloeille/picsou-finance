@@ -1,6 +1,7 @@
 //! Synthetic Groupama browser sessions and PEE snapshots, through the real routes.
 
 mod removal;
+mod transport;
 
 use std::time::Duration;
 
