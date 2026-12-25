@@ -61,6 +61,8 @@ pub enum ScheduleError {
     InvestedNotWholeCents,
     /// The paid instalments already carried more bonus than the loan now says.
     BonusBelowPaid,
+    /// The capital is all repaid with a bonus still owed: no instalment is left to carry it.
+    BonusAfterRepaid,
 }
 
 impl ScheduleError {
@@ -80,6 +82,9 @@ impl ScheduleError {
             }
             Self::InvestedNotWholeCents => "The amount invested must be a whole number of cents",
             Self::BonusBelowPaid => "The bonus is below the bonus already paid",
+            Self::BonusAfterRepaid => {
+                "The capital is all repaid: no instalment is left to pay the rest of the bonus"
+            }
         }
     }
 }
@@ -139,8 +144,14 @@ pub fn generate(
     }
     let mut schedule: Vec<InstalmentRecord> = paid.to_vec();
     let outstanding = terms.invested_eur - repaid;
-    if outstanding.is_zero() {
+    if outstanding.is_zero() && bonus.is_zero() {
         return Ok(schedule);
+    }
+    // A bonus still owed with every instalment paid has nowhere to go: refused, never dropped.
+    // With instalments left (their capital rounded away, or the amount corrected down) they stay,
+    // at no capital, and the last one carries it.
+    if outstanding.is_zero() && paid.len() >= dates.len() {
+        return Err(ScheduleError::BonusAfterRepaid);
     }
     let coming = dates.get(paid.len()..).unwrap_or_default();
     if coming.is_empty() {
@@ -549,6 +560,48 @@ mod tests {
         let mut lower = before.clone();
         lower.bonus_eur = d("5");
         assert_eq!(generate(&lower, &kept), Err(ScheduleError::BonusBelowPaid));
+    }
+
+    #[test]
+    fn a_bonus_still_owed_is_never_dropped_by_an_edit() {
+        let mut before = terms(Repayment::Monthly, "1200", "0", "2026-01-01", "2027-01-01");
+        before.bonus_eur = d("20");
+        let first = generate(&before, &[]).unwrap().remove(0);
+        let kept = vec![paid(first, "2026-02-01")];
+
+        // The amount invested corrected down to what the paid instalment repaid: the instalments
+        // left stay, at no capital, the last one with the bonus.
+        let mut corrected = before.clone();
+        corrected.invested_eur = d("100");
+        let schedule = generate(&corrected, &kept).unwrap();
+        assert_eq!(schedule.len(), 12);
+        assert!(
+            schedule[1..]
+                .iter()
+                .all(|l| l.capital_eur == Some(d("0.00")))
+        );
+        let last = schedule.last().unwrap();
+        assert_eq!(last.bonus_eur, Some(d("20.00")));
+        assert_eq!(last.amount_eur, Some(d("20.00")));
+        // Without a bonus left, the loan is simply finished.
+        corrected.bonus_eur = Decimal::ZERO;
+        assert_eq!(generate(&corrected, &kept).unwrap().len(), 1);
+
+        // Every instalment paid: a bonus raised has nowhere to go and is refused.
+        let all: Vec<_> = generate(&before, &[])
+            .unwrap()
+            .into_iter()
+            .map(|line| {
+                let on = line.due_on.unwrap().to_string();
+                paid(line, &on)
+            })
+            .collect();
+        let mut raised = before.clone();
+        raised.bonus_eur = d("25");
+        assert_eq!(
+            generate(&raised, &all),
+            Err(ScheduleError::BonusAfterRepaid)
+        );
     }
 
     #[test]

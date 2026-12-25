@@ -90,13 +90,24 @@ Another member's account answers 404, as every account route does.
   due is paid by `settle_manual` on every read (list, detail, upcoming, repayments) and before
   every write, never by a background job.
 - The repayment type is not stored: one instalment reads as bullet; several with capital only in
-  the last one as monthly interest; any other as monthly.
-
+  the last one as monthly interest; any other as monthly. This is a guess, not always right: a
+  tiny monthly loan whose capital parts round to 0.00 reads as monthly interest, and an edit that
+  keeps a paid annuity instalment before interest-only ones reads as monthly. An editor shows the
+  guess as the member's choice and sends back the one the member confirms. Storing the type (a
+  migration) would end the guess.
 - Undoing an early payment after an edit leaves that instalment at the terms it was paid under
   until the next edit regenerates it: the repayment type is not stored, and reading it back from
   a schedule an edit has mixed would guess wrong. Storing it (a migration) would lift this.
 - Every write locks the account first (`accounts::lock_or_throw`) and reads the loan inside the
   same transaction, so an edit and a payment never overwrite each other with a stale copy.
+- A read takes the loans and their instalments in two queries, not one snapshot: a write by the
+  same member in between can show a loan beside its next schedule for that one response. The
+  interface refetches after its own writes; a snapshot (`Db::begin_read`) is kept for long reads
+  such as the export, since on SQLite each one opens a reader of its own from four slots.
+- A bonus still owed is never dropped by an edit. With no capital left but instalments still to
+  come (the amount invested brought down to what was repaid, or capital parts rounded away) they
+  stay at no capital and the last carries the bonus; with every instalment paid (a bonus raised on
+  a repaid loan) the edit is refused, since no instalment is left to pay it.
 
 ## Tests
 
