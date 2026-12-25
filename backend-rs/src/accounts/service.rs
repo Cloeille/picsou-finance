@@ -1412,14 +1412,15 @@ pub(crate) async fn prefetch_entry_prices(
         .map(|r| r.ticker.as_str())
         .or(req.ticker.as_deref())
     {
-        needs.ticker(ticker);
+        if account.as_ref().is_some_and(|a| a.uses_crypto_prices()) {
+            needs.crypto_ticker(ticker);
+        } else {
+            needs.ticker(ticker);
+        }
     }
     // A trade entered by ISIN on a non-crypto account is priced by it (#703): ask for it before
     // the write opens. Crypto accounts are never priced by ISIN.
-    if account
-        .as_ref()
-        .is_some_and(|a| a.account_type != AccountType::Crypto)
-    {
+    if account.as_ref().is_some_and(|a| !a.uses_crypto_prices()) {
         needs.isin(req.ticker.as_deref());
     }
     state

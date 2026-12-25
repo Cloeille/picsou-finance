@@ -446,6 +446,9 @@ Errors redirect with `ssoError={CODE}` to the page the flow came from: `/login` 
 ]
 ```
 
+When `cryptoPricesOnly` is true, the connector owns the choice of price source.
+Keep the server's quote even if the account type changes or a stock shares the ticker.
+
 `holdingDeletionLocked` is present and true when only a sync can remove positions.
 For a synced Bitvavo account, `DELETE /api/accounts/{id}/holdings/{ticker}` returns 400.
 The cost remains editable. These rules follow the connection across account type changes.

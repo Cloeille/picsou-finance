@@ -149,7 +149,11 @@ impl PriceNeeds {
             [""; 0],
         );
         for h in holdings {
-            needs.line(account.account_type, &h.ticker, h.isin.as_deref());
+            if account.uses_crypto_prices() {
+                needs.crypto_ticker(&h.ticker);
+            } else {
+                needs.line(account.account_type, &h.ticker, h.isin.as_deref());
+            }
         }
         needs
     }

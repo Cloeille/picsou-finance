@@ -64,6 +64,8 @@ struct AccountResponse<'a> {
     is_manual: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     holding_deletion_locked: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    crypto_prices_only: bool,
     color: &'a str,
     ticker: Option<&'a str>,
     logo_url: Option<&'a str>,
@@ -165,6 +167,7 @@ impl AccountResponder for LedgerAccountResponder {
             last_synced_at: account.last_synced_at,
             is_manual: account.is_manual,
             holding_deletion_locked: account.is_synced_bitvavo(),
+            crypto_prices_only: account.is_synced_bitvavo(),
             color: &account.color,
             ticker: account.ticker.as_deref(),
             logo_url: account.logo_url.as_deref(),

@@ -4,7 +4,10 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
-use super::model::{ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, CardNature};
+use super::model::{
+    ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, BITVAVO_EXTERNAL_ID, CardNature,
+    PRICE_TYPE_SQL,
+};
 use crate::db::{DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 
@@ -580,10 +583,11 @@ pub async fn distinct_tickers_by_type<'e>(
 ) -> sqlx::Result<Vec<String>> {
     let op = if exclude { "<>" } else { "=" };
     crate::db::query_scalar(&format!(
-        "SELECT DISTINCT ticker FROM account WHERE ticker IS NOT NULL AND length(trim(ticker)) > 0 \
-         AND deleted_at IS NULL AND type {op} $1::account_type ORDER BY ticker"
+        "SELECT DISTINCT ticker FROM account a WHERE ticker IS NOT NULL AND length(trim(ticker)) > 0 \
+         AND deleted_at IS NULL AND {PRICE_TYPE_SQL} {op} $1::account_type ORDER BY ticker"
     ))
     .bind(account_type)
+    .bind(BITVAVO_EXTERNAL_ID)
     .fetch_all(db)
     .await
 }

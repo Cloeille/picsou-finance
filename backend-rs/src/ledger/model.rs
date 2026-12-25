@@ -306,6 +306,12 @@ pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
 pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 /// The externalAccountId prefix the Linxea sync writes.
 pub const LINXEA_EXTERNAL_ID_PREFIX: &str = "linxea_";
+pub(crate) const BITVAVO_EXTERNAL_ID: &str = "crypto_exchange_bitvavo";
+
+/// SQL counterpart of Account::uses_crypto_prices for market jobs. The account
+/// alias is a, $1 is the requested account type and $2 is BITVAVO_EXTERNAL_ID.
+pub(crate) const PRICE_TYPE_SQL: &str =
+    "CASE WHEN a.is_manual = false AND a.external_account_id = $2 THEN 'CRYPTO' ELSE a.type END";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -362,7 +368,7 @@ impl Account {
 
     /// Members can change the account type or display name without detaching the exchange.
     pub fn is_synced_bitvavo(&self) -> bool {
-        !self.is_manual && self.external_account_id.as_deref() == Some("crypto_exchange_bitvavo")
+        !self.is_manual && self.external_account_id.as_deref() == Some(BITVAVO_EXTERNAL_ID)
     }
 
     /// Reclassifying Bitvavo must not switch a coin to the stock with the same symbol.

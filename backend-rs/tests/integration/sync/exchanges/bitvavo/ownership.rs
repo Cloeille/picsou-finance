@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::connectors::support::edit_account;
+use picsou::ledger::{
+    accounts, holdings as stored_holdings, model::AccountType, prices::PriceNeeds,
+};
 
 #[tokio::test]
 async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits() {
@@ -24,6 +27,22 @@ async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits(
     )
     .await;
 
+    let db = &app.state.db;
+    let wallet = accounts::find_by_id(db, id).await.unwrap().unwrap();
+    let lines = stored_holdings::find_by_account(db, id).await.unwrap();
+    let mut crypto = PriceNeeds::default();
+    crypto.crypto_ticker("BVTEST");
+    assert_eq!(PriceNeeds::of(&wallet, &lines), crypto);
+
+    // Price backfill and hourly refresh share this query. The same coin must
+    // stay out of the securities candidates after a change of category.
+    let tickers =
+        |excluded| stored_holdings::distinct_tickers(db, Some((AccountType::Crypto, excluded)));
+    assert_eq!(tickers(false).await.unwrap(), ["BVTEST"]);
+    assert!(tickers(true).await.unwrap().is_empty());
+
+    let detail = get(&client, &format!("/api/accounts/{id}")).await;
+    assert_eq!(detail["cryptoPricesOnly"], true);
     let status = get(&client, &format!("{EXCHANGE}/status")).await;
     let sync = format!("{EXCHANGE}/{}/sync", status[0]["id"]);
     app.clock.advance(std::time::Duration::from_secs(86_400));
@@ -33,6 +52,7 @@ async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits(
     let refreshed = client.post(&sync).send().await;
     assert_eq!(refreshed.status, 200, "{}", refreshed.text());
     assert_eq!(refreshed.json()["id"], id);
+    assert_eq!(refreshed.json()["cryptoPricesOnly"], true);
     let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
     assert!(history.contains(&first[0]));
     assert_eq!(history.len(), 2);

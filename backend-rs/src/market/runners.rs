@@ -14,7 +14,7 @@ use super::openfigi::is_isin;
 use crate::AppState;
 use crate::error::AppResult;
 use crate::ledger::instrument::TickerResult;
-use crate::ledger::model::AccountType;
+use crate::ledger::model::{AccountType, BITVAVO_EXTERNAL_ID, PRICE_TYPE_SQL};
 use crate::ledger::{accounts, holding_compute, holdings, prices, snapshots, valuation};
 
 /// The app_setting reads and writes the runners need (AppSettingRepository, track T1's).
@@ -561,11 +561,12 @@ pub async fn rewrite_isin_history(
     let lines: Vec<IsinLine> = crate::db::query_as(&format!(
         "SELECT h.account_id, h.ticker, h.isin, h.quantity FROM account_holding h \
          JOIN account a ON a.id = h.account_id \
-         WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND a.type <> $1::account_type \
+         WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND {PRICE_TYPE_SQL} <> $1::account_type \
          AND {positive} AND TRIM(h.ticker) <> '' AND UPPER(TRIM(h.ticker)) <> h.isin \
          ORDER BY h.account_id, h.id"
     ))
     .bind(AccountType::Crypto)
+    .bind(BITVAVO_EXTERNAL_ID)
     .fetch_all(&state.db)
     .await?;
     let mut by_account: BTreeMap<i64, Vec<IsinLine>> = BTreeMap::new();
