@@ -85,6 +85,16 @@ export moved behind a protected POST in July and its columns vary with the
 operation category, whereas each movement row carries the same `data-id`, date
 line, amount and label whatever the category.
 
+A card purchase appears twice on that page over time. BoursoBank first lists the
+authorisation, dated the purchase day, under a `data-id` that is base64 of a JSON
+object (`{"id":…,"d":…,"ac":…,"m":false}`). When the purchase posts, usually two
+or three days later, that row is replaced by another one with a 24-character
+identifier, the posting date and a different label. The parser, in the Python
+sidecar and in its native port alike, leaves the authorisation row out, as it does
+a deferred row, so the purchase is imported once, when it posts (#640). A token
+whose `m` is not `false` is imported as any other row. Authorisation rows imported
+before this rule are not removed.
+
 A failed operation read does not discard balances or holdings: the response
 carries `TRANSACTIONS_UNAVAILABLE`; hitting the page cap carries
 `TRANSACTIONS_INCOMPLETE`. These fields are sidecar diagnostics only: the backend
@@ -651,6 +661,13 @@ two-section payload shape, and the existence of a separate ISIN feed.
   [#153](https://github.com/Cloeille/picsou-finance/issues/153) description with
   synthetic HTML. The anchor shape, the label text and the business markers are
   inferred, and the switch has not been run against a real multi-identity access.
+- a **card authorisation that never posts**, and a **token whose `m` is `true`** —
+  on the account where the authorisations were studied for #640 (another one
+  than the validated account above: 34 tokens, all on card purchases, all with
+  `"m":false`), every authorisation older than five days had been replaced by a
+  posted row of the same amount. Leaving the authorisation out rests on that: a
+  purchase the bank never posts (a cancelled authorisation) is never imported,
+  and a token with another `m` is imported as before.
 
 ⚠️ **One limit worth stating.** The completeness check proves every account link
 *of the expected shape* (`/compte/…/{32-hex}/`) was accounted for. It cannot prove

@@ -2,6 +2,7 @@
 
 No fixture in this module is a capture from a customer account.
 """
+import base64
 from datetime import date
 from decimal import Decimal
 import unittest
@@ -12,6 +13,18 @@ import httpx
 from accounts_parser import AccountsFormatError, parse_iban_page, parse_operations
 from fixtures import RIB_HTML
 from main import MAX_MOVEMENT_PAGES, _fetch_iban, _fetch_operations
+
+# The identifier BoursoBank gives a card purchase it has authorised but not posted yet: base64 of
+# {"id":"0011…eeff","d":"2026-10-12","ac":"ffee…1100","m":false}. Synthetic values.
+CARD_AUTHORISATION_ID = (
+    "eyJpZCI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwiZCI6IjIwMjYtMTAtMTIiLCJhYyI6ImZm"
+    "ZWVkZGNjYmJhYTk5ODg3NzY2NTU0NDMzMjIxMTAwIiwibSI6ZmFsc2V9"
+)
+# The same token with "m":true.
+MOVEMENT_TOKEN_ID = (
+    "eyJpZCI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwiZCI6IjIwMjYtMTAtMTIiLCJhYyI6ImZm"
+    "ZWVkZGNjYmJhYTk5ODg3NzY2NTU0NDMzMjIxMTAwIiwibSI6dHJ1ZX0="
+)
 
 
 class ParseOperationsTest(TestCase):
@@ -90,6 +103,63 @@ class ParseOperationsTest(TestCase):
         transactions, _ = parse_operations(html, date(2026, 10, 1), date(2026, 10, 31))
 
         self.assertEqual([item["externalId"] for item in transactions], ["booked"])
+
+    def test_a_card_purchase_listed_as_authorised_then_as_posted_is_imported_once(self):
+        # The bank keeps the authorisation row until the purchase posts, two days later here, then
+        # replaces it with a row that has another identifier and another label (#640).
+        html = f"""<ul class="list__movement">
+          <li class="date-line">14 octobre 2026</li>
+          <li data-id="0123456789abcdef01234567"><div class="list-operation-item__amount">− 24,90 €</div>
+            <div class="list-operation-item__label-name">Carte 12/10/26 Boulangerie Dupont Cb*1234</div></li>
+          <li class="date-line">12 octobre 2026</li>
+          <li data-id="{CARD_AUTHORISATION_ID}"><div class="list-operation-item__amount">− 24,90 €</div>
+            <div class="list-operation-item__label-name">BOULANGERIE DUPONT PARIS FR</div></li>
+        </ul>"""
+
+        transactions, _ = parse_operations(html, date(2026, 10, 1), date(2026, 10, 31))
+
+        self.assertEqual([item["externalId"] for item in transactions], ["0123456789abcdef01234567"])
+
+    def test_a_token_identifier_that_is_not_a_card_authorisation_is_still_imported(self):
+        html = f"""<ul class="list__movement">
+          <li class="date-line">12 octobre 2026</li>
+          <li data-id="{MOVEMENT_TOKEN_ID}"><div class="list-operation-item__amount">− 10,00 €</div>
+            <div class="list-operation-item__label-name">PRLV SEPA ASSURANCE</div></li>
+          <li data-id="bm90IGEgdG9rZW4"><div class="list-operation-item__amount">− 5,00 €</div>
+            <div class="list-operation-item__label-name">VIR SEPA LOYER</div></li>
+        </ul>"""
+
+        transactions, _ = parse_operations(html, date(2026, 10, 1), date(2026, 10, 31))
+
+        self.assertEqual([item["externalId"] for item in transactions], [MOVEMENT_TOKEN_ID, "bm90IGEgdG9rZW4"])
+
+    def test_a_card_authorisation_is_recognised_with_or_without_base64_padding(self):
+        # Both identifiers are base64 of {"m":false}: only that flag is read.
+        html = """<ul class="list__movement">
+          <li class="date-line">12 octobre 2026</li>
+          <li data-id="eyJtIjpmYWxzZX0="><div class="list-operation-item__amount">− 1,00 €</div>
+            <div class="list-operation-item__label-name">CAFE UN PARIS FR</div></li>
+          <li data-id="eyJtIjpmYWxzZX0"><div class="list-operation-item__amount">− 2,00 €</div>
+            <div class="list-operation-item__label-name">CAFE DEUX PARIS FR</div></li>
+          <li data-id="0123456789abcdef01234567"><div class="list-operation-item__amount">− 3,00 €</div>
+            <div class="list-operation-item__label-name">VIR SEPA LOYER</div></li>
+        </ul>"""
+
+        transactions, _ = parse_operations(html, date(2026, 10, 1), date(2026, 10, 31))
+
+        self.assertEqual([item["externalId"] for item in transactions], ["0123456789abcdef01234567"])
+
+    def test_an_identifier_nested_too_deep_to_decode_is_imported_as_an_ordinary_row(self):
+        nested = base64.b64encode(b"[" * 100_000).decode()
+        html = f"""<ul class="list__movement">
+          <li class="date-line">12 octobre 2026</li>
+          <li data-id="{nested}"><div class="list-operation-item__amount">− 1,00 €</div>
+            <div class="list-operation-item__label-name">VIR SEPA LOYER</div></li>
+        </ul>"""
+
+        transactions, _ = parse_operations(html, date(2026, 10, 1), date(2026, 10, 31))
+
+        self.assertEqual([item["externalId"] for item in transactions], [nested])
 
 
 class FetchOperationsTest(unittest.IsolatedAsyncioTestCase):
