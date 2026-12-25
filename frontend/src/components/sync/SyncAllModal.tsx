@@ -78,6 +78,7 @@ import { extractTypedErrorCode, sanitizeConnectorErrorCode, SIDECAR_PROVIDER_TO_
 import { formatApiError, formatCryptoExchangeError, formatTrAuthError, formatYomoniError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { syncKeys } from '@/features/sync/keys'
+import { failureKey } from '@/features/sync/sidecar-errors'
 import { isRevolutReady, revolutErrorLabel } from '@/features/sync/revolut-phase'
 import { TR_AUTHENTICATOR_CODE_LENGTH, TR_PIN_MAX_LENGTH, TR_VERIFICATION_CODE_LENGTH } from '@/lib/constants'
 import type { TrAuthInitResponse } from '@/types/api'
@@ -256,6 +257,13 @@ function SyncTime({ label, at }: { label: string, at: string }) {
   )
 }
 
+// A failed sync only ends the connection for a session error. Any other failure (the bank being
+// unavailable, say) leaves it active, and its next sync is what this dialog can run.
+function isSyncableConnection(row: CaisseEpargneSessionStatus) {
+  return row.isActive === true
+    && (row.syncStatus !== 'FAILED' || failureKey(sanitizeConnectorErrorCode(row.lastSyncError), false) !== 'reconnect')
+}
+
 // Keep one mutation observer per bank. Sharing one observer across a batch would
 // only run the last mutate call's callbacks, leaving the other rows spinning.
 // `listConnections` is given by the banks that hold several connections per member: the status
@@ -295,8 +303,7 @@ function useSidecarRow(
       : failed ? sanitizeConnectorErrorCode(data.lastSyncError) : undefined,
     running: isJobRunning(data?.syncStatus),
     readingConnections: listConnections !== undefined && connections.isFetching,
-    healthyConnection: Array.isArray(connections.data)
-      && connections.data.some(row => row.isActive === true && row.syncStatus !== 'FAILED'),
+    healthyConnection: Array.isArray(connections.data) && connections.data.some(isSyncableConnection),
     syncSidecar: mutate,
   }
 }

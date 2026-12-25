@@ -1047,6 +1047,26 @@ describe('SyncAllModal session providers', () => {
       await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
     })
 
+    const unavailable = connection(3, 'FAILED', 'UPSTREAM_UNAVAILABLE')
+
+    // The aggregate error is the first failed row's, so the row order must not change the routing.
+    it.each([
+      ['unreadable first', [unreadable, unavailable], 'INVALID_SESSION_STATE'],
+      ['unavailable first', [unavailable, unreadable], 'UPSTREAM_UNAVAILABLE'],
+    ])('offers Sync, not the login, when one connection is unreadable and another only failed upstream (%s)', async (_order, rows, aggregateError) => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: aggregateError }
+      caisseEpargneConnections = rows
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+    })
+
     it('still routes to the login when the unreadable connection is the only one', async () => {
       accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
       caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
