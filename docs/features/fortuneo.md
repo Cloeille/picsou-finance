@@ -408,7 +408,8 @@ price that is off, and it is ignored. A day left out is a day the replay does no
 each other, most likely a split in the middle of the holding. A figure an earlier
 reconstruction drew on such a day stays, even through a rebuild, and the day is not
 listed among those a line without a price keeps undrawn
-([price alias](./price-alias.md)). The cash of the account does not depend on
+([price alias](./price-alias.md)). The days drawn before this rule are corrected once
+([below](#days-drawn-before-1651)). The cash of the account does not depend on
 the basis: it is added once, to the corrected value, and a day left out follows
 the rules of a day without a price (below). A line whose orders contradict the
 instrument it follows, without any price of its own, is itself a line without a
@@ -506,6 +507,39 @@ covered, so the sync asks for its whole range again each time, as the IBKR sync
 does; that is the only cost. The same holds for any series that starts after the
 line's first operation or has a hole wider than a week (a long trading suspension). Once the
 line has been sold, the following days are drawn as usual.
+
+### Days drawn before #1651
+
+Versions up to 1.3.17 valued a closed holding at the stored prices, and did not read a
+split reported under the line's own ticker: its old shares stayed counted, then were taken
+off every past day with what they were paid. The replay after a sync only fills holes, so
+those days would stay wrong. `reconstruct::correct_drawn_history`
+(`ledger/reconstruct/drawn.rs`) corrects them once, in the background maintenance that
+follows a start, on every synced PEA and securities account, whatever its bank (not a
+pushed one, `ext_`, whose past is what its source states).
+
+Each account is replayed twice from the same trades, prices and cash: by the rules of then
+(`Purpose::AsBefore1651`) and by those of now. On a day they value otherwise, a stored
+row that is the figure of then moves by the difference, value and basis; the rest of the
+row (the cash, the other lines) stays as it was drawn.
+
+| Stored row | Outcome |
+|---|---|
+| Worth what the rules of then give, within a cent | moved by the difference |
+| Same, beside a line without any price (it counts at the bank's figure of the day the row was drawn, or not at all before it did) | moved, when that line's value today and half the difference both exceed the gap |
+| Any other figure: the point a sync wrote on its day, `MANUAL`, another import's total, a day already corrected | left alone |
+| Day left out now, its orders contradicting each other | left alone |
+
+- Nothing is removed and no hole is filled: the next sync does that.
+- `app_setting` `history.closed_holdings_corrected` is set once every account was read. When
+  one fails (no FX rate for one of its orders), the others are corrected and the next start
+  runs again: a corrected day is no longer the figure of then, so it does not move twice.
+- One line per account corrected is logged at info level, with the days and no amount. The
+  figures of before are not kept: back up the database before upgrading, as for any upgrade.
+- Limits: a row matches neither figure, and stays as it is, when a trade of that period was
+  stored after it was drawn, when shares left without a trade since, or when the ISIN rewrite
+  ([ISIN pricing](./isin-pricing.md#rewriting-wrong-history-705)) moved it. Setting or
+  removing the instrument a line of the account follows still rebuilds the whole history.
 
 ### Cash of the past days
 
@@ -659,6 +693,8 @@ They must be deleted after diagnosis and must not be attached to public issues.
   historical balance reconstruction.
 - `backend-rs/src/ledger/price_basis.rs` — the basis of the
   stored prices of a closed holding, from the prices it was traded at.
+- `backend-rs/src/ledger/reconstruct/drawn.rs` — the one-time
+  correction of the days drawn before that basis was read.
 - `frontend/src/components/sync/FortuneoPanel.tsx` — configures the shared
   `SidecarSessionPanel` with Fortuneo’s six-digit code and investor-profile guidance.
 - `frontend/src/pages/sync/FortuneoTab.tsx` — dedicated sync page.

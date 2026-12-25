@@ -4,6 +4,7 @@ mod access;
 mod bank_import;
 mod categorize;
 mod display_prefs;
+mod drawn_history;
 mod holding_compute;
 mod holding_dedup;
 mod instrument;
