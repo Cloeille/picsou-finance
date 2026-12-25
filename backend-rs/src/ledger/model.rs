@@ -368,9 +368,18 @@ impl Account {
                 .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
     }
 
-    /// Members can change the account type or display name without detaching the exchange.
+    /// This stable key survives a rename, reclassification or manual takeover.
+    fn is_bitvavo_wallet(&self) -> bool {
+        self.external_account_id.as_deref() == Some(BITVAVO_EXTERNAL_ID)
+    }
+
     pub fn is_synced_bitvavo(&self) -> bool {
-        !self.is_manual && self.external_account_id.as_deref() == Some(BITVAVO_EXTERNAL_ID)
+        !self.is_manual && self.is_bitvavo_wallet()
+    }
+
+    /// The last imported split cannot describe quantities edited by the member.
+    pub(crate) fn has_archived_exchange_positions(&self) -> bool {
+        self.is_manual && self.is_bitvavo_wallet()
     }
 
     /// Reclassifying Bitvavo must not switch a coin to the stock with the same symbol.
@@ -410,7 +419,7 @@ impl Account {
     pub fn is_kept_by_hand(&self) -> bool {
         self.is_manual
             && (matches!(self.account_type, AccountType::Scpi | AccountType::PeerLoan)
-                || self.external_account_id.as_deref() == Some(BITVAVO_EXTERNAL_ID))
+                || self.is_bitvavo_wallet())
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).

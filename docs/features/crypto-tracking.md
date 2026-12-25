@@ -90,7 +90,9 @@ the balance as debt, so they are unavailable while the wallet is synced.
 A manual account stays editable.
 A conversion to a hand-managed account takes precedence over a waiting refresh.
 Later category changes keep it manual. Removing the connection leaves the
-converted account and its history visible.
+converted account and its history visible. After a manual takeover, the holdings
+table shows your quantities. The former product split remains in storage because
+it describes the last import only.
 
 During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
 to seven days. It keeps the original quote date and applies the price to the new quantity.

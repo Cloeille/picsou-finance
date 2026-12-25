@@ -846,6 +846,9 @@ pub async fn get_positions(
     member_id: i64,
 ) -> AppResult<Vec<ExchangePositionResponse>> {
     let account = accounts::get_or_throw(&state.db, account_id, member_id).await?;
+    if account.has_archived_exchange_positions() {
+        return Ok(Vec::new());
+    }
     // Cost is tracked per asset: each line reuses the asset's unit cost on its own quantity.
     let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, account_id)
         .await?

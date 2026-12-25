@@ -454,6 +454,8 @@ For a synced Bitvavo account, `DELETE /api/accounts/{id}/holdings/{ticker}` retu
 The cost remains editable. These rules follow the connection across account type changes.
 Changing a synced Bitvavo wallet to `LOAN` or `CREDIT_CARD` returns 400.
 Reclassifying it as `BROKERAGE` preserves crypto valuation.
+After manual takeover, `GET /api/accounts/{id}/positions` returns an empty list.
+Use the holdings endpoint for current quantities. The stored import stays intact.
 
 `providerLocked` is present and true when the bank connection determines the provider.
 The account editor shows that bank read-only. Converting to an SCPI or a peer loan

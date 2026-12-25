@@ -14,7 +14,8 @@ async fn a_bitvavo_refresh_waiting_for_a_manual_conversion_rechecks_ownership() 
     let path = format!("{EXCHANGE}/{}/sync", sessions[0]["id"]);
     let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
     let before = holdings(&app, id).await;
-    let positions = get(&client, &format!("/api/accounts/{id}/positions")).await;
+    let positions = imported_products(&app, id).await;
+    assert_eq!(positions.len(), 3);
     replies(
         &server,
         ok(r#"[{"symbol":"EUR","available":"5","inOrder":"0"}]"#),
@@ -48,9 +49,10 @@ async fn a_bitvavo_refresh_waiting_for_a_manual_conversion_rechecks_ownership() 
     assert_eq!(saved.provider.as_deref(), Some("Private"));
     assert_eq!(saved.current_balance, d("0"));
     assert_eq!(holdings(&app, id).await, before);
+    assert_eq!(imported_products(&app, id).await, positions);
     assert_eq!(
         get(&client, &format!("/api/accounts/{id}/positions")).await,
-        positions
+        json!([])
     );
     assert_eq!(
         snapshots::find_by_account(&app.state.db, id).await.unwrap(),
@@ -266,4 +268,47 @@ async fn a_synced_bitvavo_wallet_cannot_become_a_loan() {
 #[tokio::test]
 async fn a_synced_bitvavo_wallet_cannot_become_credit_card_debt() {
     reject_wallet_liability("CREDIT_CARD").await;
+}
+
+async fn imported_products(app: &TestApp, id: i64) -> Vec<(String, String, Decimal)> {
+    picsou::db::query_as(
+        "SELECT product, ticker, quantity FROM crypto_exchange_position WHERE account_id = $1 ORDER BY product, ticker",
+    ).bind(id).fetch_all(&app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn manual_bitvavo_edits_do_not_show_archived_staking_as_live_positions() {
+    let (app, client, _server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let path = format!("/api/accounts/{id}/positions");
+    let stored = imported_products(&app, id).await;
+    assert_eq!(get(&client, &path).await.as_array().unwrap().len(), 3);
+    for kind in ["PEER_LOAN", "BROKERAGE"] {
+        edit_account(
+            &app,
+            &client,
+            "crypto_exchange_bitvavo",
+            kind,
+            Some("Private"),
+        )
+        .await;
+    }
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    let removed = client
+        .delete(&format!("/api/accounts/{id}/holdings/ETH"))
+        .send()
+        .await;
+    assert_eq!(removed.status, 204, "{}", removed.text());
+    assert_eq!(get(&client, &path).await, json!([]));
+    assert!(
+        exchanges::get_positions(&app.state, id, admin_member(&app).await)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(imported_products(&app, id).await, stored);
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        history
+    );
 }

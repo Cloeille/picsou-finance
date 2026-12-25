@@ -84,6 +84,9 @@ pub async fn positions(
     Path(id): Path<i64>,
 ) -> AppResult<axum::Json<Vec<ExchangePositionResponse>>> {
     let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
+    if account.has_archived_exchange_positions() {
+        return Ok(axum::Json(Vec::new()));
+    }
     // Cost is tracked per asset on the holding, not per product: each line reuses the asset's
     // unit cost, so the lines still add up to the holding's cost and P&L.
     let by_ticker: HashMap<_, _> = holdings::find_by_account(&state.db, id)
