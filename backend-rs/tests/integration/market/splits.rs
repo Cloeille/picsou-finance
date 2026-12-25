@@ -620,6 +620,16 @@ async fn a_split_left_out_once_is_not_doubted_for_a_neighbour_listed_as_before()
 }
 
 #[tokio::test]
+async fn one_of_two_dates_of_a_split_left_out_is_doubted_at_once() {
+    // Listed under its old and its new date for one reading, then under the new one only.
+    let app = TestApp::builder().spawn().await;
+    let both = [split("2025-06-02", "2", "1"), split("2025-06-20", "2", "1")];
+    read(&app, "2025-01-01", &both).await;
+    let rows = read_on(&app, 7, "2025-01-01", &both[1..]).await;
+    assert_eq!((rows[0].doubtful, rows[1].doubtful), (true, false));
+}
+
+#[tokio::test]
 async fn a_bar_dated_at_the_end_of_the_calendar_is_no_reading() {
     // The last day of the calendar, then its last minutes: in a zone ahead of UTC, those have no
     // local time at all.

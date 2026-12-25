@@ -53,8 +53,8 @@ Splits come from two places:
 - A stored split follows Yahoo, but a contradiction makes it doubtful: another ratio on its date,
   two readings in a row on different days that cover its date without listing it, or a single one
   that lists instead the same ratio within a month, or another ratio within five days. Only an
-  event that reading brings, changes or brings back counts: a neighbour listed as it was stored
-  and trusted says nothing. A reading on a later day that lists it as stored, on the same date,
+  event that reading brings, changes or brings back counts for another ratio: a neighbour listed as
+  it was stored and trusted says nothing. A reading on a later day that lists it as stored, on the same date,
   clears the doubt. The day of a reading is the one its answer was received on, in the
   application's time zone. An answer received less than an hour before the last one recorded is
   ignored; an older one means the clock was set back.
@@ -74,15 +74,17 @@ Splits come from two places:
   few days must not make a ticker look freshly read.
 - A reading that starts after the day of the previous one leaves a hole. A backfill keeps the period
   known before as it was. The weekly pass starts the period again from what it read when the line
-  was first traded after its last reading, or it would never be read up to today; a chart that
-  starts later than that is cut short and changes nothing. The backfill of an ISIN, the only
+  was first traded after its last reading, or it would never be read up to today. When it was
+  traded before, a chart that starts after that reading is cut short: the period stays as it was. The backfill of an ISIN, the only
   reader of that key, starts it again when it covers as many days as the period known, or a year:
   a member's few days since a recent first trade do not replace a longer period. A chart whose
   first bar is after today is no reading.
 - An event is dated on its exchange (`meta.gmtoffset`): a Sydney open is the day before in UTC.
 - A line known only by its ISIN is not read by the weekly pass. Its price history goes through the
   Yahoo symbol of the ISIN (`isin_prices`): only the splits that answer lists are stored, for the
-  days it covers, and none when justETF or Boursorama gave the history.
+  days it covers, and none when justETF or Boursorama gave the history. An ISIN whose prices are
+  already stored without a hole is not asked again, so its later splits are not read, nor are those
+  of an answer that was not stored (no usable close, a failed write, a newer answer recorded first).
 
 ## Tests
 

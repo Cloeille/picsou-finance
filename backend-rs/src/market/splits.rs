@@ -188,7 +188,11 @@ impl Split {
     /// Whether this listed event may be what became of a stored split Yahoo no longer lists.
     fn may_replace(&self, stored: &Split) -> bool {
         let days = self.days_from(stored);
-        days <= SAME_EVENT_DAYS || (days <= SAME_RATIO_DAYS && self.same_ratio(stored))
+        days <= SAME_EVENT_DAYS || self.same_ratio_nearby(stored)
+    }
+
+    fn same_ratio_nearby(&self, stored: &Split) -> bool {
+        self.same_ratio(stored) && self.days_from(stored) <= SAME_RATIO_DAYS
     }
 
     fn days_from(&self, other: &Split) -> i64 {
@@ -247,9 +251,10 @@ pub async fn record(
     }
     // A reading that starts after the day of the last one leaves a hole, and the period known before
     // stays as it was, unless what was read can stand for it. For the weekly pass, that is when the
-    // line was first traded after its last reading: it would otherwise never be read up to today. A
-    // chart that starts later than the trade it was asked from is cut short. The weekly pass never
-    // reads an ISIN: its own backfill starts the period again, when it covers no less.
+    // line was first traded after its last reading: it would otherwise never be read up to today.
+    // Traded before it, the chart should have joined the period: it is cut short. The weekly pass
+    // never reads an ISIN: its own backfill starts the period again, when it covers as
+    // many days, or a year.
     let from = match (before.checked_from, before.checked_at) {
         (Some(known), Some(at)) if reading.from <= day_of(at) => Some(known.min(reading.from)),
         (Some(known), Some(at)) => {
@@ -314,8 +319,9 @@ pub async fn record(
         }
     }
 
-    // Only what this reading brought, changed or brought back may be what became of a split it
-    // leaves out: an event listed as it was stored and trusted says nothing about its neighbour.
+    // Only what this reading brought, changed or brought back may be what became of a split of
+    // another ratio it leaves out: an event listed as it was stored and trusted says nothing about
+    // its neighbour. The same ratio within a month is one event, whichever way it is listed.
     let changed: Vec<Split> = stored
         .iter()
         .filter_map(|known| {
@@ -360,7 +366,8 @@ pub async fn record(
                 if first_today || known.missed_reads == 0 {
                     after.missed_reads = known.missed_reads.saturating_add(1);
                 }
-                let replaced = changed.iter().any(|n| n.may_replace(&before));
+                let replaced = changed.iter().any(|n| n.may_replace(&before))
+                    || matched.values().any(|n| n.same_ratio_nearby(&before));
                 after.doubtful |= replaced || after.missed_reads >= MISSED_READS_BEFORE_DOUBT;
             }
         }
