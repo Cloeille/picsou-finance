@@ -91,6 +91,50 @@ async fn disconnecting_bitvavo_leaves_a_converted_manual_account_and_history_vis
 }
 
 #[tokio::test]
+async fn a_second_category_change_keeps_the_manual_wallet_out_of_sync_and_disconnect() {
+    let (app, client, server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let sessions = get(&client, &format!("{EXCHANGE}/status")).await;
+    let path = format!("{EXCHANGE}/{}", sessions[0]["id"]);
+    for kind in ["PEER_LOAN", "BROKERAGE"] {
+        edit_account(
+            &app,
+            &client,
+            "crypto_exchange_bitvavo",
+            kind,
+            Some("Private"),
+        )
+        .await;
+    }
+    let db = &app.state.db;
+    let manual = accounts::find_by_id(db, id).await.unwrap().unwrap();
+    assert!(manual.is_manual);
+    assert_eq!(manual.account_type, AccountType::Brokerage);
+    let history = snapshots::find_by_account(db, id).await.unwrap();
+    let before = holdings(&app, id).await;
+    assert!(!before.is_empty());
+    replies(
+        &server,
+        ok(r#"[{"symbol":"EUR","available":"5","inOrder":"0"}]"#),
+        ok("[]"),
+    )
+    .await;
+    let reply = client.post(&format!("{path}/sync")).send().await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(holdings(&app, id).await, before);
+    assert_eq!(client.delete(&path).send().await.status, 204);
+    assert_eq!(session_count(&app).await, 0);
+    let kept = accounts::find_by_id(db, id)
+        .await
+        .unwrap()
+        .expect("manual wallet retained");
+    assert!(kept.is_manual);
+    assert_eq!(kept.account_type, AccountType::Brokerage);
+    assert_eq!(kept.current_balance, manual.current_balance);
+    assert_eq!(snapshots::find_by_account(db, id).await.unwrap(), history);
+}
+
+#[tokio::test]
 async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits() {
     let server = MockServer::start().await;
     let spot = r#"[{"symbol":"BVTEST","available":"3","inOrder":"0"}]"#;
