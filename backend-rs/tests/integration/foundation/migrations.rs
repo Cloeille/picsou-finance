@@ -591,7 +591,7 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
 /// The prototype rebuilt the constraints from V170 and could no longer accept a
 /// BRICKS or LINXEA row. Exercise the upgrade on an already populated table.
 #[tokio::test]
-async fn v184_keeps_existing_sessions_and_account_history_when_adding_groupama() {
+async fn v185_keeps_existing_sessions_and_account_history_when_adding_groupama() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
     let migrations = flyway::migrations().unwrap();
@@ -603,13 +603,11 @@ async fn v184_keeps_existing_sessions_and_account_history_when_adding_groupama()
             .sql
             .as_str()
     };
-    // V176 is the last change to the checks before this migration.
-    sqlx::raw_sql(sqlx::AssertSqlSafe(script(
-        "V176__linxea_sidecar_session.sql",
-    )))
-    .execute(&mut conn)
-    .await
-    .unwrap();
+    // V184 is the last change to the checks before this migration.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(script("V184__sg_sidecar_session.sql")))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     sqlx::raw_sql(
         "INSERT INTO family_member (id, display_name) VALUES (901, 'Example');
          INSERT INTO account (id, member_id, name, type, provider, currency, current_balance, is_manual)
@@ -618,13 +616,14 @@ async fn v184_keeps_existing_sessions_and_account_history_when_adding_groupama()
             VALUES (910, '2026-01-01', 80, 60, now(), 'MANUAL');
          INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES
             ('BRICKS', 901, 'a', NULL), ('LINXEA', 901, 'b', 'test-linxea'),
-            ('AMEX', 901, 'c', 'test-amex'), ('CMES', 901, 'd', NULL);
+            ('AMEX', 901, 'c', 'test-amex'), ('CMES', 901, 'd', NULL),
+            ('SOCIETE_GENERALE', 901, 'e', NULL);
          UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'SESSION_EXPIRED'
-            WHERE bank = 'BRICKS';
+            WHERE bank IN ('BRICKS', 'SOCIETE_GENERALE');
          CREATE TEMP TABLE saved AS SELECT * FROM sidecar_session;"
     ).execute(&mut conn).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(script(
-        "V184__groupama_es_sidecar_session.sql",
+        "V185__groupama_es_sidecar_session.sql",
     )))
     .execute(&mut conn)
     .await

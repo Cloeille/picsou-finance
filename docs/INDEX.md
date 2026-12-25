@@ -109,6 +109,7 @@
 | 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
 | 2026-12-03 | [The transaction hook lives under /mcp, behind the access key](./decisions/2026-12-03-transaction-hook-under-mcp.md) | ✅ Active |
 | 2026-12-03 | [Yomoni assurance-vie sync](./decisions/2026-12-03-yomoni-sync.md) | Proposed |
+| 2026-12-04 | [Société Générale through a Chromium sidecar](./decisions/2026-12-04-societe-generale-sidecar.md) | Proposed (verified on one real account) |
 | 2026-12-05 | [Linxea through a native in-process connector, with a remembered device](./decisions/2026-12-05-linxea-native-connector.md) | ✅ Active |
 | 2026-12-14 | [BuildKit layer caches in GHCR tags, not in the Actions cache](./decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md) | ✅ Active |
 | 2026-12-14 | [Shared controls for direct bank connectors](./decisions/2026-12-14-connector-controls.md) | Active |
@@ -227,6 +228,7 @@
 | [Security Insight (asset type + ETF composition)](./features/security-insight.md) |
 | [Settings page (a list of sections)](./features/settings-page.md) |
 | [SimpleFIN sync](./features/simplefin-sync.md) |
+| [Société Générale (SG) sync](./features/societe-generale.md) |
 | [SSO login (OIDC), alongside passwords](./features/sso-login.md) |
 | [Theme persistence + theme-adaptive rendering (dark / light / system)](./features/theme-persistence.md) |
 | [Tracked fund (an account that holds one fund)](./features/tracked-fund.md) |

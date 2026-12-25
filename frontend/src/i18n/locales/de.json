@@ -1392,7 +1392,8 @@
       "caisseEpargne": "Girokonto, Livret A, LDDS, PEL, LEP, PER, Lebensversicherung, Kredite und Karten bei der Caisse d'Epargne",
       "banquePopulaire": "Girokonto, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgeld, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire",
       "lbp": "Girokonto, Livret A und LEP bei La Banque Postale",
-      "bnp": "Girokonten, Sparprodukte, Wertpapiere und Lebensversicherung bei BNP Paribas oder Hello bank!"
+      "bnp": "Girokonten, Sparprodukte, Wertpapiere und Lebensversicherung bei BNP Paribas oder Hello bank!",
+      "sg": "Girokonten, Livret A und LDDS bei Société Générale"
     },
     "manualSource": "Manuelle Eingabe",
     "otherWays": "Weitere Möglichkeiten",
@@ -2294,6 +2295,7 @@
       "title": "Crédit Mutuel / CIC Mitarbeitersparen",
       "login": "Benutzername",
       "password": "Passwort",
+      "site": "Sparer-Website",
       "otpCode": "Per SMS erhaltener Code",
       "otpPrompt": "Geben Sie den Bestätigungscode ein, den Sie per SMS erhalten haben.",
       "appValidationPrompt": "Öffnen Sie die App Ihrer Bank und bestätigen Sie die Anmeldung (mobile Bestätigung).",
@@ -2738,7 +2740,48 @@
       "incomplete": "Gib alle Ziffern ein, bevor du bestätigst."
     },
     "fileMissing": "Wähle zuerst eine Datei.",
-    "unverifiedConnector": "Dieser Connector wurde noch nicht an einem echten Konto geprüft. Vergleiche Deine Salden mit denen auf der Website der Bank."
+    "unverifiedConnector": "Dieser Connector wurde noch nicht an einem echten Konto geprüft. Vergleiche Deine Salden mit denen auf der Website der Bank.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Kundennummer (8 Ziffern)",
+      "password": "Geheimcode (6 Ziffern)",
+      "otpCode": "Sicherheitscode",
+      "otpPrompt": "Bestätigen Sie die Anmeldung in der SG-App.",
+      "appValidationPrompt": "Öffnen Sie die SG-App und bestätigen Sie die Anmeldung.",
+      "appValidationHint": "Die Seite aktualisiert sich nach Ihrer Bestätigung.",
+      "connect": "Verbinden",
+      "connecting": "Verbindung wird hergestellt…",
+      "validate": "Bestätigen",
+      "validating": "Wird bestätigt…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung in Warteschlange…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "Société-Générale-Konten synchronisiert.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre Girokonten, Livret A und LDDS bei Société Générale (nur lesend). Kundennummer und Geheimcode werden einmalig verwendet und nie gespeichert.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
+        "invalidSessionState": "Die gespeicherte Société-Générale-Sitzung ist unbrauchbar. Melde Dich erneut an.",
+        "invalidCredentials": "Die Société Générale hat Kundennummer oder Code abgelehnt. Bitte vor einem neuen Versuch prüfen.",
+        "keypadChanged": "Die Tastatur hat sich geändert, bitte neu beginnen. Es wurde nichts gesendet.",
+        "invalidCode": "Ungültiger Code. Bitte neu beginnen.",
+        "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte neu beginnen.",
+        "appValidationCancelled": "Die Anmeldung wurde in der SG-App nicht bestätigt.",
+        "actionRequired": "Die Société Générale verlangt zuerst eine Aktion auf ihrer Website.",
+        "mfaTypeUnsupported": "Picsou benötigt die Bestätigung in der SG-App, die nicht angeboten wurde.",
+        "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte neu beginnen.",
+        "sessionExpired": "Die Sitzung ist abgelaufen. Bitte erneut verbinden.",
+        "portfolioIncomplete": "Unvollständiges Portfolio erhalten. Ihre Daten wurden behalten.",
+        "formatChanged": "Die Website hat sich geändert. Ihre Daten wurden behalten.",
+        "invalidData": "Widersprüchliche Daten erhalten. Ihre Daten wurden behalten.",
+        "serverError": "Société Générale nicht erreichbar. Bitte erneut versuchen."
+      },
+      "termsWarning": "Die Nutzungsbedingungen von Société Générale schränken den automatisierten Zugriff auf das Online-Banking ein. Sie entscheiden selbst über die Verbindung; die Bank kann den Online-Zugang sperren.",
+      "termsConfirm": "Ich verstehe diese Bedingungen und verbinde mein Société-Générale-Konto aus eigener Entscheidung",
+      "termsRequired": "Bitte bestätigen Sie die Bedingungen vor dem Verbinden."
+    }
   },
   "settings": {
     "install": {

@@ -21,6 +21,7 @@ test.describe('Connections page', () => {
       'La Banque Postale',
       'BNP Paribas / Hello bank!',
       'Banque Populaire',
+      'Société Générale',
       'Bourse Direct',
       'DEGIRO',
       'Interactive Brokers',

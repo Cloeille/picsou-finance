@@ -849,6 +849,22 @@ async fn an_old_copy_of_a_paypal_purchase_stays_out_of_the_budget_when_its_amoun
     assert_eq!(counts["updated"], 1, "{counts}");
     assert_eq!(copies().await[3..], [false, true]);
 
+    // Under another label it is the same purchase a day later, and another expense nine days later.
+    for (day, left_out) in [("2025-06-04", true), ("2025-06-12", false)] {
+        picsou::db::query(
+            "UPDATE \"transaction\" SET description = 'PayPal Europe', date = $2, budget_neutral = true \
+             WHERE account_id = $1 AND external_id = 'op-5'",
+        )
+        .bind(id)
+        .bind("2025-06-03".parse::<chrono::NaiveDate>().unwrap())
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+        let bakery = operation("op-5", day, "-40.00", "OTHER", "Local bakery");
+        push_wallet(&f, json!([bakery])).await;
+        assert_eq!(copies().await[3..], [false, left_out], "{day}");
+    }
+
     // One snapshot corrects two accounts, each with the amount the other had.
     let swap = |first: &str, second: &str| {
         let account = |id: &str, date: &str, amount: &str| {
@@ -1271,17 +1287,20 @@ async fn a_merchant_chosen_by_hand_survives_a_type_corrected_twice() {
         portfolio(json!([paid]))
     };
     let (row, _) = counted(&f, &dividend()).await;
-    picsou::db::query("UPDATE \"transaction\" SET merchant_label = 'My club' WHERE id = $1")
-        .bind(row.id)
-        .execute(&f.app.state.db)
-        .await
-        .unwrap();
-
     let bought = json!({"holdingId": "line-1", "quantity": "10", "unitPrice": "90"});
     let bought = portfolio(json!([trade("d-1", "BUY", "-900.00", bought)]));
-    for body in [bought, dividend()] {
-        let (row, _) = counted(&f, &body).await;
-        assert_eq!(row.merchant_label.as_deref(), Some("My club"), "{body}");
+    // The second one is also what the label of the trade would give by itself.
+    for merchant in ["My club", "Order"] {
+        picsou::db::query("UPDATE \"transaction\" SET merchant_label = $2 WHERE id = $1")
+            .bind(row.id)
+            .bind(merchant)
+            .execute(&f.app.state.db)
+            .await
+            .unwrap();
+        for body in [bought.clone(), dividend()] {
+            let (row, _) = counted(&f, &body).await;
+            assert_eq!(row.merchant_label.as_deref(), Some(merchant), "{body}");
+        }
     }
 }
 

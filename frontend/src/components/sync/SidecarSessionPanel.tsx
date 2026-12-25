@@ -119,6 +119,11 @@ export interface SidecarSessionPanelProps {
    */
   rememberCredentials?: boolean
   /**
+   * Shows a bank terms-of-use warning above the submit action and requires the member to tick a
+   * confirmation checkbox before the sign-in request can be sent.
+   */
+  termsConfirmation?: boolean
+  /**
    * A provider whose table entry has a `reconnect` logs in again from the
    * credentials stored at the last login. It is offered while the status reports
    * `canReconnect`; the second factor then runs as after a typed login, with the
@@ -165,6 +170,7 @@ export function SidecarSessionPanel({
   extraField,
   extraInput,
   rememberCredentials = false,
+  termsConfirmation = false,
   autoReconnect = false,
   onAutoReconnectStarted,
   onConnected,
@@ -182,6 +188,7 @@ export function SidecarSessionPanel({
   const [extraInputValue, setExtraInputValue] = useState("")
   const [planChoices, setPlanChoices] = useState<Record<number, string>>({})
   const [remember, setRemember] = useState(false)
+  const [termsConfirmed, setTermsConfirmed] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
   const [webviewRemoteView, setWebviewRemoteView] = useState(false)
@@ -606,6 +613,10 @@ export function SidecarSessionPanel({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
+            if (termsConfirmation && !termsConfirmed) {
+              setError(t(key("termsRequired")))
+              return
+            }
             setError(null)
             if (earlierPlans.some(({ id }) => !planChoices[id])) {
               setError(t(key("chooseLogin")))
@@ -703,6 +714,21 @@ export function SidecarSessionPanel({
               onChange={setRemember}
               isDisabled={initiate.isPending}
             />
+          )}
+          {termsConfirmation && (
+            <div className="flex flex-col gap-3">
+              <ConnectorNote>{t(key("termsWarning"))}</ConnectorNote>
+              <CheckboxInput
+                id={`${fieldIdPrefix}-terms`}
+                label={t(key("termsConfirm"))}
+                value={termsConfirmed}
+                onChange={(checked) => {
+                  setTermsConfirmed(checked)
+                  if (checked) setError(null)
+                }}
+                isDisabled={initiate.isPending}
+              />
+            </div>
           )}
           <ConnectorSubmit
             busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}

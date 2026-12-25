@@ -1392,7 +1392,8 @@
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
       "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
-      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
+      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!",
+      "sg": "Cuentas corrientes, Livret A y LDDS en Société Générale"
     },
     "manualSource": "Entrada manual",
     "otherWays": "Otras formas de añadir",
@@ -2294,6 +2295,7 @@
       "title": "Crédit Mutuel / CIC Ahorro salarial",
       "login": "Usuario",
       "password": "Contraseña",
+      "site": "Sitio de ahorro salarial",
       "otpCode": "Código recibido por SMS",
       "otpPrompt": "Introduce el código de confirmación que recibiste por SMS.",
       "appValidationPrompt": "Abre la app de tu banco y confirma el inicio de sesión (confirmación móvil).",
@@ -2738,7 +2740,48 @@
       "incomplete": "Introduce todas las cifras antes de validar."
     },
     "fileMissing": "Elige primero un archivo.",
-    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco."
+    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Identificador de cliente (8 cifras)",
+      "password": "Código secreto (6 cifras)",
+      "otpCode": "Código de seguridad",
+      "otpPrompt": "Aprueba el acceso en la aplicación SG.",
+      "appValidationPrompt": "Abre la aplicación SG y aprueba el acceso.",
+      "appValidationHint": "La página se actualiza cuando lo apruebes.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Enviar",
+      "validating": "Enviando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Cuentas de Société Générale sincronizadas.",
+      "clearSession": "Desconectar",
+      "noSession": "Sin sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus cuentas corrientes, Livret A y LDDS de Société Générale (solo lectura). Su número de cliente y código secreto se usan una sola vez y nunca se guardan.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espera antes de reintentar.",
+        "invalidSessionState": "La sesión guardada de Société Générale no se puede usar. Vuelve a conectar.",
+        "invalidCredentials": "Société Générale rechazó el identificador o el código. Compruébalos antes de reintentar.",
+        "keypadChanged": "El teclado cambió, empieza de nuevo. No se envió nada.",
+        "invalidCode": "Código no válido. Vuelve a empezar.",
+        "appValidationTimeout": "El acceso no se aprobó a tiempo. Vuelve a empezar.",
+        "appValidationCancelled": "El acceso no se aprobó en la aplicación SG.",
+        "actionRequired": "Société Générale pide antes una acción en su web.",
+        "mfaTypeUnsupported": "Picsou necesita la validación en la aplicación SG, que el banco no ofreció.",
+        "authAttemptExpired": "El intento de acceso caducó. Vuelve a empezar.",
+        "sessionExpired": "La sesión caducó. Vuelve a conectar.",
+        "portfolioIncomplete": "Société Générale devolvió una cartera incompleta. Se conservaron tus datos.",
+        "formatChanged": "La web ha cambiado. Se conservaron tus datos.",
+        "invalidData": "Datos incoherentes. Se conservaron tus datos.",
+        "serverError": "No se pudo contactar con Société Générale. Inténtalo de nuevo."
+      },
+      "termsWarning": "Las condiciones de uso de Société Générale restringen el acceso automatizado a la banca en línea. Usted decide conectar esta cuenta; el banco puede bloquear su acceso en línea.",
+      "termsConfirm": "Entiendo estas condiciones y decido conectar mi cuenta de Société Générale",
+      "termsRequired": "Confirme que entiende las condiciones antes de conectarse."
+    }
   },
   "settings": {
     "install": {

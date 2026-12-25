@@ -46,8 +46,21 @@ TRANSACTION_ID = "0123456789abcdef0123456789abcdef0123456789abcdef0"
 class FakeSite:
     """Just enough of the saver's site to drive every branch of the sidecar."""
 
-    def __init__(self, *, second_factor="mobile", states=("PENDING", "VALIDATED")):
+    def __init__(
+        self,
+        *,
+        second_factor="mobile",
+        states=("PENDING", "VALIDATED"),
+        saver_space=main.SAVER_SPACE,
+        situation_path=main.SITUATION_PATH,
+        dashboard_path=main.DASHBOARD_PATH,
+    ):
         self.second_factor = second_factor
+        self.saver_space = saver_space
+        self.situation_path = situation_path
+        self.dashboard_path = dashboard_path
+        self.hosts: set[str] = set()
+        self.fund_origin: str | None = None
         self.states = list(states)
         self.requests: list[tuple[str, str]] = []
         self.login_fields: dict[str, list[str]] = {}
@@ -66,6 +79,7 @@ class FakeSite:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.requests.append((request.method, path))
+        self.hosts.add(request.url.host)
         cookies = request.headers.get("cookie", "")
         logged = "IdSes=" in cookies
 
@@ -112,26 +126,28 @@ class FakeSite:
             return self.redirect(HOME_PATH, "IdSes=live; Path=/")
         if not logged:
             return self.redirect(main.LOGIN_PATH)
-        legacy_dashboard = f"{main.LEGACY_SAVER_SPACE}/tableau-de-bord/index.html"
-        if self.legacy_space and path.startswith(main.SAVER_SPACE):
-            return self.redirect(legacy_dashboard)
-        if self.legacy_space and path == legacy_dashboard:
+        if self.legacy_space and path.startswith(self.saver_space):
+            return self.redirect(main.LEGACY_DASHBOARD_PATH)
+        if self.legacy_space and path == main.LEGACY_DASHBOARD_PATH:
             return httpx.Response(200, text='<a class="ei_tpl_ident_logout">Déconnexion</a>')
-        space, situation_path, form_action = main.SAVER_SPACE, main.SITUATION_PATH, main.SITUATION_PATH
+        space, situation_path, form_action = self.saver_space, self.situation_path, self.situation_path
         if self.legacy_space:
             # A relative action only reaches the fund when resolved against the page served.
             space, situation_path, form_action = main.LEGACY_SAVER_SPACE, main.LEGACY_SITUATION_PATH, "index.html"
         if path == HOME_PATH:
-            return self.redirect(main.DASHBOARD_PATH)
-        if path == main.DASHBOARD_PATH:
+            return self.redirect(self.dashboard_path)
+        if path == self.dashboard_path:
             if isinstance(self.dashboard, int):
                 return httpx.Response(self.dashboard, text="")
             return httpx.Response(200, text=self.dashboard)
         if path == situation_path and request.method == "GET":
-            return httpx.Response(200, text=self.situation.replace(main.SITUATION_PATH, form_action))
+            # The fixtures carry the new saver space in their links and form actions.
+            page = self.situation.replace(main.SITUATION_PATH, form_action).replace(main.SAVER_SPACE, space)
+            return httpx.Response(200, text=page)
         if path == situation_path:
             fields = parse_qs(request.content.decode(), keep_blank_values=True)
             self.fund_fields = fields
+            self.fund_origin = request.headers.get("origin")
             assert fields["$CPT"] == ["opaque-page-state"], "page state must be replayed"
             index = next(
                 int(name.rsplit(":", 1)[1]) for name in fields if name.startswith("_FID_GoFundSummary")
@@ -149,7 +165,9 @@ class FakeSite:
         return httpx.Response(404)
 
 
-class FlowTest(unittest.TestCase):
+class SiteTestCase(unittest.TestCase):
+    """The sidecar app against a `FakeSite`, with the login steps every flow starts with."""
+
     def setUp(self):
         for patcher in (
             patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY}),
@@ -188,6 +206,8 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(completed.status_code, 200, completed.text)
         return completed.json()["sessionState"]
 
+
+class FlowTest(SiteTestCase):
     def test_mobile_confirmation_then_positions(self):
         session = self.confirm()
 
@@ -510,6 +530,76 @@ class FlowTest(unittest.TestCase):
         response = self.client.post("/positions", json={"sessionState": "{]"}, headers=HEADERS)
 
         self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_DATA"}))
+
+
+class CicSiteTest(SiteTestCase):
+    """CIC Épargne Salariale: the same flows on www.cic-ere.fr, whose savers are still in
+    the former saver space."""
+
+    CIC_HOST = "www.cic-ere.fr"
+    CREDIT_MUTUEL_HOST = "www.creditmutuel-ere.fr"
+
+    def setUp(self):
+        super().setUp()
+        self.site = FakeSite(
+            saver_space=main.LEGACY_SAVER_SPACE,
+            situation_path=main.LEGACY_SITUATION_PATH,
+            dashboard_path=main.LEGACY_DASHBOARD_PATH,
+        )
+
+    def cic_login(self) -> str:
+        started = self.client.post(
+            "/initiate", json={"login": "12345678", "password": "secret", "bank": "CIC"}, headers=HEADERS
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        completed = self.client.post(
+            "/complete", json={"processId": started.json()["processId"], "bank": "CIC"}, headers=HEADERS
+        )
+        self.assertEqual(completed.status_code, 200, completed.text)
+        return completed.json()["sessionState"]
+
+    def test_a_cic_saver_logs_in_and_reads_the_plans_on_cic_ere(self):
+        session = self.cic_login()
+
+        response = self.client.post("/positions", json={"sessionState": session, "bank": "CIC"}, headers=HEADERS)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        [plan] = response.json()
+        self.assertEqual(plan["externalId"], main.plan_external_id("Plan d'épargne groupe"))
+        self.assertEqual(plan["employer"], "ACME INDUSTRIES")
+        self.assertEqual(len(plan["positions"]), 2)
+        self.assertEqual(self.site.hosts, {self.CIC_HOST})
+        self.assertEqual(self.site.fund_origin, f"https://{self.CIC_HOST}")
+        self.assertIn(("GET", main.LEGACY_SITUATION_PATH), self.site.requests)
+        self.assertNotIn(("GET", main.SITUATION_PATH), self.site.requests)
+
+    def test_a_body_without_bank_still_goes_to_credit_mutuel(self):
+        self.site = FakeSite()
+
+        self.confirm()
+
+        self.assertEqual(self.site.hosts, {self.CREDIT_MUTUEL_HOST})
+
+    def test_a_confirmation_started_at_cic_cannot_be_completed_at_credit_mutuel(self):
+        started = self.client.post(
+            "/initiate", json={"login": "12345678", "password": "secret", "bank": "CIC"}, headers=HEADERS
+        )
+
+        response = self.client.post("/complete", json={"processId": started.json()["processId"]}, headers=HEADERS)
+
+        self.assertEqual(response.json(), {"detail": "AUTH_ATTEMPT_EXPIRED"})
+
+    def test_an_unknown_bank_is_refused(self):
+        for route, body in (
+            ("/initiate", {"login": "12345678", "password": "secret", "bank": "cic"}),
+            ("/complete", {"processId": "p", "bank": "BNP"}),
+            ("/positions", {"sessionState": "{}", "bank": "CREDIT MUTUEL"}),
+        ):
+            with self.subTest(route=route):
+                response = self.client.post(route, json=body, headers=HEADERS)
+
+                self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(self.site.requests, [])
 
 
 if __name__ == "__main__":

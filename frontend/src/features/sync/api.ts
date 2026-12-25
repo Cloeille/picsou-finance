@@ -56,11 +56,14 @@ import type {
   AmundiAuthInitResponse,
   CmesSessionStatus,
   CmesAuthInitResponse,
+  CmesBank,
   GroupamaEsSessionStatus,
   LegacyAccountChoice,
   GroupamaEsAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
+  SidecarAuthInitResponse,
+  SidecarSessionStatus,
   NatixisAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
@@ -527,9 +530,15 @@ export const bourseDirectApi = sidecarApi<BourseDirectSessionStatus, BourseDirec
 
 export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi')
 
-// --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
+// --- Crédit Mutuel and CIC Épargne Salariale ---
 
-export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes')
+export const cmesApi = {
+  ...sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes'),
+
+  // `bank` is the saver's site the login is for: each has its own accounts.
+  initiateAuth: (login: string, password: string, bank: CmesBank = 'CREDIT_MUTUEL') =>
+    api.post<CmesAuthInitResponse>('/cmes/auth/initiate', { login, password, bank }).then(r => r.data),
+}
 
 // --- Groupama Épargne Salariale ---
 
@@ -567,6 +576,25 @@ export const premiereBriqueApi = {
       .then(r => r.data),
 
   clearSession: () => api.delete('/premiere-brique/session'),
+}
+
+// --- Société Générale (client number + secret code on the bank's keypad, then app approval) ---
+
+export const sgApi = {
+  initiate: (identifier: string, code: string) =>
+    api.post<SidecarAuthInitResponse>('/sg/auth/initiate', { identifier, code }).then(r => r.data),
+
+  complete: (processId: string) =>
+    api.post<SidecarSessionStatus>('/sg/auth/complete', { processId }).then(r => r.data),
+
+  sync: () => api.post<SidecarSessionStatus>('/sg/sync').then(r => r.data),
+
+  getStatus: () =>
+    api
+      .get<SidecarSessionStatus>('/sg/status', { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
+  clearSession: () => api.delete('/sg/session'),
 }
 
 // --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---

@@ -163,6 +163,7 @@ pub enum ConnectionKind {
     Bnp,
     Bricks,
     PremiereBrique,
+    SocieteGenerale,
     EnableBanking,
 }
 

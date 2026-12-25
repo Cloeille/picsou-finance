@@ -22,6 +22,7 @@ pub mod natixis;
 pub mod premiere_brique;
 pub mod revolut;
 pub mod seams;
+pub mod sg;
 pub mod sidecar;
 pub mod snapshot;
 pub mod sofidy;
@@ -61,6 +62,7 @@ pub fn register(routes: &mut Routes) {
     natixis::register(routes);
     premiere_brique::register(routes);
     revolut::register(routes);
+    sg::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
 }
@@ -82,6 +84,8 @@ pub struct Connectors {
     pub groupama_es_logins: PendingLogins,
     pub(crate) groupama_es_removals: groupama_es::PlanRemovals,
     pub natixis_logins: PendingLogins,
+    /// Société Générale logins waiting for app approval (no credentials are kept).
+    pub sg_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
     pub trade_republic: trade_republic::Runtime,
     /// Native in-process sidecar implementations (dispatched when a bank URL is `native://...`).
@@ -129,6 +133,7 @@ impl Connectors {
             groupama_es_logins: PendingLogins::default(),
             groupama_es_removals: groupama_es::PlanRemovals::default(),
             natixis_logins: PendingLogins::default(),
+            sg_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),
         })
@@ -224,6 +229,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     premiere_brique::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("premiere_brique", e))?;
+    sg::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("sg", e))?;
     Ok(())
 }
 

@@ -36,6 +36,7 @@ pub const HELLO_BANK: &str = "Hello bank!";
 pub const CIC: &str = "CIC";
 /// Crédit Mutuel accounts the CIC connector imports; Enable Banking names its own the same.
 pub const CREDIT_MUTUEL: &str = "Crédit Mutuel";
+pub const SOCIETE_GENERALE: &str = "Société Générale";
 pub const CAISSE_EPARGNE: &str = "Caisse d'Epargne";
 /// The externalAccountId prefix of Caisse d'Epargne accounts.
 pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
@@ -183,6 +184,7 @@ const BUILT_IN_NAMES: &[&str] = &[
     CAISSE_EPARGNE,
     BANQUE_POPULAIRE,
     PREMIERE_BRIQUE,
+    SOCIETE_GENERALE,
     "American Express",
     "Amex",
     "Binance",

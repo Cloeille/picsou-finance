@@ -101,7 +101,7 @@ the app. A separate bridge provides outbound access to the portal. Keep port
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8023`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
-Migrations V184 (PostgreSQL) and V31 (SQLite) allow Groupama sessions and
+Migrations V185 (PostgreSQL) and V32 (SQLite) allow Groupama sessions and
 their error codes while disallowing stored credentials.
 
 In Kubernetes the optional browser requires HTTPS. Follow the
@@ -112,9 +112,9 @@ service `groupama-es-auth`. For a private issuer, set `GROUPAMA_ES_CA_CERT` to
 the PEM trust roots. This disables HTTP and limits trust to those roots for
 Groupama browser requests, including health checks.
 
-Earlier development builds used V172/V19, V179/V26, V180/V27, V181/V28 or V182/V29.
+Earlier development builds used V172/V19, V179/V26, V180/V27, V181/V28, V182/V29 or V184/V31.
 The main branch now uses those versions for BRICKS, recurring series edits,
-opening balances, source balances and cash history. If you applied a Groupama draft pair,
+opening balances, source balances, cash history and Société Générale sessions. If you applied a Groupama draft pair,
 keep the original database and its encryption key. Reconcile the migration
 conflict on a restored copy before upgrading. The normal migration checks
 reject a conflicting history. Never reset a database holding real accounts

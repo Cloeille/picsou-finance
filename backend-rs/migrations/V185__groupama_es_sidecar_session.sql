@@ -1,11 +1,11 @@
--- Groupama stores an encrypted session only. Extend the V176 bank and error checks.
+-- Groupama stores an encrypted session only. Extend the V184 bank and error checks.
 -- Keep the existing credential rules, including AMEX and LINXEA.
 
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_bank;
 ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_bank
     CHECK (bank IN ('AMEX', 'AMUNDI', 'BANQUE_POPULAIRE', 'BNP', 'BOURSE_DIRECT', 'BOURSO',
                     'BRICKS', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM', 'FORTUNEO', 'GROUPAMA_ES',
-                    'LINXEA', 'NATIXIS', 'PREMIERE_BRIQUE', 'SOFIDY', 'TRADE_REPUBLIC'));
+                    'LINXEA', 'NATIXIS', 'PREMIERE_BRIQUE', 'SOCIETE_GENERALE', 'SOFIDY', 'TRADE_REPUBLIC'));
 
 -- The codes each bank may store; the sidecar codes test keeps them equal to SidecarBank.
 ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_last_sync_error;
@@ -95,6 +95,12 @@ ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_last_sync_error
             'RATE_LIMITED', 'INVALID_SESSION_STATE', 'PORTFOLIO_INCOMPLETE',
             'UPSTREAM_FORMAT_CHANGED', 'UPSTREAM_UNAVAILABLE', 'INVALID_DATA',
             'INTERNAL_ERROR'))
+        OR (bank = 'SOCIETE_GENERALE' AND last_sync_error IN (
+            'SESSION_EXPIRED', 'INVALID_SESSION_STATE', 'INVALID_CREDENTIALS',
+            'KEYPAD_CHANGED', 'MFA_TYPE_UNSUPPORTED', 'APP_VALIDATION_TIMEOUT',
+            'APP_VALIDATION_CANCELLED', 'AUTH_ATTEMPT_EXPIRED', 'RATE_LIMITED',
+            'ACTION_REQUIRED', 'PORTFOLIO_INCOMPLETE', 'UPSTREAM_FORMAT_CHANGED',
+            'INVALID_DATA', 'UPSTREAM_UNAVAILABLE', 'INTERNAL_ERROR'))
         OR (bank = 'SOFIDY' AND last_sync_error IN (
             'INVALID_CREDENTIALS', 'MFA_INVALID', 'FIRST_VISIT_PENDING',
             'EMAIL_UNREACHABLE', 'ACCOUNT_INACTIVE', 'RATE_LIMITED',

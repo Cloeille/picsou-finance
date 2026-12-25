@@ -41,6 +41,7 @@ const BROKER_SOURCES: &[&str] = &[
     SidecarBank::Natixis.source(),
     SidecarBank::Lbp.source(),
     SidecarBank::Bnp.source(),
+    SidecarBank::SocieteGenerale.source(),
     SidecarBank::Bricks.source(),
     SidecarBank::Fortuneo.source(),
     SidecarBank::Amex.source(),
@@ -76,7 +77,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "trigger_broker_sync",
             description: concat!(
-                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Sofidy, Natixis Interépargne, La Banque Postale, BNP Paribas / Hello bank!, Bricks, Fortuneo, American Express, IBKR, Yomoni, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when its credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
+                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Sofidy, Natixis Interépargne, La Banque Postale, BNP Paribas / Hello bank!, Société Générale, Bricks, Fortuneo, American Express, IBKR, Yomoni, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when its credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
                 " A sync that takes longer than the call goes on in the background: the answer then says so, and get_sync_status gives the outcome.",
                 " Cooldown is shared by all MCP trigger tools for this member: one sync every 15 minutes, and four per day."
             ),

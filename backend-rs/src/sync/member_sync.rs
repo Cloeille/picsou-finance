@@ -45,6 +45,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::BanquePopulaire.source(),
     SidecarBank::Lbp.source(),
     SidecarBank::Bnp.source(),
+    SidecarBank::SocieteGenerale.source(),
     SidecarBank::Bricks.source(),
     SidecarBank::PremiereBrique.source(),
     SidecarBank::Sofidy.source(),

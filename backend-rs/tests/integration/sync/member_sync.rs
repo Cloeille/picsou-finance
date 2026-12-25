@@ -186,6 +186,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "banque-populaire",
             "lbp",
             "bnp",
+            "sg",
             "bricks",
             "premiere-brique",
             "sofidy",
