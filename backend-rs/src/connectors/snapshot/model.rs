@@ -115,6 +115,10 @@ crate::strict_body! {
         pub sectors: Option<Vec<SnapshotWeight>>,
         pub country: Option<String>,
         pub countries: Option<Vec<SnapshotWeight>>,
+        /// The position's mark and the same mark drawn for a dark background: the bytes of a
+        /// PNG in base64, never a URL (`snapshot::logo`).
+        pub logo: Option<String>,
+        pub logo_dark: Option<String>,
     }
 
     /// One share of a breakdown: a key of its axis, or `other`, and its weight in percent.

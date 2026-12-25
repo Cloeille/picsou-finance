@@ -48,6 +48,16 @@ stored and no backend change is involved. The prefix is copied from
 `CorumLifeWriter.TICKER_PREFIX`; no test sees both sides, so renaming it on the backend silently
 falls back to the name's initials.
 
+### Marks a pushed snapshot sends
+
+A line no market quotes, written by a pushed snapshot (#1264), may come with its logo: a PNG sent
+as bytes, checked and written again before it is stored
+([snapshot-contract.md](./snapshot-contract.md#logos-revision-5)). It is the second writer of
+`instrument_logo`, beside the Yahoo pass, which never asks for such a line. Its row is keyed by the
+line's `UNLISTED-…` code, derived from its member, account and position, so no other member's line
+reads or replaces it. The route serves it to any signed-in member who knows that code, like every
+stored mark, and the row stays when the line or its account goes.
+
 ## Crypto: one batched call, no storage
 
 `CryptoLogoService.getLogoUrls` resolves a whole page's tickers in a single

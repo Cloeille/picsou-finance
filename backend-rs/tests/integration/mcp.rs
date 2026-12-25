@@ -2867,6 +2867,7 @@ mod snapshot_currency;
 mod snapshot_history;
 mod snapshot_hook;
 mod snapshot_lines;
+mod snapshot_logos;
 mod snapshot_operations;
 
 #[tokio::test]

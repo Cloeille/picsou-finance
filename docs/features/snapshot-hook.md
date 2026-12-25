@@ -71,7 +71,7 @@ The answer lists each account of the snapshot, in its order:
 ```json
 {
   "contractVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "experimental": true,
   "accounts": [
     { "id": "portfolio", "accountId": 41, "status": "CREATED" },
@@ -91,7 +91,8 @@ operations also says what became of them:
 brought past days says it the same way:
 `"history": {"created": 30, "updated": 1, "unchanged": 0, "skippedManual": 1}`. One whose lines
 said a sector or a country says how many were stored, and how many are listed and were not:
-`"classified": {"stored": 2, "skippedListed": 1}`.
+`"classified": {"stored": 2, "skippedListed": 1}`. One whose lines brought logos:
+`"logos": {"stored": 1, "unchanged": 4, "skippedListed": 0}`.
 
 A snapshot carries at most 5,000 operations an account: a longer history is sent in several
 snapshots, which is safe since a snapshot never removes an operation. A snapshot with operations also needs the `transactions:write` scope. Once it is written, the
