@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isCapitalizedInterest, isPosition, isZeroInstalment, knownAmount, loanLogoUrl, loanState } from './loan-display'
+import { isCapitalizedInterest, isPosition, isZeroInstalment, knownAmount, loanLogoUrl, loanState, platformName } from './loan-display'
 
 describe('loan display', () => {
   it("shows La Première Brique's mark on its loans, and nothing bundled for another platform", () => {
@@ -41,5 +41,13 @@ describe('loan display', () => {
     // No amount at all: not known to be zero, still due.
     expect(isZeroInstalment({})).toBe(false)
     expect(isCapitalizedInterest({ paid: false, overdue: false, dueOn: '2020-06-01' }, '2026-12-14')).toBe(false)
+  })
+})
+
+describe('platformName', () => {
+  it('names a loan entered by hand after its account, and an imported one after its platform', () => {
+    expect(platformName({ provider: 'MANUAL' }, 'Plateforme Synthétique')).toBe('Plateforme Synthétique')
+    expect(platformName({ provider: 'MANUAL' }, '  ')).toBe('MANUAL')
+    expect(platformName({ provider: 'PREMIERE_BRIQUE' }, 'Plateforme Synthétique')).toBe('La Première Brique')
   })
 })

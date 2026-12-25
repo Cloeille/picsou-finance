@@ -10,8 +10,9 @@ const {
   holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
   importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
   addSnapshot, updateHolding, deleteHolding, createAccount, updateAccount, deleteAccount,
-  restore, importTRTransactions, updateDebtMetadata, updateRealEstateMetadata, refreshValuation,
+  restore, importTRTransactions, updateDebtMetadata, updateRealEstateMetadata, refreshValuation, setInstalmentPaid,
 } = vi.hoisted(() => ({
+  setInstalmentPaid: vi.fn(),
   holdings: vi.fn(),
   holdingsBatch: vi.fn(),
   prices: vi.fn(),
@@ -55,7 +56,7 @@ vi.mock('./api', () => ({
     importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
     addSnapshot, updateHolding, deleteHolding, create: createAccount, update: updateAccount,
     delete: deleteAccount, restore, importTRTransactions, updateDebtMetadata,
-    updateRealEstateMetadata, refreshValuation,
+    updateRealEstateMetadata, refreshValuation, setInstalmentPaid,
   },
 }))
 
@@ -70,7 +71,7 @@ const {
   useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRefreshValuation,
   useRestoreAccount, useToggleAccountVisibility, useUpdateAccount, useUpdateDebtMetadata,
   useUpdateHolding, useUpdateOwnership, useUpdateRealEstateMetadata, useUpdateScpiPosition,
-  useUpdateTransaction,
+  useUpdateTransaction, useManualLoanMutations,
 } = await import('./hooks')
 const { useHistory } = await import('@/features/history/hooks')
 const { useDashboard, usePnl } = await import('@/features/dashboard/hooks')
@@ -1293,5 +1294,22 @@ describe('account query enable guards', () => {
     })
     expect(holdings).not.toHaveBeenCalled()
     expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe('useManualLoanMutations', () => {
+  it('shows the loan as the server saved it, even when the refetch fails', async () => {
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } })
+    const key = ['accounts', 42, 'loans', 7]
+    client.setQueryData(key, { id: 7, saved: false })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    setInstalmentPaid.mockResolvedValue({ id: 7, saved: true })
+    const { result } = renderHook(() => useManualLoanMutations(42), { wrapper })
+    await act(() => result.current.setPaid.mutateAsync({ loanId: 7, number: 1, paid: true }))
+
+    expect(setInstalmentPaid).toHaveBeenCalledWith(42, 7, 1, true)
+    expect(client.getQueryData(key)).toEqual({ id: 7, saved: true })
   })
 })

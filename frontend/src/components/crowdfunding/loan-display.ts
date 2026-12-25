@@ -10,8 +10,12 @@ export function loanRate(loan: Pick<CrowdfundingLoan, 'ratePercent'>): string {
 /** The platforms that write loans, by the code the API gives, to the provider name their mark is under. */
 const PLATFORM_NAMES: Record<string, string> = { PREMIERE_BRIQUE: 'La Première Brique' }
 
-/** The platform's name, for a mark's accessible name: its code when it is not one we name. */
-export function platformName(loan: Pick<CrowdfundingLoan, 'provider'>): string {
+/**
+ * The platform's name, for a mark's accessible name: its code when it is not one we name. A loan
+ * entered by hand takes `platform`, the name its manual account was given.
+ */
+export function platformName(loan: Pick<CrowdfundingLoan, 'provider'>, platform?: string | null): string {
+  if (loan.provider === 'MANUAL' && platform?.trim()) return platform.trim()
   return PLATFORM_NAMES[loan.provider] ?? loan.provider
 }
 

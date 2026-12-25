@@ -4442,6 +4442,43 @@
       "error": "Impossible de lire les remboursements.",
       "interestSince": "d'intérêts depuis {{month}}",
       "partial": "partiel : un montant n'a pas été communiqué"
+    },
+    "manual": {
+      "add": "Ajouter un prêt",
+      "addHint": "Picsou construit l’échéancier à partir des conditions ; chaque échéance compte comme payée à sa date, et vous pouvez noter un remboursement anticipé.",
+      "edit": "Modifier le prêt",
+      "editHint": "Les échéances payées sont gardées ; celles encore dues sont recalculées avec les nouvelles conditions.",
+      "emptyHint": "Cette plateforme n’a pas de connecteur : saisissez chaque prêt à la main pour suivre son échéancier et ses intérêts. La valeur du compte reste celle que vous saisissez.",
+      "fields": {
+        "name": "Projet",
+        "ratePercent": "Taux annuel (%)",
+        "startOn": "Date de début",
+        "repayment": "Remboursement",
+        "bonus": "Bonus de la plateforme"
+      },
+      "repayment": {
+        "BULLET": "In fine",
+        "MONTHLY": "Mensuel",
+        "MONTHLY_INTEREST": "Intérêts mensuels"
+      },
+      "validation": {
+        "name": "Saisissez le nom du projet.",
+        "nameTooLong": "{{max}} caractères au plus.",
+        "invested": "Saisissez un montant supérieur à 0.",
+        "rate": "Saisissez un taux entre 0 et 100.",
+        "startOn": "Saisissez la date de début.",
+        "maturityOn": "Saisissez la date d’échéance.",
+        "maturityAfterStart": "L’échéance vient après le début.",
+        "bonus": "Le bonus ne peut pas être négatif."
+      },
+      "accrued": "Intérêts courus",
+      "accruedHint": "Depuis la dernière échéance passée (ou le début du prêt), à ce jour. Non comptés dans la valeur du compte.",
+      "markPaid": "Payée en avance",
+      "markUnpaid": "Annuler le paiement anticipé",
+      "undo": "Annuler",
+      "deleteTitle": "Supprimer ce prêt ?",
+      "deleteConfirm": "« {{name}} » et son échéancier seront supprimés.",
+      "repaymentHint": "In fine : tout à l’échéance. Mensuel : capital et intérêts chaque mois. Intérêts mensuels : intérêts chaque mois, capital à l’échéance."
     }
   },
   "property": {
