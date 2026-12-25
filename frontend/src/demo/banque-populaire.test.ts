@@ -133,8 +133,8 @@ describe('demo Banque Populaire connections', () => {
     vi.restoreAllMocks()
   })
 
-  const login = async (customerId: string) => {
-    await call('POST', '/banque-populaire/auth/initiate', { data: { customerId, region: 'BRED' } })
+  const login = async (customerId: string, region = 'BRED') => {
+    await call('POST', '/banque-populaire/auth/initiate', { data: { customerId, region } })
     await call('POST', '/banque-populaire/auth/complete')
   }
   const sessions = () => call<Array<{ id: number, identifierHint: string }>>('GET', '/banque-populaire/sessions')
@@ -174,12 +174,47 @@ describe('demo Banque Populaire connections', () => {
     expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: false })
   }, 20_000)
 
-  it('reports SUCCESS for the aggregate only once every connection synced', async () => {
+  it('keeps two connections whose identifiers end the same way', async () => {
+    await login('AA123456')
+    await login('BB123456')
+
+    expect(await sessions()).toMatchObject([
+      { id: 1, identifierHint: '456' },
+      { id: 2, identifierHint: '456' },
+    ])
+  })
+
+  it('keeps one connection per region for the same identifier', async () => {
+    await login('AA123456', 'BRED')
+    await login('AA123456', 'RIVES_DE_PARIS')
+
+    expect(await sessions()).toHaveLength(2)
+  })
+
+  it('replaces the connection of the same identifier in the same region', async () => {
+    await login('AA123456', 'BRED')
+    await login('BB123456', 'BRED')
+    await login('AA123456', 'BRED')
+
+    expect(await sessions()).toMatchObject([{ id: 2 }, { id: 3 }])
+  })
+
+  it('never exposes the full identifier', async () => {
+    await login('AA123456')
+
+    expect(JSON.stringify(await sessions())).not.toContain('AA123456')
+    expect(JSON.stringify(await call('GET', '/banque-populaire/status'))).not.toContain('AA123456')
+  })
+
+  it('reports SUCCESS for the aggregate as soon as one connection synced, like the backend', async () => {
     await login('A1234')
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'IDLE' })
+
     await call('POST', '/banque-populaire/sync')
     await login('B5678')
 
-    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'IDLE' })
+    // One SUCCESS and one IDLE: the backend picks SUCCESS, and IDLE is only the fallback.
+    expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'SUCCESS' })
     await call('POST', '/banque-populaire/sync')
     expect(await call('GET', '/banque-populaire/status')).toMatchObject({ syncStatus: 'SUCCESS' })
   })

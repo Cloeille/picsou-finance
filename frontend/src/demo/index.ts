@@ -1907,17 +1907,24 @@ handlers.set(key('DELETE', '/bnp/session'), () => {
 // be; disconnecting resets the status and the stamp but keeps the accounts, as the backend does.
 // Each login stores its own connection, as the backend does: a second identifier adds a row, the
 // same identifier again replaces its own, and ids are never handed out twice. The aggregate status
-// is SUCCESS once every connection synced, and a connection that has not synced yet keeps it IDLE.
-interface DemoBanquePopulaireConnection { id: number, hint: string, syncedAt: string | null }
+// follows the backend precedence (RUNNING, QUEUED, FAILED, SUCCESS, IDLE as the fallback): the demo
+// only has SUCCESS and IDLE, so one synced connection is enough. A connection is told apart by its
+// full synthetic identifier and its region, as the backend does; only the last three characters
+// of the identifier ever leave this module.
+interface DemoBanquePopulaireConnection {
+  id: number
+  identifier: string
+  region: string
+  syncedAt: string | null
+}
 let demoBanquePopulaireConnections: DemoBanquePopulaireConnection[] = []
 let demoBanquePopulaireNextId = 1
-let demoBanquePopulairePendingHint = '123'
+let demoBanquePopulairePending = { identifier: 'DEMO123', region: '' }
+const demoIdentifierHint = (identifier: string) => identifier.slice(-3)
 const demoBanquePopulaireStatus = () => {
   const rows = demoBanquePopulaireConnections
   if (rows.length === 0) return { ...demoCaisseEpargneStatus }
-  const syncedAt = rows.every(row => row.syncedAt !== null)
-    ? rows.map(row => row.syncedAt as string).sort().at(-1) ?? null
-    : null
+  const syncedAt = rows.flatMap(row => (row.syncedAt === null ? [] : [row.syncedAt])).sort().at(-1) ?? null
   if (syncedAt === null) return { ...demoCaisseEpargneStatus, isActive: true }
   return {
     ...demoCaisseEpargneStatus,
@@ -1931,7 +1938,7 @@ const demoBanquePopulaireSessions = () =>
   demoBanquePopulaireConnections.map(row => ({
     ...demoCaisseEpargneStatus,
     id: row.id,
-    identifierHint: row.hint,
+    identifierHint: demoIdentifierHint(row.identifier),
     isActive: true,
     ...(row.syncedAt === null
       ? {}
@@ -1940,10 +1947,12 @@ const demoBanquePopulaireSessions = () =>
 handlers.set(key('GET', '/banque-populaire/status'), () => demoBanquePopulaireStatus())
 handlers.set(key('GET', '/banque-populaire/sessions'), () => demoBanquePopulaireSessions())
 handlers.set(key('POST', '/banque-populaire/auth/initiate'), (config) => {
-  // An empty identifier reuses the remembered one: the demo then keeps the last hint.
-  const body = typeof config.data === 'string' ? (JSON.parse(config.data) as { customerId?: string }) : {}
+  // An empty identifier reuses the remembered one: the demo then keeps the last identifier.
+  const body = typeof config.data === 'string'
+    ? (JSON.parse(config.data) as { customerId?: string, region?: string })
+    : {}
   const identifier = (body.customerId ?? '').trim()
-  if (identifier !== '') demoBanquePopulairePendingHint = identifier.slice(-3)
+  if (identifier !== '') demoBanquePopulairePending = { identifier, region: body.region ?? '' }
   return {
     processId: 'demo',
     keypad: { images: Array.from({ length: 10 }, () => DEMO_PAD_PNG), columns: 5 },
@@ -1955,8 +1964,10 @@ handlers.set(key('POST', '/banque-populaire/auth/keypad'), () => ({
 }))
 handlers.set(key('POST', '/banque-populaire/auth/complete'), () => {
   demoBanquePopulaireConnections = [
-    ...demoBanquePopulaireConnections.filter(row => row.hint !== demoBanquePopulairePendingHint),
-    { id: demoBanquePopulaireNextId++, hint: demoBanquePopulairePendingHint, syncedAt: null },
+    ...demoBanquePopulaireConnections.filter(row =>
+      row.identifier !== demoBanquePopulairePending.identifier
+      || row.region !== demoBanquePopulairePending.region),
+    { id: demoBanquePopulaireNextId++, ...demoBanquePopulairePending, syncedAt: null },
   ]
   return { connected: true }
 })
