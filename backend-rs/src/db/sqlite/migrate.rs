@@ -70,6 +70,8 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
+const V29_ETRADE_SIDECAR_SESSION: &str = include_str!("migrations/V29__etrade_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -330,6 +332,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V28_POINTS_A_SOURCE_GAVE,
             checksum: sha256_checksum(V28_POINTS_A_SOURCE_GAVE),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "29",
+            description: "etrade sidecar session",
+            sql: V29_ETRADE_SIDECAR_SESSION,
+            checksum: sha256_checksum(V29_ETRADE_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }

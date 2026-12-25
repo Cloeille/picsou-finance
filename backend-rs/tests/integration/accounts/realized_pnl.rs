@@ -215,6 +215,26 @@ async fn same_day_rows_replay_in_insertion_order() {
 }
 
 #[tokio::test]
+async fn a_sale_without_a_price_is_omitted_instead_of_booked_as_a_loss() {
+    let (app, member, client) = setup().await;
+    let pea = account(&app, member, "PEA", "EUR").await;
+    trade(&app, pea, "2024-01-01", "BUY", ("AAPL", "10", "100"), None).await;
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, tx_type, ticker, name, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2024-06-01'::date, 'synthetic sale', 0, 'SELL', 'AAPL', 'AAPL', 10, NULL, now())",
+    )
+    .bind(pea)
+    .execute(&app.state.db)
+    .await
+    .expect("sale");
+
+    let body = pnl(&client, pea).await;
+    assert_eq!(body["realizedTotal"].as_f64(), Some(0.0));
+    assert_eq!(body["lots"].as_array().unwrap().len(), 0);
+    assert_eq!(body["byTicker"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn another_members_account_is_not_found() {
     let (app, _, client) = setup().await;
     let (_, carol) = app.create_member("carol", PASSWORD).await;

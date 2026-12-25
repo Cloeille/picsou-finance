@@ -1758,6 +1758,7 @@
       "amundi": "PEE, PEG, PERCO, PER held at Amundi",
       "natixis": "PEE, PERCO, PER held at Natixis Interépargne",
       "amex": "American Express credit card: balance and transactions",
+      "etrade": "E*TRADE stock plan: ESPP and DRIP holdings valued in euros",
       "corum": "CORUM SCPI and CORUM Life insurance: units, valuation and operations",
       "sofidy": "Sofidy SCPI units, at the withdrawal price",
       "premiereBrique": "La Première Brique crowdlending: loans, projects still raising money and wallet",
@@ -2952,6 +2953,37 @@
         "waiting": "Sign in using the American Express window that just opened…",
         "waitingHint": "Enter your credentials and complete two-step verification directly on American Express’s site. The window closes automatically once signed in.",
         "fetching": "Signed in — fetching your accounts…"
+      }
+    },
+    "etrade": {
+      "title": "E*TRADE stock plan",
+      "connect": "Connect",
+      "connecting": "Connecting…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "E*TRADE stock plan synced.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Syncs your E*TRADE stock plan holdings (ESPP and DRIP lots) valued in euros from live prices. Sign in through the remote browser; Picsou never stores your password.",
+      "errors": {
+        "tooManyAttempts": "Too many attempts. Please wait.",
+        "authAttemptExpired": "The sign-in attempt expired. Please reconnect.",
+        "sessionExpired": "The E*TRADE session expired. Please reconnect.",
+        "portfolioIncomplete": "The stock plan holds a product Picsou does not import yet. Your existing data was kept unchanged.",
+        "formatChanged": "The E*TRADE stock plan format changed. Your existing data was kept unchanged.",
+        "invalidData": "E*TRADE returned inconsistent stock-plan data. Your existing data was kept unchanged.",
+        "serverError": "Unable to reach E*TRADE. Please try again."
+      },
+      "webview": {
+        "remoteWaiting": "Sign in in the browser below.",
+        "hint": "Sign in directly on the official E*TRADE stock plan portal in a dedicated window. Picsou never sees your credentials.",
+        "connect": "Sign in to E*TRADE",
+        "reconnect": "Reconnect E*TRADE",
+        "waiting": "Sign in using the E*TRADE window that just opened…",
+        "waitingHint": "Enter your credentials and complete verification directly on E*TRADE's site. The window closes automatically once signed in.",
+        "fetching": "Signed in — fetching your stock plan…"
       }
     },
     "fortuneo": {

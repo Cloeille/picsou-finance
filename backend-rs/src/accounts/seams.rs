@@ -148,6 +148,7 @@ pub enum ConnectionKind {
     TradeRepublic,
     BourseDirect,
     Bourso,
+    Etrade,
     Fortuneo,
     Ibkr,
     Simplefin,

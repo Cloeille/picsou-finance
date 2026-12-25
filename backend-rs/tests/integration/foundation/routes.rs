@@ -69,6 +69,14 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     // The Linxea connector (#1134), written after the Java backend (status route lands with the
     // schema plumbing to satisfy the SidecarBank::ALL status invariant).
     ("GET", "/api/linxea/status"),
+    // The E*TRADE stock-plan connector, through a remote-browser sidecar.
+    ("POST", "/api/etrade/webview/start"),
+    ("GET", "/api/etrade/webview/status/{}"),
+    ("POST", "/api/etrade/webview/cancel/{}"),
+    ("GET", "/api/etrade/webview/view/{}"),
+    ("POST", "/api/etrade/sync"),
+    ("GET", "/api/etrade/status"),
+    ("DELETE", "/api/etrade/session"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

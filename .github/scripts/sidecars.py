@@ -91,11 +91,11 @@ def select(every, files):
 
 # Camoufox sidecars need a headful browser (Xvfb in Docker): not in the desktop app v1.
 DESKTOP_EXCLUDED_BASES = {"camoufox"}
-# amex-auth and revolut-auth are on the python base but need Firefox, Xvnc and POSIX process groups.
+# amex-auth, etrade-auth and revolut-auth are on the python base but need Firefox, Xvnc and POSIX process groups.
 # The desktop app serves AMEX and Revolut natively through its WebView bridge
-# (`webview_bank::PROVIDED_SERVICES`), so it never bundles or runs these sidecars, and the macOS and
-# Windows runs skip them.
-DESKTOP_EXCLUDED_SERVICES = {"amex-auth", "revolut-auth"}
+# (`webview_bank::PROVIDED_SERVICES`), and E*TRADE has no desktop login, so it never bundles or runs
+# these sidecars, and the macOS and Windows runs skip them.
+DESKTOP_EXCLUDED_SERVICES = {"amex-auth", "etrade-auth", "revolut-auth"}
 
 
 def desktop_served(sidecar):

@@ -215,6 +215,9 @@ pub enum SidecarBank {
     /// access is set up.
     Cmes,
     Corum,
+    /// E*TRADE stock plan: a remote-browser session (SMSESSION cookie only), holdings read from
+    /// the stock-plan JSON endpoints. No password or automatic relogin is stored.
+    Etrade,
     Fortuneo,
     /// Linxea (assurance vie and PER) asks for an e-mail code on a device it does not know; the
     /// session remembers the device for 30 days, so stored credentials can log in again unattended
@@ -250,6 +253,7 @@ impl SidecarBank {
         SidecarBank::Cic,
         SidecarBank::Cmes,
         SidecarBank::Corum,
+        SidecarBank::Etrade,
         SidecarBank::Fortuneo,
         SidecarBank::Linxea,
         SidecarBank::Natixis,
@@ -273,6 +277,7 @@ impl SidecarBank {
             Self::Cic => "cic",
             Self::Cmes => "cmes",
             Self::Corum => "corum",
+            Self::Etrade => "etrade",
             Self::Fortuneo => "fortuneo",
             Self::Linxea => "linxea",
             Self::Natixis => "natixis",
@@ -315,6 +320,7 @@ impl SidecarBank {
             | SidecarBank::Amundi
             | SidecarBank::BourseDirect
             | SidecarBank::Bourso
+            | SidecarBank::Etrade
             | SidecarBank::Fortuneo
             | SidecarBank::Sofidy => error == SessionExpired,
         }
@@ -342,6 +348,7 @@ impl SidecarBank {
             SidecarBank::Cic => "CIC",
             SidecarBank::Cmes => "CMES",
             SidecarBank::Corum => "CORUM",
+            SidecarBank::Etrade => "ETRADE",
             SidecarBank::Fortuneo => "FORTUNEO",
             SidecarBank::Linxea => "LINXEA",
             SidecarBank::Natixis => "NATIXIS",
@@ -367,6 +374,7 @@ impl SidecarBank {
             SidecarBank::Cic => "cic_",
             SidecarBank::Cmes => "cmes_",
             SidecarBank::Corum => "corum",
+            SidecarBank::Etrade => "etrade_",
             SidecarBank::Fortuneo => "ft_",
             SidecarBank::Linxea => "linxea_",
             SidecarBank::Natixis => "natixis_",
@@ -391,6 +399,7 @@ impl SidecarBank {
             SidecarBank::Cic => "CIC",
             SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
             SidecarBank::Corum => "CORUM",
+            SidecarBank::Etrade => "E*TRADE",
             SidecarBank::Fortuneo => "Fortuneo",
             SidecarBank::Linxea => "Linxea",
             SidecarBank::Natixis => "Natixis Interépargne",
@@ -415,6 +424,7 @@ impl SidecarBank {
             SidecarBank::Cic => "cic-auth",
             SidecarBank::Cmes => "cmes-auth",
             SidecarBank::Corum => "corum-auth",
+            SidecarBank::Etrade => "etrade-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
             SidecarBank::Linxea => "linxea-auth",
             SidecarBank::Natixis => "natixis-auth",
@@ -890,6 +900,21 @@ impl SidecarBank {
                 (InvalidData, "CORUM returned invalid portfolio data"),
                 (UpstreamUnavailable, "CORUM is temporarily unavailable"),
                 (InternalError, "CORUM is temporarily unavailable"),
+            ],
+            SidecarBank::Etrade => &[
+                (AuthAttemptExpired, "The E*TRADE sign-in attempt expired"),
+                (SessionExpired, "The E*TRADE session expired"),
+                (
+                    PortfolioIncomplete,
+                    "E*TRADE returned incomplete stock-plan holdings",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The E*TRADE stock-plan format changed",
+                ),
+                (InvalidData, "E*TRADE returned invalid stock-plan data"),
+                (UpstreamUnavailable, "E*TRADE is temporarily unavailable"),
+                (InternalError, "E*TRADE is temporarily unavailable"),
             ],
             SidecarBank::Fortuneo => &[
                 (InvalidCredentials, "Fortuneo rejected the credentials"),

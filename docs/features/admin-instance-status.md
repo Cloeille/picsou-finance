@@ -28,7 +28,7 @@ pop-up for both.
 }
 ```
 
-**Sidecar check.** The registry covers all seventeen authentication sidecars, including
+**Sidecar check.** The registry covers all nineteen authentication sidecars, including
 `cic-auth` (CIC online banking), separately from `cmes-auth` (employee savings),
 plus `banque-populaire-auth`, `lbp-auth` (La Banque Postale), `natixis-auth` (Natixis Interépargne)
 and `bnp-auth` (BNP Paribas and Hello bank!).
@@ -47,8 +47,8 @@ the check starts no counts and reports no sidecar issue.
   base images set `PICSOU_SIDECAR_BASE` (`services/base/Dockerfile`) and every base-built
   sidecar echoes it in `/health`. An image from before the base images answers
   `{"status":"ok"}` only, so it is caught.
-- amex-auth and revolut-auth report `sidecar-python`: both run a plain Firefox over VNC, with no
-  Camoufox. An image from before that switch reports `sidecar-camoufox` and is caught.
+- amex-auth, etrade-auth and revolut-auth report `sidecar-python`: all run a plain Firefox over
+  VNC, with no Camoufox. An image from before that switch reports `sidecar-camoufox` and is caught.
 
 **Update check.** `ReleaseCheckService` reads `tag_name` from
 `GET https://api.github.com/repos/Cloeille/picsou-finance/releases/latest` (5 s timeout) and
@@ -101,7 +101,7 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| Probe only sidecars with a session row | An install that never uses a bank may run without its sidecar; warning it forever is noise. | Probe all seventeen (false alarms on lean installs). |
+| Probe only sidecars with a session row | An install that never uses a bank may run without its sidecar; warning it forever is noise. | Probe all nineteen (false alarms on lean installs). |
 | Base reported by `/health` from an image `ENV` | The only signal that tells "new image" from "old container still running", without Docker socket access. | Reading the Docker API from the app (needs the socket, a privilege escalation). |
 | Backend calls GitHub, not the browser | The CSP keeps `connect-src 'self'`, and one cached call serves every admin. | Browser `fetch` to api.github.com (CSP change, one call per page load). |
 | Failure cached for 6 h too | An offline install would otherwise call GitHub on every admin page load. | Cache successes only. |
@@ -119,7 +119,7 @@ global error redirect: a 5xx on this optional check never sends the app to `/err
 
 ## Tests
 
-- `InstanceStatusServiceTest` — all seventeen registry targets, including CIC's, Banque Populaire's, LBP's, Natixis' and BNP's base, URL and
+- `InstanceStatusServiceTest` — all nineteen registry targets, including CIC's, Banque Populaire's, LBP's, Natixis' and BNP's base, URL and
   session-count supplier; classification against stub HTTP servers, not-in-use sidecars never probed;
   session counts run one at a time; a slow count stays within the deadline and neither reports
   its own sidecar nor marks an already counted one unreachable; a count still blocked on the

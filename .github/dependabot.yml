@@ -74,9 +74,21 @@ updates:
         update-types:
           - minor
           - patch
-  # amex-auth and revolut-auth pin the websocket package uvicorn needs for their VNC view; no other sidecar does.
+  # Remote-browser sidecars pin the websocket package uvicorn needs for their VNC view; no other sidecar does.
   - package-ecosystem: pip
     directory: /services/amex-auth
+    schedule:
+      interval: weekly
+    groups:
+      pip-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: pip
+    directory: /services/etrade-auth
     schedule:
       interval: weekly
     groups:

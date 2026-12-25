@@ -548,6 +548,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 | ConnectionKind::Lbp
                 | ConnectionKind::Natixis
                 | ConnectionKind::TradeRepublic
+                | ConnectionKind::Etrade
         )
     }
 
@@ -575,6 +576,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                     .session_write_lock_owned()
                     .await,
             ),
+            K::Etrade => RemovalLock::new(kind, connectors::etrade::write_lock_owned(&state).await),
             _ => RemovalLock::none(),
         }
     }
@@ -693,6 +695,22 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 delete_sidecar(&state, &mut *conn, SidecarBank::BourseDirect, member_id).await?
             }
             K::Bourso => delete_sidecar(&state, &mut *conn, SidecarBank::Bourso, member_id).await?,
+            K::Etrade => {
+                debug_assert!(lock.covers(K::Etrade));
+                let webviews = connectors::etrade::forget_member(&state, member_id);
+                let removed =
+                    delete_sidecar(&state, &mut *conn, SidecarBank::Etrade, member_id).await?;
+                let state = state.clone();
+                return Ok(RemovedConnection {
+                    removed,
+                    after_commit: Some(Box::new(move || {
+                        tokio::spawn(async move {
+                            connectors::etrade::cleanup_member_removed(&state, member_id, webviews)
+                                .await;
+                        });
+                    })),
+                });
+            }
             K::Fortuneo => {
                 delete_sidecar(&state, &mut *conn, SidecarBank::Fortuneo, member_id).await?
             }
@@ -779,6 +797,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
         K::Cic => Some(SidecarBank::Cic),
         K::Cmes => Some(SidecarBank::Cmes),
         K::Corum => Some(SidecarBank::Corum),
+        K::Etrade => Some(SidecarBank::Etrade),
         K::Fortuneo => Some(SidecarBank::Fortuneo),
         K::Linxea => Some(SidecarBank::Linxea),
         K::Natixis => Some(SidecarBank::Natixis),
@@ -1496,6 +1515,7 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Cic) => connectors::cic::resync_reporting(state, member_id).await,
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,
             Some(Bank::Corum) => connectors::corum::resync_reporting(state, member_id).await,
+            Some(Bank::Etrade) => connectors::etrade::resync_reporting(state, member_id).await,
             Some(Bank::Fortuneo) => connectors::fortuneo::resync_reporting(state, member_id).await,
             Some(Bank::Linxea) => connectors::linxea::resync_reporting(state, member_id).await,
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,

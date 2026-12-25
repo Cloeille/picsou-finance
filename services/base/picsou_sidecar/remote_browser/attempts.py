@@ -129,6 +129,9 @@ class Bank:
     # Called with the cookies each time `is_signed_in` holds (and at most every FETCH_RETRY_SECONDS after a Retry),
     # while Firefox is still open: proves the session, may read for minutes (the TTL waits for it).
     complete: Callable[[Attempt, list[dict[str, Any]]], Awaitable[Completion]]
+    # True when the profile must not outlive its attempt: a fresh profile every start, deleted on cancel,
+    # failure, expiry, close and after a completed login (never keeping a trusted-device cookie).
+    discard_profile: bool = False
 
 
 # (profile_dir, width, height, attempt_id) and, for an accessible display, `accessible=True`.
@@ -202,8 +205,17 @@ class Attempts:
                 # The member is signing in by hand: that attempt wins, the automatic one does not start.
                 raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
             for previous in live:
-                await self._end(previous, CANCELLED)
+                await self._end(previous, CANCELLED, cleanup_profile=False)
             await self._settle(profile_key)
+            if self.bank.discard_profile:
+                try:
+                    self._delete_profile_dir(profile_key)
+                except (OSError, ValueError) as exc:
+                    self.log.warning(
+                        "%s profile cleanup failed error_type=%s",
+                        self.bank.label, type(exc).__name__,
+                    )
+                    raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE") from exc
             # A display still stopping holds its memory: it counts until its processes are gone.
             if sum(1 for a in self.items.values() if a.occupies_slot) >= MAX_LIVE_ATTEMPTS:
                 raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
@@ -223,7 +235,10 @@ class Attempts:
         self.log.info("%s remote %s started attempt=%s", self.bank.label, kind, attempt.process_id[:8])
         return attempt
 
-    async def _end(self, attempt: Attempt, status: str, error_code: str | None = None) -> None:
+    async def _end(
+        self, attempt: Attempt, status: str, error_code: str | None = None, *,
+        cleanup_profile: bool = True,
+    ) -> None:
         """Marks the attempt over, then stops its processes. The status is set first: nothing reads a dying display as live."""
         if not attempt.live:
             return
@@ -238,6 +253,8 @@ class Attempts:
             if attempt.stopping is None:
                 attempt.stopping = asyncio.ensure_future(attempt.display.stop())
             await asyncio.shield(attempt.stopping)
+        if cleanup_profile and self.bank.discard_profile:
+            await self._discard_profile(attempt.profile_key)
         self.log.info("%s remote login ended attempt=%s status=%s", self.bank.label, attempt.process_id[:8], status)
 
     async def cancel(self, process_id: str) -> bool:
@@ -262,6 +279,30 @@ class Attempts:
             body["errorCode"] = attempt.error_code
         return body
 
+    def _delete_profile_dir(self, profile_key: str) -> None:
+        try:
+            shutil.rmtree(self.profile_dir(profile_key))
+        except FileNotFoundError:
+            pass
+
+    async def _discard_profile(self, profile_key: str, *, permit: Attempt | None = None) -> None:
+        """Deletes the profile under its lock unless another attempt still occupies it."""
+        # `_start_lock` too: a start in flight would otherwise launch a Firefox into the directory being removed.
+        async with self._start_lock, self._profile_lock(profile_key):
+            await self._settle(profile_key)
+            if any(
+                a is not permit and a.profile_key == profile_key and a.occupies_slot
+                for a in self.items.values()
+            ):
+                return
+            try:
+                self._delete_profile_dir(profile_key)
+            except (OSError, ValueError) as exc:
+                self.log.warning(
+                    "%s profile cleanup failed error_type=%s",
+                    self.bank.label, type(exc).__name__,
+                )
+
     async def forget(self, profile_key: str) -> None:
         """Ends the profile's attempt, waits for its Firefox to be gone, then deletes the directory.
 
@@ -272,7 +313,7 @@ class Attempts:
         # `_start_lock` too: a start in flight would otherwise launch a Firefox into the directory being removed.
         async with self._start_lock, self._profile_lock(profile_key):
             for attempt in self._live_for(profile_key):
-                await self._end(attempt, CANCELLED)
+                await self._end(attempt, CANCELLED, cleanup_profile=False)
             await self._settle(profile_key)
             try:
                 shutil.rmtree(path)
@@ -423,6 +464,8 @@ class Attempts:
         if attempt.stopping is None:
             attempt.stopping = asyncio.ensure_future(attempt.display.stop())
         await asyncio.shield(attempt.stopping)
+        if attempt.live and self.bank.discard_profile:
+            await self._discard_profile(attempt.profile_key, permit=attempt)
         if attempt.live:
             attempt.result = outcome.result
             attempt.status = DONE

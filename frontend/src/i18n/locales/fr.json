@@ -1758,6 +1758,7 @@
       "amundi": "Synchronisez vos plans d'épargne salariale (PEE, PEG, PERCO et PER) chez Amundi.",
       "natixis": "Synchronisez vos plans d'épargne salariale (PEE, PERCO et PER) chez Natixis Interépargne.",
       "amex": "Suivez le solde et les opérations de votre carte American Express.",
+      "etrade": "Plan d'épargne salariale E*TRADE: titres ESPP et DRIP valorisés en euros",
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
       "premiereBrique": "Crowdfunding immobilier La Première Brique : prêts, projets en collecte et porte-monnaie",
@@ -2952,6 +2953,37 @@
         "waiting": "Connectez-vous dans la fenêtre American Express qui vient de s’ouvrir…",
         "waitingHint": "Saisissez vos identifiants et validez la vérification en deux étapes directement sur le site American Express. La fenêtre se fermera automatiquement une fois la connexion établie.",
         "fetching": "Connexion réussie, récupération de vos comptes…"
+      }
+    },
+    "etrade": {
+      "title": "Plan d'épargne salariale E*TRADE",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation en cours…",
+      "syncSuccess": "Plan d'épargne salariale E*TRADE synchronisé.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Synchronise vos titres du plan d'épargne salariale E*TRADE (lots ESPP et DRIP), valorisés en euros avec les cours en direct. La connexion se fait dans le navigateur distant; Picsou ne conserve jamais votre mot de passe.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
+        "authAttemptExpired": "La tentative de connexion a expiré. Veuillez vous reconnecter.",
+        "sessionExpired": "La session E*TRADE a expiré. Veuillez vous reconnecter.",
+        "portfolioIncomplete": "Le plan contient un produit que Picsou n'importe pas encore. Vos données existantes ont été conservées.",
+        "formatChanged": "Le format du plan d'épargne salariale E*TRADE a changé. Vos données existantes ont été conservées.",
+        "invalidData": "E*TRADE a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre E*TRADE. Veuillez réessayer."
+      },
+      "webview": {
+        "remoteWaiting": "Connectez-vous dans le navigateur ci-dessous.",
+        "hint": "Connectez-vous directement sur le portail officiel du plan d'épargne salariale E*TRADE dans une fenêtre dédiée. Picsou ne voit jamais vos identifiants.",
+        "connect": "Se connecter à E*TRADE",
+        "reconnect": "Reconnecter E*TRADE",
+        "waiting": "Connectez-vous dans la fenêtre E*TRADE qui vient de s'ouvrir…",
+        "waitingHint": "Saisissez vos identifiants et validez le contrôle directement sur le site E*TRADE. La fenêtre se ferme automatiquement une fois connecté.",
+        "fetching": "Connecté: récupération de votre plan…"
       }
     },
     "fortuneo": {

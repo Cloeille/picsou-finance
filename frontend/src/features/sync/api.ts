@@ -66,6 +66,10 @@ import type {
   AmexWebviewStartResponse,
   AmexWebviewStatusResponse,
   AmexWebviewCancelResponse,
+  EtradeSessionStatus,
+  EtradeWebviewStartResponse,
+  EtradeWebviewStatusResponse,
+  EtradeWebviewCancelResponse,
   FortuneoSessionStatus,
   FortuneoAuthInitResponse,
   CorumSessionStatus,
@@ -608,6 +612,36 @@ export const amexApi = {
   cancelWebview: (processId: string) =>
     api
       .post<AmexWebviewCancelResponse>(`/amex/webview/cancel/${encodeURIComponent(processId)}`)
+      .then(r => r.data),
+}
+
+// --- E*TRADE stock plan ---
+
+export const etradeApi = {
+  sync: () => api.post<EtradeSessionStatus>('/etrade/sync').then(r => r.data),
+
+  getStatus: () =>
+    api
+      .get<EtradeSessionStatus>('/etrade/status', {
+        skipGlobalErrorRedirect: true,
+      })
+      .then(r => r.data),
+
+  clearSession: () => api.delete('/etrade/session'),
+
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<EtradeWebviewStartResponse>('/etrade/webview/start', { viewport }).then(r => r.data),
+
+  getWebviewStatus: (processId: string) =>
+    api
+      .get<EtradeWebviewStatusResponse>(`/etrade/webview/status/${encodeURIComponent(processId)}`, {
+        skipGlobalErrorRedirect: true,
+      })
+      .then(r => r.data),
+
+  cancelWebview: (processId: string) =>
+    api
+      .post<EtradeWebviewCancelResponse>(`/etrade/webview/cancel/${encodeURIComponent(processId)}`)
       .then(r => r.data),
 }
 

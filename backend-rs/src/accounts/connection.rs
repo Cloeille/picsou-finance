@@ -80,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 18] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -89,6 +89,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 17] = [
     ("tr_", ConnectionKind::TradeRepublic),
     ("bd_", ConnectionKind::BourseDirect),
     ("bourso_", ConnectionKind::Bourso),
+    ("etrade_", ConnectionKind::Etrade),
     ("ft_", ConnectionKind::Fortuneo),
     ("ibkr_", ConnectionKind::Ibkr),
     ("sfin_", ConnectionKind::Simplefin),
@@ -223,6 +224,7 @@ async fn label(
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
         K::Bourso => "BoursoBank".to_owned(),
+        K::Etrade => "E*TRADE".to_owned(),
         K::Fortuneo => "Fortuneo".to_owned(),
         K::Degiro => "DEGIRO".to_owned(),
         K::Corum => "CORUM".to_owned(),

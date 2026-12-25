@@ -263,7 +263,7 @@ class ReviewRegressionsTest(unittest.TestCase):
 
     def test_camoufox_sidecars_enable_share_process_namespace(self):
         resources = self.resources()
-        for sidecar in ("revolut-auth", "amex-auth", "bnp-auth", "bricks-auth", "premiere-brique-auth"):
+        for sidecar in ("revolut-auth", "amex-auth", "etrade-auth", "bnp-auth", "bricks-auth", "premiere-brique-auth"):
             with self.subTest(sidecar=sidecar):
                 deployment = next(
                     r for r in resources
@@ -304,15 +304,17 @@ class ReviewRegressionsTest(unittest.TestCase):
         self.assertEqual(mounts["data"], "/data")
         self.assertEqual({v["name"] for v in spec["volumes"]}, {"data", "dev-shm"})
 
-        revolut = next(
-            r for r in self.resources()
-            if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-revolut-auth"
-        )["spec"]["template"]["spec"]
-        shm = next(v for v in revolut["volumes"] if v["name"] == "dev-shm")
-        self.assertEqual(shm["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
-        self.assertEqual(
-            {m["name"]: m["mountPath"] for m in revolut["containers"][0]["volumeMounts"]}["dev-shm"], "/dev/shm"
-        )
+        for name in ("picsou-revolut-auth", "picsou-etrade-auth"):
+            with self.subTest(sidecar=name):
+                deployment = next(
+                    r for r in self.resources()
+                    if r["kind"] == "Deployment" and r["metadata"]["name"] == name
+                )["spec"]["template"]["spec"]
+                shm = next(v for v in deployment["volumes"] if v["name"] == "dev-shm")
+                self.assertEqual(shm["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
+                self.assertEqual(
+                    {m["name"]: m["mountPath"] for m in deployment["containers"][0]["volumeMounts"]}["dev-shm"], "/dev/shm"
+                )
 
         for sidecar in ("fortuneo-auth",):
             with self.subTest(sidecar=sidecar):

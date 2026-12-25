@@ -434,6 +434,16 @@ sidecars:
       accessModes:
         - ReadWriteOnce
       size: 1Gi
+  etrade-auth:
+    enabled: true
+    urlEnv: ETRADE_AUTH_URL
+    port: 8001
+    # Compose runs this one with `init: true` so orphaned browser processes are
+    # reaped. Sharing the process namespace makes the pause container PID 1.
+    shareProcessNamespace: true
+    # Firefox crashes on the 64 MB /dev/shm default; Compose sets shm_size: 512m.
+    shm:
+      sizeLimit: 512Mi
   degiro-auth:
     enabled: true
     urlEnv: DEGIRO_AUTH_URL
@@ -516,7 +526,8 @@ externalDatabase:
 #
 # Mirrors the Compose isolation: only the app may reach the sidecars and the
 # database. Sidecars keep unrestricted egress, they talk to the providers,
-# except amex-auth and revolut-auth (see amexEgress, revolutEgress).
+# except the remote-browser sidecars amex-auth, revolut-auth and etrade-auth
+# (see amexEgress, revolutEgress, etradeEgress).
 networkPolicy:
   enabled: true
   # amex-auth runs a Firefox a card member drives: it gets DNS and public HTTPS
@@ -530,6 +541,11 @@ networkPolicy:
     extraBlockedCidrs: []
   # revolut-auth runs a Firefox a member drives too: same policy as amexEgress.
   revolutEgress:
+    enabled: true
+    dnsNamespace: kube-system
+    extraBlockedCidrs: []
+  # etrade-auth runs a Firefox a member drives too: same policy as amexEgress.
+  etradeEgress:
     enabled: true
     dnsNamespace: kube-system
     extraBlockedCidrs: []

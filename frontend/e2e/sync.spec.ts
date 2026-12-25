@@ -30,6 +30,7 @@ test.describe('Connections page', () => {
       'Amundi',
       'Crédit Mutuel / CIC Épargne Salariale',
       'Natixis Interépargne',
+      "Plan d'épargne salariale E*TRADE",
       'CIC / Crédit Mutuel (livrets)',
       'Fortuneo',
       'American Express',

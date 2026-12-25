@@ -25,6 +25,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::Bourso.source(),
     SidecarBank::BourseDirect.source(),
     SidecarBank::Amundi.source(),
+    SidecarBank::Etrade.source(),
     SidecarBank::Fortuneo.source(),
     SidecarBank::Amex.source(),
     "ibkr",

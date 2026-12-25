@@ -245,7 +245,10 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         for services in (pg_services, sqlite_services):
             self.assertEqual(services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
         self.assertNotIn("depends_on", sqlite_services["app"])
-        self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net", "revolut-auth-net"})
+        self.assertEqual(
+            set(sqlite_services["app"]["networks"]),
+            {"default", "amex-auth-net", "revolut-auth-net", "etrade-auth-net"},
+        )
 
         for name in expected_browser_sidecars:
             with self.subTest(sidecar=name):
@@ -266,31 +269,35 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("revolut_profiles", sqlite_doc["volumes"])
         self.assertIn("amex-profiles", sqlite_doc["volumes"])
-        # Only the AMEX and Revolut pairs: the other sidecars share `default`, unlike docker-compose.yml.
+        # Only the remote-browser pairs: the other sidecars share `default`, unlike docker-compose.yml.
         self.assertEqual(
             set(sqlite_doc["networks"]),
-            {"amex-auth-net", "amex-egress", "revolut-auth-net", "revolut-egress"},
+            {
+                "amex-auth-net", "amex-egress",
+                "revolut-auth-net", "revolut-egress",
+                "etrade-auth-net", "etrade-egress",
+            },
         )
         self.assertEqual(
             sqlite_doc["networks"],
-            {k: v for k, v in _load(DOCKER_COMPOSE)["networks"].items() if k.startswith(("amex-", "revolut-"))},
+            {k: v for k, v in _load(DOCKER_COMPOSE)["networks"].items() if k.startswith(("amex-", "revolut-", "etrade-"))},
         )
         for compose_doc in (_load(DOCKER_COMPOSE), sqlite_doc):
-            self.assertEqual(compose_doc["networks"]["revolut-auth-net"], {"driver": "bridge", "internal": True})
-            self.assertEqual(compose_doc["networks"]["revolut-egress"], {"driver": "bridge"})
-            self.assertEqual(compose_doc["services"]["revolut-auth"]["networks"], ["revolut-auth-net", "revolut-egress"])
-            self.assertIn("revolut-auth-net", compose_doc["services"]["app"]["networks"])
+            for bank in ("revolut", "etrade"):
+                self.assertEqual(compose_doc["networks"][f"{bank}-auth-net"], {"driver": "bridge", "internal": True})
+                self.assertEqual(compose_doc["networks"][f"{bank}-egress"], {"driver": "bridge"})
+                self.assertEqual(compose_doc["services"][f"{bank}-auth"]["networks"], [f"{bank}-auth-net", f"{bank}-egress"])
+                self.assertIn(f"{bank}-auth-net", compose_doc["services"]["app"]["networks"])
 
     def test_sqlite_compose_app_joins_only_default_and_the_private_sidecar_networks(self):
         # An override attaching `app` to an external reverse-proxy network (e.g. Traefik's `proxy`)
         # merges with the `networks:` declared here, so `app` must not sit on any other internal
-        # networks than the ones amex-auth and revolut-auth need (docs/features/docker-deployment.md),
-        # or the proxy
-        # may pick one it cannot see and answer 502/504.
+        # networks than the ones the remote-browser sidecars need (docs/features/docker-deployment.md),
+        # or the proxy may pick one it cannot see and answer 502/504.
         sqlite_doc = _load(SQLITE_COMPOSE)
         self.assertEqual(
             set(sqlite_doc["services"]["app"]["networks"]),
-            {"default", "amex-auth-net", "revolut-auth-net"},
+            {"default", "amex-auth-net", "revolut-auth-net", "etrade-auth-net"},
         )
 
     def test_every_compose_sidecar_has_a_url_in_both_profiles(self):
@@ -1673,8 +1680,8 @@ class SharedSidecarBaseTest(unittest.TestCase):
                 self.assertIsNotNone(_sidecar_base(service))
                 self.assertRegex(text, r"(?m)^FROM \$\{SIDECAR_BASE\}$")
                 self.assertNotIn("playwright install", text)
-                if service in {"amex-auth", "revolut-auth"}:
-                    # The two sidecars with their own pin: uvicorn needs `websockets` for the
+                if service in {"amex-auth", "etrade-auth", "revolut-auth"}:
+                    # The remote-browser sidecars with their own pin: uvicorn needs `websockets` for the
                     # VNC view, and the shared base ships none (docs/decisions/2026-11-26-amex-remote-browser-login.md).
                     self.assertIn("pip install --no-cache-dir -r /tmp/requirements.txt", text)
                     self.assertRegex((ROOT / "services" / service / "requirements.txt").read_text(encoding="utf-8"),
@@ -1810,7 +1817,7 @@ class DesktopManifestTest(unittest.TestCase):
                          [(s["service"], s["base"]) for s in _inventory()])
         for sidecar in manifest["sidecars"]:
             with self.subTest(sidecar=sidecar["service"]):
-                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] not in {"amex-auth", "revolut-auth"})
+                self.assertEqual(sidecar["desktop"], sidecar["base"] != "camoufox" and sidecar["service"] not in {"amex-auth", "etrade-auth", "revolut-auth"})
 
     def test_a_moved_pin_fails_loudly_instead_of_shipping_a_stale_version(self):
         good = {

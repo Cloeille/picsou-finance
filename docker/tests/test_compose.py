@@ -109,9 +109,9 @@ class ComposeDatabaseIsolationTest(unittest.TestCase):
 
 
 class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
-    """amex-auth and revolut-auth run member-driven browsers: each API stays on a network shared with the app only."""
+    """amex-auth, revolut-auth and etrade-auth run member-driven browsers: each API stays on a network shared with the app only."""
 
-    REMOTE_BROWSERS = ("amex", "revolut")
+    REMOTE_BROWSERS = ("amex", "revolut", "etrade")
 
     def _networks_of(self, service, compose_file):
         match = re.search(r"(?ms)^    networks:\n(.*?)(?=^    [a-z][a-z0-9_-]*:|\Z)", service_block(service, compose_file))
@@ -141,7 +141,8 @@ class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
     def test_remote_browser_sidecars_get_more_shared_memory_than_the_docker_default(self):
         # Firefox crashes on the 64 MB /dev/shm default.
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
-            for name in ("amex-auth", "revolut-auth"):
+            for bank in self.REMOTE_BROWSERS:
+                name = f"{bank}-auth"
                 with self.subTest(compose_file=compose_file.name, service=name):
                     block = service_block(name, compose_file)
                     self.assertRegex(block, r"(?m)^    shm_size: 512m$")
@@ -150,7 +151,7 @@ class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
     def test_no_other_sidecar_joins_the_remote_browser_networks(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
             for name in service_names(compose_file):
-                if name in {"app", "amex-auth", "revolut-auth"}:
+                if name in {"app", "amex-auth", "revolut-auth", "etrade-auth"}:
                     continue
                 with self.subTest(compose_file=compose_file.name, service=name):
                     block = service_block(name, compose_file).replace("amex-profiles", "").replace("revolut_profiles", "")
@@ -159,10 +160,13 @@ class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
 
     def test_each_remote_browser_only_joins_its_own_networks(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
-            for bank, other in (("amex", "revolut"), ("revolut", "amex")):
-                with self.subTest(compose_file=compose_file.name, bank=bank):
-                    for network in self._networks_of(f"{bank}-auth", compose_file):
-                        self.assertNotIn(other, network)
+            for bank in self.REMOTE_BROWSERS:
+                for other in self.REMOTE_BROWSERS:
+                    if other == bank:
+                        continue
+                    with self.subTest(compose_file=compose_file.name, bank=bank, other=other):
+                        for network in self._networks_of(f"{bank}-auth", compose_file):
+                            self.assertNotIn(other, network)
 
 
 class ComposeDatabaseHealthcheckTest(unittest.TestCase):
@@ -216,8 +220,8 @@ class ComposeHardeningTest(unittest.TestCase):
                 self.assertGreaterEqual(len(sidecars), 11)
                 for name in sidecars:
                     block = service_block(name, compose_file)
-                    # amex-auth and revolut-auth are on the python base but run a whole Firefox and Xvnc.
-                    browserless = "SIDECAR_BASE: sidecar-python" in block and name not in {"amex-auth", "revolut-auth"}
+                    # Remote-browser sidecars are on the python base but run a whole Firefox and Xvnc.
+                    browserless = "SIDECAR_BASE: sidecar-python" in block and name not in {"amex-auth", "revolut-auth", "etrade-auth"}
                     # Camoufox alone was measured between 1.2 and 1.8 GiB (#1254).
                     camoufox = "SIDECAR_BASE: sidecar-camoufox" in block
                     expected_mem = "256m" if browserless else "2g" if camoufox else "1g"

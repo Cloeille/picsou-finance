@@ -547,6 +547,20 @@ class LifecycleTest(AttemptTestCase):
         await self.attempts.close_all()
         self.assertEqual([d.stopped for d in self.launcher.displays], [1])
 
+    async def test_a_bank_that_discards_profiles_deletes_them_on_cancel_and_finish(self):
+        self.attempts.bank = dataclasses.replace(self.attempts.bank, discard_profile=True)
+        attempt = await self.attempts.start("member-1", 412, 860)
+        profile = self.attempts.profile_dir("member-1")
+        os.makedirs(profile)
+        await self.attempts.cancel(attempt.process_id)
+        self.assertFalse(os.path.exists(profile))
+
+        self.fake_bank.outcomes = [Done({"token": "t"})]
+        attempt = await self.attempts.start("member-1", 412, 860)
+        write_bank_cookie(profile)
+        await self.until(attempt.process_id, {"DONE"})
+        self.assertFalse(os.path.exists(profile))
+
 
 class SlowStopDisplay(FakeDisplay):
     """A display whose stop takes as long as the test lets it: Firefox flushing its profile."""
