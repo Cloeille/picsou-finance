@@ -69,6 +69,7 @@ class FakeSite:
         self.situation = SITUATION_PAGE
         self.dashboard = DASHBOARD_PAGE
         self.expire_before_savings = False
+        self.legacy_space = False
         self.refused_login: httpx.Response | None = None
         self.login_notice = ""
 
@@ -129,27 +130,36 @@ class FakeSite:
             return self.redirect(HOME_PATH, "IdSes=live; Path=/")
         if not logged:
             return self.redirect(main.LOGIN_PATH)
+        legacy_dashboard = f"{main.LEGACY_SAVER_SPACE}/tableau-de-bord/index.html"
+        if self.legacy_space and path.startswith(main.SAVER_SPACE):
+            return self.redirect(legacy_dashboard)
+        if self.legacy_space and path == legacy_dashboard:
+            return httpx.Response(200, text='<a class="ei_tpl_ident_logout">Déconnexion</a>')
+        space, situation_path, form_action = main.SAVER_SPACE, main.SITUATION_PATH, main.SITUATION_PATH
+        if self.legacy_space:
+            # A relative action only reaches the fund when resolved against the page served.
+            space, situation_path, form_action = main.LEGACY_SAVER_SPACE, main.LEGACY_SITUATION_PATH, "index.html"
         if path == HOME_PATH:
             return self.redirect(main.DASHBOARD_PATH)
         if path == main.DASHBOARD_PATH:
             if isinstance(self.dashboard, int):
                 return httpx.Response(self.dashboard, text="")
             return httpx.Response(200, text=self.dashboard)
-        if path == main.SITUATION_PATH and request.method == "GET":
-            return httpx.Response(200, text=self.situation)
-        if path == main.SITUATION_PATH:
+        if path == situation_path and request.method == "GET":
+            return httpx.Response(200, text=self.situation.replace(main.SITUATION_PATH, form_action))
+        if path == situation_path:
             fields = parse_qs(request.content.decode(), keep_blank_values=True)
             self.fund_fields = fields
             assert fields["$CPT"] == ["opaque-page-state"], "page state must be replayed"
             index = next(
                 int(name.rsplit(":", 1)[1]) for name in fields if name.startswith("_FID_GoFundSummary")
             )
-            return self.redirect(f"{main.SAVER_SPACE}/supports/synthese-du-support.html?k_fundIndex={index}")
+            return self.redirect(f"{space}/supports/synthese-du-support.html?k_fundIndex={index}")
         if path.endswith("synthese-du-support.html"):
             index = int(request.url.params["k_fundIndex"])
             if request.url.params.get("_fid") == "GoMyAsset":
-                return self.redirect(f"{main.SAVER_SPACE}/supports/epargne-sur-le-support.html?k_fundIndex={index}")
-            return httpx.Response(200, text=fund_summary_page(index, code=f"16{index}"))
+                return self.redirect(f"{space}/supports/epargne-sur-le-support.html?k_fundIndex={index}")
+            return httpx.Response(200, text=fund_summary_page(index, code=f"16{index}").replace(main.SAVER_SPACE, space))
         if path.endswith("epargne-sur-le-support.html"):
             if self.expire_before_savings:
                 return self.redirect(main.LOGIN_PATH)
@@ -653,6 +663,18 @@ class FlowTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self.site.fund_fields["_FID_GoFundSummary_selectedFundIndex:1"], ["Voir le support"])
+
+    def test_a_saver_still_on_the_legacy_space_gets_the_plans(self):
+        session = self.confirm()
+        self.site.legacy_space = True
+
+        response = self.client.post("/positions", json={"sessionState": session}, headers=HEADERS)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        [plan] = response.json()
+        self.assertEqual(len(plan["positions"]), 2)
+        self.assertEqual(plan["externalId"], main.plan_external_id(plan["name"]))
+        self.assertIsNone(plan["employer"])
 
     def test_a_session_that_ends_before_the_savings_tab_reads_as_session_expired(self):
         session = self.confirm()

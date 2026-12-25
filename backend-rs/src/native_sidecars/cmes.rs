@@ -33,6 +33,11 @@ pub const SAVER_SPACE: &str = "/fr/epargnants/espace-client/epargne-salariale";
 pub const SITUATION_PATH: &str = "/fr/epargnants/espace-client/epargne-salariale/mon-epargne/situation-financiere-detaillee/index.html";
 pub const DASHBOARD_PATH: &str =
     "/fr/epargnants/espace-client/epargne-salariale/tableau-de-bord/index.html";
+/// The space some savers are still served: the site answers `SITUATION_PATH` with a
+/// redirect to this space's dashboard, which lists no plan.
+pub const LEGACY_SAVER_SPACE: &str = "/epargne-salariale/fr/epargnants";
+pub const LEGACY_SITUATION_PATH: &str =
+    "/epargne-salariale/fr/epargnants/mon-epargne/situation-financiere-detaillee/index.html";
 pub const MY_SAVINGS_PATH_MARKER: &str = "epargne-sur-le-support";
 
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
@@ -88,10 +93,19 @@ impl NativeCmes {
     async fn fetch_situation(
         &self,
         client: &reqwest::Client,
-    ) -> Result<String, NativeSidecarError> {
-        self.euro
-            .fetch_page(client, SITUATION_PATH, "Situation")
-            .await
+    ) -> Result<HttpPage, NativeSidecarError> {
+        let page = self
+            .euro
+            .fetch_http_page(client, SITUATION_PATH, "Situation")
+            .await?;
+        let path = page.url.path();
+        if path.starts_with(LEGACY_SAVER_SPACE) && path != LEGACY_SITUATION_PATH {
+            return self
+                .euro
+                .fetch_http_page(client, LEGACY_SITUATION_PATH, "Situation")
+                .await;
+        }
+        Ok(page)
     }
 
     fn require_session(&self, page: HttpPage) -> Result<HttpPage, NativeSidecarError> {
@@ -114,7 +128,7 @@ impl NativeCmes {
         fund: &SituationFund,
     ) -> Result<PositionPayload, NativeSidecarError> {
         let page = self.fetch_situation(client).await?;
-        let Some(form) = find_form_by_button(&page, &fund.button) else {
+        let Some(form) = find_form_by_button(&page.text, &fund.button) else {
             return Err(
                 UpstreamError::new(FORMAT_CHANGED, "No form holds the fund button")
                     .into_sidecar_error(),
@@ -124,17 +138,14 @@ impl NativeCmes {
         if let Some(btn_val) = form.buttons.get(&fund.button) {
             fields.insert(fund.button.clone(), btn_val.clone());
         }
-        let situation_url = self.euro.base_url().join(SITUATION_PATH).map_err(|_| {
-            NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
-        })?;
         let action = if form.action.is_empty() {
-            SITUATION_PATH
+            page.url.path()
         } else {
             &form.action
         };
         let target = self
             .euro
-            .same_origin(&situation_url, action)
+            .same_origin(&page.url, action)
             .map_err(UpstreamError::into_sidecar_error)?;
         let resp = self.euro.post_form(client, target, &fields, None).await?;
         let summary = self.require_session(self.euro.follow(client, resp).await?)?;
@@ -197,7 +208,7 @@ impl NativeCmes {
             Err(e) => return Err(e),
         };
         let page = self.fetch_situation(client).await?;
-        let plans = parse_situation(&page).map_err(|e| e.into_sidecar_error())?;
+        let plans = parse_situation(&page.text).map_err(|e| e.into_sidecar_error())?;
 
         let external_ids: Vec<String> = plans.iter().map(|p| plan_external_id(&p.name)).collect();
         let unique: HashSet<&str> = external_ids.iter().map(String::as_str).collect();

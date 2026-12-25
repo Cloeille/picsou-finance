@@ -1334,8 +1334,14 @@ async fn write_import(
         account.current_balance =
             manual_ledger::compute_manual_ledger_balance(&mut *conn, account, prices, today)
                 .await?;
-        manual_ledger::reconstruct_snapshots_from_db(&mut *conn, account, prices, today, now)
-            .await?;
+        manual_ledger::reconstruct_snapshots_from_db(
+            &mut *conn,
+            account,
+            prices,
+            now,
+            state.clock.zone(),
+        )
+        .await?;
         accounts::update(&mut *conn, account, now).await?;
     }
     Ok(counts)

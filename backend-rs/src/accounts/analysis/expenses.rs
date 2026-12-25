@@ -17,7 +17,7 @@ use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{
     Account, AccountType, TRANSACTION_COLUMNS, Transaction, TransactionType,
 };
-use crate::ledger::prices::PriceRead;
+use crate::ledger::prices::{PriceRead, prefetch_rates};
 use crate::ledger::sync_values::java_is_blank;
 
 const WINDOW_MONTHS: u32 = 6;
@@ -112,6 +112,20 @@ pub async fn estimate(
     let mut consumed: HashSet<i64> = HashSet::new();
     let mut monthly: HashMap<(i32, u32), Decimal> = HashMap::new();
     let mut excluded = 0;
+    prefetch_rates(
+        prices,
+        today,
+        all.iter()
+            .filter(|t| {
+                t.amount < Decimal::ZERO
+                    && !t.budget_neutral
+                    && by_id
+                        .get(&t.account_id)
+                        .is_some_and(|a| !a.hidden && a.account_type == AccountType::Checking)
+            })
+            .map(|t| t.native_currency.as_str()),
+    )
+    .await;
     for t in &all {
         let Some(account) = by_id.get(&t.account_id) else {
             continue;
