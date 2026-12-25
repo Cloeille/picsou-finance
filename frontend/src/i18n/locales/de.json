@@ -3974,6 +3974,7 @@
       "accruedHint": "Seit der letzten fälligen Rate (oder dem Darlehensbeginn) bis heute. Nicht im Kontowert enthalten.",
       "markPaid": "Vorzeitig bezahlt",
       "markUnpaid": "Vorzeitige Zahlung aufheben",
+      "undo": "Aufheben",
       "deleteTitle": "Dieses Darlehen löschen?",
       "deleteConfirm": "„{{name}}“ und sein Tilgungsplan werden gelöscht.",
       "repaymentHint": "Endfällig: alles am Ende. Monatlich: Tilgung und Zinsen jeden Monat. Monatliche Zinsen: Zinsen jeden Monat, Tilgung am Ende."

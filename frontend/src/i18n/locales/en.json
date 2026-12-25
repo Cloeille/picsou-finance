@@ -4432,6 +4432,7 @@
       "accruedHint": "Since the last instalment that fell due (or the loan’s start), to date. Not counted in the account value.",
       "markPaid": "Paid early",
       "markUnpaid": "Undo early payment",
+      "undo": "Undo",
       "deleteTitle": "Delete this loan?",
       "deleteConfirm": "“{{name}}” and its schedule will be deleted.",
       "repaymentHint": "At maturity: everything at the end. Monthly: capital and interest each month. Monthly interest: interest each month, capital at the end."

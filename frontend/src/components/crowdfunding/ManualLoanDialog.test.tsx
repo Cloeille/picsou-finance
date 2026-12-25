@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { CrowdfundingLoanDetail } from '@/types/api'
+import { chooseSelectorOption } from '@/test/astryx-selector'
 import { ManualLoanDialog } from './ManualLoanDialog'
 
 beforeAll(() => {
@@ -63,5 +64,19 @@ describe('ManualLoanDialog', () => {
 
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ repayment: 'MONTHLY_INTEREST' }))
+  })
+
+  it('sends the repayment chosen in a list, whose labels a phone shows whole', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<ManualLoanDialog open onOpenChange={() => {}} initial={LOAN} onSubmit={onSubmit} />)
+
+    await chooseSelectorOption(
+      () => screen.getByRole('combobox', { name: /crowdfunding\.manual\.fields\.repayment/ }),
+      'crowdfunding.manual.repayment.MONTHLY',
+    )
+    fireEvent.click(screen.getByText('common.save'))
+
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ repayment: 'MONTHLY' }))
   })
 })

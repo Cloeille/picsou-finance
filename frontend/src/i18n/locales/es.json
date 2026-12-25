@@ -3972,8 +3972,9 @@
       },
       "accrued": "Intereses devengados",
       "accruedHint": "Desde la última cuota vencida (o el inicio del préstamo), hasta hoy. No se suman al valor de la cuenta.",
-      "markPaid": "Pagada por adelantado",
+      "markPaid": "Pago anticipado",
       "markUnpaid": "Anular el pago anticipado",
+      "undo": "Anular",
       "deleteTitle": "¿Eliminar este préstamo?",
       "deleteConfirm": "Se eliminarán «{{name}}» y su calendario.",
       "repaymentHint": "Al vencimiento: todo al final. Mensual: capital e intereses cada mes. Intereses mensuales: intereses cada mes, capital al final."

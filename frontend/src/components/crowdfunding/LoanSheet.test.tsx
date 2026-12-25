@@ -339,7 +339,10 @@ describe('LoanSheet', () => {
       loan = { ...MANUAL, instalments: MANUAL.instalments.map(line => line.number === 3 ? { ...line, paid: true, status: 'PAID', paidOn: '2026-12-15' } : { ...line, paid: true, status: 'PAID' }) }
       render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
 
-      fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.markUnpaid' }))
+      const undo = screen.getByRole('button', { name: 'crowdfunding.manual.markUnpaid' })
+      // One short word in the narrow row of a phone, the whole sentence in its name.
+      expect(undo).toHaveTextContent(/^crowdfunding\.manual\.undo$/)
+      fireEvent.click(undo)
       expect(setPaid).toHaveBeenCalledWith({ loanId: 30, number: 3, paid: false })
     })
 

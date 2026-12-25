@@ -355,7 +355,11 @@ function ScheduleRow({ line, locale, capitalized, onToggle, toggling }: {
               size="sm"
               onClick={onToggle}
               isDisabled={toggling}
-            />
+            >
+              {/* The row's left column is narrow on a phone: "Undo" beside "Paid" says enough, the
+                  accessible name says what is undone. */}
+              {line.paid ? t('crowdfunding.manual.undo') : undefined}
+            </Button>
           )}
         </span>
       }

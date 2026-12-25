@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog } from '@astryxdesign/core/Dialog'
-import { Field } from '@astryxdesign/core/Field'
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { Text } from '@astryxdesign/core/Text'
+import { Selector } from '@astryxdesign/core/Selector'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
 import { DateField } from '@/components/shared/DateField'
@@ -16,6 +14,8 @@ import type { CrowdfundingLoanDetail, ManualLoanRequest } from '@/types/api'
 
 /** The name column holds 255 characters. */
 const NAME_MAX = 255
+
+const REPAYMENTS: ManualLoanRequest['repayment'][] = ['BULLET', 'MONTHLY', 'MONTHLY_INTEREST']
 
 interface ManualLoanDialogProps {
   open: boolean
@@ -138,21 +138,16 @@ function LoanForm({ initial, onSubmit, loading, onClose }: Omit<ManualLoanDialog
           width="100%"
         />
       </div>
-      {/* A visible label, as the fields around it have. */}
-      <Field label={t('crowdfunding.manual.fields.repayment')} inputID="manual-loan-repayment" labelID="manual-loan-repayment-label" isGroupLabel>
-        <SegmentedControl
-          id="manual-loan-repayment"
-          label={t('crowdfunding.manual.fields.repayment')}
-          value={repayment}
-          onChange={(value) => setRepayment(value as ManualLoanRequest['repayment'])}
-          layout="fill"
-        >
-          <SegmentedControlItem value="BULLET" label={t('crowdfunding.manual.repayment.BULLET')} />
-          <SegmentedControlItem value="MONTHLY" label={t('crowdfunding.manual.repayment.MONTHLY')} />
-          <SegmentedControlItem value="MONTHLY_INTEREST" label={t('crowdfunding.manual.repayment.MONTHLY_INTEREST')} />
-        </SegmentedControl>
-      </Field>
-      <Text type="supporting" color="secondary">{t('crowdfunding.manual.repaymentHint')}</Text>
+      {/* A list, not a segmented control: three labels side by side are cut on a phone. */}
+      <Selector
+        label={t('crowdfunding.manual.fields.repayment')}
+        description={t('crowdfunding.manual.repaymentHint')}
+        options={REPAYMENTS.map((value) => ({ value, label: t(`crowdfunding.manual.repayment.${value}`) }))}
+        value={repayment}
+        onChange={(value) => { if (value) setRepayment(value as ManualLoanRequest['repayment']) }}
+        presentation="adaptive"
+        width="100%"
+      />
       <PrivateAmountField
         label={t('crowdfunding.manual.fields.bonus')}
         value={bonus}

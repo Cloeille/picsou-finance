@@ -4432,6 +4432,7 @@
       "accruedHint": "Depuis la dernière échéance passée (ou le début du prêt), à ce jour. Non comptés dans la valeur du compte.",
       "markPaid": "Payée en avance",
       "markUnpaid": "Annuler le paiement anticipé",
+      "undo": "Annuler",
       "deleteTitle": "Supprimer ce prêt ?",
       "deleteConfirm": "« {{name}} » et son échéancier seront supprimés.",
       "repaymentHint": "In fine : tout à l’échéance. Mensuel : capital et intérêts chaque mois. Intérêts mensuels : intérêts chaque mois, capital à l’échéance."
