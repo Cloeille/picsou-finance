@@ -81,6 +81,8 @@ The first available quote seeds the editable cost basis. The holdings form and t
 Only a successful sync can remove a Bitvavo holding. The background ISIN repair updates
 manual trades without rebuilding imported positions. Changing a synced wallet's type or
 label keeps these protections and the crypto price source. A manual account stays editable.
+A conversion to a hand-managed account takes precedence over a waiting refresh.
+Removing the connection leaves the converted account and its history visible.
 
 During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
 to seven days. It keeps the original quote date and applies the price to the new quantity.

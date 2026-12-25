@@ -7,6 +7,90 @@ use picsou::ledger::{
 };
 
 #[tokio::test]
+async fn a_bitvavo_refresh_waiting_for_a_manual_conversion_rechecks_ownership() {
+    let (app, client, server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let sessions = get(&client, &format!("{EXCHANGE}/status")).await;
+    let path = format!("{EXCHANGE}/{}/sync", sessions[0]["id"]);
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    let before = holdings(&app, id).await;
+    let positions = get(&client, &format!("/api/accounts/{id}/positions")).await;
+    replies(
+        &server,
+        ok(r#"[{"symbol":"EUR","available":"5","inOrder":"0"}]"#),
+        ok("[]"),
+    )
+    .await;
+    // Keep the conversion uncommitted. PostgreSQL still exposes the old wallet
+    // to an unlocked SELECT, while an UPDATE must wait. SQLite serializes writers.
+    let mut conversion = app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE account SET type = 'PEER_LOAN', is_manual = true, current_balance = 0, \
+         name = 'Personal loan', provider = 'Private' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut conversion)
+    .await
+    .unwrap();
+    let release = async {
+        app.wait_for_blocked(1).await;
+        conversion.commit().await.unwrap();
+    };
+    let (reply, ()) = tokio::join!(client.post(&path).send(), release);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let saved = accounts::find_by_id(&app.state.db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(saved.is_manual);
+    assert_eq!(saved.account_type, AccountType::PeerLoan);
+    assert_eq!(saved.name, "Personal loan");
+    assert_eq!(saved.provider.as_deref(), Some("Private"));
+    assert_eq!(saved.current_balance, d("0"));
+    assert_eq!(holdings(&app, id).await, before);
+    assert_eq!(
+        get(&client, &format!("/api/accounts/{id}/positions")).await,
+        positions
+    );
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        history
+    );
+}
+
+#[tokio::test]
+async fn disconnecting_bitvavo_leaves_a_converted_manual_account_and_history_visible() {
+    let (app, client, _server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let sessions = get(&client, &format!("{EXCHANGE}/status")).await;
+    edit_account(
+        &app,
+        &client,
+        "crypto_exchange_bitvavo",
+        "PEER_LOAN",
+        Some("Private"),
+    )
+    .await;
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    let removed = client
+        .delete(&format!("{EXCHANGE}/{}", sessions[0]["id"]))
+        .send()
+        .await;
+    assert_eq!(removed.status, 204, "{}", removed.text());
+    assert_eq!(session_count(&app).await, 0);
+    let account = accounts::find_by_id(&app.state.db, id)
+        .await
+        .unwrap()
+        .expect("manual account retained");
+    assert!(account.is_manual);
+    assert_eq!(account.account_type, AccountType::PeerLoan);
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        history
+    );
+}
+
+#[tokio::test]
 async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits() {
     let server = MockServer::start().await;
     let spot = r#"[{"symbol":"BVTEST","available":"3","inOrder":"0"}]"#;

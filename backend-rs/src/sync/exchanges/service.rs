@@ -598,7 +598,7 @@ async fn apply(
     let external_id = exchange.external_id();
 
     let existing =
-        accounts::find_by_external_id_and_member(&mut *conn, &external_id, member_id).await?;
+        accounts::lock_by_external_id_and_member(&mut *conn, &external_id, member_id).await?;
     if let Some(account) = &existing
         && accounts::kept_by_hand(account, exchange.as_str())
     {
@@ -736,8 +736,8 @@ async fn apply(
     Ok(account)
 }
 
-/// Removes the session and soft-deletes its account: balance_snapshot cascades on account, so
-/// a row delete would erase the exchange's whole net-worth history.
+/// Remove the session and soft-delete the account only while the exchange
+/// still owns it. A hard delete would cascade to the member's balance history.
 pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) -> AppResult<()> {
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -759,13 +759,14 @@ pub async fn remove_exchange(state: &AppState, session_id: i64, member_id: i64) 
         ExchangeType::external_id,
     );
     if let Some(account) =
-        accounts::find_by_external_id_and_member(&mut tx, &external_id, member_id).await?
+        accounts::lock_by_external_id_and_member(&mut tx, &external_id, member_id).await?
+        && !account.is_kept_by_hand()
     {
         store::soft_delete_account(&mut tx, account.id, now).await?;
     }
     store::delete_session(&mut tx, session.id).await?;
     tx.commit().await?;
-    tracing::info!("Removed exchange session {session_id} and soft-deleted its account");
+    tracing::info!("Removed exchange session {session_id}");
     Ok(())
 }
 
