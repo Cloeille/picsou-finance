@@ -70,7 +70,8 @@ If the price service lacks a quote, Picsou fetches the [public ticker prices](ht
 once for all markets. This unsigned request sends neither credentials nor a list of holdings.
 Only a unique, positive `<symbol>-EUR` price that fits the eight-decimal storage precision
 can fill a gap. The dated price belongs to this holding alone. It never enters the shared cache.
-The first available quote seeds the editable cost basis.
+The first available quote seeds the editable cost basis. The holdings form and the
+[MCP tool](mcp-server.md) update that cost independently of the quantity, price and quote date.
 
 During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
 to seven days. It keeps the original quote date and applies the price to the new quantity.

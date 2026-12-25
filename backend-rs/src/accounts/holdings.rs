@@ -21,7 +21,8 @@ use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::model::{
-    Account, AccountHolding, AccountType, HOLDING_COLUMNS, HoldingDraft, WealthTier,
+    Account, AccountHolding, AccountType, HOLDING_COLUMNS, HOLDING_RETURNING, HoldingDraft,
+    WealthTier,
 };
 use crate::ledger::prices::{PriceRead, Quote};
 use crate::ledger::sync_values::java_is_blank;
@@ -431,11 +432,9 @@ async fn list(
 
 /// A member's edit of a line invalidates the broker's value and P&L as a pair, except where the
 /// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
-/// never-market-priced account or a Bitvavo asset without a registry quote). The P&L is
-/// then recomputed from the edited cost basis.
+/// never-market-priced account). The P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
     if !account.is_synced_corum_life()
-        && !account.is_synced_bitvavo()
         && !account.is_synced_yomoni_life()
         && !providers::is_insurer_contract(account)
         && !providers::is_never_market_priced(account)
@@ -449,6 +448,26 @@ fn holding_not_found() -> AppError {
     AppError::NotFound("Holding not found".to_owned())
 }
 
+/// A Bitvavo quote and its date are used together for the next snapshot. Write only the
+/// member's cost, so a concurrent sync cannot have its quantity or price overwritten.
+pub(crate) async fn edit_exchange_cost<'e>(
+    db: impl DbExec<'e>,
+    holding_id: i64,
+    buy_in: Decimal,
+    now: DateTime<Utc>,
+) -> AppResult<AccountHolding> {
+    db::query_as(&format!(
+        "UPDATE account_holding SET average_buy_in = $2, provider_pnl_eur = NULL, updated_at = $3 \
+         WHERE id = $1 RETURNING {HOLDING_RETURNING}"
+    ))
+    .bind(holding_id)
+    .bind(buy_in)
+    .bind(now)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(holding_not_found)
+}
+
 async fn update(
     State(state): State<AppState>,
     auth: Auth,
@@ -460,17 +479,25 @@ async fn update(
     let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
         .await?
         .ok_or_else(holding_not_found)?;
-    let mut draft = HoldingDraft::from(&holding);
     // A synced account owns its quantity: the chain or the exchange reports it.
     let quantity = request.quantity.filter(|_| account.is_manual);
-    if let Some(q) = quantity {
-        draft.quantity = q;
-    }
-    if let Some(buy_in) = request.average_buy_in {
-        draft.average_buy_in = Some(buy_in);
-    }
-    invalidate_provider_valuation(&account, &mut draft);
-    let mut saved = holdings::update(&mut tx, holding.id, &draft, state.clock.now()).await?;
+    let now = state.clock.now();
+    let mut saved = if account.is_synced_bitvavo() {
+        match request.average_buy_in {
+            Some(cost) => edit_exchange_cost(&mut tx, holding.id, cost, now).await?,
+            None => holding,
+        }
+    } else {
+        let mut draft = HoldingDraft::from(&holding);
+        if let Some(q) = quantity {
+            draft.quantity = q;
+        }
+        if let Some(buy_in) = request.average_buy_in {
+            draft.average_buy_in = Some(buy_in);
+        }
+        invalidate_provider_valuation(&account, &mut draft);
+        holdings::update(&mut tx, holding.id, &draft, now).await?
+    };
     tx.commit().await?;
     fix_holding(&mut saved);
     // Java answers with the entity it set, so the request's scale, not the column's.

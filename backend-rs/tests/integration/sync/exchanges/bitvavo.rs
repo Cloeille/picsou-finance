@@ -209,6 +209,53 @@ fn assert_line(
 }
 
 #[tokio::test]
+async fn an_mcp_cost_edit_cannot_supply_a_bitvavo_quote_during_an_outage() {
+    let server = MockServer::start().await;
+    let app = app_with(&server).await;
+    let client = app.login_admin().await;
+    let spot = r#"[{"symbol":"BVTEST","available":"3","inOrder":"0"}]"#;
+    replies(&server, ok(spot), ok("[]")).await;
+    public_prices(&server, ok(BVTEST_EUR)).await;
+    let added = add(&client, credentials()).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let id = added.json()["id"].as_i64().unwrap();
+    let first = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    app.clock.advance(std::time::Duration::from_secs(86_400));
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let args = json!({
+        "accountId": id, "ticker": "BVTEST", "name": "Test",
+        "quantity": 30, "currentPriceEur": 20, "averageBuyIn": 1
+    });
+    let (error, text) = mcp.call_tool(2, "upsert_holding", args.clone()).await;
+    assert!(!error, "{text}");
+    let lines: Value = serde_json::from_str(&text).unwrap();
+    assert_line(&lines, "BVTEST", None, 3, Some(d("2")));
+    assert_eq!(d(&lines[0]["averageBuyIn"].to_string()), d("1"));
+    let mut missing = args.clone();
+    missing.as_object_mut().unwrap().remove("averageBuyIn");
+    let (error, text) = mcp.call_tool(3, "upsert_holding", missing).await;
+    assert!(error && text.contains("averageBuyIn"), "{text}");
+    let mut new_line = args;
+    new_line["ticker"] = json!("NEW");
+    let (error, text) = mcp.call_tool(4, "upsert_holding", new_line).await;
+    assert!(error && text.contains("ticker"), "{text}");
+
+    let client = app.login_admin().await;
+    let status = get(&client, &format!("{EXCHANGE}/status")).await;
+    let sync = format!("{EXCHANGE}/{}/sync", status[0]["id"]);
+    replies(&server, ok(spot), ok("[]")).await;
+    public_prices(&server, ResponseTemplate::new(503)).await;
+    assert_eq!(client.post(&sync).send().await.status, 200);
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(history.contains(&first[0]));
+    assert!(history.iter().all(|point| point.balance == d("6")));
+    let stored = get(&client, &format!("/api/accounts/{id}/holdings")).await;
+    assert_eq!(stored[0]["priceAsOf"], first[0].date.to_string());
+    assert_eq!(d(&stored[0]["averageBuyIn"].to_string()), d("1"));
+}
+
+#[tokio::test]
 async fn bitvavo_does_not_redate_a_fallback_or_write_a_partial_balance_after_expiry() {
     let server = MockServer::start().await;
     let app = app_with(&server).await;
