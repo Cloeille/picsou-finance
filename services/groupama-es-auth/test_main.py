@@ -137,6 +137,18 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.client.post("/complete", json={"processId": second, "code": "001234"}).status_code, 200)
         self.assertEqual(self.client.post("/cancel", json={"processId": third}).status_code, 204)
 
+    def test_initiation_reclaims_both_abandoned_sms_slots(self):
+        abandoned = [self.start()["processId"] for _ in range(2)]
+        self.assertTrue(main.login_slots.locked())
+        with patch.object(main.pending, "ttl_seconds", -1):
+            replacement = self.start()["processId"]
+        self.assertFalse(main.login_slots.locked())
+        for process in abandoned:
+            data = {"processId": process, "code": "001234"}
+            self.assertEqual(self.client.post("/complete", json=data).status_code, 410)
+        self.assertEqual(self.client.post("/cancel", json={"processId": replacement}).status_code, 204)
+        self.assertEqual(self.posts, [main.LOGIN] * 3)
+
     def test_expired_challenge_releases_the_browser(self):
         data = {"processId": self.start()["processId"], "code": "1234"}
         with patch.object(main.pending, "ttl_seconds", -1):
