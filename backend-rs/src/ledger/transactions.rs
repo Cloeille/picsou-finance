@@ -62,6 +62,24 @@ pub async fn lock_to_correct<'e>(
     .await
 }
 
+/// Counts the taxes and fees a source sent for an account in the budget, or leaves them out of it.
+pub async fn set_synced_charges_neutral<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    neutral: bool,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE \"transaction\" SET budget_neutral = $2 \
+         WHERE account_id = $1 AND is_manual = false AND type IN ('TAX', 'FEE') \
+           AND budget_neutral <> $2",
+    )
+    .bind(account_id)
+    .bind(neutral)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Those of the rows no member filed by hand, as they are now, locked until the transaction ends:
 /// what an automatic pass may still file. [`update`] writes the whole row, and a sync may have corrected
 /// it since the pass read it: the pass writes this version, or checks that the row is still the same.

@@ -3388,6 +3388,26 @@ async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manu
         ]
     );
 }
+/// The trades of a pushed snapshot (#1264) may start halfway: they redraw nothing.
+#[tokio::test]
+async fn an_alias_rebuild_leaves_the_days_of_a_pushed_account_alone() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    picsou::db::query("UPDATE account SET external_account_id = 'ext_my-club_pea' WHERE id = $1")
+        .bind(pea.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let before = snapshots_of(&app, pea.id).await;
+    follow(&app, member, "LINE", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+    assert_eq!(written, 0);
+    assert_eq!(snapshots_of(&app, pea.id).await, before);
+}
+
 async fn alias_rebuild_keeps_the_cash_of(table: &str) {
     let (app, member) = app().await;
     let pea = pea_holding_an_unquoted_line(&app, member).await;
