@@ -44,8 +44,16 @@ Signed balances and public prices are fetched before opening the transaction.
 Only a sync with missing prices reads the previous holdings for this check.
 The form and MCP take the account lock before editing a holding. A concurrent sync
 finishes writing its holdings before the edit or reads the new cost. Neither edit
-replaces a price, its date or the imported quantity.
+replaces a price, its date or the imported quantity. Both delete routes reject
+removing a synced Bitvavo holding. A new login replaces the encrypted credentials.
+An earlier request rechecks them under the session lock before writing its result
+or changing the connection status.
 When a quote expires, the last successful import remains visible until pricing
 recovers or the asset leaves the wallet. A daily refresh cannot bypass that
-check and record a partial balance. The intraday chart can still show the last
-synced value of a line when its hourly series is empty. No schema or account key changes.
+check and record a partial balance. The allocation by tier uses the same saved
+prices as the preserved total. The intraday chart can still show the last synced
+value of a line when its hourly series is empty. A line with no value contributes
+no cost at that hour. No schema or account key changes.
+
+The [downgrade instructions](../features/crypto-tracking.md#bitvavo-adapter)
+cover both the refresh route and the daily snapshot writer.

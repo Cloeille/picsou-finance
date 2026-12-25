@@ -62,9 +62,15 @@ It never follows redirects. Tests override `BITVAVO_BASE_URL` (default `https://
 - [`/v2/stakingBalance`](https://docs.bitvavo.com/docs/rest-api/get-staking-balance/) reports
   only funds locked in fixed staking. Each `amount` becomes a separate `STAKING` position.
 
-The connection check reads both endpoints before saving credentials. An invalid or incomplete
-response, a negative amount or a duplicate asset within one product fails the sync and preserves
-the previous holdings. Both lists may be empty. Picsou reads balances without trade history.
+The two replies have no shared snapshot identifier. If funds move between spot and fixed
+staking during a sync, check both quantities again after the transfer settles. A coin can
+legitimately appear in both products, so Picsou cannot infer a transfer from its symbol.
+
+The connection check reads both endpoints before saving credentials. A late reply from a
+replaced key cannot overwrite the current wallet or set the new connection to an error.
+An invalid or incomplete response, a negative amount or a duplicate asset within one
+product fails the sync and preserves the previous holdings. Both lists may be empty.
+Picsou reads balances without trade history.
 
 If the price service lacks a quote, Picsou fetches the [public ticker prices](https://docs.bitvavo.com/docs/rest-api/get-ticker-prices/)
 once for all markets. This unsigned request sends neither credentials nor a list of holdings.
@@ -72,22 +78,32 @@ Only a unique, positive `<symbol>-EUR` price that fits the eight-decimal storage
 can fill a gap. The dated price belongs to this holding alone. It never enters the shared cache.
 The first available quote seeds the editable cost basis. The holdings form and the
 [MCP tool](mcp-server.md) update that cost independently of the quantity, price and quote date.
-Only a successful sync can remove a Bitvavo holding. Changing a synced wallet's type or
+Only a successful sync can remove a Bitvavo holding. The background ISIN repair updates
+manual trades without rebuilding imported positions. Changing a synced wallet's type or
 label keeps these protections and the crypto price source. A manual account stays editable.
 
 During a price outage, Picsou can reuse this account's last Bitvavo unit price for up
 to seven days. It keeps the original quote date and applies the price to the new quantity.
 If an asset is still held and had a price but no usable quote remains, the sync fails
 before changing balances, positions or daily history. A sale still removes the position.
-The daily job also skips that day and the dashboard keeps the last complete balance.
-On the 24-hour chart, a missing hourly price uses the saved line value, including
-reserved euros. Actual hourly prices take priority.
+The daily job also skips that day. Both the dashboard total and the allocation by tier
+use the last complete import. On the 24-hour chart, a missing hourly price uses the
+saved line value, including reserved euros. Actual hourly prices take priority. Each
+point includes the cost of a position only when it also includes that position's value.
 See the [Bitvavo pricing decision](../decisions/2026-12-24-bitvavo-prices.md).
 
 An asset that has never been priced stays visible with its quantity and contributes
 nothing to the total. If no asset can be priced on the first sync, Picsou skips the
 daily snapshot. On later syncs, if no held asset has a usable price even after the
 fallback, the previous account remains intact.
+
+**Before a downgrade**, stop all writers, including scheduled jobs. Keep a backup of
+the current database and its matching encryption keys. A backend without Bitvavo support
+cannot refresh the connection and its daily job may record values past the seven-day
+limit. Prefer a compatible build. If you must return to the older version, restore a
+matching pre-Bitvavo backup and keys in a separate instance and verify the history
+before switching. That backup excludes later changes. Removing the connection or
+syncing again today cannot repair an earlier snapshot.
 
 ### Kraken adapter
 

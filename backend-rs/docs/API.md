@@ -1825,6 +1825,9 @@ rate limiting returns `429`.
 error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or
 `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn.
 
+A sync or sign-in superseded by a new exchange login returns `422`. The current
+credentials, connection status, positions and history stay intact.
+
 For Bitvavo, an asset that has never had a price can appear without a valuation.
 If a previously priced asset is still held and neither a current quote nor an eligible
 fallback is available, the sync returns `422` and keeps the previous account, positions
