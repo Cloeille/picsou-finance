@@ -2401,8 +2401,8 @@ handlers.set(key('DELETE', '/auth/sessions'), () => {
   return null
 })
 
-// Settings — access keys (MCP). One list backs list/create/revoke, replaced on each change, so
-// the UI's refetch after a mutation reflects it (in memory only, reset on reload).
+// Settings — access keys (MCP). One list backs list/create/revoke/delete, replaced on each change,
+// so the UI's refetch after a mutation reflects it (in memory only, reset on reload).
 let demoAccessKeys: {
   id: number
   name: string
@@ -2444,6 +2444,10 @@ handlers.set(key('POST', '/access-keys'), (config) => {
 handlers.set(key('DELETE', '/access-keys/:id'), (_config, { id }) => {
   // A new object for the revoked key: the cached list keeps the previous one untouched.
   demoAccessKeys = demoAccessKeys.map((k) => (String(k.id) === id ? { ...k, revokedAt: new Date().toISOString() } : k))
+  return null
+})
+handlers.set(key('DELETE', '/access-keys/revoked/:id'), (_config, { id }) => {
+  demoAccessKeys = demoAccessKeys.filter((k) => String(k.id) !== id || k.revokedAt === null)
   return null
 })
 

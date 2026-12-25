@@ -25,3 +25,11 @@ export function useRevokeAccessKey() {
     awaitRefresh: true,
   })
 }
+
+export function useDeleteRevokedAccessKey() {
+  return useInvalidatingMutation({
+    mutationFn: (id: number) => accessKeysApi.deleteRevoked(id),
+    invalidates: [['accessKeys']],
+    awaitRefresh: true,
+  })
+}

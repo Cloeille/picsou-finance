@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -88,7 +88,7 @@ source without a connector, with an `accounts:write` key. See [Snapshot hook](./
 
 **Frontend**
 - `frontend/src/features/accessKeys/{api,hooks,scopes,snippets,status,transport}.ts` — TanStack Query layer + scope/status/snippet helpers; `transport.ts` tells whether the page is plain HTTP off this computer.
-- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` + `scope-summary.ts` — the Settings → Applications UI (key list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke), in Astryx.
+- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` + `scope-summary.ts` — the Settings → Applications UI (key list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke, delete once revoked), in Astryx.
 - `i18n/locales/{fr,en,de,es}.json` — the `accessKeys.*` namespace.
 
 **Deployment — reverse proxy** (the public `https://<host>/mcp` path; see Gotchas)
@@ -99,7 +99,13 @@ Each key row says what the key may do in words (`scopeSummary`: "Read: Accounts,
 "Read: all" for a whole group), never the server's scope ids, then, one a line, its last use, the date that matters for its
 state (when it expires, when it expired, or when it was revoked; nothing for a key without an
 end) and its prefix. A revoked key
-has no revoke button left. Each revoke button is named after its key for a screen reader.
+has a delete button in place of the revoke button. Each button is named after its key for a screen
+reader.
+
+Revoking and deleting are two steps. `DELETE /api/access-keys/{id}` revokes: the key stops working
+and its row stays, with the date. Revoking twice is a success and never deletes the row.
+`DELETE /api/access-keys/revoked/{id}` then removes the row for good. It answers 404 for a key that
+is not revoked, so an active or expired key must be revoked first, and for another member's key.
 
 The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name, an expiry preset
 (7, 30, 60 or 90 days, 90 by default, or never) and the permissions. Each group, reading and

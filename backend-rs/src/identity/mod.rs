@@ -56,7 +56,8 @@ pub fn register(routes: &mut Routes) {
     routes
         .get("/api/access-keys", access_keys::list)
         .post("/api/access-keys", access_keys::create)
-        .delete("/api/access-keys/{id}", access_keys::delete);
+        .delete("/api/access-keys/{id}", access_keys::revoke)
+        .delete("/api/access-keys/revoked/{id}", access_keys::delete_revoked);
 
     routes
         .get("/api/me/profile", profile::get)

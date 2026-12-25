@@ -37,4 +37,7 @@ export const accessKeysApi = {
     api.post<AccessKeyCreated>('/access-keys', data).then((r) => r.data),
 
   revoke: (id: number) => api.delete(`/access-keys/${id}`),
+
+  /** Takes a revoked key off the list; the server refuses a key that is not revoked. */
+  deleteRevoked: (id: number) => api.delete(`/access-keys/revoked/${id}`),
 }
