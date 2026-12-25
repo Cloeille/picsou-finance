@@ -75,7 +75,11 @@ Enable Banking's IBAN fallback, so later syncs leave the sidecar row and its tra
 See [bank-sync.md](./bank-sync.md#account-matching-resilience-enable-banking-0164).
 
 Discovery and persistence use the same currency-aware IBAN match, then fall back to the external
-account id and member. EUR and GBP accounts imported by Enable Banking can share an IBAN without
+account id and member. The stored `external_account_id` carries a stable **`revolut_` prefix**
+(`revolut_<externalId>`), so source identity never depends on the user-editable `provider`
+label — the member-wide history sweep allow-lists the prefix, not the label (#1447). Rows synced
+before the prefix existed keep the raw id; lookups match both forms, and the next sync rewrites the
+stored id to the prefixed form. EUR and GBP accounts imported by Enable Banking can share an IBAN without
 breaking Revolut's selection preview or overwriting each other's balances. Missing or blank Revolut
 currencies default to EUR; other values are trimmed and uppercased before matching and creation.
 The IBAN-based soft-delete guard also includes currency. Deleting one currency leaves other

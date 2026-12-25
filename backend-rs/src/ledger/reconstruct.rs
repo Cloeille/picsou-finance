@@ -372,7 +372,7 @@ impl PriceRead for FrozenRates {
 /// Whether this account type can be reconstructed from a complete synced ledger: cash accounts
 /// whose balance is a ledger sum (excluding liabilities, whose rows include pending card lines)
 /// and securities wrappers (`Pea`, `CompteTitres`) replayed from their trade stream.
-fn is_reconstructable_type(account_type: AccountType) -> bool {
+pub(crate) fn is_reconstructable_type(account_type: AccountType) -> bool {
     matches!(account_type, AccountType::Pea | AccountType::CompteTitres)
         || (account_type.is_ledger() && !account_type.is_liability())
 }
@@ -402,10 +402,11 @@ pub async fn reconstruct_accounts(
 /// never a default: a feed that is not proven complete over its window must stay out, because
 /// a silently dropped row would offset every earlier day and `ON CONFLICT DO NOTHING` would
 /// keep the wrong days for good. Covered: Enable Banking accounts (requisition id; the feed
-/// is the maximum window, ≈90 days, of booked rows — bank-sync.md) and the allow-listed providers
-/// of [`super::providers::COMPLETE_LEDGER_PROVIDERS`]. An account with no provider label is never
-/// covered: no connector writes one, so only a user clearing the label of a synced account
-/// would reach it.
+/// is the maximum window, ≈90 days, of booked rows — bank-sync.md) and the accounts whose
+/// `external_account_id` carries one of the allow-listed prefixes of
+/// [`super::providers::COMPLETE_LEDGER_ID_PREFIXES`] — never a `provider` label, which the
+/// member can edit (#1447). An account with no provider label is never covered: no connector
+/// writes one, so only a user clearing the label of a synced account would reach it.
 /// Sidecar-bank accounts are swept by their own job when their prefix is in
 /// [`super::providers::COMPLETE_LEDGER_PREFIXES`], never twice here; Fortuneo and IBKR have
 /// their own guarded passes.
@@ -416,10 +417,7 @@ fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
     if account.requisition_id.is_some() {
         return true;
     }
-    account
-        .provider
-        .as_deref()
-        .is_some_and(|p| super::providers::COMPLETE_LEDGER_PROVIDERS.contains(&p))
+    super::providers::has_complete_ledger_id(account.external_account_id.as_deref())
 }
 
 /// Rebuilds the history holes of every eligible synced (non-manual) account owned by `member_id`,
@@ -586,13 +584,23 @@ async fn currency_needs(
         }
         None => {
             // Same affirmative rule as kept_by_member_sweep: Enable Banking rows (requisition
-            // id) and the allow-listed providers only.
-            let providers: Vec<String> = super::providers::COMPLETE_LEDGER_PROVIDERS
+            // id) and the allow-listed id prefixes only — never a user-editable provider
+            // label (#1447). Exact prefix comparison via substr, not LIKE: `LIKE ANY` is not
+            // translated for SQLite, and `_` would be a LIKE wildcard.
+            let clauses: Vec<String> = super::providers::COMPLETE_LEDGER_ID_PREFIXES
                 .iter()
-                .map(|p| p.to_string())
+                .enumerate()
+                .map(|(i, _)| {
+                    let p = 3 + i;
+                    format!("substr(a.external_account_id, 1, length(${p})) = ${p}")
+                })
                 .collect();
-            let kept =
-                "AND (a.requisition_id IS NOT NULL OR a.provider = ANY($3))";
+            let prefix_clause = if clauses.is_empty() {
+                "FALSE".to_owned()
+            } else {
+                clauses.join(" OR ")
+            };
+            let kept = format!("AND (a.requisition_id IS NOT NULL OR {prefix_clause})");
             let query = format!(
                 "SELECT DISTINCT a.currency FROM account a \
                  WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
@@ -603,12 +611,13 @@ async fn currency_needs(
                    AND a.type::text = ANY($2) {kept} \
                    AND t.is_manual = false AND t.native_currency IS NOT NULL"
             );
-            crate::db::query_scalar(&query)
+            let mut q = crate::db::query_scalar(&query)
                 .bind(member_id)
-                .bind(&eligible_types)
-                .bind(&providers)
-                .fetch_all(&mut *conn)
-                .await?
+                .bind(&eligible_types);
+            for prefix in super::providers::COMPLETE_LEDGER_ID_PREFIXES {
+                q = q.bind(*prefix);
+            }
+            q.fetch_all(&mut *conn).await?
         }
     };
     let mut needs = PriceNeeds::default();
@@ -704,10 +713,14 @@ async fn cash(
     };
     // Opening-balance guard: a stored snapshot dated before the first movement must match the
     // implied opening balance (anchor minus every movement), or a movement missing from the
-    // ledger would silently shift every reconstructed day.
-    if let Some(pre) =
-        snapshots::find_latest_on_or_before(&mut *conn, account.id, oldest - Days::new(1), None)
-            .await?
+    // ledger would silently shift every reconstructed day. On a foreign-currency account the
+    // stored snapshot is in EUR at its write-time rate and the implied one at today's rate, so
+    // the comparison is not meaningful: skip the guard there rather than reject a reconciling
+    // ledger on a rate move (#1447 review).
+    if rate.is_none()
+        && let Some(pre) =
+            snapshots::find_latest_on_or_before(&mut *conn, account.id, oldest - Days::new(1), None)
+                .await?
     {
         let total: Decimal = daily_movement.values().map(|f| f.net).sum();
         let implied = to_eur_pre(anchor_walk0 - total, rate);
