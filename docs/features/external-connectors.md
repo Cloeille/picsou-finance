@@ -15,8 +15,8 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-Declaring a connector and the administrator's list exist. What a member sees of a connector,
-signing in to it and syncing it come next.
+Declaring a connector, the administrator's list and the members' own list exist. Signing in and
+the sync come next: no connection can be opened yet.
 
 ## How it works
 
@@ -81,11 +81,19 @@ false, `initiateSeconds` and `completeSeconds` are 120 and `syncSeconds` 300.
 
 A manifest may carry the connector's mark, `logo`, and the same mark drawn for a dark
 background, `logoDark`: the bytes of a PNG in base64, never a URL, so no browser loads an image
-from a host a connector chose. They are read by the rules of every logo a source sends
-(`connectors::snapshot::logo`): a PNG by its signature and nothing else, so never an SVG; 48 KB
-at most; 32 to 256 pixels a side, read from the header before anything is decoded; decoded with
-its allocations capped. A logo that breaks one of them makes the manifest `MANIFEST_INVALID`,
-the field named, like any other field.
+from a host a connector chose. They are read with the manifest, by the rules of every logo a
+source sends (`connectors::snapshot::logo`): a PNG by its signature and nothing else, so never
+an SVG; 48 KB at most; 32 to 256 pixels a side, read from the header before anything is
+decoded; decoded with its allocations capped; then written again as a plain PNG. A logo that
+breaks one of them makes the manifest `MANIFEST_INVALID`, the field named, like any other field.
+
+The PNG written again is kept in memory beside the manifest, as long as the manifest is, and
+`GET /api/external-connectors/{id}/logo` serves it to a signed-in member (`?variant=dark` for
+the dark one, which falls back to the light one). The answer is always `image/png` with
+`X-Content-Type-Options: nosniff`, carries an `ETag` of its bytes and `Cache-Control: private,
+no-cache`: a browser asks again and is answered 304 until the connector changes its mark. A
+connector that is not ready, or sent no logo, answers 404. The list of connectors says
+`"logo": {"dark": true}` when there is one to load, never the bytes.
 
 ### What the administrator sees
 
@@ -98,11 +106,107 @@ the field named, like any other field.
 | `UNAUTHORIZED` | the connector answered 401: it refused its key | give both sides the same key |
 | `INCOMPATIBLE` | it speaks another `contractVersion` | update the connector or Picsou |
 | `MANIFEST_INVALID` | its manifest breaks the contract; `errors` names each field | fix the connector |
+| `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again |
 
-Nothing of a manifest that is refused is ever named.
+Each entry also says how many members hold a connection to the connector (`connections`). A
+connector that is not `READY` and has connections carries `name` too: the one those connections
+were opened with, which was accepted then. Nothing of a manifest that is refused is ever named.
 
 A connector that is not `READY` is unusable on its own: the others, and Picsou, go on. A manifest
 is read again after 10 minutes, a failure after 30 seconds.
+
+Taking a connector out of the declaration deletes nothing: its members' connections are kept,
+unused, and their accounts stay as they are. Declared again at the same address and under the
+same name, it finds them.
+
+### What a session is bound to
+
+A member's session with a connector is stored encrypted, and remembers the connector it was
+opened with: its URL (path included, and which holds no credential) and its name. When either is no longer the one declared, the session is set aside (`isActive: false`,
+`SESSION_EXPIRED`) before anything reads it.
+
+### The API the app builds on
+
+All under `/api/external-connectors`, with the session cookie, for the signed-in member. An id
+that is not declared is a 404. Fields that are `null` are left out, as everywhere.
+
+**`GET /api/external-connectors`**: the declared connectors, each with what the app needs to
+show it, and the member's own connection.
+
+```json
+[
+  {
+    "id": "my-club",
+    "status": "READY",
+    "name": "My Club",
+    "description": { "en": "Positions held through My Club.", "fr": "Participations via My Club." },
+    "category": "investing",
+    "keywords": ["club", "private equity"],
+    "color": "#0f766e",
+    "login": {
+      "notice": { "en": "Use the e-mail and password of your My Club account." },
+      "fields": [
+        { "id": "email", "type": "email", "label": { "en": "E-mail" }, "required": true, "maxLength": 254 },
+        { "id": "password", "type": "password", "label": { "en": "Password", "fr": "Mot de passe" }, "required": true }
+      ],
+      "secondFactors": [
+        { "id": "OTP", "type": "code", "label": { "en": "Code received by e-mail" }, "length": 6, "numeric": true }
+      ]
+    },
+    "capabilities": { "transactions": true, "logout": true, "unattendedSync": true },
+    "completeSeconds": 120,
+    "session": { "connected": true, "isActive": true, "syncStatus": "SUCCESS",
+                 "lastSuccessfulSyncAt": "2026-12-22T08:05:12Z" }
+  },
+  { "id": "other", "status": "UNAVAILABLE", "name": "Other Club",
+    "session": { "connected": true, "isActive": true, "syncStatus": "SUCCESS" } },
+  { "id": "third", "status": "UNAVAILABLE", "session": { "connected": false, "isActive": false, "syncStatus": "IDLE" } }
+]
+```
+
+- `status` is `READY` or `UNAVAILABLE`. A member is not told why a connector is unavailable (the
+  administrator's list says). Only `id`, `status` and `session` are present then, plus `name`
+  when the member has a connection: the name the connector had when it was opened, which is
+  stored with it. The app offers nothing but removing the connection.
+- A text is an object by language (`en` always, `fr`, `de`, `es` when the connector gives them):
+  the app picks the member's language, else `en`, and renders it as plain text.
+- `login.fields[].type` is `text`, `email`, `password`, `tel`, `numeric` or `select` (then with
+  `options: [{ "value": "…", "label": {…} }]`). `required`, `minLength`, `maxLength` and `hint`
+  are optional. A `password` field is never prefilled nor echoed.
+- `login.secondFactors[].type` is `code` (a field of `length` characters, digits only when
+  `numeric`) or `app` (nothing to type: the member approves on their phone).
+- `completeSeconds` is how long a second factor may take (the connector's own limit, 120 by
+  default, 300 at most).
+- `capabilities.unattendedSync: false` means the scheduled sync skips this connector: it syncs
+  only when the member asks. The app says so; the sync button works as for any other.
+- `capabilities.logout` changes nothing for the app: removing the connection is always allowed.
+- `session` is the object of `GET …/status` below; a member who never connected has
+  `{"connected": false, "isActive": false, "syncStatus": "IDLE"}`.
+
+**`GET /api/external-connectors/{id}/status`** answers for any declared connector, `READY` or
+not: it reads what is stored.
+
+```json
+{
+  "connected": true,
+  "isActive": true,
+  "syncStatus": "FAILED",
+  "lastSyncStartedAt": "2026-12-22T08:05:00Z",
+  "lastSyncCompletedAt": "2026-12-22T08:05:09Z",
+  "lastSuccessfulSyncAt": "2026-12-21T08:05:12Z",
+  "lastSyncError": "UPSTREAM_UNAVAILABLE"
+}
+```
+
+`connected` says a connection is stored, usable or not; `isActive` that it can be used.
+`syncStatus` is `IDLE`, `QUEUED`, `RUNNING`, `SUCCESS` or `FAILED`; `lastSyncError` is present
+only with `FAILED`, and is one of the sixteen codes `sidecar_session` accepts for `EXTERNAL`
+(`SidecarBank::External`). `connected: true` with `isActive: false`
+means "connect again": the session ended (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`), or the
+connector is no longer the one it was opened with (another URL, another name). Nothing signs in
+by itself, since a login is never stored.
+
+An id that is not declared is a 404.
 
 ### Key files
 
@@ -110,6 +214,9 @@ is read again after 10 minutes, a failure after 30 seconds.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
   manifest, the administrator's list.
+- `backend-rs/src/connectors/external/connection.rs`: the member's list, the logo, what a session
+  is bound to.
+- `backend-rs/src/connectors/external/shown.rs`: what the app is shown of a manifest.
 
 ## Technical choices
 
@@ -119,6 +226,8 @@ is read again after 10 minutes, a failure after 30 seconds.
 | The URL comes from the environment only | A URL typed in the app, sent by the API or given by a manifest would let a member or a connector make the backend call anything | A URL field in the app |
 | A logo sent as bytes, written again by Picsou | A URL would make Picsou or the browser load what a connector chose, and the bytes as sent are a third party's | A URL, or the PNG served as received |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
+| The URL and the name a session is bound to are stored in clear | The administrator reads what a kept session was opened with, and the app names a connector that is down | A digest of both, which says nothing to read |
+| The app is shown a projection of the manifest, written field by field | A field added to the manifest later reaches a browser only once it is listed | Serializing the manifest as read |
 
 ## Gotchas / Pitfalls
 
@@ -128,6 +237,8 @@ is read again after 10 minutes, a failure after 30 seconds.
   contract's fields, and neither quotes a value nor names a field the contract does not have.
 - A text of a manifest holds no control, zero-width or direction character: a name must not look
   like a built-in connector's without being it.
+- `GET …/status` never calls the connector: a change of name is seen at the next read of the
+  manifest (the list, a sign-in), a change of URL at once.
 
 ## Tests
 
@@ -138,6 +249,9 @@ is read again after 10 minutes, a failure after 30 seconds.
 - `backend-rs/tests/integration/connectors/external.rs`: a declared connector is listed with
   what its manifest says (read once, then kept); one that is wrong stops no other; a manifest
   outside the contract names its fields; the list is the administrator's.
+- `backend-rs/tests/integration/connectors/external_connection.rs`: the list and its form; the logo,
+  served by Picsou as a PNG; a session is set aside once its connector is another; a connector no
+  longer declared is still shown to the administrator.
 
 ## Links
 

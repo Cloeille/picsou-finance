@@ -79,7 +79,7 @@ async fn a_declared_connector_is_listed_with_what_its_manifest_says() {
     let app = app(&[("my-club", &my_club.uri(), KEY)]).await;
     assert_eq!(
         listed(&app).await,
-        json!([{"id": "my-club", "status": "READY", "name": "My Club", "version": "0.3.1"}])
+        json!([{"id": "my-club", "status": "READY", "name": "My Club", "version": "0.3.1", "connections": 0}])
     );
     // A recent read is kept: the connector is not asked at each page.
     listed(&app).await;

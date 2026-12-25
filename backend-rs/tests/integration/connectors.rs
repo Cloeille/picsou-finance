@@ -18,6 +18,7 @@ mod corum;
 mod degiro;
 mod euro_info;
 mod external;
+mod external_connection;
 mod fortuneo;
 mod lbp;
 mod natixis;

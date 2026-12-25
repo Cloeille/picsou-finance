@@ -11,12 +11,13 @@ use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde::Serialize;
 
-use super::manifest::{self, Manifest};
+use super::connection::SESSION_MAX;
+use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
 use crate::clock::AppClock;
 use crate::config::ExternalConnectorConfig;
-use crate::connectors::sidecar::base_url;
 use crate::connectors::sidecar::client::API_KEY_HEADER;
+use crate::connectors::sidecar::{Owner, base_url, session};
 use crate::connectors::snapshot::{CONTRACT_VERSION, EXPERIMENTAL, REVISION};
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::json::parse_strict;
@@ -30,14 +31,21 @@ const MAX_MANIFEST_BYTES: usize = 160 * 1024;
 /// A manifest read is kept this long; a failure is asked again sooner.
 const KEPT: chrono::Duration = chrono::Duration::minutes(10);
 const KEPT_AFTER_FAILURE: chrono::Duration = chrono::Duration::seconds(30);
+/// The column a session keeps its connector's address in.
+const ADDRESS_MAX: usize = 255;
 
-/// One declared connector.
+/// One declared connector. What names it lives as long as the process, as the sync queues and
+/// the scheduler's sources expect.
 #[derive(Clone)]
 pub struct Declared {
-    pub id: String,
+    pub id: &'static str,
     /// Its validated base URL, without a trailing slash.
     pub base: String,
     key: String,
+    /// `base`, written one way: what a session is bound to. Two connectors may share a host, so
+    /// the path counts.
+    address: String,
+    owner: Owner,
 }
 
 impl std::fmt::Debug for Declared {
@@ -47,13 +55,24 @@ impl std::fmt::Debug for Declared {
     }
 }
 
+impl Declared {
+    pub fn owner(&self) -> Owner {
+        self.owner
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+}
+
+fn forever(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
 /// What startup logs once a connector is declared: version 1 of the contract is experimental
 /// (docs/features/snapshot-contract.md, "Experimental").
 fn experimental(declared: &[Declared]) -> Option<String> {
-    let ids: Vec<&str> = declared
-        .iter()
-        .map(|connector| connector.id.as_str())
-        .collect();
+    let ids: Vec<&str> = declared.iter().map(|connector| connector.id).collect();
     (EXPERIMENTAL && !ids.is_empty()).then(|| {
         format!(
             "External connectors are experimental: what Picsou asks of them may change with any \
@@ -77,9 +96,12 @@ pub enum ManifestState {
     Invalid(FieldErrors),
 }
 
+#[derive(Clone)]
 struct Kept {
     until: DateTime<Utc>,
     state: ManifestState,
+    /// The logo of a ready manifest, written again once when the manifest is read.
+    logo: Option<Arc<Logo>>,
 }
 
 pub struct Registry {
@@ -114,10 +136,32 @@ impl Registry {
                     connector.id
                 );
             }
+            // Written one way (case, default port): the same address must not read as another one.
+            let address = reqwest::Url::parse(&base)
+                .map_err(|_| {
+                    anyhow::anyhow!("APP_EXTERNAL_CONNECTORS: '{}' has no address", connector.id)
+                })?
+                .as_str()
+                .trim_end_matches('/')
+                .to_owned();
+            if address.len() > ADDRESS_MAX {
+                anyhow::bail!(
+                    "APP_EXTERNAL_CONNECTORS: the URL of '{}' is too long",
+                    connector.id
+                );
+            }
+            let id = forever(connector.id.clone());
             declared.push(Declared {
-                id: connector.id.clone(),
+                id,
                 base,
                 key: connector.key.clone(),
+                address,
+                owner: Owner::connector(
+                    id,
+                    forever(format!("external connector {id}")),
+                    forever(format!("ext-{id}")),
+                )
+                .with_session_max(SESSION_MAX),
             });
         }
         if let Some(line) = experimental(&declared) {
@@ -163,38 +207,49 @@ impl Registry {
 
     /// The connector's manifest, read from it unless a recent read is kept.
     pub async fn manifest(&self, connector: &Declared, clock: &AppClock) -> ManifestState {
-        if let Some(kept) = self.kept(&connector.id, clock.now()) {
+        self.current(connector, clock).await.state
+    }
+
+    /// The logo of the same manifest.
+    pub(super) async fn logo(&self, connector: &Declared, clock: &AppClock) -> Option<Arc<Logo>> {
+        self.current(connector, clock).await.logo
+    }
+
+    async fn current(&self, connector: &Declared, clock: &AppClock) -> Kept {
+        if let Some(kept) = self.last(connector.id, clock.now()) {
             return kept;
         }
-        let reading = self.reading(&connector.id);
+        let reading = self.reading(connector.id);
         let _reading = reading.lock().await;
-        if let Some(kept) = self.kept(&connector.id, clock.now()) {
+        if let Some(kept) = self.last(connector.id, clock.now()) {
             return kept;
         }
         let state = self.read_manifest(connector).await;
-        let kept = match &state {
-            ManifestState::Ready(_) => KEPT,
-            _ => KEPT_AFTER_FAILURE,
+        let (kept, logo) = match &state {
+            ManifestState::Ready(manifest) => (KEPT, manifest.stored_logo().map(Arc::new)),
+            _ => (KEPT_AFTER_FAILURE, None),
         };
         let read = Kept {
             // From the answer, not from the question: a slow one is kept as long.
             until: clock.now() + kept,
-            state: state.clone(),
+            state,
+            logo,
         };
         self.manifests
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(connector.id.clone(), read);
-        state
+            .insert(connector.id.to_owned(), read.clone());
+        read
     }
 
     /// What the connector last said, while that read is still kept: it is not asked.
-    fn kept(&self, id: &str, now: DateTime<Utc>) -> Option<ManifestState> {
+    pub(super) fn kept(&self, id: &str, now: DateTime<Utc>) -> Option<ManifestState> {
+        self.last(id, now).map(|kept| kept.state)
+    }
+
+    fn last(&self, id: &str, now: DateTime<Utc>) -> Option<Kept> {
         let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
-        manifests
-            .get(id)
-            .filter(|kept| now < kept.until)
-            .map(|kept| kept.state.clone())
+        manifests.get(id).filter(|kept| now < kept.until).cloned()
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {
@@ -250,7 +305,7 @@ impl Registry {
                 }
             }
         }
-        read(&connector.id, &body)
+        read(connector.id, &body)
     }
 }
 
@@ -305,6 +360,8 @@ pub enum ConnectorStatus {
     Unauthorized,
     Incompatible,
     ManifestInvalid,
+    /// No longer declared, while members still hold a connection to it.
+    Removed,
 }
 
 /// One declared connector, as the administrator sees it.
@@ -320,6 +377,8 @@ pub struct AdminConnector {
     contract_version: Option<u32>,
     /// The fields of its manifest that break the contract.
     errors: Option<FieldErrors>,
+    /// How many members hold a connection to it.
+    connections: i64,
 }
 
 /// GET /api/admin/external-connectors: every declared connector and what is wrong with it.
@@ -327,6 +386,7 @@ pub async fn admin_list(
     State(state): State<AppState>,
 ) -> AppResult<axum::Json<Vec<AdminConnector>>> {
     let registry = &state.connectors.external;
+    let connected = session::external_connections(&state.db).await?;
     // Together: connectors that are down must not add up their timeouts.
     let manifests = futures::future::join_all(
         registry
@@ -337,14 +397,17 @@ pub async fn admin_list(
     .await;
     let mut listed = Vec::with_capacity(registry.declared().len());
     for (connector, manifest) in registry.declared().iter().zip(manifests) {
+        let held = connected.iter().find(|(id, ..)| id == connector.id);
         let mut entry = AdminConnector {
-            id: connector.id.clone(),
+            id: connector.id.to_owned(),
             status: ConnectorStatus::Ready,
-            // A manifest that is refused names nothing.
-            name: None,
+            // Until its manifest is read: the name its members' connections were opened with,
+            // which was accepted then. A manifest that is refused names nothing.
+            name: held.and_then(|(_, name, _)| name.clone()),
             version: None,
             contract_version: None,
             errors: None,
+            connections: held.map_or(0, |(.., count)| *count),
         };
         match manifest {
             ManifestState::Ready(manifest) => {
@@ -363,6 +426,21 @@ pub async fn admin_list(
             }
         }
         listed.push(entry);
+    }
+    // A connector taken out of the declaration keeps its members' sessions, which nothing uses:
+    // shown under the name they were opened with.
+    for (id, name, connections) in connected {
+        if registry.find(&id).is_none() {
+            listed.push(AdminConnector {
+                id,
+                status: ConnectorStatus::Removed,
+                name,
+                version: None,
+                contract_version: None,
+                errors: None,
+                connections,
+            });
+        }
     }
     Ok(axum::Json(listed))
 }

@@ -186,6 +186,25 @@ impl Manifest {
     }
 }
 
+/// A connector's logo as Picsou serves it: the PNGs it wrote again, never the bytes it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logo {
+    pub light: Vec<u8>,
+    pub dark: Option<Vec<u8>>,
+}
+
+impl Manifest {
+    /// The logo of a manifest that passed [`validate`], None when it sent none.
+    pub fn stored_logo(&self) -> Option<Logo> {
+        let light = logo::read(self.logo.as_deref()?).ok()?;
+        let dark = self
+            .logo_dark
+            .as_deref()
+            .and_then(|dark| logo::read(dark).ok());
+        Some(Logo { light, dark })
+    }
+}
+
 /// The names of the document: what a refusal may say of where it stopped.
 const FIELDS: [&str; 38] = [
     "contractVersion",
