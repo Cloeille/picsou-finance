@@ -11,7 +11,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 use picsou::testing::{Client, TestApp};
 
@@ -1033,6 +1034,27 @@ async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
 }
 
 #[tokio::test]
+async fn a_transfer_older_than_90_days_is_paired_by_the_import_that_brings_it() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let transfer = |id: &str, amount: &str| json!({ "transactions": [tx(id, "2025-06-20", amount, "TRANSFER", json!({}))] });
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", transfer("t1", "-300.00")),
+        account("2", "CURRENT_ACCOUNT", "400", transfer("t2", "300.00")),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    for id in ["ce_t1", "ce_t2"] {
+        assert_eq!(
+            category_of(&app, id).await.as_deref(),
+            Some("virement-interne")
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_loan_gets_its_debt_and_its_disbursement_and_installments_are_tagged() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;
@@ -1074,6 +1096,16 @@ async fn a_loan_gets_its_debt_and_its_disbursement_and_installments_are_tagged()
             "2028-10-05".parse().unwrap(),
             "ce_1".into()
         )
+    );
+    // Its instalments before its first synced day are carried back (#1490).
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM balance_snapshot s JOIN debt d ON d.account_id = s.account_id \
+             WHERE s.carried_back = TRUE AND s.date < '2026-01-15'"
+        )
+        .await,
+        4
     );
     assert_eq!(
         category_of(&app, "ce_d1").await.as_deref(),
@@ -1429,4 +1461,338 @@ pub async fn check_bpce_renewal(url: &str, bank: SidecarBank, host: &str) {
         .json();
     assert_eq!(status["syncStatus"], "SUCCESS");
     assert!(!status.to_string().contains("login_hint"));
+}
+
+#[tokio::test]
+async fn a_sync_draws_no_past_for_a_loan_whose_property_has_no_purchase_date() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    // A home loan names no debit account: the member's own link survives a sync.
+    let snapshot = || {
+        json!({ "accounts": [account("4", "LOAN", "-9400", json!({ "loan": {
+            "borrowedAmount": "10000", "interestRate": "0.03", "monthlyPayment": "300", "insuranceMonthly": "4.5",
+            "signatureDate": "2025-10-01", "firstDueDate": "2025-11-05", "lastDueDate": "2028-10-05",
+            "durationMonths": 36
+        } }))] })
+    };
+    let carried = "SELECT count(*) FROM balance_snapshot WHERE carried_back = TRUE";
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 4, "no property linked");
+
+    let house: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, created_at, updated_at) \
+         VALUES ($1, 'Chalet', 'REAL_ESTATE', 'EUR', 12000, true, '#000000', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    app.state
+        .db
+        .execute_batch(&format!(
+            "UPDATE debt SET linked_account_id = {house}; \
+             DELETE FROM balance_snapshot WHERE carried_back = TRUE"
+        ))
+        .await
+        .unwrap();
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 0, "no purchase date yet");
+
+    app.state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date) \
+             VALUES ({house}, {member_id}, 12000, '2025-10-05')"
+        ))
+        .await
+        .unwrap();
+    sync_with(&sidecar, &app, &client, member_id, snapshot()).await;
+    assert_eq!(count(&app, carried).await, 4);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/accounts", json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "1250.50", json!({ "transactions": [tx("t1", "2026-01-10", "-42.10", "CB SUPERMARCHE", json!({}))] }))], "unsupported": [] })).await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "ce_1").await;
+}
+
+/// A BPCE sync writes its rows, then locks the member to file the card settlement. The pairing
+/// locks the member, then the two legs of each pair. Here the leg at this bank is already a
+/// transfer and only its partner at another bank is still to be filed.
+#[tokio::test]
+async fn a_pairing_beside_a_sync_does_not_deadlock_on_a_leg_already_filed() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", json!({ "transactions": [
+            tx("s1", "2026-01-10", "-50.00", "PRLV CARTE", json!({ "typeCode": "04" })),
+            tx("v1", "2026-01-12", "200", "SYNTHETIC TRANSFER", json!({})),
+        ] })),
+        account("5", "CARD", "-9", json!({ "cardNature": "DEFERRED_DEBIT", "parentExternalId": "1", "nextDueDate": "2026-02-10", "transactions": [
+            tx("c1", "2025-12-20", "-50", "SHOP", json!({ "dueDate": "2026-01-10" })),
+        ] })),
+    ] });
+    let first = sync_with(&sidecar, &app, &client, member_id, snapshot.clone()).await;
+    assert_eq!(first["syncStatus"], "SUCCESS", "{first}");
+
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = \
+         (SELECT id FROM category WHERE member_id = $1 AND slug = 'virement-interne') \
+         WHERE external_id = 'ce_v1'",
+    )
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let other: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         created_at, updated_at) \
+         VALUES ($1, 'Other bank', 'CHECKING', 'EUR', 0, false, '#000000', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, \
+         external_id, is_manual, created_at) \
+         VALUES ($1, '2026-01-12', 'SYNTHETIC TRANSFER', $2, 'EUR', 'other-1', false, now())",
+    )
+    .bind(other)
+    .bind(d("-200"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // Holds the sync on the card's row: the current account's rows are written, the member is not
+    // locked yet.
+    let mut busy = app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET description = description WHERE external_id = 'ce_c1'",
+    )
+    .execute(&mut busy)
+    .await
+    .unwrap();
+    let (synced, paired) = tokio::join!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot),
+        async {
+            app.wait_for_blocked(1).await;
+            let (db, today, now) = (
+                app.state.db.clone(),
+                app.state.clock.today(),
+                app.state.clock.now(),
+            );
+            let pairing = tokio::spawn(async move {
+                picsou::ledger::transfers::pair_all(&db, member_id, today, now).await
+            });
+            // On `main` the pairing ends without waiting: it never needs the leg already filed.
+            tokio::select! {
+                () = app.wait_for_blocked(2) => {}
+                () = async {
+                    while !pairing.is_finished() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                } => {}
+            }
+            busy.commit().await.unwrap();
+            pairing.await.unwrap()
+        },
+    );
+
+    assert!(paired.is_ok(), "{paired:?}");
+    assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
+    assert_eq!(
+        category_of(&app, "other-1").await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+/// A login replaces the session row, then its insert checks the member (foreign key). A sync now
+/// locks the member, then the session row.
+#[tokio::test]
+async fn a_login_finishing_while_a_sync_starts_does_not_deadlock() {
+    let sidecar = MockServer::start().await;
+    mount_initiate(&sidecar, keypad(10)).await;
+    mount_keypad_and_complete(&sidecar).await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "100", json!({}))] }),
+    )
+    .await;
+    let (app, client, member_id) = app(&sidecar).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    assert_eq!(initiate(&client, "12345678").await.status, 200);
+    let clicked = post(&client, "/auth/keypad", positions()).await;
+    assert_eq!(clicked.status, 200, "{}", clicked.text());
+
+    // Something else of the member's holds the member row: the sync request queues for it first,
+    // and the login after it.
+    let mut busy = app.state.db.begin().await.unwrap();
+    let _: i64 = picsou::db::query_scalar("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
+        .bind(member_id)
+        .fetch_one(&mut busy)
+        .await
+        .unwrap();
+    let sync = format!("{BASE}/sync");
+    let (queued, completed, ()) = tokio::join!(
+        client.post(&sync).send(),
+        async {
+            app.wait_for_blocked(1).await;
+            post(&client, "/auth/complete", json!({ "processId": "p-1" })).await
+        },
+        async {
+            app.wait_for_blocked(2).await;
+            busy.commit().await.unwrap();
+        },
+    );
+    settle(&app).await;
+
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    assert!(session_of(&app, BANK, member_id).await.is_some());
+}
+
+/// The rule dialog files the rows the member ticks (`applyToTransactionIds`), without marking them
+/// as filed by hand. Nothing touched the ones older than 90 days until the next recategorization.
+#[tokio::test]
+async fn rows_the_member_ticked_keep_their_category_when_another_bank_brings_older_rows() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let db = &app.state.db;
+    let now = picsou::testing::epoch();
+    let mut accounts = Vec::new();
+    for name in ["Checking A", "Checking B"] {
+        let new = picsou::ledger::accounts::NewAccount::new(
+            member_id,
+            name,
+            picsou::ledger::model::AccountType::Checking,
+        );
+        accounts.push(
+            picsou::ledger::accounts::insert(db, &new, now)
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let mut ids = Vec::new();
+    for (account, date, amount, label, external_id) in [
+        (accounts[0], "2025-06-10", "-500", "ROOM RENT", "old-debit"),
+        (accounts[1], "2025-06-11", "500", "REFUND", "old-credit"),
+        (accounts[0], "2025-07-10", "-500", "ROOM RENT", "next-debit"),
+    ] {
+        let mut row = picsou::ledger::model::NewTransaction::new(
+            account,
+            date.parse().unwrap(),
+            label,
+            d(amount),
+        );
+        row.external_id = Some(external_id.to_owned());
+        ids.push(
+            picsou::ledger::transactions::insert(db, &row, now)
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let courses = picsou::ledger::categorize::categories_by_slug(db, member_id, now)
+        .await
+        .unwrap()
+        .remove("courses")
+        .unwrap()
+        .id;
+    let filed = client
+        .put(&format!("/api/transactions/{}/category", ids[2]))
+        .json(&json!({
+            "categoryId": courses, "createRule": true, "rulePattern": "ROOM RENT",
+            "ruleMatchType": "KEYWORD", "applyToTransactionIds": [ids[0]]
+        }))
+        .send()
+        .await;
+    assert_eq!(filed.status, 204, "{}", filed.text());
+    assert_eq!(
+        category_of(&app, "old-debit").await.as_deref(),
+        Some("courses")
+    );
+
+    app.clock.advance(Duration::from_secs(60));
+    let snapshot = json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "100", json!({
+        "transactions": [tx("t1", "2025-06-01", "-9.99", "SHOP", json!({}))]
+    }))] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    assert_eq!(
+        category_of(&app, "old-debit").await.as_deref(),
+        Some("courses"),
+        "the member ticked this row"
+    );
+}
+
+/// One PayPal purchase, its bank debit left out by the sync of the time. Another bank linked later
+/// brings a PayPal debit of the same amount (a PayPal account not linked here).
+#[tokio::test]
+async fn a_paypal_copy_settled_long_ago_stays_out_of_the_budget_when_another_bank_is_linked() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let db = &app.state.db;
+    let now = picsou::testing::epoch();
+    for (provider, date, label, neutral, external_id) in [
+        (
+            "PayPal",
+            "2025-06-18",
+            "Example Merchant Ltd",
+            false,
+            "purchase",
+        ),
+        (
+            "Synthetic Bank",
+            "2025-06-20",
+            "PRLV SEPA PAYPAL EUROPE",
+            true,
+            "copy",
+        ),
+    ] {
+        let mut new = picsou::ledger::accounts::NewAccount::new(
+            member_id,
+            provider,
+            picsou::ledger::model::AccountType::Checking,
+        );
+        new.provider = Some(provider.to_owned());
+        let account = picsou::ledger::accounts::insert(db, &new, now)
+            .await
+            .unwrap()
+            .id;
+        let mut row = picsou::ledger::model::NewTransaction::new(
+            account,
+            date.parse().unwrap(),
+            label,
+            d("-12.50"),
+        );
+        row.budget_neutral = neutral;
+        row.external_id = Some(external_id.to_owned());
+        picsou::ledger::transactions::insert(db, &row, now)
+            .await
+            .unwrap();
+    }
+
+    app.clock.advance(Duration::from_secs(60));
+    let snapshot = json!({ "accounts": [account("1", "CURRENT_ACCOUNT", "100", json!({
+        "transactions": [tx("t1", "2025-06-21", "-12.50", "PRLV SEPA PAYPAL EUROPE", json!({}))]
+    }))] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM \"transaction\" WHERE external_id = 'copy'",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert!(neutral, "the June purchase now counts twice");
 }

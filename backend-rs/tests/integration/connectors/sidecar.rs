@@ -189,12 +189,9 @@ async fn a_410_maps_to_the_code_the_client_was_built_with() {
 
 #[tokio::test]
 async fn an_unreachable_sidecar_is_unavailable() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let uri = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
     let app = picsou::testing::TestApp::builder()
         .with_admin()
-        .env(URL, uri)
+        .env(URL, picsou::testing::UNREACHABLE)
         .spawn()
         .await;
     let (client, _) = admin(&app).await;
@@ -478,4 +475,91 @@ async fn every_status_preserves_the_last_successful_sync_during_recovery() {
             "{bank:?}"
         );
     }
+}
+
+/// The post-commit history sweep of a complete-ledger bank (here Bourso, `bourso_`) must never
+/// fail the sync, like `a_failing_history_sweep_never_fails_the_sync` for `member_sync` (#1447).
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
+    use super::support::{answer, settle, store_session};
+    use picsou::ledger::sidecar::SidecarBank;
+    use rust_decimal::Decimal;
+
+    const BOURSO_URL: &str = "BOURSO_AUTH_URL";
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([{
+            "externalId": "chk-1", "name": "Compte courant", "type": "CHECKING", "balanceEur": 100,
+            "positions": [], "snapshotComplete": true, "iban": "FR7630006000011234567890189",
+            "transactions": []
+        }]),
+    )
+    .await;
+    let app = app_with_sidecar(BOURSO_URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, SidecarBank::Bourso, member_id, "plain-state").await;
+
+    // Break the ledger read the post-commit sweep performs; the import itself never touches the
+    // transaction table when the account lists no rows.
+    picsou::db::query("ALTER TABLE \"transaction\" RENAME COLUMN tx_type TO tx_type_gone")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let (logs, _capture) = super::amex_remote::capture_logs().await;
+    let queued = client.post("/api/bourso/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+    let status: serde_json::Value = client.get("/api/bourso/status").send().await.json();
+    assert_eq!(
+        status["syncStatus"], "SUCCESS",
+        "a failed history sweep is logged and never changes the sync result"
+    );
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(
+            &app.state, member_id, "bourso_"
+        )
+        .await
+        .is_err(),
+        "the sweep itself can fail"
+    );
+
+    // The queued job itself reached the post-commit sweep and logged its failure (not just the
+    // independent call above), then carried on to `after_import`: dividend classification also
+    // reads the renamed column, so its error log can only appear after the sweep warning.
+    let text = logs.text();
+    let sweep_at = text.find("post-commit history reconstruction failed");
+    let after_import_at = text.find(&format!(
+        "Dividend classification failed for member {member_id}"
+    ));
+    assert!(
+        sweep_at.is_some_and(|at| text[at..].contains(&format!("member={member_id}"))),
+        "the queued job encountered the sweep failure:\n{text}"
+    );
+    assert!(
+        after_import_at.is_some_and(|at| sweep_at.is_some_and(|s| s < at)),
+        "execution continued past the failed sweep into after_import:\n{text}"
+    );
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![("2026-01-15".to_string(), "100".parse().unwrap())],
+        "only the sync-written anchor exists: the sweep failed, so no history was reconstructed"
+    );
 }

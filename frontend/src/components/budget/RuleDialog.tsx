@@ -291,7 +291,7 @@ function RuleWordPicker({
                           description={[shortDay(tx.date, locale, true), tx.currentCategoryName].filter(Boolean).join(' · ')}
                           endContent={(
                             <Text weight="medium" hasTabularNumbers className="whitespace-nowrap">
-                              <CurrencyDisplay value={tx.amount} showSign colorBySign="inflow" />
+                              <CurrencyDisplay value={tx.amount} currency={tx.nativeCurrency} showSign colorBySign="inflow" />
                             </Text>
                           )}
                         />

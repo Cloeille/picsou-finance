@@ -654,6 +654,101 @@ def fingerprint_securities_history(
     return fingerprinted
 
 
+# The cash history of a securities account ("Historique > Espèces", next to the
+# securities one) reports every movement of its cash, transfers in and out
+# included. Rows bear the same classes as the securities table; the columns are
+#
+#     (blank) | Date d'opération | Date de valeur | Libellé | Débit | Crédit
+#
+# The value date is the date the securities history gives the same operation.
+_CASH_COLUMNS = 6
+_CASH_TOTAL = re.compile(r"il y a (?P<total>\d[\d ]{0,11}) ?operation")
+_CASH_NOTHING_FOUND = "aucune valeur n'a ete trouvee"
+# "Solde au <date> (Titres + Espèces) : <total> EUR (<titres> + <espèces>)"
+_CASH_ANNOUNCED = re.compile(r"\(titres \+ especes\) ?:[^()]*\([^()+]*\+ ?(?P<cash>-?[\d ]+(?:,\d+)?) ?\)")
+# The transfers in and out, the only movements the securities history does not
+# report. Matched as the whole label: a longer one ("versement dividende") may
+# be an operation that history already gives.
+_CASH_TRANSFERS = ("versement", "retrait")
+
+
+def parse_cash_history_total(html: str) -> int | None:
+    """The number of movements the page declares for the period, None if it declares none."""
+    text = _WHITESPACE.sub(" ", _strip_accents(_text_of(html))).lower()
+    match = _CASH_TOTAL.search(text)
+    if match:
+        return int(match.group("total").replace(" ", ""))
+    return 0 if _CASH_NOTHING_FOUND in text.replace("\u2019", "'") else None
+
+
+def parse_announced_cash(html: str) -> Decimal | None:
+    """The cash the page's own header gives, None when it gives none."""
+    text = _WHITESPACE.sub(" ", _strip_accents(_text_of(html))).lower()
+    match = _CASH_ANNOUNCED.search(text)
+    return optional_decimal_value(match.group("cash"), "announced cash") if match else None
+
+
+def classify_cash_movement(label: str, amount: Decimal) -> str | None:
+    """`DEPOSIT` or `WITHDRAWAL` for a transfer, by its sign; None for anything else."""
+    if _strip_accents(label).strip().lower() not in _CASH_TRANSFERS:
+        return None
+    return "DEPOSIT" if amount > 0 else "WITHDRAWAL"
+
+
+def parse_cash_history(html: str) -> list[dict[str, Any]]:
+    """Parse one page of the cash history, movements in the page's order.
+
+    Unlike the securities history nothing here is optional: a day's cash is the
+    current balance minus every later movement, so one unread row would shift
+    every earlier day. A row that does not read as expected raises.
+    """
+    movements: list[dict[str, Any]] = []
+    for match in _HISTORY_ROW.finditer(_normalize_nbsp(html)):
+        cells = [_history_cell_text(cell) for cell in _HISTORY_CELL.findall(match.group("body"))]
+        if len(cells) <= 1:
+            continue  # A spacer, as in the securities table; the declared total catches a loss.
+        if len(cells) != _CASH_COLUMNS:
+            raise PortfolioFormatError("Fortuneo cash history row had an unexpected column count")
+        _, operation_date, value_date, label, debit, credit = cells
+        out, into = _history_amount(debit, "debit"), _history_amount(credit, "credit")
+        if (out is None) == (into is None) or (out or 0) > 0 or (into or 0) < 0 or not label:
+            raise PortfolioFormatError("Fortuneo cash history row had an unexpected shape")
+        movements.append({
+            "date": _history_iso_date(value_date),
+            "operationDate": _history_iso_date(operation_date),
+            "label": label[:255],
+            "amount": into if out is None else out,
+            "txType": classify_cash_movement(label, into if out is None else out),
+        })
+    return movements
+
+
+def _history_iso_date(raw: str) -> str:
+    parsed = _HISTORY_DATE.match(raw)
+    if not parsed:
+        raise PortfolioFormatError(f"Fortuneo history row has an unparseable date (shape={_mask(raw)!r})")
+    return f"{parsed.group('year')}-{parsed.group('month')}-{parsed.group('day')}"
+
+
+def fingerprint_cash_history(movements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give each cash movement a stable id, as `fingerprint_securities_history` does.
+
+    The prefix differs from the securities one: the two pages report the same
+    trades, and the backend must be able to tell their rows apart.
+    """
+    seen: dict[str, int] = {}
+    fingerprinted: list[dict[str, Any]] = []
+    for movement in movements:
+        material = "|".join(
+            str(movement[field]) for field in ("date", "operationDate", "label", "amount")
+        )
+        occurrence = seen.get(material, 0)
+        seen[material] = occurrence + 1
+        digest = hashlib.sha256(f"{material}|{occurrence}".encode()).hexdigest()[:32]
+        fingerprinted.append({**movement, "externalId": f"ft_c_{digest}"})
+    return fingerprinted
+
+
 # The results page fills its `codeReferentiel` filter with one option per
 # security the account has traded: the option value carries Fortuneo's internal
 # reference with the ISIN as its last twelve characters, and the option text is

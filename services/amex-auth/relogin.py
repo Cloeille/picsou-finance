@@ -11,12 +11,12 @@ typing. Nothing in this module logs them, a field's value or a page's text.
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 import rfb
-from display import login_url
 
 log = logging.getLogger("amex-auth")
 
@@ -24,6 +24,10 @@ USER_FIELD_ID = "eliloUserID"
 PASSWORD_FIELD_ID = "eliloPassword"
 # The profile asks for French pages (firefox_profile.py), an English one can still show up.
 CONTINUE_BUTTONS = frozenset({"Continue", "Continuer"})
+LOGIN_URL = "https://www.americanexpress.com/fr-fr/account/login/"
+# Test seam: a local page standing in for AMEX. Only a file: URL is accepted, so a stray
+# variable can never send a member's typed credentials to another site.
+LOGIN_URL_ENV = "AMEX_LOGIN_URL"
 AMEX_DOMAIN = "americanexpress.com"
 CODE_CHANNEL_PREFIX = "channel_"
 CODE_AUTOCOMPLETE = "one-time-code"
@@ -33,6 +37,8 @@ FORM_WAIT_SECONDS = 40.0
 OUTCOME_WAIT_SECONDS = 60.0
 SCAN_POLL_SECONDS = 1.0
 MODAL_SETTLE_SECONDS = 1.5
+# A "Continue" button still there after that many clicks belongs to the page: it hides no form.
+MODAL_CLICKS = 3
 FOCUS_SETTLE_SECONDS = 0.4
 # A rejection alert must be seen on two scans in a row: one transient node never wipes the credentials.
 REJECTION_CONFIRMATIONS = 2
@@ -71,8 +77,23 @@ def find_continue(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def login_url() -> str:
+    override = os.environ.get(LOGIN_URL_ENV)
+    if not override:
+        return LOGIN_URL
+    # urlsplit drops tabs and newlines before parsing, while Firefox gets the raw value: refuse them.
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in override):
+        return LOGIN_URL
+    try:
+        parts = urlsplit(override)
+    except ValueError:
+        return LOGIN_URL
+    local_file = parts.scheme == "file" and parts.netloc in ("", "localhost") and parts.path.startswith("/")
+    return override if local_file else LOGIN_URL
+
+
 def is_amex_page(snapshot: dict[str, Any]) -> bool:
-    """The page is AMEX's own over https, or the file: fixture `display.login_url()` points at.
+    """The page is AMEX's own over https, or the file: fixture `login_url()` points at.
 
     Fields carrying AMEX's ids on any other page never get the credentials.
     """
@@ -118,19 +139,25 @@ async def _wait_for_form(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
     """The user field, the password field and the page's snapshot, or None when time runs out."""
     deadline = _clock() + FORM_WAIT_SECONDS
+    covered = 0
     while alive() and _clock() < deadline:
         snapshot = await scan(display)
         user, password = find_form(snapshot)
-        if user is not None and password is not None:
+        form = user is not None and password is not None
+        # Before the form: the page keeps it in the accessibility tree under the modal, which would
+        # take the clicks and the keys meant for the fields.
+        modal = find_continue(snapshot)
+        if modal is not None and not (form and covered >= MODAL_CLICKS):
+            # Only the clicks made with the form behind count: windows met earlier say nothing of this one.
+            covered += form
+            await click(modal)
+            await asyncio.sleep(MODAL_SETTLE_SECONDS)
+            continue
+        if form:
             if is_amex_page(snapshot):
                 return user, password, snapshot
             # Never the URL itself: only that the form showed up somewhere else.
             log.info("AMEX relogin found the login form off the AMEX site, not typing")
-        modal = find_continue(snapshot)
-        if modal is not None:
-            await click(modal)
-            await asyncio.sleep(MODAL_SETTLE_SECONDS)
-            continue
         await asyncio.sleep(SCAN_POLL_SECONDS)
     return None
 

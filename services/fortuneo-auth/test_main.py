@@ -1,9 +1,10 @@
+import asyncio
 import unittest
 from decimal import Decimal
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
 from fortuneo_parser import (
     BALANCE_ONLY_TYPES,
@@ -797,6 +798,166 @@ class SecuritiesHistoryRequestTest(unittest.IsolatedAsyncioTestCase):
                 await _fetch_securities_history(object(), "pea", "legacy-id")
 
         self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE")
+
+
+class CashHistoryTest(unittest.IsolatedAsyncioTestCase):
+    """The cash history page. Structure from the provider, every value invented."""
+
+    @staticmethod
+    def row(value_date, label, debit="&nbsp;", credit="&nbsp;", operation_date="31/03/2020"):
+        return (
+            '<tr class="l1">\n<td>&nbsp;</td>'
+            f'<td class="ct" align="center">{operation_date}</td>'
+            f'<td class="ct" align="center">{value_date}</td>'
+            f'<td class="uppercaseLibelle" align="left">\n\t{label}\n</td>'
+            f'<td class="numb" align="right">{debit}</td>'
+            f'<td class="numb" align="right">{credit}</td></tr>'
+        )
+
+    @staticmethod
+    def page(total, *rows, cash="234,50"):
+        found = (
+            f"Il y a {total} opérations trouvée(s) pour la période."
+            if total else "Aucune valeur n'a été trouvée pour les critères indiqués"
+        )
+        return (
+            "<span>Solde au 31/03/2020 (Titres + Espèces) : <strong>1&nbsp;234,50 EUR</strong>"
+            f" (1&nbsp;000,00 + {cash})</span>"
+            f'<div class="criteres f_infos"><strong>\n\t{found}\n</strong></div>'
+            '<table id="tabHistoriqueOperations"><thead><tr><th>&nbsp;</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>'
+        )
+
+    async def read(self, *pages):
+        from main import _fetch_cash_history
+
+        fetch = AsyncMock(side_effect=[
+            page if isinstance(page, dict) else {"status": 200, "text": page} for page in pages
+        ])
+        with patch("main._page_fetch", new=fetch):
+            return await _fetch_cash_history(
+                object(), "pea", "legacy-id", Decimal("234.50"), 5, has_operations=True
+            ), fetch
+
+    async def test_reads_trades_and_transfers_with_their_sign_and_value_date(self):
+        movements, _ = await self.read(self.page(
+            3,
+            self.row("30/03/2020", "achat 3 societe test", debit="-1&nbsp;000,50"),
+            self.row("03/03/2020", "versement", credit="+1 500,00"),
+            self.row("11/02/2020", "retrait", debit="-20,00"),
+        ))
+
+        self.assertEqual(
+            [
+                (str(m.date), str(m.operationDate), m.label, m.amount, m.txType)
+                for m in movements
+            ],
+            [
+                ("2020-03-30", "2020-03-31", "achat 3 societe test", Decimal("-1000.50"), None),
+                ("2020-03-03", "2020-03-31", "versement", Decimal("1500.00"), "DEPOSIT"),
+                ("2020-02-11", "2020-03-31", "retrait", Decimal("-20.00"), "WITHDRAWAL"),
+            ],
+        )
+
+    async def test_two_identical_transfers_keep_two_stable_ids(self):
+        twice = self.page(2, *[self.row("14/01/2020", "versement", credit="+10,00")] * 2)
+        first, _ = await self.read(twice)
+        again, _ = await self.read(twice)
+
+        self.assertEqual(len({m.externalId for m in first}), 2)
+        self.assertEqual(first, again)
+        self.assertTrue(all(m.externalId.startswith("ft_c_") for m in first))
+
+    async def test_asks_for_the_whole_lifetime_and_follows_the_offset(self):
+        movements, fetch = await self.read(
+            self.page(2, self.row("30/03/2020", "versement", credit="+5,00")),
+            self.page(2, self.row("11/02/2020", "retrait", debit="-5,00")),
+        )
+
+        self.assertEqual(len(movements), 2)
+        first, second = (call.args for call in fetch.await_args_list)
+        self.assertIn("/pea/historique/historique-especes.jsp?ca=legacy-id", first[1])
+        self.assertIn("dateDebut=01%2F01%2F1990", first[4])
+        self.assertIn("&offset=1", second[1])
+        self.assertIn("dateDebut=01%2F01%2F1990", second[1])
+
+    async def test_a_period_without_movement_is_not_an_unread_page(self):
+        movements, _ = await self.read(self.page(0))
+        self.assertEqual(movements, [])
+
+    async def test_an_incomplete_or_unreadable_page_is_not_known_and_never_fails(self):
+        row = self.row("30/03/2020", "versement", credit="+5,00")
+        cases = {
+            "http error": [{"status": 502, "text": ""}],
+            "refused": [{"status": 403, "text": ""}],
+            "login page": [{"status": 200, "text": '<input name="LOGIN">'}],
+            "network failure": [{"status": 0, "text": ""}],
+            "no declared total": [self.page(1, row).replace("Il y a 1", "")],
+            "another cash than the portfolio's": [self.page(1, row, cash="234,51")],
+            "no announced cash": [self.page(1, row).replace("Titres + Espèces", "Total")],
+            "offset not followed": [self.page(4, row), self.page(4, row)],
+            "pages end early": [self.page(2, row), self.page(2)],
+            "total changes": [self.page(3, row), self.page(4, self.row("01/02/2020", "retrait", debit="-1,00"))],
+            "more rows than declared": [self.page(1, row, self.row("01/02/2020", "retrait", debit="-1,00"))],
+            "column removed": [self.page(1, row.replace("<td>&nbsp;</td>", "", 1))],
+            "no amount": [self.page(1, self.row("30/03/2020", "versement"))],
+            "both amounts": [self.page(1, self.row("30/03/2020", "x", debit="-1,00", credit="+1,00"))],
+            "wrong sign": [self.page(1, self.row("30/03/2020", "x", debit="+1,00"))],
+            "bad date": [self.page(1, self.row("2020", "x", debit="-1,00"))],
+            "impossible date": [self.page(1, self.row("31/02/2020", "x", debit="-1,00"))],
+        }
+        for name, pages in cases.items():
+            with self.subTest(name):
+                movements, _ = await self.read(*pages)
+                self.assertIsNone(movements)
+
+    async def test_a_browser_error_or_a_slow_page_never_fails_the_import(self):
+        from main import _fetch_cash_history
+
+        async def hangs(*_):
+            await asyncio.sleep(60)
+
+        for failure in (AsyncMock(side_effect=PlaywrightError("context destroyed")), hangs):
+            with (
+                self.subTest(failure=failure),
+                patch("main._page_fetch", new=failure),
+            ):
+                self.assertIsNone(
+                    await _fetch_cash_history(
+                        object(), "pea", "legacy-id", Decimal("234.50"), 0.05,
+                        has_operations=True,
+                    )
+                )
+
+    async def test_an_account_without_operations_warns_of_nothing(self):
+        from main import _fetch_cash_history
+
+        fetch = AsyncMock(return_value={"status": 200, "text": "<p>another layout</p>"})
+        for has_operations, level in ((True, "WARNING"), (False, "INFO")):
+            with (
+                self.subTest(has_operations=has_operations),
+                patch("main._page_fetch", new=fetch),
+                self.assertLogs("fortuneo-auth", "INFO") as logs,
+            ):
+                self.assertIsNone(await _fetch_cash_history(
+                    object(), "compte-titres-pea", "legacy-id", Decimal("1"), 5,
+                    has_operations=has_operations,
+                ))
+                self.assertEqual([record.levelname for record in logs.records], [level])
+
+    async def test_layout_rows_are_skipped_and_long_labels_cut(self):
+        movements, _ = await self.read(self.page(
+            1,
+            '<tr class="l1"><td colspan="6">&nbsp;</td></tr>',
+            self.row("30/03/2020", "x" * 300, debit="-1,00"),
+        ))
+        self.assertEqual([len(m.label) for m in movements], [255])
+
+    async def test_only_a_plain_transfer_label_gets_a_type(self):
+        movements, _ = await self.read(self.page(
+            1, self.row("30/03/2020", "versement dividende test", credit="+1,00")
+        ))
+        self.assertIsNone(movements[0].txType)
 
 
 class PageFetchTest(unittest.IsolatedAsyncioTestCase):

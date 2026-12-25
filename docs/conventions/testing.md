@@ -78,6 +78,10 @@ shape. A golden only changes when the contract is meant to change.
 ## Frontend tests
 
 - **Tools:** Vitest with Testing Library (`frontend/vitest.config.ts`), and Playwright against demo mode (`frontend/playwright.config.ts`).
+- **Production build:** `frontend/e2e-build/` opens the shipped bundle (`frontend/playwright.build.config.ts`),
+  and `make test-e2e` runs it after the main suite. That suite uses the dev server, so it cannot see
+  chunks that load in the wrong order. Demo mode is off, since it skips the session check and the sign-in
+  page; the few answers the first page needs are stubbed in the test.
 - **Page readiness:** `waitForURL` only confirms navigation. Lazy routes can still
   render nothing during the delayed `RouteFallback`, and data can still be loading.
   Use retrying assertions on the expected page content before reading the DOM.
@@ -97,8 +101,7 @@ with the test-only helpers the image does not ship mounted back in.
 
 The checkout is mounted read-only, so a test must not write next to itself. A test that needs a
 live account or a real login is a script with no `TestCase`. Discovery imports it, so module-level code runs there: keep
-credential reads and every live-account call under `if __name__ == "__main__":`
-(`services/sofidy-auth/test_live_portal.py`). Targets:
+credential reads and every live-account call under `if __name__ == "__main__":`. Targets:
 `test-sidecar` and `test-sidecar-base` in the `Makefile`.
 
 ## Running tests

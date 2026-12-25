@@ -95,7 +95,7 @@ struct LoginMaps {
 pub struct Logins {
     maps: Mutex<LoginMaps>,
     /// sessionWriteLock: a session write and a disconnect never interleave.
-    write: tokio::sync::Mutex<()>,
+    write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Logins {
@@ -1289,9 +1289,11 @@ async fn upsert_account(
             member_id,
             PROVIDER_FAMILY,
         )
-        .await?;
+        .await?
+        .filter(|account| !account.is_kept_by_hand());
     }
     let mut account = match existing {
+        Some(account) if accounts::kept_by_hand(&account, provider) => return Ok(()),
         Some(account) => account,
         None => {
             let deleted = accounts::exists_soft_deleted_by_external_id(
@@ -1489,26 +1491,42 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionSt
 
 /// Forgets the stored session in Picsou only and cancels any login in flight.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    let logins = logins(state);
     let cancelled_webviews = {
-        let _write = logins.write.lock().await;
-        let mut maps = logins.maps();
-        *maps.generations.entry(member_id).or_insert(0) += 1;
-        let webviews: Vec<String> = maps
-            .pending
-            .iter()
-            .filter(|(_, p)| p.member_id == member_id && p.stage == Stage::Webview)
-            .map(|(id, _)| id.clone())
-            .collect();
-        maps.pending.retain(|_, p| p.member_id != member_id);
-        webviews
+        let _write = write_lock_owned(state).await;
+        forget_member(state, member_id)
     };
-    unsupported_by_member(state).map().remove(&member_id);
     let removed = template().clear(state, member_id).await?;
-    for process_id in cancelled_webviews {
+    cancel_webviews(state, cancelled_webviews).await;
+    Ok(removed)
+}
+
+/// Held while a removal runs, so no login stores its session in between.
+pub async fn write_lock_owned(state: &AppState) -> tokio::sync::OwnedMutexGuard<()> {
+    Arc::clone(&logins(state).write).lock_owned().await
+}
+
+/// Voids the member's logins in flight; the caller holds the write lock. Returns the bank windows
+/// they left open, for `cancel_webviews`.
+pub fn forget_member(state: &AppState, member_id: i64) -> Vec<String> {
+    let logins = logins(state);
+    let mut maps = logins.maps();
+    *maps.generations.entry(member_id).or_insert(0) += 1;
+    let webviews = maps
+        .pending
+        .iter()
+        .filter(|(_, p)| p.member_id == member_id && p.stage == Stage::Webview)
+        .map(|(id, _)| id.clone())
+        .collect();
+    maps.pending.retain(|_, p| p.member_id != member_id);
+    drop(maps);
+    unsupported_by_member(state).map().remove(&member_id);
+    webviews
+}
+
+pub async fn cancel_webviews(state: &AppState, process_ids: Vec<String>) {
+    for process_id in process_ids {
         cancel_bridge_webview(state, &process_id).await;
     }
-    Ok(removed)
 }
 
 pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {

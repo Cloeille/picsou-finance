@@ -522,6 +522,7 @@ export function previewDemoRule(matchType: RuleMatchType, pattern: string): Rule
       date: tx.date,
       label: tx.merchantLabel ?? tx.description,
       amount: tx.amount,
+      nativeCurrency: tx.nativeCurrency,
       currentCategoryName: tx.category ?? null,
     })),
   }

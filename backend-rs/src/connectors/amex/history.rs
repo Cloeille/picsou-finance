@@ -406,7 +406,8 @@ impl Book {
                 continue;
             }
             if let Some(changed) = row.changed() {
-                transactions::update(&mut *conn, &changed).await?;
+                let read_category = row.stored.as_ref().and_then(|stored| stored.category_id);
+                transactions::update_synced(&mut *conn, &changed, read_category).await?;
             }
         }
         for row in self.rows.iter().filter(|r| r.stored.is_none()) {
@@ -419,7 +420,7 @@ impl Book {
             let mut inserted = transactions::insert(&mut *conn, &draft, now).await?;
             if row.recurring_series_id.is_some() {
                 inserted.recurring_series_id = row.recurring_series_id;
-                transactions::update(&mut *conn, &inserted).await?;
+                transactions::update_synced(&mut *conn, &inserted, inserted.category_id).await?;
             }
         }
         Ok(())

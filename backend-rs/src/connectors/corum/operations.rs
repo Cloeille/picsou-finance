@@ -304,7 +304,7 @@ pub async fn reconcile(
     }
     let now = state.clock.now();
     for row in &updates {
-        transactions::update(&mut *conn, row).await?;
+        transactions::update_synced(&mut *conn, row, row.category_id).await?;
     }
     for row in &inserts {
         transactions::insert(&mut *conn, row, now).await?;

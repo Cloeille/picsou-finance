@@ -20,6 +20,7 @@ Supported data:
 - current balances and securities positions;
 - cash-account transactions returned by Fortuneo;
 - securities operations from the legacy history page;
+- cash movements of securities accounts from the page next to it;
 - reconstructed daily balance history from the imported ledger.
 
 Out of scope:
@@ -176,8 +177,12 @@ total. The sidecar verifies that the position rows match the securities summary
 and that securities plus cash match the total before returning this single
 snapshot. The separately fetched Equipment total is diagnostic only, because a
 normal market move between the two requests must not reject valid data. Public
-market data may not cover unlisted or provider-specific instruments, so Picsou
-keeps the broker total when not every Fortuneo holding can be priced externally.
+market data may not cover unlisted or provider-specific instruments. A fully
+quoted account follows its quotes. When some lines have no quote, Picsou starts
+from the broker total and moves it by how far each quoted line has gone from the
+EUR value Fortuneo reported for it: the account follows the market between syncs,
+and with no quote at all it is the broker total to the cent. A manual account
+keeps the broker total.
 
 Cash is accepted only when it can be derived from or checked against the same
 complete portfolio snapshot. Picsou does not default a securities account's
@@ -199,7 +204,9 @@ When stable IDs are present, reconciliation removes only provider-owned rows in
 the response's observed date span before inserting the new response. Manual
 rows and other providers' rows are preserved. If a future response omits IDs,
 the compatibility path remains bounded to the same recent window for both
-deletion and insertion.
+deletion and insertion. There, and when an entry comes back with an ID it lacked,
+the stored row is found again by date, amount and label and updated in place, so
+its category and its recurring series stay (`transactions::StoredByContent`).
 
 An empty response does not clear existing history because the endpoint exposes
 no trustworthy completeness marker. Invalid dates or amounts reject the full
@@ -221,13 +228,37 @@ Operation labels map to Picsou transaction types as follows:
 | Cash purchase | `BUY` |
 | Cash sale | `SELL` |
 | Coupon or dividend payment | `DIVIDEND` |
-| Financial-transaction tax or custody fee | `FEE` |
-| Cash deposit or withdrawal | `DEPOSIT` or `WITHDRAWAL` from the amount sign |
+| Financial-transaction tax | `FEE` |
 | Dividend entitlement | ignored; the cash leg is imported |
 
 Cancellation rows retain the type of the operation they reverse and carry the
-provider's signed amount. Unsupported labels are preserved as `OTHER`; the
+provider's signed amount. Any other label is imported without a type; the
 connector does not invent accounting meaning.
+
+Operations that only move money or shares inside a PEA or CTO are stored
+**budget-neutral** (see [Budget](./budget.md)): they stay in the account's ledger
+but leave the budget and its list to categorise. The type decides
+(`writer::is_internal`):
+
+| Row of a PEA or CTO | In the budget |
+|---|---|
+| `BUY`, `SELL`, `FEE` (financial-transaction tax) | no |
+| Untyped, and it names an instrument, moves a quantity or has a zero amount (corporate action, exchange, compensation) | no |
+| `DIVIDEND`, `INTEREST` | yes, as income. A dividend's cancellation counts too, so the total nets to zero, but it is not filed under capital income automatically |
+| `DEPOSIT`, `WITHDRAWAL`, untyped cash naming no instrument (a custody fee under a label the sidecar does not know would be one) | yes: it may be a cash transfer, and transfer pairing, which skips neutral rows, must be able to match it with the current account |
+
+Dividends must not be neutral: the dividend views read the type and would keep them,
+but the dividend classifier, which files them under capital income, skips neutral
+rows. This rule never marks a row of a current or savings account; the PayPal copies
+of a current account (see [Budget](./budget.md)) keep their own flag.
+
+Rows imported before this rule are corrected by the next sync that returns them with
+stable ids; no migration is needed. That correction never takes a row filed by hand out of the
+budget and never clears a flag the rule itself did not set; filing an operation already left out does not
+bring it back. Manual rows are never read. A row
+found again by its content (the id-less 90-day fallback, or an id it lacked) follows the same rule as
+one found by its id. An operation the provider renamed, moved to another day or corrected under a new id
+is a new row: it gets the rule afresh and is categorised again.
 
 The page's instrument referential maps normalized labels to ISINs. Matching is
 exact after accent, case and whitespace normalization. Unknown labels remain
@@ -332,7 +363,7 @@ today's holding are taken off every day, and the day's cost basis follows at the
 position's average. The date of such a movement is unknown, so the history before
 it understates rather than invents value. Shares held beyond the replay (a
 transfer in) are left alone, and an account that reports no holdings is replayed
-as before.
+as before, unless its cash is known: none then means none.
 
 What the replay cannot price joins the history at today's figure, so the history
 meets today's live point instead of stepping up to it on the sync day. A line
@@ -413,14 +444,93 @@ does; that is the only cost. The same holds for any series that starts after the
 line's first operation or has a hole wider than a week (a long trading suspension). Once the
 line has been sold, the following days are drawn as usual.
 
-The securities cash pocket is deliberately excluded from the reconstructed
-value. The legacy history page reports securities operations only, never a
-transfer funding the account, so past cash could only be extrapolated by
-assuming the account was never fed, and counting today's cash on past days would
-count recent sale proceeds twice (the shares sold are still drawn before the
-sale). Cash therefore enters value and basis identically on the live point and
-the P&L is unaffected, but the balance curve does step by the cash pocket on the
-day the live point takes over.
+### Cash of the past days
+
+A sale moves money from the shares to the cash of the same account, so the
+securities alone would make the curve fall. The securities history never reports
+the transfers funding the account, but the page next to it does:
+`historique-especes.jsp` lists every movement of the cash (trades, dividends,
+taxes, `versement`, `retrait`). The sidecar reads it from the same start date as
+the securities history and returns it as `cashMovements`.
+
+- **One figure per day.** The connector walks back from the cash of the portfolio
+  page: the cash at the end of a day is today's minus every later movement
+  (`cash::by_day`). The figures are stored in `account_cash_history`, and the
+  replay adds the last known one to the day's value and to its basis, so it is
+  never a gain. IBKR keeps its own table.
+- **Value date.** A movement counts on its value date, not on its operation date
+  (usually a day later): it is the date the securities history gives the same
+  trade, so the cash leaves on the day the shares arrive.
+- **Never invented.** The cash is known from the eve of the oldest operation date
+  read; an earlier day counts the securities only. The curve steps by the cash held
+  where the known days begin, on value and basis alike. The page
+  gives the last two years, whatever start date is asked (the securities history has
+  no such limit): when that window slides, the
+  older days and transfers already stored are kept. The oldest operation date bounds what it covers, since a movement it leaves
+  out is operated before it and valued no later (were a value date to come after its
+  operation date, the first known day moves by as much).
+- **Idle cash.** A page without any movement over its window says nothing about when
+  that cash came in: the days before stay the securities only.
+- **All sold.** A day when nothing is held is worth its cash. It stays undrawn when the
+  account may have held shares the replay cannot see: its ledger has a movement of
+  shares that is no trade, a trade without a known instrument, or more shares sold than
+  bought.
+- **All or nothing.** `cashMovements` is `null`, "not read", when the page is
+  missing, unreadable, slow or shorter than it declares, or when the cash it announces
+  is not the portfolio page's (it can lag behind a trade of the day). The import
+  goes on without it: stored cash and transfers stay. An account whose cash is
+  known then keeps its missing days for the next sync, since a drawn day is not
+  drawn again. An account without any securities operation has no history to draw,
+  and its cash page may come without a declared total: that is logged as
+  information, not as a warning. The pages the import needs report an expired session. The cash
+  pages are read last, within what is left of the sync's time.
+- **Days already drawn.** When a day's cash becomes known (the first read, a longer
+  history), the day moves by it, value and basis alike: its securities are right as they
+  were drawn, and no price is needed. When a known cash changes, an operation was posted
+  late, moved or withdrawn, and shares may have moved with it: the day is drawn again from
+  the ledger and today's holdings, as is a day drawn before one of its trades was stored
+  (a trade Fortuneo renamed counts as one, since its row is stored anew). So is a day
+  whose cash becomes known when neither it nor any day written at the same moment, whose cash
+  was not known yet either, shows a gain or a loss: they may be the totals of a Finary import, which writes them all at once, cash
+  included, and adding the cash would count it twice. Such a day keeps
+  its figure when it cannot be drawn, or when shares it held have left since without a
+  trade (a reverse split) and the replay, which only knows today's count, values it
+  otherwise. No day is ever removed.
+- **Kept days wait.** The cash stored for a day is the one its figure counts: a day kept
+  is stored with the cash known before, so each sync finds the difference again and
+  retries it until its price is back. Days of ours written
+  together without any gain nor loss (no cost known, for instance) look like Finary totals:
+  they take today's replay too, and wait without a price or after a reverse split, instead of
+  moving by their cash at once. So does a day worth exactly its cost that the former Java
+  backend drew, since it dated each row apart. Three cases are left out. A day whose cash is zero
+  before and after, with a late trade or a Finary total and no price, shows no difference and
+  is not retried. After a reverse split a day keeps its figure as long as the replay does not
+  agree with it. A price alias changed meanwhile draws the day with the cash known before;
+  the next sync completes it.
+
+What one sync does to each past day (`ledger::reconstruct::sweep`):
+
+| Past day | Its cash becomes known | Its known cash changes | Its cash does not change | Page not read |
+|---|---|---|---|---|
+| Drawn by a reconstruction | moved by the cash | drawn again, or keeps its figure, with a warning | left alone | left alone |
+| Same, a trade up to that day stored since | drawn again even when that cash is zero, or keeps its figure, with a warning | same | left alone | left alone |
+| No row yet | drawn when every held line has a price | same | same | waits when the cash is known, else drawn without cash |
+| Nothing held, proven by the ledger | worth its cash | same | same | as "no row yet" |
+| Nothing held, not proven | no row; one already drawn follows the lines above | same | same | same |
+| Before the first trade | left alone | left alone | left alone | left alone |
+| Point a sync wrote on its day, `MANUAL` row | left alone | left alone | left alone | left alone |
+| Past total stored by another import (Finary), or days written together, their cash not known yet, without any gain nor loss | drawn again, or keeps its figure, with a warning | same | left alone | left alone |
+
+Only the transfers (`versement`, `retrait`, the whole label) become transactions,
+`DEPOSIT` or `WITHDRAWAL` by their sign; most other movements are already in the
+securities ledger. One that is not (such as an outflow that comes before the deposit of
+unlisted shares, which the securities history shows without an amount) counts in the
+cash but gets no transaction. The transfers have their own id prefix (`ft_c_`) and are
+reconciled apart from that ledger: one the page no longer reports is deleted only when
+the page covers more than a week before it. They stay in the budget and are filed under
+the member's `investissement` transfer category when inserted, as
+[CORUM Life](./corum-life.md#operations) payments are: the current account that funds
+the PEA is often unknown to Picsou, and an uncategorised deposit would read as income.
 
 The normal snapshot scheduler may later replace the current day, but older
 reconstructed days remain available.

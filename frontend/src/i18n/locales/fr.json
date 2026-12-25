@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Saisissez l'un des codes de récupération notés quand vous avez activé la double authentification.",
     "mfaBackToLogin": "Revenir à la connexion"
   },
+  "christmas": {
+    "snowfall": "Neige",
+    "stopSnow": "Arrêter la neige",
+    "startSnow": "Faire tomber la neige",
+    "mode": "Mode Noël",
+    "modeHint": "De la neige et des cadeaux sur l'accueil et un sapin dans le menu.",
+    "bigGift": "Grand cadeau",
+    "smallGift": "Petit cadeau"
+  },
   "dashboard": {
     "title": "Accueil",
     "netWorth": "Patrimoine net",
@@ -445,6 +454,13 @@
       "amountInvalid": "Saisissez un montant positif ou nul.",
       "rateInvalid": "Saisissez un taux entre 0 et 100.",
       "scpiInEuros": "Une SCPI se suit en euros."
+    },
+    "historyGaps": {
+      "title": "Courbe incomplète : des titres sans cours",
+      "description": "Un jour où un titre détenu n'a pas de cours n'est pas tracé, pour ne jamais afficher un total faux : la courbe ne démarre, ou ne reprend, qu'ensuite. Aucun montant n'est estimé.",
+      "line": "{{name}} : sans cours du {{from}} au {{to}}",
+      "help": "Si un titre coté a le même cours (une autre ligne de la même action), indiquez-le : l'historique est recalculé aussitôt.",
+      "settled": "Il n'y a plus de longue période sans cours à signaler. Un jour où un titre détenu n'a pas de cours reste vide. Vous pouvez encore modifier ou retirer le cours suivi ci-dessous."
     }
   },
   "analysis": {
@@ -595,6 +611,7 @@
       "tier": "Palier patrimonial",
       "inherit": "Laisser Picsou décider",
       "inferred": "Détecté automatiquement : {{value}}",
+      "inferredFrom": "Détecté automatiquement d’après {{source}} : {{value}}",
       "tierHint": "À modifier uniquement si ce titre appartient à un autre palier que son compte.",
       "listTitle": "Lignes à classer",
       "missing": "Manque : {{fields}}",
@@ -1100,6 +1117,7 @@
     "assetPrice": "Prix du titre",
     "myPosition": "Ma position",
     "followedPrice": "Cours de {{target}}",
+    "kindFollowed": "{{kind}} (d’après {{target}})",
     "evolution": "Évolution",
     "capitalInvested": "Capital investi",
     "avgBuyIn": "Prix moyen d'achat",
@@ -1111,6 +1129,7 @@
     "editTitle": "Modifier {{ticker}}",
     "perShare": "/ part",
     "insight": {
+      "followed": "Composition de {{target}}",
       "title": "Composition",
       "companies": "Entreprises",
       "countries": "Pays",
@@ -1253,6 +1272,7 @@
       "pickAccountFirst": "Choisissez d'abord le compte alimenté.",
       "noHoldings": "Ce compte ne détient encore aucune position.",
       "amountFor": "Montant mensuel sur {{ticker}}",
+      "unlistedLine": "Ligne non cotée",
       "unallocated": "Non alloué",
       "splitEqually": "Répartir équitablement",
       "summaryLeft": "{{allocated}} répartis, il reste {{left}}.",
@@ -1734,7 +1754,7 @@
       "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Kraken, Meria et OKX).",
       "wallets": "Suivez vos portefeuilles crypto sur Bitcoin, Ethereum, BNB et Solana.",
       "tr": "Synchronisez votre portefeuille et vos placements Trade Republic.",
-      "revolut": "Synchronisez vos comptes Revolut par téléphone avec validation sur votre mobile.",
+      "revolut": "Connexion à Revolut dans une fenêtre de navigateur, avec validation sur votre mobile.",
       "bourso": "Synchronisez vos comptes courants, livrets, PEA et comptes-titres BoursoBank.",
       "bourseDirect": "Synchronisez vos portefeuilles PEA et compte-titres Bourse Direct.",
       "degiro": "Synchronisez votre compte-titres et vos positions DEGIRO.",
@@ -1849,6 +1869,7 @@
       "wiseJarsFailed": "La dernière synchronisation de vos Jars Wise a échoué.",
       "wiseJarsOpen": "Ouvrir Wise Jars",
       "proDescription": "Comptes professionnels",
+      "n26SpacesDescription": "Compte principal seul. Pour avoir aussi vos Espaces, choisissez le pays {{country}}.",
       "add": "Ajouter une banque",
       "noAccountsShort": "La banque n'a partagé aucun compte avec Picsou. Reconnectez-vous et cochez les comptes à partager sur l'écran de votre banque."
     },
@@ -1895,13 +1916,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Numéro de téléphone",
-      "passcode": "Code d'accès",
-      "remember": "Mémoriser mes identifiants (chiffrés)",
+      "unavailable": "La connexion à Revolut n'est pas disponible sur cette installation. Sous Docker, activez le profil Compose « revolut » (le service revolut-auth), puis redémarrez.",
       "sync": "Synchroniser Revolut",
       "syncing": "Synchronisation en cours…",
       "connected": "Connecté",
-      "forget": "Oublier les identifiants",
+      "forget": "Oublier la connexion Revolut",
       "lastSync": "Dernière synchronisation",
       "notConnected": "Non connecté",
       "syncSuccess": "Vos comptes sont à jour.",
@@ -1913,7 +1932,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut vous demande de prouver que vous êtes humain (captcha), ce que Picsou ne peut pas faire à votre place. La connexion ne peut pas continuer. Réessayez plus tard.",
-        "upstreamFormatChanged": "La connexion n'a pas abouti. Vérifiez votre numéro de téléphone et réessayez.",
+        "upstreamFormatChanged": "La connexion n'a pas abouti. Veuillez réessayer.",
         "authAttemptExpired": "La tentative de connexion a expiré. Recommencez la connexion.",
         "sessionExpired": "Votre session Revolut a expiré. Veuillez vous reconnecter.",
         "serverError": "Impossible de joindre Revolut. Veuillez réessayer."
@@ -1930,6 +1949,7 @@
         "noneSelected": "Cochez au moins un compte à importer."
       },
       "webview": {
+        "remoteWaiting": "Connectez-vous dans le navigateur ci-dessous.",
         "hint": "Connectez-vous directement sur le portail officiel Revolut dans une fenêtre dédiée. Picsou ne voit jamais vos identifiants.",
         "connect": "Se connecter sur Revolut",
         "reconnect": "Reconnecter Revolut",
@@ -2316,7 +2336,7 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut demande une approbation sur votre téléphone : « Se connecter » ouvre sa page pour saisir vos identifiants.",
+      "revolutManualInfo": "La connexion à Revolut n'est pas disponible sur cette installation : « Se connecter » ouvre la page qui explique comment l'activer.",
       "syncOne": "Synchroniser {{name}}",
       "actions": {
         "sync": "Synchroniser",
@@ -2343,8 +2363,9 @@
         "count_one": "{{count}} compte ignoré, détail ci-dessous.",
         "count_other": "{{count}} comptes ignorés, détail ci-dessous.",
         "title": "Ignorés lors de la dernière synchronisation",
-        "per": "{{name}} n'a pas pu être lu lors de la dernière synchronisation ; il affiche les valeurs du {{date}}.",
+        "account": "Picsou n'a pas pu lire {{name}} lors de la dernière synchronisation ; ses valeurs datent du {{date}}.",
         "perNew": "Un PER n'a pas pu être lu ; il n'est pas encore dans Picsou.",
+        "accountNew": "Un placement n'a pas pu être lu ; il n'est pas encore dans Picsou.",
         "thirdParty_one": "{{count}} compte agrégé par BoursoBank depuis une autre banque n'est pas importé ; connectez cette banque directement.",
         "thirdParty_other": "{{count}} comptes agrégés par BoursoBank depuis d'autres banques ne sont pas importés ; connectez ces banques directement."
       },
@@ -2680,8 +2701,8 @@
       "scope": "Synchronise vos plans d'épargne salariale Crédit Mutuel ou CIC (PEE, PEG, PERCOL) et les fonds qu'ils contiennent : parts, valeur de la part et plus-value.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
-        "invalidCredentials": "Identifiant ou mot de passe invalide.",
-        "actionRequired": "Le site vous demande une action (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site, puis réessayez.",
+        "invalidCredentials": "Identifiant ou mot de passe invalide. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
+        "actionRequired": "La banque a refusé la connexion sans motif lisible par Picsou, ou attend une action sur son site (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site pour voir pourquoi, puis réessayez.",
         "mfaTypeUnsupported": "Le site demande un Digipass ou Safetrans, que Picsou ne sait pas gérer. Choisissez la confirmation mobile ou le SMS dans vos paramètres de sécurité.",
         "appValidationTimeout": "La confirmation mobile n'a pas été validée à temps. Recommencez la connexion.",
         "appValidationCancelled": "La confirmation mobile a été refusée dans l'application.",
@@ -2719,8 +2740,8 @@
       "scope": "Synchronise vos comptes courants et vos livrets d'épargne CIC ou Crédit Mutuel (Livret A, LDDS, PEL et autres) que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
-        "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie.",
-        "actionRequired": "Le site vous demande une action (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site, puis réessayez.",
+        "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie. La banque a peut-être aussi bloqué l'accès : vérifiez sur son site avant de réessayer.",
+        "actionRequired": "La banque a refusé la connexion sans motif lisible par Picsou, ou attend une action sur son site (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site pour voir pourquoi, puis réessayez.",
         "mfaTypeUnsupported": "Le site demande un Digipass ou Safetrans, que Picsou ne sait pas gérer. Choisissez la confirmation mobile ou le SMS dans vos paramètres de sécurité.",
         "appValidationTimeout": "La confirmation mobile n'a pas été validée à temps. Recommencez la connexion.",
         "appValidationCancelled": "La confirmation mobile a été refusée dans l'application.",
@@ -2881,11 +2902,12 @@
       "screen": "Navigateur distant",
       "input": "Saisie au clavier",
       "placeholder": "Taper ici",
-      "scrollUp": "Défiler vers le haut",
-      "scrollDown": "Défiler vers le bas",
       "backspace": "Effacer",
       "tab": "Tabulation",
       "enter": "Entrée",
+      "keyboardOpen": "Afficher le clavier",
+      "keyboardClose": "Masquer le clavier",
+      "hintDismiss": "Fermer l'astuce",
       "hint": "Vous cherchez votre code dans une autre appli ? Revenez ici, la connexion vous attend.",
       "connecting": "Connexion à l’écran distant…",
       "reconnecting": "Connexion perdue. Nouvel essai bientôt…"
@@ -2991,12 +3013,6 @@
       "noSession": "Aucune session",
       "sessionActive": "Session active",
       "scope": "Importe les comptes courants, l'épargne, les comptes titres (PEA, compte-titres) avec leurs positions, l'assurance vie (solde uniquement) et les crédits, dans la mesure où le site de la banque les expose. Les produits que Picsou ne reconnaît pas sont listés, jamais devinés.",
-      "notice": {
-        "neverStored": "Votre mot de passe n'est jamais stocké : vous le saisissez sur le clavier de la banque, affiché ci-dessous.",
-        "noRetry": "Une seule tentative est faite. Un mauvais mot de passe compte dans la limite de la banque et rien n'est rejoué automatiquement.",
-        "lockRisk": "Trop d'essais erronés peuvent bloquer votre accès à la banque.",
-        "unverified": "Pas encore vérifié sur un vrai compte : la page de connexion a été contrôlée, mais la double authentification et l'import suivent le module open source woob."
-      },
       "approvalPrompt": "Validez la connexion dans l'application mobile de votre banque.",
       "approvalHint": "Cette page attend votre validation, puis importe vos comptes. Si aucune notification n'apparaît, vérifiez l'appareil associé à votre Clé Digitale ou ouvrez l'application dans Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Temps restant :",
@@ -3066,7 +3082,8 @@
     "keypad": {
       "incomplete": "Saisissez tous les chiffres avant de valider."
     },
-    "fileMissing": "Choisissez d'abord un fichier."
+    "fileMissing": "Choisissez d'abord un fichier.",
+    "unverifiedConnector": "Ce connecteur n'a pas encore été vérifié sur un vrai compte. Comparez vos soldes avec ceux du site de la banque."
   },
   "settings": {
     "install": {
@@ -3780,6 +3797,7 @@
     "serverError": "Une erreur s'est produite sur le serveur. Réessayez dans un instant.",
     "crashTitle": "Une erreur est survenue",
     "crashDesc": "Picsou a rencontré une erreur inattendue. Rechargez la page pour reprendre.",
+    "chunkDesc": "Une partie de Picsou n'a pas pu se charger. Rechargez la page. Si ce message revient, videz le cache du site dans votre navigateur ou désactivez ses extensions.",
     "reload": "Recharger la page",
     "degradedModeHint": "Les chiffres affichés peuvent dater, et certaines actions échoueront tant que la connexion n'est pas rétablie.",
     "notFoundTitle": "Page introuvable",
@@ -3788,6 +3806,7 @@
     "serverErrorCode": "Code de l'erreur : {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Une action lancée avant le changement de profil n'a pas abouti.",
     "dashboard": {
       "title": "Famille",
       "sharedNetWorth": "Patrimoine partagé",
@@ -3929,7 +3948,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Synchronisez vos comptes, coffres et placements Revolut avec validation sur votre mobile."
+          "description": "Synchronisez vos comptes, coffres et placements Revolut en vous connectant vous-même à Revolut, avec validation sur votre mobile."
         },
         "finary": {
           "title": "Finary",
@@ -4069,7 +4088,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Vous connecterez Revolut après l'installation depuis vos comptes, avec votre numéro, votre code d'accès et une validation sur votre application mobile.",
+      "body": "Vous connecterez Revolut après l'installation depuis vos comptes : vous vous identifiez vous-même dans une fenêtre de navigateur, puis validez dans votre application mobile.",
       "tip": "Une fois l'installation terminée, rendez-vous dans Comptes, cliquez sur Ajouter un compte, puis choisissez Revolut.",
       "cta": "Activer Revolut",
       "skip": "Ne pas activer Revolut"
@@ -4838,7 +4857,10 @@
       "install": "Installer",
       "installing": "Installation…",
       "checking": "Vérification…",
-      "checkFailed": "Impossible de vérifier les mises à jour."
+      "checkFailed": "Impossible de vérifier les mises à jour.",
+      "nightly": "Versions nightly",
+      "nightlyHint": "Recevez les nouveautés avant la version stable, avec plus de risques de bugs. Si vous désactivez cette option, Picsou garde sa version actuelle jusqu'à la prochaine version stable.",
+      "nightlyNotSaved": "Le choix n'a pas pu être enregistré."
     }
   }
 }

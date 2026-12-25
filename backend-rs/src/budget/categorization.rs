@@ -207,7 +207,7 @@ async fn retro_apply(
         }
         if rule_matches(rule, &tx) {
             tx.category_id = Some(rule.category_id);
-            repo::save_categorization(&mut *conn, &tx).await?;
+            repo::save_automatic_categorization(&mut *conn, &tx).await?;
         }
     }
     Ok(())

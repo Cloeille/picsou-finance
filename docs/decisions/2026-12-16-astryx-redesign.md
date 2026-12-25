@@ -69,7 +69,8 @@ Doing it in lots keeps every step reviewable and every release usable.
   compiler even for a compiled theme. The redesigned frame, release card and pages add 208 kB of
   JS more: the first load ends at 622 kB of JS and 81 kB of CSS, against 344 kB and 24 kB before
   the redesign. While both libraries coexist the app carries both. Mitigated by per-route loading
-  and a first-load budget in CI (`frontend/scripts/bundle-budget.mjs`, 640 kB of JS); removing
+  and a first-load budget in CI (`frontend/scripts/bundle-budget.mjs`, 640 kB of JS, lowered to
+  577 when the first load became one chunk); removing
   Radix and the shadcn copies at the end recovers part of it, and so would drawing the icons the
   first load needs in one weight (Phosphor ships all six with each icon).
 - **A pre-1.0 dependency** (0.7.x). Its interface may change: versions are pinned exactly and

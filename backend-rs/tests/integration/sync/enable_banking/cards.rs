@@ -229,6 +229,7 @@ async fn a_new_card_is_created_as_a_card_with_its_nature() {
     assert_eq!(iban, None);
     assert_eq!(balance, amount("-581.81"));
     assert_eq!(currency, "EUR");
+    // Cards are liabilities, never swept: their point is written whatever the balance type (#1447).
     assert_eq!(count(&b, "balance_snapshot").await, 1);
 }
 
@@ -604,6 +605,58 @@ async fn an_immediate_debit_cards_purchases_keep_counting_beside_a_current_accou
     assert_eq!(
         rows(&b).await,
         vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+}
+
+/// A euro card is not drawn on a dollar account: standing for it, that account would take the
+/// card's purchases out of the budget although it holds no copy of them.
+#[tokio::test]
+async fn a_current_account_in_another_currency_does_not_stand_for_a_euro_card() {
+    let b = bank().await;
+    let dollars = Second {
+        details: json!({"name": "Synthetic dollar account", "cash_account_type": "CACC", "currency": "USD"}),
+        balances: json!([{"name": "Balance", "balance_type": "CLBD", "balance_amount": {"currency": "USD", "amount": "100.00"}}]),
+        transactions: ResponseTemplate::new(200).set_body_json(json!({"transactions": [{
+            "entry_reference": "D1", "transaction_amount": {"amount": "30.00", "currency": "USD"},
+            "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2025-12-31",
+            "remittance_information": ["SYNTHETIC USD"]
+        }]})),
+    };
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        Some(dollars),
+    )
+    .await;
+    // The dollar row is stored, so only its currency keeps the account from standing for the card.
+    assert_eq!(count(&b, "\"transaction\"").await, 2);
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+}
+
+#[tokio::test]
+async fn a_current_account_without_a_currency_still_stands_for_the_card() {
+    let b = bank().await;
+    let mut unknown = current_account().unwrap();
+    unknown.details["currency"] = json!("XXX");
+    unknown.balances[0]["balance_amount"]["currency"] = json!("XXX");
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        Some(unknown),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, true)]
     );
 }
 

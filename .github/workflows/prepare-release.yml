@@ -1,0 +1,53 @@
+name: Prepare release
+
+# Actions > Prepare release > Run workflow. Pushes chore/release-x.y.z, then its summary gives the
+# link that opens the pull request. A person opens it: CI does not run on a pull request that
+# GITHUB_TOKEN opens. Nothing is tagged or published here (CONTRIBUTING.md, Releases).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: x.y.z, or empty for the next patch
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    # Releases come from main only, whatever branch the form was opened on.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Push the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version=$(python3 .github/scripts/prepare_release.py "$REQUESTED")
+          branch="chore/release-$version"
+          git switch -c "$branch"
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "chore(release): prepare $version"
+          # No --force: a branch someone already works on is never replaced.
+          git push "https://x-access-token:$GH_TOKEN@github.com/$REPO.git" "$branch"
+          {
+            echo "## $version"
+            echo "1. [Write the What's New texts](https://github.com/$REPO/edit/$branch/frontend/src/lib/whats-new-latest.ts): replace every \`TODO\`, in four languages."
+            echo "2. [Open the pull request](https://github.com/$REPO/compare/main...$branch?expand=1&title=chore(release)%3A+prepare+$version)."
+            echo "3. Once it is merged, on an up-to-date \`main\`: \`make release VERSION=$version\`."
+            echo
+            echo "What changed, from the changelog:"
+            echo
+            awk -v heading="## [$version]" 'index($0, "## [") == 1 {show = index($0, heading) == 1; next} show' CHANGELOG.md
+          } >> "$GITHUB_STEP_SUMMARY"

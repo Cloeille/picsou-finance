@@ -60,6 +60,8 @@ async fn current_total(
     goal: &Goal,
 ) -> sqlx::Result<Decimal> {
     let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
+    let batch = valuation::ValuationBatch::load(&mut *conn, &goal.accounts).await?;
+    valuation::prefetch_batch(ctx.prices, &goal.accounts, &batch, ctx.today).await;
     let mut total = Decimal::ZERO;
     for account in &goal.accounts {
         let live =
@@ -224,11 +226,14 @@ impl<'g> MonthActuals<'g> {
         let current = ctx.current_month();
         let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
         let ids: Vec<i64> = goal.accounts.iter().map(|a| a.id).collect();
+        // Not the days carried back before a property or a loan was added (#1490): the step to its
+        // first real value is no month's saving.
         let mut balances: HashMap<i64, Vec<(NaiveDate, Decimal)>> = HashMap::new();
         if !ids.is_empty() {
             let rows: Vec<(i64, NaiveDate, Decimal)> = crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date <= $2 ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND date <= $2 AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&ids)
             .bind(current.at_end_of_month())
@@ -546,7 +551,8 @@ pub async fn to_responses_batch(
         let rows: Vec<(i64, NaiveDate, Decimal)> = if needs_full_history {
             crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&savings_account_ids)
             .fetch_all(&mut *conn)
@@ -559,7 +565,8 @@ pub async fn to_responses_batch(
                 .expect("a representable date");
             crate::db::query_as(
                 "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date >= $2 ORDER BY account_id, date",
+                 WHERE account_id = ANY($1) AND date >= $2 AND carried_back = FALSE \
+                 ORDER BY account_id, date",
             )
             .bind(&savings_account_ids)
             .bind(since)
@@ -691,6 +698,10 @@ pub async fn to_response(
     goal: &Goal,
 ) -> AppResult<GoalProgressResponse> {
     let responder = state.wealth.savings.account_responses()?;
+    // Every price at once: read account by account, slow ones would add up.
+    let batch = valuation::ValuationBatch::load(&mut *conn, &goal.accounts).await?;
+    let today = state.clock.today();
+    valuation::prefetch_batch(&*state.ledger.prices, &goal.accounts, &batch, today).await;
     let mut accounts = Vec::with_capacity(goal.accounts.len());
     for account in &goal.accounts {
         accounts.push(responder.to_response_on(state, &mut *conn, account).await?);

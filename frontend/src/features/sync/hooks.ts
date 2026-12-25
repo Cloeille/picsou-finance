@@ -4,6 +4,7 @@ import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/reac
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { type LostConfirmationHandlers, useLostConfirmation } from './use-lost-confirmation'
 import {
   bankSyncApi,
   trApi,
@@ -205,6 +206,26 @@ export function useCompleteTrAuth() {
   })
 }
 
+/** The backend waits 150 s at most for the confirmation. */
+const TR_LOST_CONFIRMATION_WAIT_MS = 150_000
+
+/**
+ * Follows the login started at `startedAt`. A member can log in again over a session that still works,
+ * which stays active until the new one replaces it: an older session does not count.
+ */
+export function useLostTrConfirmation(waiting: boolean) {
+  const watch = useLostConfirmation(waiting)
+  return (startedAt: string, handlers: LostConfirmationHandlers) => watch({
+    readStatus: async (timeoutMs) => {
+      const { isActive, connectedAt } = await trApi.getSessionStatusWithin(timeoutMs)
+      return { isActive: isActive && !!connectedAt && Date.parse(connectedAt) >= Date.parse(startedAt) }
+    },
+    waitMs: TR_LOST_CONFIRMATION_WAIT_MS,
+    refreshes: [syncKeys.tr(), ...ACCOUNT_VIEWS],
+    ...handlers,
+  })
+}
+
 export function useSyncTradeRepublic() {
   return useInvalidatingMutation({
     mutationFn: () => trApi.sync(),
@@ -390,7 +411,7 @@ export function useDisconnectLouve() {
 }
 
 // ---------------------------------------------------------------------------
-// Revolut (on-demand phone+passcode sync)
+// Revolut (discovery of the harvest left by the member's interactive login)
 // ---------------------------------------------------------------------------
 
 export function useRevolutStatus() {
@@ -413,7 +434,7 @@ export function useSyncProgress(provider: 'revolut', enabled: boolean) {
 
 export function useStartRevolutSync() {
   return useInvalidatingMutation({
-    mutationFn: (body: { phoneNumber?: string; passcode?: string }) => revolutApi.startSync(body),
+    mutationFn: () => revolutApi.startSync(),
     writesTo: ['sync', 'revolut', 'progress'],
   })
 }
@@ -422,13 +443,11 @@ export function useConfirmRevolutSync() {
   return useInvalidatingMutation({
     mutationFn: ({
       selectedExternalIds,
-      remember,
       voluntary,
     }: {
       selectedExternalIds: string[]
-      remember: boolean
       voluntary: boolean
-    }) => revolutApi.confirmSync(selectedExternalIds, remember, voluntary),
+    }) => revolutApi.confirmSync(selectedExternalIds, voluntary),
     invalidates: [syncKeys.revolut(), ...ACCOUNT_VIEWS],
   })
 }

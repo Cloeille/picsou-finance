@@ -17,7 +17,7 @@ function memoryStorage(): Storage {
 vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('sessionStorage', memoryStorage())
 
-const { api, isSetupRequiredResponse, registerImpersonationResetHandler } = await import('./api-client')
+const { api, isSetupRequiredResponse, registerImpersonationResetHandler, registerPricesPendingHandler } = await import('./api-client')
 const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useConnectivityStore } = await import('@/stores/connectivity-store')
@@ -160,6 +160,23 @@ describe('api-client memberId interceptor', () => {
     }
   })
 
+  it('reports a page read whose prices are still being looked up', async () => {
+    const onPending = vi.fn()
+    const unregister = registerPricesPendingHandler(onPending)
+    try {
+      const answer = (headers: Record<string, string>): AxiosAdapter => async (config) =>
+        ({ data: [], status: 200, statusText: 'OK', headers, config })
+      api.defaults.adapter = answer({})
+      await api.get('/accounts')
+      expect(onPending).not.toHaveBeenCalled()
+      api.defaults.adapter = answer({ 'x-prices-pending': 'true' })
+      await api.get('/accounts')
+      expect(onPending).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+    }
+  })
+
   it('does not redirect global 5xx errors when a GET opts out', async () => {
     const href = window.location.href
     api.defaults.adapter = async (config) => Promise.reject({
@@ -172,6 +189,34 @@ describe('api-client memberId interceptor', () => {
     ).rejects.toMatchObject({ response: { status: 502 } })
 
     expect(window.location.href).toBe(href)
+  })
+})
+
+describe('api-client: a save under way when the profile changes', () => {
+  afterEach(() => {
+    useProfileStore.getState().reset()
+    useAuthStore.getState().logout()
+  })
+
+  // From the admin's own profile (null) as from a managed one.
+  it.each([[2], [null]])('is written for the member it was sent for (%s), even sent again after a refresh', async (from) => {
+    useAuthStore.setState({
+      user: { username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' }, isAuthenticated: true,
+    })
+    useProfileStore.getState().setActiveMember(from)
+    const written: unknown[] = []
+    api.defaults.adapter = async (config) => {
+      const answer = { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      if (config.url === '/auth/refresh') {
+        // The switch happens while the session is being renewed.
+        useProfileStore.getState().setActiveMember(3)
+        return answer
+      }
+      written.push((config.params as { memberId?: number } | undefined)?.memberId ?? null)
+      return written.length === 1 ? Promise.reject({ config, response: { status: 401, data: {} } }) : answer
+    }
+    await api.put('/me/profile', { annualGrossIncome: 48000 })
+    expect(written).toEqual([from, from])
   })
 })
 

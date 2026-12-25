@@ -16,7 +16,7 @@ pub struct PortfolioAccount<'a> {
     pub external_id: &'a str,
     pub name: &'a str,
     pub account_type: AccountType,
-    pub provider: &'static str,
+    pub provider: &'a str,
     /// Set on creation only; the user may recolor the account afterwards.
     pub color: &'a str,
     pub balance_eur: Decimal,
@@ -24,7 +24,7 @@ pub struct PortfolioAccount<'a> {
     pub invested_eur: Decimal,
 }
 
-/// None when the account was soft-deleted by the member: the sync skips it.
+/// None when the member soft-deleted the account or keeps it by hand: the sync skips it.
 pub async fn write(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -109,7 +109,7 @@ pub async fn create(
     Ok(accounts::insert(&mut *conn, &draft, state.clock.now()).await?)
 }
 
-/// The account half of [`write`]: insert or refresh, skipping a soft-deleted one.
+/// The account half of [`write`]: insert or refresh, skipping one soft-deleted or kept by hand.
 pub async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -118,6 +118,7 @@ pub async fn upsert_account(
     synced_at: DateTime<Utc>,
 ) -> JobResult<Option<Account>> {
     match accounts::find_by_external_id_and_member(&mut *conn, data.external_id, member_id).await? {
+        Some(account) if accounts::kept_by_hand(&account, data.provider) => Ok(None),
         Some(account) => Ok(Some(refresh(state, conn, account, data, synced_at).await?)),
         None => {
             if accounts::exists_soft_deleted_by_external_id(&mut *conn, data.external_id, member_id)
@@ -125,7 +126,7 @@ pub async fn upsert_account(
             {
                 tracing::info!(
                     "{} skipped a soft-deleted account (member={member_id})",
-                    data.provider
+                    crate::identity::common::log_safe(data.provider)
                 );
                 return Ok(None);
             }

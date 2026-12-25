@@ -107,7 +107,10 @@ async fn dashboard_range_changes_only_the_history() {
     let all = admin.get("/api/dashboard?range=ALL").send().await.json();
     assert_eq!(year["totalNetWorth"], month["totalNetWorth"]);
     assert_eq!(year["netWorthHistory"].as_array().unwrap().len(), 3);
-    assert_eq!(month["netWorthHistory"].as_array().unwrap().len(), 2);
+    // The month opens with the balance of June, still true on its first day.
+    let month = month["netWorthHistory"].as_array().unwrap();
+    assert_eq!(month.len(), 3);
+    assert_eq!(month[0]["date"], "2025-12-15");
     assert_eq!(all["netWorthHistory"], year["netWorthHistory"]);
 }
 
@@ -136,7 +139,7 @@ async fn a_co_owned_loan_weighs_its_payment_but_reports_its_own_progress() {
 }
 
 #[tokio::test]
-async fn history_carries_in_only_insurer_statements_and_replaces_todays_rows_with_live_values() {
+async fn history_starts_from_each_last_known_value_and_replaces_todays_rows_with_live_values() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;
     let cash = account(&app, me, "Cash", "CHECKING", "80").await;
@@ -160,16 +163,76 @@ async fn history_carries_in_only_insurer_statements_and_replaces_todays_rows_wit
     let points = history.as_array().unwrap();
     assert_eq!(points.len(), 3);
     assert_eq!(points[0]["date"], "2025-12-15");
-    assert_eq!(num(&points[0]["total"]), "150.00000000");
+    // The window opens with the last known values from before it: 50 + 900 + 100.
+    assert_eq!(num(&points[0]["total"]), "1050.00000000");
+    let dormant_start = &points[0]["accounts"][dormant.to_string()];
+    assert_eq!(num(&dormant_start["total"]), "900.00000000");
+    assert_eq!(num(&dormant_start["invested"]), "900.00000000");
     // The insurer has no known cost basis, even though its statement has a value.
     assert!(points[0].get("invested").is_none());
-    assert_eq!(num(&points[1]["total"]), "160.00000000");
+    assert_eq!(num(&points[1]["total"]), "1060.00000000");
     assert_eq!(
         num(&points[1]["accounts"][cash.to_string()]["pnl"]),
         "10.00000000"
     );
     assert_eq!(points[2]["date"], "2026-01-15");
     assert_eq!(num(&points[2]["total"]), "200.00000000");
+}
+
+/// The dashboard draws the same history, and a debt last read before the window weighs on it too.
+#[tokio::test]
+async fn the_dashboard_curve_counts_an_account_last_updated_before_the_year() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let cash = account(&app, me, "Cash", "CHECKING", "100").await;
+    let savings = account(&app, me, "Savings", "SAVINGS", "1000").await;
+    let loan = account(&app, me, "Loan", "LOAN", "300").await;
+    snapshot(&app, savings, "2024-06-01", "800", "800").await;
+    snapshot(&app, savings, "2024-09-01", "1000", "1000").await;
+    snapshot(&app, loan, "2024-09-01", "400", "400").await;
+    snapshot(&app, cash, "2025-02-01", "100", "100").await;
+    snapshot(&app, savings, "2025-06-01", "1000", "1000").await;
+    let client = app.login_admin().await;
+
+    let dashboard = client.get("/api/dashboard").send().await.json();
+
+    let curve: Vec<(String, String)> = dashboard["netWorthHistory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["date"].as_str().unwrap().to_owned(), num(&p["total"])))
+        .collect();
+    let point = |date: &str, total: &str| (date.to_owned(), total.to_owned());
+    assert_eq!(
+        curve,
+        [
+            // 1 000 of savings less 400 owed, from before the window.
+            point("2025-01-15", "600.00000000"),
+            point("2025-02-01", "700.00000000"),
+            point("2025-06-01", "700.00000000"),
+            point("2026-01-15", "800.00000000"),
+        ]
+    );
+
+    // Alone, each one opens the window too, even with no point inside.
+    for (id, points, opening) in [(savings, 3, "1000.00000000"), (loan, 2, "-400.00000000")] {
+        let path = format!("/api/history?accountIds={id}&months=12");
+        let alone = client.get(&path).send().await.json();
+        assert_eq!(alone.as_array().unwrap().len(), points);
+        assert_eq!(alone[0]["date"], "2025-01-15");
+        assert_eq!(num(&alone[0]["total"]), opening);
+    }
+    let dormant = account(&app, me, "Dormant", "SAVINGS", "900").await;
+    snapshot(&app, dormant, "2024-03-01", "900", "900").await;
+    let path = format!("/api/history?accountIds={dormant}&months=12");
+    let alone = client.get(&path).send().await.json();
+    assert_eq!(alone.as_array().unwrap().len(), 2);
+    assert_eq!(alone[0]["date"], "2025-01-15");
+    assert_eq!(num(&alone[0]["total"]), "900.00000000");
+    let path = format!("/api/history?accountIds={dormant}&months=-1");
+    let nothing_past = client.get(&path).send().await.json();
+    assert_eq!(nothing_past.as_array().unwrap().len(), 1);
+    assert_eq!(nothing_past[0]["date"], "2026-01-15");
 }
 
 #[tokio::test]
@@ -536,10 +599,12 @@ async fn intraday_batches_insurer_snapshots_today_cash_snapshots_and_live_fallba
     assert_eq!(num(&points[0]["total"]), "1600.00000000");
     assert_eq!(num(&points[0]["invested"]), "1700.00000000");
 
-    // Current hour: insurer switches to live valuation (1050 / invested 900).
+    // Current hour: insurer switches to live valuation (1050 / invested 900), and a cash account
+    // with a stale snapshot does too (400, not the 500 of this morning's snapshot, #1447) — the
+    // same live value the daily chart's point for today carries.
     let last = points.last().unwrap();
-    assert_eq!(num(&last["total"]), "1650.00000000");
-    assert_eq!(num(&last["invested"]), "1700.00000000");
+    assert_eq!(num(&last["total"]), "1550.00000000");
+    assert_eq!(num(&last["invested"]), "1600.00000000");
 }
 
 #[tokio::test]

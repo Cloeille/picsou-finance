@@ -877,6 +877,16 @@ function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[
   return results.map(result => result.data)
 }
 
+/** Read apart from the page: the replay behind it never delays the account's own figures. */
+export function useAccountHistoryGaps(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'history-gaps'],
+    queryFn: () => accountsApi.historyGaps(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
 export function useRealizedPnl(accountId: number, enabled = true) {
   return useQuery({
     queryKey: ['accounts', accountId, 'realized-pnl'],
@@ -897,10 +907,15 @@ export type PricePoint = { date: string; priceEur: number; followed?: string }
  * Asset type + ETF composition for a ticker. Cached aggressively — composition
  * changes at most daily and the backend caches it for days too.
  */
-export function useSecurityInsight(ticker: string | null, name: string | null, enabled = true) {
+export function useSecurityInsight(
+  ticker: string | null,
+  name: string | null,
+  enabled = true,
+  line: PriceLine | null = null,
+) {
   return useQuery({
-    queryKey: ['security-insight', ticker],
-    queryFn: () => accountsApi.securityInsight(ticker!, name),
+    queryKey: ['security-insight', ticker, line?.accountId ?? null, line?.ticker ?? null],
+    queryFn: () => accountsApi.securityInsight(ticker!, name, line),
     enabled: enabled && !!ticker,
     staleTime: 24 * 60 * 60 * 1000,
   })

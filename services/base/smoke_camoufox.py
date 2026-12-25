@@ -16,8 +16,9 @@ async def smoke():
     assert header[:4] == b"\x7fELF", "Camoufox is not an ELF executable"
     assert struct.unpack("<H", header[18:20])[0] == expected_machine, "Wrong Camoufox architecture"
 
+    # os="linux" as in every sidecar: without it Camoufox imitates a random system, and the image only has Linux fonts.
     for headless in (True, False):
-        async with AsyncCamoufox(headless=headless, timeout=60000) as browser:
+        async with AsyncCamoufox(headless=headless, os="linux", timeout=60000) as browser:
             page = await browser.new_page()
             await page.set_content("<title>Picsou browser smoke</title><p>Offline Firefox works</p>")
             assert await page.title() == "Picsou browser smoke"

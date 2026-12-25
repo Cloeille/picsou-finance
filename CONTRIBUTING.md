@@ -25,11 +25,11 @@ the help does not carry:
   `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.
 - `make test-backend` needs PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust
   authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`.
-- `make test-e2e` starts its own Vite: stop `make dev` first (port 5173).
+- `make test-e2e` starts its own Vite: stop `make dev` (port 5173) and any `vite preview` (port 4173) first.
 - After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
   (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
-- `make changelog` and `make release` are for maintainers (see [Releases](#releases)).
+- `make changelog`, `make prepare-release` and `make release` are for maintainers (see [Releases](#releases)).
 
 To run a bank connector's sidecar against `make dev`, see `backend-rs/src/sidecars.tsv` for its port and
 start it from `services/<name>/` with `APP_SIDECAR_API_KEY=<same key as the backend> uvicorn main:app --port <port>`
@@ -92,24 +92,33 @@ Documentation lives in `docs/` and is written in **English**:
   your diff against `origin/main`.
 - **Keep `main` releasable.** Only complete slices merge, with no feature-flag framework. A change
   that needs several pull requests keeps its later parts in draft until they are ready to ship.
+- **One release every week or two**, unless a security or data-loss fix cannot wait.
 - **Version numbers.** Every release bumps the patch number (`1.3.2`, `1.3.3`, …). A minor bump
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
   your unmerged file.
 - **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
+- **Dependencies.** Dependabot's minor and patch groups for `bun`, `cargo` and Docker merge by themselves
+  once their CI run is green. A maintainer handles the rest: major and security updates, workflow
+  actions, and `pip`, which holds the browsers that sign in to the banks.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
-  2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
-     still under `[Unreleased]` into a new `## [x.y.z]` section (leaving an empty
-     `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
-     (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
-     `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
-     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
+  2. Run [Prepare release](https://github.com/Cloeille/picsou-finance/actions/workflows/prepare-release.yml)
+     (or `make prepare-release` locally; the version defaults to the next patch). It moves the
+     `changelog.d/` fragments into a `## [x.y.z]` section, writes the version everywhere, refreshes
+     `docs/INDEX.md`, archives the current What's New entry and pushes `chore/release-x.y.z`. Its
+     summary links the next two actions: write the What's New texts in the four locales (CI refuses the `TODO` left in
+     `frontend/src/lib/whats-new-latest.ts`), then open the pull request. Merge it.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
      notes. Publishing the GitHub Release starts the desktop installers workflow.
+- **Channels.** A release is the stable channel (`latest` and `stable`), about one every week or two. Between
+  releases, publish a nightly when `main` has something worth trying: Actions > **Publish nightly** >
+  **Run workflow** points `nightly` at the newest green commit of `main`, then builds the desktop app from it
+  (about 30 minutes) into the `nightly` prerelease. Stable installs are never offered it
+  ([why](docs/decisions/2026-12-23-stable-and-nightly-channels.md)).
 - **Maintenance branches (`release/x.y`).** Cut from a release tag only for a security or
   data-loss fix to an already published version. A maintenance branch never contains a migration
   (a fix that needs one ships forward from `main`), and its GitHub Release is not marked latest
@@ -140,7 +149,8 @@ the checklist below.
    schema change, and agree on the approach before writing it. Check
    [`docs/decisions/`](docs/decisions/) for a choice that was already evaluated. Proposals from
    contributors get the `awaiting-go` label automatically, and a maintainer removes it when the
-   approach is agreed, which is the go.
+   approach is agreed, which is the go. A ready `feat` pull request that links no agreed issue goes
+   back to draft, with a comment that says how to continue.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
@@ -164,7 +174,8 @@ the checklist below.
 7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
    fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
    only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
-   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+   the other types the reviewer checks it. Do not edit the tables of
+   [`docs/INDEX.md`](docs/INDEX.md): each release rewrites them from the header of each note.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and
@@ -174,8 +185,17 @@ the checklist below.
 9. **Bank connectors** (`services/*-auth`, adapters, importers): use synthetic fixtures only.
    Never commit or paste a real account number, IBAN, balance, name, session, cookie, token,
    screenshot, HAR or log from a real account, in the code, the tests, the description or the
-   comments. A connector cannot be merged on tests alone: the maintainer runs it once against a
-   real account, so open the issue first to agree on who can do that.
+   comments. Then check it on a real account:
+   - **You, or any customer of the bank who agrees, run the branch** and fill in the "Live check"
+     block of the pull request template. No maintainer needs an account at the bank. The block
+     takes "yes", "no" or "not tried", never an amount, a date, a name, a log or a screenshot.
+   - **A fix to how Picsou reads data that the bank already sends** needs no live check: a
+     synthetic fixture of the same shape, failing without the fix, is enough.
+   - **When nobody can run it**, a maintainer may merge on the tests, and the pull request says so.
+     A new connector then ships marked as unverified: pass `unverified` to its panel and say it at
+     the top of its feature note. The first successful live check removes both. A change to an
+     existing sign-in must not retry a refused password or code by itself, since that can lock
+     the customer out, and its issue stays open until a customer confirms it.
 10. **Docs and i18n travel with the code** (see [Documentation](#documentation) and
     [Conventions](#conventions)): feature note, ADR, all four locale files.
 
@@ -219,6 +239,23 @@ If you used them, list them in the pull request description.
   and open the pull request against `main`.
 - Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md): *what* and *why*, the issue it
   closes, what you tested, and what a self-review found.
+
+### After you open it
+
+Every hour, `pr_triage.py` puts one label on each pull request from outside the maintainers, so that
+everybody sees whose turn it is:
+
+| Label | Who acts | When |
+|---|---|---|
+| `waiting: author` | you | CI or `rules` is red, the branch conflicts with `main`, or a maintainer spoke last |
+| `waiting: live check` | you, or any customer of the bank | the "Live check" block has empty answers (rule 9) |
+| `waiting: maintainer` | a maintainer | nothing is missing |
+| `waiting: queue` | nobody yet | you already have three older pull requests waiting for a maintainer |
+| `ready to merge` | a maintainer | the current commit is approved and CI is green |
+
+A push or a comment from you gives the turn back to the maintainers. Maintainers work from
+[the oldest `waiting: maintainer`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22waiting%3A+maintainer%22+sort%3Acreated-asc)
+and [`ready to merge`](https://github.com/Cloeille/picsou-finance/pulls?q=is%3Apr+is%3Aopen+label%3A%22ready+to+merge%22).
 
 ## Security issues
 

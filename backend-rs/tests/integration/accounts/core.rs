@@ -172,19 +172,22 @@ async fn update_same_balance_on_a_manual_ledger_adds_no_statement_and_a_new_one_
         .json()["id"]
         .as_i64()
         .unwrap();
+    app.clock.advance(std::time::Duration::from_secs(60));
     let body = json!({"name": "Courant 2", "type": "CHECKING", "currency": "EUR", "isManual": true, "currentBalance": 100});
     admin
         .put(&format!("/api/accounts/{id}"))
         .json(&body)
         .send()
         .await;
-    let source: String =
-        picsou::db::query_scalar("SELECT source FROM balance_snapshot WHERE account_id = $1")
-            .bind(id)
-            .fetch_one(&app.state.db)
-            .await
-            .unwrap();
-    assert_eq!(source, "DERIVED");
+    let kept: bool = picsou::db::query_scalar(
+        "SELECT s.statement_entered_at = a.created_at FROM balance_snapshot s \
+         JOIN account a ON a.id = s.account_id WHERE s.account_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(kept, "the only statement is the one typed with the account");
     let body = json!({"name": "Courant 2", "type": "CHECKING", "currency": "EUR", "isManual": true, "currentBalance": 150});
     let updated = admin
         .put(&format!("/api/accounts/{id}"))
@@ -1007,4 +1010,338 @@ async fn renaming_provider_on_ce_insurer_contracts_preserves_provenance_and_hist
             .json();
         assert!(pnl.get("invested").is_some());
     }
+}
+
+/// A manual current account typed at `opening`, and the client that owns it.
+async fn typed_account(app: &TestApp, body: serde_json::Value) -> (picsou::testing::Client, i64) {
+    let admin = app.login_admin().await;
+    let r = admin.post("/api/accounts").json(&body).send().await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    // What is entered next is entered later.
+    app.clock.advance(std::time::Duration::from_secs(60));
+    (admin, r.json()["id"].as_i64().unwrap())
+}
+
+/// Adds a row `days_ago` and answers the account's balance.
+async fn balance_after(
+    app: &TestApp,
+    admin: &picsou::testing::Client,
+    id: i64,
+    days_ago: i64,
+    amount: i64,
+) -> String {
+    let date = app.state.clock.today() - chrono::Duration::days(days_ago);
+    let r = admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": date.to_string(), "description": "Entry", "amount": amount}))
+        .send()
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let account = admin.get(&format!("/api/accounts/{id}")).send().await;
+    super::support::d(&num(&account.json()["currentBalance"]))
+        .normalize()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_transaction_moves_the_balance_typed_with_the_account_instead_of_replacing_it() {
+    let app = TestApp::with_admin().await;
+    // A card's balance is typed as what is owed.
+    for (kind, opening, after) in [("CHECKING", 1000, "950"), ("CREDIT_CARD", 200, "-250")] {
+        let (admin, id) = typed_account(
+            &app,
+            json!({"name": "Courant", "type": kind, "currency": "EUR", "isManual": true,
+                   "currentBalance": opening}),
+        )
+        .await;
+        assert_eq!(balance_after(&app, &admin, id, 0, -50).await, after);
+    }
+}
+
+#[tokio::test]
+async fn rows_older_than_the_account_lead_up_to_the_balance_typed_with_it() {
+    let app = TestApp::with_admin().await;
+    let (admin, id) = typed_account(
+        &app,
+        json!({"name": "Courant", "type": "CHECKING", "currency": "EUR", "isManual": true,
+               "currentBalance": 1000}),
+    )
+    .await;
+    assert_eq!(balance_after(&app, &admin, id, 10, 400).await, "1000");
+    assert_eq!(balance_after(&app, &admin, id, 20, 100).await, "1000");
+    let points: Vec<(chrono::NaiveDate, rust_decimal::Decimal)> = picsou::db::query_as(
+        "SELECT date, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    let today = app.state.clock.today();
+    let d = super::support::d;
+    assert_eq!(
+        points,
+        [
+            (today - chrono::Duration::days(20), d("600")),
+            (today - chrono::Duration::days(10), d("1000")),
+            (today, d("1000")),
+        ]
+    );
+}
+
+/// No provider answers in these tests, so the yen has no rate.
+async fn points_in_euros(app: &TestApp) -> i64 {
+    picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_cash_balance_typed_without_a_rate_is_refused_rather_than_kept_as_euros() {
+    let app = TestApp::with_admin().await;
+    let yen = |balance: i64| {
+        json!({"name": "Yen", "type": "SAVINGS", "currency": "JPY", "isManual": true,
+               "currentBalance": balance})
+    };
+    let (admin, id) = typed_account(&app, yen(0)).await;
+
+    let created = admin.post("/api/accounts").json(&yen(1000000)).send().await;
+    let typed = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&yen(1000000))
+        .send()
+        .await;
+
+    for answer in [created, typed] {
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(answer.text().contains("No EUR rate for JPY"));
+    }
+    assert_eq!(points_in_euros(&app).await, 0);
+    let list = admin.get("/api/accounts").send().await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(
+        super::support::d(&num(&list[0]["currentBalance"])),
+        0.into()
+    );
+}
+
+#[tokio::test]
+async fn a_property_typed_without_a_rate_waits_for_one_to_have_its_first_point() {
+    let app = TestApp::with_admin().await;
+    let chalet = |value: i64| {
+        json!({"name": "Chalet", "type": "REAL_ESTATE", "currency": "CHF", "isManual": true,
+               "currentBalance": value})
+    };
+    let (admin, id) = typed_account(&app, chalet(300000)).await;
+    assert_eq!(points_in_euros(&app).await, 0);
+
+    let edited = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&chalet(310000))
+        .send()
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.text());
+    let past = (app.state.clock.today() - chrono::Duration::days(40)).to_string();
+    let statement = admin
+        .post(&format!("/api/accounts/{id}/history"))
+        .json(&json!({"date": past, "balance": 280000}))
+        .send()
+        .await;
+    assert_eq!(statement.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(points_in_euros(&app).await, 0);
+}
+
+/// Added at 1,000 on 2 January, typed again at 1,500 on the 15th. A row of 20 December is in both
+/// figures: that day the account held 1,000, or nothing is drawn, as on `main`.
+#[tokio::test]
+async fn a_row_older_than_the_account_is_not_drawn_at_a_balance_typed_later() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let account = |balance: i64| {
+        json!({"name": "Courant", "type": "CHECKING", "currency": "EUR", "isManual": true,
+               "currentBalance": balance})
+    };
+    let created = admin
+        .post("/api/accounts")
+        .json(&account(1000))
+        .send()
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    // Bound, as the app stores it: SQLite compares instants as text.
+    let added = "2026-01-02T08:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    picsou::db::query("UPDATE account SET created_at = $1 WHERE id = $2")
+        .bind(added)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE balance_snapshot SET date = '2026-01-02', created_at = $1, \
+         statement_entered_at = $2 WHERE account_id = $3",
+    )
+    .bind(added)
+    .bind(added)
+    .bind(id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    app.clock.advance(std::time::Duration::from_secs(60));
+    let typed = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&account(1500))
+        .send()
+        .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text());
+    app.clock.advance(std::time::Duration::from_secs(60));
+    let row = admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({"date": "2025-12-20", "description": "Entry", "amount": -50}))
+        .send()
+        .await;
+    assert_eq!(row.status, StatusCode::CREATED, "{}", row.text());
+
+    let drawn: Option<rust_decimal::Decimal> = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = '2025-12-20'",
+    )
+    .bind(id)
+    .fetch_optional(&app.state.db)
+    .await
+    .unwrap();
+    assert!(
+        drawn.is_none_or(|balance| balance == d("1000")),
+        "20 December is drawn at {drawn:?}"
+    );
+}
+
+/// What the account held `days_ago`, in EUR.
+async fn drawn(app: &TestApp, id: i64, days_ago: i64) -> Option<rust_decimal::Decimal> {
+    picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(id)
+    .bind(app.state.clock.today() - chrono::Duration::days(days_ago))
+    .fetch_optional(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Typed again the same day, the balance counts what was spent in between: 1,010 before that day.
+#[tokio::test]
+async fn a_balance_corrected_the_day_the_account_is_added_counts_the_rows_of_that_day() {
+    let app = TestApp::with_admin().await;
+    let account = |balance: i64| {
+        json!({"name": "Courant", "type": "CHECKING", "currency": "EUR", "isManual": true,
+               "currentBalance": balance})
+    };
+    let (admin, id) = typed_account(&app, account(1000)).await;
+    assert_eq!(balance_after(&app, &admin, id, 0, -20).await, "980");
+    app.clock.advance(std::time::Duration::from_secs(60));
+    let typed = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&account(990))
+        .send()
+        .await;
+    assert_eq!(typed.status, StatusCode::OK, "{}", typed.text());
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    assert_eq!(balance_after(&app, &admin, id, 10, 100).await, "990");
+
+    assert_eq!(drawn(&app, id, 10).await, Some(d("1010")));
+    assert_eq!(drawn(&app, id, 0).await, Some(d("990")));
+}
+
+/// Added as a securities account by mistake: the balance typed then is that of the cash account.
+#[tokio::test]
+async fn an_account_turned_into_a_cash_account_keeps_its_balance() {
+    let app = TestApp::with_admin().await;
+    let account = |kind: &str| {
+        json!({"name": "Compte", "type": kind, "currency": "EUR", "isManual": true,
+               "currentBalance": 1000})
+    };
+    let (admin, id) = typed_account(&app, account("COMPTE_TITRES")).await;
+    let path = format!("/api/accounts/{id}");
+
+    let turned = admin.put(&path).json(&account("CHECKING")).send().await;
+    assert_eq!(turned.status, StatusCode::OK, "{}", turned.text());
+    app.clock.advance(std::time::Duration::from_secs(60));
+
+    assert_eq!(balance_after(&app, &admin, id, 0, -50).await, "950");
+}
+
+/// The other way round: the value of a securities account is no statement.
+#[tokio::test]
+async fn a_cash_account_turned_into_a_securities_account_has_no_statement_left() {
+    let app = TestApp::with_admin().await;
+    let account = |kind: &str| {
+        json!({"name": "Compte", "type": kind, "currency": "EUR", "isManual": true,
+               "currentBalance": 1000})
+    };
+    let (admin, id) = typed_account(&app, account("CHECKING")).await;
+    let turned = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&account("COMPTE_TITRES"))
+        .send()
+        .await;
+    assert_eq!(turned.status, StatusCode::OK, "{}", turned.text());
+
+    let statements: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM balance_snapshot WHERE source = 'MANUAL' OR opening IS NOT NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(statements, 0);
+}
+
+/// Added on 2 January as a card owing 200, corrected on the 15th to a current account holding 200:
+/// it never owed anything. The other way round, the sign of the opening does follow the type.
+#[tokio::test]
+async fn a_card_corrected_to_a_current_account_does_not_keep_its_debt_as_a_statement() {
+    let app = TestApp::with_admin().await;
+    let account = |kind: &str| {
+        json!({"name": "Courant", "type": kind, "currency": "EUR", "isManual": true,
+               "currentBalance": 200})
+    };
+    let (admin, id) = typed_account(&app, account("CREDIT_CARD")).await;
+    // Bound, as the app stores it: SQLite compares instants as text.
+    let added = "2026-01-02T08:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    picsou::db::query("UPDATE account SET created_at = $1 WHERE id = $2")
+        .bind(added)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE balance_snapshot SET date = '2026-01-02', created_at = $1, \
+         statement_entered_at = $2 WHERE account_id = $3",
+    )
+    .bind(added)
+    .bind(added)
+    .bind(id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(drawn(&app, id, 13).await, Some(d("-200")));
+
+    let corrected = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&account("CHECKING"))
+        .send()
+        .await;
+    assert_eq!(corrected.status, StatusCode::OK, "{}", corrected.text());
+    app.clock.advance(std::time::Duration::from_secs(60));
+    // Any row rebuilds the history around the statements.
+    assert_eq!(balance_after(&app, &admin, id, 0, -10).await, "190");
+
+    let held = drawn(&app, id, 13).await;
+    assert!(
+        held.is_none_or(|balance| balance == d("200")),
+        "2 January is drawn at {held:?}"
+    );
 }

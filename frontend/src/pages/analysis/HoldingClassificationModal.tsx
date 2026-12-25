@@ -15,6 +15,7 @@ import type {
   HoldingClassificationView,
   WealthTier,
 } from '@/types/api'
+import { shownTicker } from '@/lib/line-code'
 
 /**
  * The Morningstar sectors, in the order the breakdown legend uses. These are the same keys the
@@ -164,6 +165,12 @@ function ClassificationForm({
 
   const inferredSector = current.inferredSectorKey
   const inferredCountry = current.inferredCountryKey
+  // An axis the line's own profile lacks is taken from the instrument whose price it follows,
+  // and only that axis names it.
+  const inferredHint = (value: string, source: string | null | undefined) =>
+    source
+      ? t('analysis.classification.inferredFrom', { value, source })
+      : t('analysis.classification.inferred', { value })
 
   return (
     <Layout
@@ -180,9 +187,7 @@ function ClassificationForm({
               options={sectorOptions}
               onChange={setSector}
               hint={inferredSector
-                ? t('analysis.classification.inferred', {
-                    value: t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector),
-                  })
+                ? inferredHint(t(`holdings.insight.sectorNames.${inferredSector}`, inferredSector), current.inferredSectorFrom)
                 : undefined}
             />
             <ClassificationField
@@ -191,7 +196,7 @@ function ClassificationForm({
               options={countryOptions}
               onChange={setCountry}
               hint={inferredCountry
-                ? t('analysis.classification.inferred', { value: translateCountryName(t, inferredCountry, language) })
+                ? inferredHint(translateCountryName(t, inferredCountry, language), current.inferredCountryFrom)
                 : undefined}
             />
             <ClassificationField
@@ -256,7 +261,7 @@ export function HoldingClassificationModal({
   const header = (
     <DialogHeader
       title={t('analysis.classification.title')}
-      subtitle={name && name !== ticker ? `${name} · ${ticker}` : (ticker ?? undefined)}
+      subtitle={name && name !== ticker ? [name, shownTicker(ticker)].filter(Boolean).join(' · ') : (ticker ?? undefined)}
       onOpenChange={(next) => { if (!next) handleClose() }}
     />
   )

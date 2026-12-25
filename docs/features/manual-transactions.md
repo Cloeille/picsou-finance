@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-12-21
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -101,13 +101,21 @@ recomputes its holdings instead, and a valued account (`SCPI`, `REAL_ESTATE`,
 `EMPLOYEE_SAVINGS`, `CROWDFUNDING`) keeps its valuation: the transaction is recorded but never moves the balance
 or its history, since summing a SCPI's dividends would replace the value of its shares.
 
-When a manual transaction is added, edited, or deleted on a **manual** cash account (`account.isManual = true`), `ManualTransactionService` recomputes `account.currentBalance` anchored on the latest hand-entered statement when there is one (`manual_ledger::compute_manual_ledger_balance`: the statement plus the transactions booked after it, via `sum_amount_by_currency_after_statement` — a same-day transaction counts only if created after the statement was entered (`statement_entered_at`, not row creation: a recycled DERIVED row keeps its old `created_at`), since end-of-day statements already include their day's earlier movements). The anchor is the statement's stored native figure, so a later FX move never changes the balance on its own (rows written before the native figure existed fall back to converting the EUR value back). With no statement the ledger is assumed complete from zero and the balance stays the sum of all transaction amounts (`sum_amount_by_currency`). Rows whose `native_currency` matches the account's currency are summed directly without touching FX rates; rows booked in another currency are converted into the account's currency via EUR (failing with HTTP 422 if a required FX rate is missing or non-positive), keeping `account.current_balance` aligned with the EUR history rebuilt by `manual_ledger::reconstruct_snapshots_from_db`.
+When a manual transaction is added, edited, or deleted on a **manual** cash account (`account.isManual = true`), `ManualTransactionService` recomputes `account.currentBalance` anchored on the latest hand-entered statement when there is one (`manual_ledger::compute_manual_ledger_balance`: the statement plus the transactions booked after it, via `sum_amount_by_currency_after_statement` — a same-day transaction counts only if created after the statement was entered (`statement_entered_at`, not row creation: a recycled DERIVED row keeps its old `created_at`), since end-of-day statements already include their day's earlier movements). The anchor is the statement's stored native figure, so a later FX move never changes the balance on its own (rows written before the native figure existed fall back to converting the EUR value back). With no statement (an account added at zero, or created from HomeBank or Actual Budget) the ledger is assumed complete from zero and the balance stays the sum of all transaction amounts (`sum_amount_by_currency`). Rows whose `native_currency` matches the account's currency are summed directly without touching FX rates; rows booked in another currency are converted into the account's currency via EUR (failing with HTTP 422 if a required FX rate is missing or non-positive), keeping `account.current_balance` aligned with the EUR history rebuilt by `manual_ledger::reconstruct_snapshots_from_db`.
 
 When `add_transaction` receives an omitted or blank `currency`, `native_currency` defaults to the account's currency (falling back to `EUR` only if the account itself has no currency). Explicit currencies are trimmed and uppercased; `update_transaction` preserves the stored `native_currency` when `currency` is omitted or blank. `reconstruct_snapshots_from_db` rebuilds the derived history without deleting or overwriting a hand-entered (`MANUAL`) snapshot: manual dates are skipped and no derived row is created before the oldest statement. The HomeBank, Actual Budget and Finary file import paths share the statement preservation through the same helper; manual transactions, HomeBank, and Actual Budget also anchor the balance on the statement, while the Finary file importer and a Finary API re-sync only preserve statements (the balance stays the imported figure).
 
+Adding, editing or deleting a manual transaction on a manual account locks the account and reads it under that lock (`accounts::lock_or_throw`), so two entries at once are both counted. An edit or a deletion locks its row before the account, as an import changes rows before balances; between the two, a deletion locks the terms of the peer loan the row funded, which the loan's repayments also lock before the account. A trade entered by ISIN records that ISIN (`security_profile`) before it locks the account. A synced account is not locked: nothing of it is recomputed, and its sync may hold it while recording the same ISIN.
+
 Entering a statement also recomputes: `addManualSnapshot` anchors the balance and rebuilds the derived history on manual ledger accounts, so the transaction-then-statement order converges to the same state as statement-then-transaction (issue #543).
 
-A balance typed in the account form is a statement dated today only when it differs from the current balance. The form sends the balance it was opened with, so saving a rename adds no statement and the ledger keeps following its transactions. Statements entered before the `source` column existed (`V151`) are `DERIVED` and are protected once entered again in the monthly history.
+The balance typed when a manual cash account is added is its first statement (`balance_snapshot.opening`, entered at the account's `created_at`): later transactions move it, and rows dated before are already in it. Unlike any other statement it does not cut the history: the rows entered or imported for the days before lead up to it, whatever balance was typed since, so `plan_reconstruction` draws them from it. Typed again, it stays the opening, `CORRECTED` instead of `GIVEN`. Correcting the account's currency or type refits it (`refit_opening`), and an account that becomes a cash account gets its balance as a statement of that day. A source that brings its own balance or its own complete ledger makes a `GIVEN` one a plain point again (`snapshots::forget_opening`): a HomeBank backup, and a Finary file or sync, whose balance is then the opening ([finary-import](finary-import.md)); a `CORRECTED` one stays, and one typed on a later day takes the place of the opening forgotten, so the days before are still drawn. A file or a sync (CSV, QIF, HomeBank, Actual, Finary) is usually imported the day the balance is typed, as the bank shows it at that moment: its rows of that day are already in it, and are stored at the instant it was typed (`manual_ledger::counted_days`). They are added to a balance typed afterwards for a past day, which may be the figure of that morning, and to the last figure of a bank whose account was taken over: nobody typed that one (`statement_entered_at` is null), and the bank read it during the day. A row of that day the bank books after the balance was typed cannot be told from the others: imported later, it is read as already counted. An account added at zero has no statement and stays the sum of its transactions. A loan is left out, its balance follows its schedule.
+
+Accounts added before this rule got the same statement from V180 (SQLite V27) when they had no transaction yet. In a foreign currency it stands on the last point recorded, since the value in euros of an unchanged balance moves every day: rows dated before that day are read as already counted. An account whose balance was already replaced needs its balance typed again.
+
+A statement is stored in EUR for good, so it needs the rate of the account's currency. Without one, adding a cash account with a balance, typing its balance and entering a statement on any account are refused with HTTP 422. A property or a securities account is added or edited all the same and has no point that day: the daily job writes it once there is a rate.
+
+A balance typed in the account form is a statement dated today only when it differs from the current balance. The form sends the balance it was opened with, so saving a rename adds no statement and the ledger keeps following its transactions, even when one was stored while the form was being saved. Statements entered before the `source` column existed (`V151`) are `DERIVED` and are protected once entered again in the monthly history.
 
 ### Synced accounts
 
@@ -127,7 +135,7 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
 `AccountType.isLedger()`, excluding `LOAN`) turns it into a manual ledger:
 
 - Eligibility is computed on the backend (`Account::can_be_taken_over`) and exposed on
-  `AccountResponse.canTakeOver`. Other connectors do not skip `is_manual` accounts on re-sync, so
+  `AccountResponse.canTakeOver`. Only Enable Banking lists accounts it does not refresh, so
   the edit form hides the **Manual** checkbox and hint on non-Enable-Banking and non-ledger synced
   accounts. Sending `isManual: true` on any other synced account returns HTTP `400`
   (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` or `REAL_ESTATE` account ignores
@@ -138,15 +146,33 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
   manual account by `external_account_id` or `(iban, currency)`.
 - When snapshots exist, the first day of the newest run of equal snapshots becomes a `MANUAL`
   statement carrying the imported balance, preserving its `statement_entered_at` (or `created_at`
-  when unset). The daily job copies a balance the bank stopped refreshing onto every later day;
+  when unset): a row of that day stored by then is in the balance. Enable Banking moves `created_at`
+  with the balance (`snapshots::record_anew`) and leaves it when the same figure is served again. A
+  deposit the balance counted while it was still pending is therefore added once it is booked. The
+  daily job copies a balance the bank stopped refreshing onto every later day;
   those copies stay `DERIVED` for the rebuild. Every older snapshot becomes `MANUAL` too, so the
   rebuild keeps the history the bank reported.
 - When no snapshot exists yet: a zero-balance account inserts no statement (so manual deposits
   entered before the switch count from zero); a non-zero balance anchors on `last_synced_at`
   (falling back to `created_at`) instead of `now`.
+- A sync of a foreign account that found no EUR rate left no snapshot. When it stored rows, the
+  statement is its own balance, on the day of `last_synced_at`: the balance counts them already. A
+  card may also be listed without a balance, which leaves no snapshot either and a stored balance
+  that does not count those rows: `balance_counts` takes the nearer of the last snapshot and of that
+  snapshot plus the rows. Within 1% of the snapshot, the gap may be the move of the rate alone: the
+  rows are added then, so a small purchase on a card served without a rate can count twice.
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
+
+Every other connector but Finary, which writes only where the member maps each import, leaves alone an
+account it imported that the member converted to an SCPI or a peer loan (`accounts::kept_by_hand`, #1349): while the bank still lists it, a sync writes no balance,
+holding, transaction or snapshot on it. The type decides, not `is_manual` alone, which accounts
+synced since an old version can still carry. Such an account does not stand for another one that
+shares its IBAN: it is matched last, and a sidecar connector that finds no other by IBAN gives the bank's
+account its own. Enable Banking still skips it then, as any manual account: the uid changes with the
+consent, so that IBAN is all that says the account is the converted one. The pockets of a converted
+Revolut wallet leave it and count on their own, since it no longer carries their sum.
 
 Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
 through it never takes a synced account over. Unticking **Manual** later does not give the account back to
@@ -167,7 +193,7 @@ All existing holdings are loaded upfront (one query) to avoid N+1 lookups.
 
 ### Manual transactions survive re-syncs
 
-All sync services (`FinaryPersistenceHelper`, `BoursoSyncService`) now call `transactionRepository.deleteByAccountIdAndIsManualFalse(accountId)` instead of `deleteByAccountId(accountId)`. Manual transactions are preserved across any sync.
+A sync only updates or deletes the rows a sync stored (`is_manual = false`). Manual transactions are preserved across any sync.
 
 ### REST endpoints
 

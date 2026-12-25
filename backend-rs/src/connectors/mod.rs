@@ -16,11 +16,13 @@ pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
+pub mod linxea;
 pub mod natixis;
 pub mod premiere_brique;
 pub mod revolut;
 pub mod seams;
 pub mod sidecar;
+pub mod snapshot;
 pub mod sofidy;
 pub mod trade_republic;
 
@@ -31,6 +33,7 @@ use crate::db::Db;
 use self::seams::Seams;
 use self::sidecar::jobs::Jobs;
 use self::sidecar::pending::PendingLogins;
+use self::sidecar::removals::Removals;
 use crate::AppState;
 use crate::config::Config;
 use crate::ledger::sidecar::SidecarBank;
@@ -52,6 +55,7 @@ pub fn register(routes: &mut Routes) {
     degiro::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
+    linxea::register(routes);
     natixis::register(routes);
     premiere_brique::register(routes);
     revolut::register(routes);
@@ -66,6 +70,8 @@ pub struct Connectors {
     sidecar_http: reqwest::Client,
     pub jobs: Jobs,
     pub seams: Seams,
+    /// The connections members removed, for the banks that keep no record of their own.
+    pub removals: Removals,
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
@@ -100,6 +106,7 @@ impl Connectors {
                 .build()?,
             jobs: Jobs::default(),
             seams: Seams::new(db),
+            removals: Removals::default(),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
@@ -173,6 +180,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     lbp::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("lbp", e))?;
+    linxea::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("linxea", e))?;
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;

@@ -16,6 +16,7 @@ import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
+import { HistoryGapsNotice } from '@/components/shared/HistoryGapsNotice'
 import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
 import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange'
 import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
@@ -62,7 +63,7 @@ import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { CalendarBlank, FileArrowUp, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { getCachedDateTimeFormat, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
-import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
+import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
@@ -433,9 +434,8 @@ export function AccountDetailPage() {
     // no transactions, would be a claim.
     const flows: SummaryFact[] = !showsCurve && transactions && transactions.length > 0
       ? monthFlowFacts(
-          monthFlows(transactions, today),
+          monthFlows(transactions, today, account.currency),
           getCachedDateTimeFormat(locale, 'month-name', { month: 'long' }).format(toDate(today)),
-          account.currency,
           t,
           money,
         )
@@ -493,8 +493,8 @@ export function AccountDetailPage() {
         onCategorize={handleCategorize}
         onCreatePeerLoan={setPeerLoanTx}
         onAssignRepayment={setRepaymentTx}
-        canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan}
-        canCreatePeerLoan={(tx) => tx.amount < 0 && canStartPeerLoan}
+        canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan && isEuroTransaction(tx)}
+        canCreatePeerLoan={(tx) => tx.amount < 0 && canStartPeerLoan && isEuroTransaction(tx)}
       />
     </>
   )
@@ -588,6 +588,11 @@ export function AccountDetailPage() {
           } : undefined}
         />
       ) : null}
+
+      {/* Why the curve of a synced PEA or securities account starts late: the lines without a price. */}
+      {account && !account.isManual && (account.type === 'PEA' || account.type === 'COMPTE_TITRES') && (
+        <HistoryGapsNotice key={`history-gaps-${account.id}`} accountId={account.id} canFollow={account.isOwner !== false} />
+      )}
 
       {/* Loan detail */}
       {isLoan && account && <LoanDetailSection account={account} now={now} />}

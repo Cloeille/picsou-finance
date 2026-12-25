@@ -271,8 +271,9 @@ async fn do_sync(
     // The holdings each written account received from this statement, which the background
     // trade history compares with the holdings in place before drawing.
     let mut revisions = Vec::new();
+    let mut every_account_known = !statement.is_empty();
     for (data, tickers) in statement.iter().zip(resolved) {
-        if let Some(response) = upsert_account(
+        let response = upsert_account(
             state,
             &mut tx.as_handle(),
             data,
@@ -281,29 +282,25 @@ async fn do_sync(
             now,
             today,
         )
-        .await?
-        {
+        .await?;
+        let external_id = format!("ibkr_{}", data.account_id);
+        let account =
+            accounts::find_by_external_id_and_member(&mut tx.as_handle(), &external_id, member_id)
+                .await?;
+        every_account_known &= account.is_some();
+        if let Some(response) = response {
             responses.push(response);
-            let external_id = format!("ibkr_{}", data.account_id);
-            if let Some(account) = accounts::find_by_external_id_and_member(
-                &mut tx.as_handle(),
-                &external_id,
-                member_id,
-            )
-            .await?
-            {
+            if let Some(account) = account {
                 let held = holdings_revision(&mut tx.as_handle(), account.id).await?;
                 revisions.push((data.account_id.clone(), held));
             }
         }
     }
-    // At least one account, every one written, none under an empty id: the positions an older
-    // parser filed under the numberless account now live on their own account. A response that
-    // names no account says nothing about where they went, so it leaves that account alone.
-    if !statement.is_empty()
-        && responses.len() == statement.len()
-        && statement.iter().all(|d| !d.account_id.is_empty())
-    {
+    // At least one account, every one written or kept by hand (none deleted), none under an empty
+    // id: the positions an older parser filed under the numberless account now live on their own
+    // account. A response that names no account says nothing about where they went, so it leaves
+    // that account alone.
+    if every_account_known && statement.iter().all(|d| !d.account_id.is_empty()) {
         empty_numberless_account(state, &mut tx.as_handle(), member_id, now, today).await?;
     }
     connection::mark_synced(&mut tx, connection.id, now).await?;
@@ -660,6 +657,7 @@ async fn empty_numberless_account(
     let Some(mut account) =
         accounts::find_by_external_id_and_member(&mut *conn, NUMBERLESS_EXTERNAL_ID, member_id)
             .await?
+            .filter(|a| !a.is_kept_by_hand())
     else {
         return Ok(());
     };
@@ -707,6 +705,12 @@ async fn upsert_account(
             "IBKR: skipping resurrection of soft-deleted account {} for member {member_id}",
             masked_account(&data.account_id)
         );
+        return Ok(None);
+    }
+
+    if let Some(account) = &existing
+        && accounts::kept_by_hand(account, "IBKR")
+    {
         return Ok(None);
     }
 
@@ -961,7 +965,8 @@ async fn fetch_trade_history(
         let found: sqlx::Result<Found> = async {
             let account =
                 accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id)
-                    .await?;
+                    .await?
+                    .filter(|a| !a.is_kept_by_hand());
             let (progress, last_cash_days) = match &account {
                 Some(account) => (
                     connection::trade_progress(&mut conn, account.id).await?,
@@ -973,7 +978,7 @@ async fn fetch_trade_history(
         }
         .await;
         let (account, progress, last_cash_days) = match found {
-            // No live account: deleted by the user (not resurrected) or not written.
+            // No live account: deleted by the user (not resurrected), kept by hand or not written.
             Ok((None, _, _)) => continue,
             Ok((Some(account), progress, last_cash_days)) => (account, progress, last_cash_days),
             Err(e) => {

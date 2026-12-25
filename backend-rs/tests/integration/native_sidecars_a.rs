@@ -22,6 +22,8 @@ use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+pub(crate) mod euro_info_login;
+
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")
 }
@@ -947,6 +949,7 @@ struct CmesFakeSite {
     poll_states: Vec<&'static str>,
     cancelled: AtomicUsize,
     dashboard_status: u16,
+    legacy_space: bool,
 }
 
 impl Respond for CmesFakeSite {
@@ -1017,6 +1020,28 @@ impl Respond for CmesFakeSite {
         if !logged {
             return ResponseTemplate::new(302).insert_header("location", cmes::LOGIN_PATH);
         }
+        let legacy_dashboard = format!("{}/tableau-de-bord/index.html", cmes::LEGACY_SAVER_SPACE);
+        if self.legacy_space && p.starts_with(cmes::SAVER_SPACE) {
+            return ResponseTemplate::new(302).insert_header("location", legacy_dashboard);
+        }
+        if self.legacy_space && p == legacy_dashboard {
+            return ResponseTemplate::new(200)
+                .set_body_string(format!("<html><body>{CMES_LOGOUT}</body></html>"));
+        }
+        // A relative action only reaches the fund when resolved against the page served.
+        let (space, situation_path, form_action) = if self.legacy_space {
+            (
+                cmes::LEGACY_SAVER_SPACE,
+                cmes::LEGACY_SITUATION_PATH,
+                "index.html",
+            )
+        } else {
+            (
+                cmes::SAVER_SPACE,
+                cmes::SITUATION_PATH,
+                cmes::SITUATION_PATH,
+            )
+        };
         if p == cmes::DASHBOARD_PATH && m == "GET" {
             if self.dashboard_status != 200 {
                 return ResponseTemplate::new(self.dashboard_status);
@@ -1024,10 +1049,12 @@ impl Respond for CmesFakeSite {
             return ResponseTemplate::new(200)
                 .set_body_string(cmes_dashboard("Mon &#233;pargne salariale ACME INDUSTRIES"));
         }
-        if p == cmes::SITUATION_PATH && m == "GET" {
-            return ResponseTemplate::new(200).set_body_string(cmes_default_situation());
+        if p == situation_path && m == "GET" {
+            return ResponseTemplate::new(200).set_body_string(
+                cmes_default_situation().replace(cmes::SITUATION_PATH, form_action),
+            );
         }
-        if p == cmes::SITUATION_PATH && m == "POST" {
+        if p == situation_path && m == "POST" {
             let idx =
                 if body.contains("selectedFundIndex%3A1") || body.contains("selectedFundIndex:1") {
                     1
@@ -1036,7 +1063,7 @@ impl Respond for CmesFakeSite {
                 };
             return ResponseTemplate::new(302).insert_header(
                 "location",
-                format!("/fr/epargnants/espace-client/epargne-salariale/supports/synthese-du-support.html?k_fundIndex={idx}"),
+                format!("{space}/supports/synthese-du-support.html?k_fundIndex={idx}"),
             );
         }
         if p.ends_with("synthese-du-support.html") {
@@ -1045,11 +1072,12 @@ impl Respond for CmesFakeSite {
             if q.contains("_fid=GoMyAsset") {
                 return ResponseTemplate::new(302).insert_header(
                     "location",
-                    format!("/fr/epargnants/espace-client/epargne-salariale/supports/epargne-sur-le-support.html?k_fundIndex={idx}"),
+                    format!("{space}/supports/epargne-sur-le-support.html?k_fundIndex={idx}"),
                 );
             }
-            return ResponseTemplate::new(200)
-                .set_body_string(cmes_fund_summary(idx, &format!("16{idx}")));
+            return ResponseTemplate::new(200).set_body_string(
+                cmes_fund_summary(idx, &format!("16{idx}")).replace(cmes::SAVER_SPACE, space),
+            );
         }
         if p.ends_with("epargne-sur-le-support.html") {
             let q = request.url.query().unwrap_or("");
@@ -1065,6 +1093,49 @@ impl Respond for CmesFakeSite {
 }
 
 #[tokio::test]
+async fn cmes_reads_the_plans_of_a_saver_still_on_the_legacy_space() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec![],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+        legacy_space: true,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake))
+        .mount(&bank)
+        .await;
+    let sidecar = NativeCmes::with_site(cmes::default_site(&bank.uri()));
+
+    let login = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret"}),
+        )
+        .await
+        .unwrap();
+    let plans = sidecar
+        .call(
+            Method::POST,
+            "/positions",
+            json!({"sessionState": login["sessionState"]}),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(plans.as_array().unwrap().len(), 1);
+    assert_eq!(plans[0]["positions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        plans[0]["externalId"],
+        cmes::plan_external_id(plans[0]["name"].as_str().unwrap())
+    );
+    assert!(plans[0]["employer"].is_null());
+}
+
+#[tokio::test]
 async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CmesFakeSite {
@@ -1073,6 +1144,7 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
         poll_states: vec!["PENDING", "VALIDATED"],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
         .respond_with(CmesResponder(fake.clone()))
@@ -1193,6 +1265,50 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
 }
 
 #[tokio::test]
+async fn an_unknown_confirmation_state_is_named_in_the_log() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "mobile",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec!["REFUSED"],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+        legacy_space: false,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake.clone()))
+        .mount(&bank)
+        .await;
+    let mut site = cmes::default_site(&bank.uri());
+    site.app_validation_poll = Duration::ZERO;
+    let cmes_sidecar = NativeCmes::with_site(site);
+    let init = cmes_sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret"}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+    let (logs, _capture) = euro_info_login::capture_logs();
+
+    let err = cmes_sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": Value::Null}),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.detail, "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(fake.cancelled.load(Ordering::SeqCst), 1);
+    let text = logs.text();
+    assert!(text.contains("unknown state (state=REFUSED)"), "{text}");
+}
+
+#[tokio::test]
 async fn cmes_sms_retry_and_end_to_end_test_app() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CmesFakeSite {
@@ -1201,6 +1317,7 @@ async fn cmes_sms_retry_and_end_to_end_test_app() {
         poll_states: vec![],
         cancelled: AtomicUsize::new(0),
         dashboard_status: 200,
+        legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
         .respond_with(CmesResponder(fake))
@@ -1263,6 +1380,68 @@ async fn cmes_sms_retry_and_end_to_end_test_app() {
     .await
     .unwrap();
     assert_eq!(holdings_count, 2);
+}
+
+#[tokio::test]
+async fn cmes_sync_stores_the_balance_and_holdings_of_a_legacy_space_saver() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "sms",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec![],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+        legacy_space: true,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake))
+        .mount(&bank)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CMES_AUTH_URL", "native://cmes-auth")
+        .env("CMES_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin_client(&app).await;
+
+    let init = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+    let complete = client
+        .post("/api/cmes/auth/complete")
+        .json(&json!({"processId": init.json()["processId"], "code": "123456"}))
+        .send()
+        .await;
+    assert_eq!(complete.status, 200, "{}", complete.text());
+    settle(&app).await;
+
+    let status = client.get("/api/cmes/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+
+    let balances: Vec<Decimal> =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE provider = $1")
+            .bind(picsou::ledger::providers::CMES)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, [d("1500.50")]);
+
+    let mut holdings: Vec<(Decimal, Decimal)> = picsou::db::query_as(
+        "SELECT h.quantity, h.provider_value_eur FROM account_holding h JOIN account a ON a.id = h.account_id WHERE a.provider = $1",
+    )
+    .bind(picsou::ledger::providers::CMES)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    holdings.sort();
+    assert_eq!(
+        holdings,
+        [(d("25.0250"), d("500.50")), (d("50.0000"), d("1000.00"))]
+    );
 }
 
 struct CmesResponder(Arc<CmesFakeSite>);
@@ -1371,6 +1550,17 @@ fn sofidy_positions_parser_covers_all_validation_rules() {
     );
     assert!(
         sofidy::parse_portfolio(&sofidy_page(&row, &sofidy_total_row("3.00000", "300.01"))).is_ok()
+    );
+
+    // A fund row with no product code is a format change, not a row to drop
+    assert_eq!(
+        sofidy::parse_portfolio(&sofidy_page(
+            &row.replace("Code_Produit=XY", "Code=XY"),
+            &tot
+        ))
+        .unwrap_err()
+        .code,
+        "UPSTREAM_FORMAT_CHANGED"
     );
 
     // Duplicate fund codes, comma-formatted numbers, truncated row -> UPSTREAM_FORMAT_CHANGED
@@ -2558,6 +2748,7 @@ async fn cmes_positions_with_dashboard(
         poll_states: Vec::new(),
         cancelled: AtomicUsize::new(0),
         dashboard_status: status,
+        legacy_space: false,
     });
     Mock::given(wiremock::matchers::any())
         .respond_with(CmesResponder(fake))

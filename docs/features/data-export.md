@@ -147,6 +147,12 @@ RFC 4180: UTF-8 (no BOM), comma-separated, CRLF line endings, fields containing 
 | `bank_connections.csv`         | aggregator (Bourso / TR / Finary / EB) | provider, connectedAt, lastSyncAt, status              |
 | `balance_snapshots.csv`        | `BalanceSnapshot` (only if toggle on)  | date, **accountId**, balance, currency                 |
 
+`ticker` is the key a holding is stored under in its account, the one `transactions.csv` names it
+by: rows are joined on `accountId` and `ticker`, as long as the holding is still stored under that
+ticker. For an unlisted line it is Picsou's own code (`UNLISTED-…`, see
+[snapshot-contract.md](snapshot-contract.md)): the screens never print it, the export keeps it,
+or its rows could no longer be joined.
+
 ### Bonus: `README.txt` at ZIP root
 
 Explains the structure, format conventions, and the exclusion list — both for end-users and for auditors.
@@ -239,7 +245,6 @@ Frontend:
 ## Documentation
 
 - This file (`docs/features/data-export.md`).
-- Update `docs/INDEX.md` to add the entry under "Feature notes".
 - No ADR — synchronous streaming + per-entity exporter is a routine pattern, no new architectural decision worth recording.
 
 ## Links

@@ -103,6 +103,51 @@ async fn resync_matches_a_rotated_uid_by_iban_and_currency() {
     assert_eq!(attempted, Some(b.app.state.clock.now()));
 }
 
+/// A member's account converted to a peer loan keeps its IBAN, and becomes one in EUR. The bank's
+/// account is found behind it under a rotated uid, and none is brought when it is the only one with
+/// that IBAN, though deleting the connection cleared its requisition.
+#[tokio::test]
+async fn an_account_converted_by_the_member_is_left_alone_and_hides_no_other_of_its_iban() {
+    for (other, expected) in [(true, vec!["old", "uid-new"]), (false, vec!["old"])] {
+        let b = bank().await;
+        let iban = "FR7611111111111111111111111";
+        let converted = insert_account(&b, "old", Some(iban), false).await;
+        picsou::db::query("UPDATE account SET type = 'PEER_LOAN', is_manual = true WHERE id = $1")
+            .bind(converted)
+            .execute(&b.app.state.db)
+            .await
+            .unwrap();
+        if other {
+            insert_account(&b, "uid-old", Some(iban), false).await;
+        }
+        requisition(
+            &b.app,
+            b.member_id,
+            "sess-1",
+            "Banque::FR::personal",
+            RequisitionStatus::Linked,
+            None,
+        )
+        .await;
+        session(&b.server, "sess-1", "uid-new", iban, "77.70").await;
+        no_transactions(&b.server).await;
+        empty_catalog(&b.server).await;
+
+        let result = resync_all_reporting(&b.app.state, b.member_id).await;
+
+        assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+        let accounts: Vec<(String, rust_decimal::Decimal)> = picsou::db::query_as(
+            "SELECT external_account_id, current_balance FROM account ORDER BY id",
+        )
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+        let ids: Vec<&str> = accounts.iter().map(|a| a.0.as_str()).collect();
+        assert_eq!(ids, expected);
+        assert_eq!(accounts[0].1, rust_decimal::Decimal::ONE);
+    }
+}
+
 #[tokio::test]
 async fn resync_never_resurrects_a_deleted_account() {
     let b = bank().await;
@@ -474,4 +519,145 @@ async fn linked_requisition_stays_linked_on_empty_authorized_session() {
             .await
             .unwrap();
     assert_eq!(error_code, None);
+}
+
+/// A booked row as the bank lists it.
+fn listed(reference: &str, amount: &str, indicator: &str, date: &str) -> serde_json::Value {
+    json!({"entry_reference": reference,
+           "transaction_amount": {"amount": amount, "currency": "EUR"},
+           "credit_debit_indicator": indicator, "status": "BOOK", "booking_date": date,
+           "remittance_information": [format!("SYNTHETIC {reference}")]})
+}
+
+/// One sync at `at`: the bank serves `held` as its closing balance, and `rows`.
+async fn sync_at(b: &super::support::Bank, at: &str, held: &str, rows: serde_json::Value) {
+    b.server.reset().await;
+    b.app.clock.set(at.parse().unwrap());
+    session(
+        &b.server,
+        "sess-1",
+        "uid-1",
+        "FR7600000000000000000000001",
+        held,
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": rows})))
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+}
+
+async fn linked_bank() -> super::support::Bank {
+    let b = bank().await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    b
+}
+
+async fn only_account(b: &super::support::Bank) -> i64 {
+    picsou::db::query_scalar("SELECT id FROM account")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap()
+}
+
+/// Switches the account to manual with the balance it shows, and reads the balance back.
+async fn taken_over(b: &super::support::Bank, held: u32) -> rust_decimal::Decimal {
+    let id = only_account(b).await;
+    // The clock moved since the first sign-in.
+    let admin = b.app.login_admin().await;
+    let saved = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(
+            &json!({"name": "Compte", "type": "CHECKING", "currency": "EUR",
+                      "isManual": true, "currentBalance": held}),
+        )
+        .send()
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json()["currentBalance"]
+        .to_string()
+        .parse()
+        .unwrap()
+}
+
+/// The balance served is the closing one of the day before, so it stays the same all day long
+/// while the payments of the day are listed. It moved at the first sync of the day, not at the
+/// second: the payment only the second one lists is not in it.
+#[tokio::test]
+async fn a_payment_seen_by_a_second_sync_with_the_same_balance_counts() {
+    let b = linked_bank().await;
+    let refund = listed("E1", "60.00", "CRDT", "2026-01-19");
+    let payment = listed("E2", "50.00", "DBIT", "2026-01-20");
+    sync_at(&b, "2026-01-19T07:00:00Z", "5000.00", json!([])).await;
+    sync_at(&b, "2026-01-20T07:00:00Z", "5060.00", json!([refund])).await;
+    sync_at(
+        &b,
+        "2026-01-20T11:00:00Z",
+        "5060.00",
+        json!([refund, payment]),
+    )
+    .await;
+
+    assert_eq!(
+        taken_over(&b, 5060).await,
+        rust_decimal::Decimal::from(5010)
+    );
+}
+
+/// The deposit came with the balance that counts it, in the second sync of the day. The switch to
+/// manual happens the day after, once one more sync has served the same balance.
+#[tokio::test]
+async fn a_deposit_of_a_second_sync_counts_once_the_day_after() {
+    let b = linked_bank().await;
+    let deposit = listed("E1", "1000.00", "CRDT", "2026-01-19");
+    sync_at(&b, "2026-01-19T07:00:00Z", "5000.00", json!([])).await;
+    sync_at(&b, "2026-01-19T18:00:00Z", "6000.00", json!([deposit])).await;
+    sync_at(&b, "2026-01-20T07:00:00Z", "6000.00", json!([deposit])).await;
+
+    assert_eq!(
+        taken_over(&b, 6000).await,
+        rust_decimal::Decimal::from(6000)
+    );
+}
+
+/// The member types a deposit, then a sync serves the balance that counts it without listing the
+/// row.
+#[tokio::test]
+async fn a_hand_deposit_the_next_sync_counts_is_not_added_again() {
+    let b = linked_bank().await;
+    sync_at(&b, "2026-01-20T07:00:00Z", "5000.00", json!([])).await;
+    b.app.clock.set("2026-01-20T08:00:00Z".parse().unwrap());
+    let id = only_account(&b).await;
+    let admin = b.app.login_admin().await;
+    let typed = admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(
+            &json!({"date": "2026-01-20", "description": "Virement", "amount": 1000,
+                      "txType": "DEPOSIT"}),
+        )
+        .send()
+        .await;
+    assert!(typed.status.is_success(), "{}", typed.text());
+    sync_at(&b, "2026-01-20T11:00:00Z", "6000.00", json!([])).await;
+
+    assert_eq!(
+        taken_over(&b, 6000).await,
+        rust_decimal::Decimal::from(6000)
+    );
 }

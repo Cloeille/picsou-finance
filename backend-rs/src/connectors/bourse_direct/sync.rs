@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
+use crate::connectors::sidecar::removals::SignIn;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     AuthInitResponse, JobResult, SessionStatusResponse, SidecarClient, SidecarInitiate,
@@ -150,6 +151,7 @@ pub async fn initiate_auth(
     password: &str,
     member_id: i64,
 ) -> AppResult<AuthInitResponse> {
+    let sign_in = template().sign_in(state, member_id);
     let result: SidecarInitiate = client(state)
         .post(
             "/initiate",
@@ -169,7 +171,9 @@ pub async fn initiate_auth(
                     "Bourse Direct did not return a session",
                 )
             })?;
-        store_session_and_queue(state, session_state, member_id).await?;
+        store_session_and_queue(state, session_state, member_id, sign_in).await?;
+    } else {
+        template().wait_for_code(state, member_id, result.process_id.as_deref(), sign_in);
     }
     Ok(AuthInitResponse {
         process_id: result.process_id,
@@ -184,6 +188,7 @@ pub async fn complete_auth(
     code: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
+    let sign_in = template().resume_sign_in(state, member_id, process_id);
     let response: SidecarSessionState = client(state)
         .post(
             "/complete",
@@ -202,7 +207,7 @@ pub async fn complete_auth(
                 "Bourse Direct did not return a session",
             )
         })?;
-    store_session_and_queue(state, plain_state, member_id).await
+    store_session_and_queue(state, plain_state, member_id, sign_in).await
 }
 
 pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
@@ -215,9 +220,10 @@ async fn store_session_and_queue(
     state: &AppState,
     plain_state: String,
     member_id: i64,
+    sign_in: SignIn,
 ) -> AppResult<SessionStatusResponse> {
     let session = template()
-        .replace_and_queue(state, member_id, plain_state, false, |_| Ok(()))
+        .replace_and_queue(state, member_id, sign_in, plain_state, false, |_| Ok(()))
         .await?;
     Ok(SessionStatusResponse::of(&session))
 }

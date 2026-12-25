@@ -183,6 +183,7 @@ class PinCamoufoxTest(unittest.TestCase):
     def test_install_uses_pinned_helpers_without_unverified_upstream_discovery(self):
         with (
             patch.object(pin_camoufox.Pinned, "install") as browser_install,
+            patch.object(pin_camoufox, "drop_unused_fonts"),
             patch.object(pin_camoufox, "download_addons") as addons_download,
             patch("camoufox.locale.MaxMindDownloader.get_asset") as get_asset,
             patch("camoufox.addons.maybe_download_addons") as unverified_addons,
@@ -197,6 +198,7 @@ class PinCamoufoxTest(unittest.TestCase):
     def test_install_downloads_no_ip_location_database(self):
         with (
             patch.object(pin_camoufox.Pinned, "install") as browser_install,
+            patch.object(pin_camoufox, "drop_unused_fonts"),
             patch.object(pin_camoufox, "download_addons") as addons_download,
             patch.object(pin_camoufox, "webdl") as direct_download,
             patch("camoufox.locale.MaxMindDownloader.get_asset") as maxmind_asset,
@@ -207,6 +209,34 @@ class PinCamoufoxTest(unittest.TestCase):
         addons_download.assert_called_once_with()
         direct_download.assert_not_called()
         maxmind_asset.assert_not_called()
+
+    def test_install_keeps_only_the_linux_fonts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fonts = Path(tmpdir) / "fonts"
+            for system in ("linux", "macos", "windows"):
+                (fonts / system).mkdir(parents=True)
+                (fonts / system / "font.ttf").write_bytes(b"font")
+            (fonts / "TwemojiMozilla.ttf").write_bytes(b"font")
+            with (
+                patch("camoufox.pkgman.INSTALL_DIR", Path(tmpdir)),
+                patch.object(pin_camoufox.Pinned, "install"),
+                patch.object(pin_camoufox, "download_addons"),
+            ):
+                pin_camoufox.install()
+
+            left = sorted(str(path.relative_to(fonts)) for path in fonts.rglob("*") if path.is_file())
+            self.assertEqual(left, ["TwemojiMozilla.ttf", "linux/font.ttf"])
+
+    def test_dropping_fonts_refuses_an_unknown_archive_layout(self):
+        for present in (("macos", "windows"), ("linux", "windows")):
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as tmpdir:
+                for system in present:
+                    folder = Path(tmpdir) / "fonts" / system
+                    folder.mkdir(parents=True)
+                    (folder / "font.ttf").write_bytes(b"font")
+                with patch("camoufox.pkgman.INSTALL_DIR", Path(tmpdir)):
+                    with self.assertRaises(FileNotFoundError):
+                        pin_camoufox.drop_unused_fonts()
 
     def test_fetch_latest_selects_x86_64_archive_and_pins_version(self):
         with patch.object(platform, "machine", return_value="x86_64"):
