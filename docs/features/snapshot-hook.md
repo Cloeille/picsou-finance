@@ -71,7 +71,7 @@ The answer lists each account of the snapshot, in its order:
 ```json
 {
   "contractVersion": 1,
-  "revision": 2,
+  "revision": 3,
   "experimental": true,
   "accounts": [
     { "id": "portfolio", "accountId": 41, "status": "CREATED" },
@@ -87,7 +87,9 @@ so that whoever runs it knows to read the changelog before upgrading Picsou.
 `status` is `CREATED`, `UPDATED`, `SKIPPED_DELETED` (the member deleted the account; no
 `accountId`) or `SKIPPED_MANUAL` (the member made it a manual account). An account that brought
 operations also says what became of them:
-`"transactions": {"created": 2, "updated": 1, "unchanged": 40, "skippedLinked": 0}`.
+`"transactions": {"created": 2, "updated": 1, "unchanged": 40, "skippedLinked": 0}`. One that
+brought past days says it the same way:
+`"history": {"created": 30, "updated": 1, "unchanged": 0, "skippedManual": 1}`.
 
 A snapshot carries at most 5,000 operations an account: a longer history is sent in several
 snapshots, which is safe since a snapshot never removes an operation. A snapshot with operations also needs the `transactions:write` scope. Once it is written, the

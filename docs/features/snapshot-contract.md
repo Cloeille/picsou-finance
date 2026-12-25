@@ -75,6 +75,7 @@ own `currency`. A field the table does not list is refused.
 | account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
 | account `holdings[]` | see below | at most 2,000 |
 | account `transactions[]` | optional | its operations, see [Operations](#operations) |
+| account `history[]` | optional | its past days, see [Past days](#past-days-revision-3) (revision 3) |
 | holding `id` | required | stable, unique in the account, same form as an account id |
 | holding `name` | required | at most 255 characters |
 | holding `isin`, `ticker` | optional | each instrument once per account; `ticker` is required on a `CRYPTO` account, which is priced by ticker alone |
@@ -214,6 +215,37 @@ by hand stays (a category, a merchant), and an operation a peer loan is built on
 figures. A write says what it did with each account's operations: `created`, `updated`,
 `unchanged`, `skippedLinked`.
 
+### Past days (revision 3)
+
+`history` gives what an account was worth at the end of past days, at most 4,000 of them: the
+curve before the first snapshot, or the days a source was not read.
+
+| Field | | Notes |
+|---|---|---|
+| `date` | required | a day before today, once per account |
+| `balance` | required | what the account was worth at the end of that day, by the rule of the account's `balance` |
+| `invested` | optional | what its content had cost by then; negative only on an overdrawn `CHECKING` day |
+
+```json
+"history": [
+  { "date": "2018-01-01", "balance": "1000.00", "invested": "1000.00" },
+  { "date": "2018-02-01", "balance": "1100.00" }
+]
+```
+
+The point of today is never in `history`: it is the snapshot's `balance`. For each day given:
+
+- no point is stored: one is created. Without `invested`, the day costs what it is worth, so it
+  shows a gain of 0 rather than one nobody stated;
+- a point Picsou worked out is stored (a sync, the daily job, a value carried forward): it is
+  corrected. Without `invested`, the cost the day already has is kept, unless it was the balance
+  itself, which says it was unknown: it follows the new balance;
+- a statement the member typed is stored: it is left as it is, and counted.
+
+A write says what it did with each account's days: `created`, `updated`, `unchanged`,
+`skippedManual`. Only the days of the accounts the source owns are ever read or written, and no
+day is ever removed.
+
 ### Another currency
 
 An account that is a balance alone may be in another currency than the euro: a pocket in
@@ -228,7 +260,7 @@ Everything else a snapshot writes is stored in euros, and this version converts 
 In another currency than the euro:
 
 - an account whose type holds positions is refused on `currency` (422);
-- `transactions` is refused by its name (422).
+- `transactions` and `history` are refused, each by its name (422).
 
 A source that reads such an account converts it itself and sends it in `EUR`, or sends its
 balance alone under a type that holds none (`OTHER`).
@@ -301,6 +333,7 @@ The mention is lifted by a release's changelog. From that release on the rules o
 - `backend-rs/src/connectors/snapshot/source.rs`: `ExternalSource` and `Target`, whose accounts
   a snapshot may write.
 - `backend-rs/src/connectors/snapshot/operations.rs`: the write of an account's operations.
+- `backend-rs/src/connectors/snapshot/history.rs`: the write of an account's past days.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 
@@ -330,6 +363,10 @@ The mention is lifted by a release's changelog. From that release on the rules o
 - No past day of an account's balance curve is drawn from its operations, whatever its `provider`
   label (`no_sweep_draws_the_past_of_a_pushed_account`): the balance a
   snapshot states makes the day's point, and correcting an operation rewrites no earlier point.
+  A source that knows its past states it in `history`.
+- A past day is corrected whoever worked it out, since nothing stored tells a value read live
+  from one carried forward: a source that sends `history` is taken as the authority on every
+  day it names. It should name only the days it knows.
 - A currency Picsou finds no rate for leaves the account without a point on its curve, and its
   balance counts unconverted in the totals until a rate is known, as for any account in that
   currency.
@@ -386,13 +423,19 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
   `cash_paid_into_an_account_that_holds_positions_is_a_transfer`.
 - `what_a_position_paid_outside_the_contract_names_its_field`.
 
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_history.rs`):
+- `past_days_fill_the_curve_and_correct_only_what_picsou_worked_out`: a day created, a derived
+  point corrected with its cost kept, a typed statement left alone, another connector's account
+  untouched, and nothing erased when `history` is left out.
+- `a_past_day_outside_the_contract_names_its_field_and_nothing_is_written`: today and after.
+
 Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
 - `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
   follows when the source gives it in euros again.
 - `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
 - `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
-- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, and
-  a code that is no currency.
+- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, past
+  days, and a code that is no currency.
 
 ## Links
 

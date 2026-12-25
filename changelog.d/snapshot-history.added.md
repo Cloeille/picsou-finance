@@ -1,0 +1,1 @@
+- **A pushed snapshot states the past days of an account (#1264).** A day without a point gets one and a point Picsou worked out is corrected; a statement the member typed is never touched.

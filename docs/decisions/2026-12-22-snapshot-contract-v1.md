@@ -27,8 +27,8 @@ here; the rest is listed and left out.
    account's amounts are in its own currency. Another currency than the euro is read where
    Picsou already converts one: on an account that is a balance alone, stored in its currency
    as a bank account in dollars is, its day's point drawn in euros when a rate is known and
-   left out otherwise. Positions and operations are stored in euros, so each is refused by
-   name on an account in another currency.
+   left out otherwise. Positions, operations and past days are stored in euros, so each is
+   refused by name on an account in another currency.
 3. **Absent is not empty.** `holdings: []` says the account holds nothing; `holdings` absent says
    the snapshot does not carry them. Version 1 writes an account without positions from its
    balance alone, and refuses the absent form when positions are stored: nothing is ever left
@@ -102,6 +102,11 @@ here; the rest is listed and left out.
     (`TRANSFER`). They count as a built-in broker connector counts its own: income in the
     budget, a tax or a fee of a securities account out of it, since it is paid from what is
     invested. `INVESTMENT` and `OTHER` stay refused there: nothing says how they should count.
+17. **A source may state its past, and never over the member** (revision 3). `history` gives
+    past days of an account. A day without a point gets one; a point Picsou worked out is
+    corrected, since nothing stored tells a value read live from one carried forward and the
+    source is the authority on its own account; a statement the member typed is never touched.
+    Today is not in `history`: it is the snapshot's `balance`.
 
 ## Alternatives considered
 
@@ -166,8 +171,7 @@ Each is an optional field, an accepted value or a new envelope:
   counts operations in euros, so each would need its rate.
 - **Operations**: a "complete since" date that allows removing what the source no longer
   lists, a pending state, the way an operation was paid (card, direct debit, cheque), a
-  corporate action on an account that holds positions (a split, an exchange of securities),
-  and past balance points drawn from the operations.
+  corporate action on an account that holds positions (a split, an exchange of securities).
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum. A loan the member took out
   (amount, rate, instalment, lender, dates, insurance) is another section.
@@ -181,7 +185,7 @@ Each is an optional field, an accepted value or a new envelope:
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
 - **More account types** (credit card, loan, SCPI, real estate, precious metals) and their own
   fields, the rate and ceiling of a savings book, completeness per account, the date a snapshot
-  was read at, past balance points, sub-accounts.
+  was read at, sub-accounts.
 - **A source declared as a connector**: once connectors are declared by configuration, the hook
   will refuse a `source` one of them owns.
 
