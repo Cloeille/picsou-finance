@@ -63,14 +63,19 @@ pub struct SplitReading {
     pub splits: Vec<Split>,
 }
 
+/// What the yearly backfill of an ISIN covers at least: twelve months, less the days before its
+/// first bar.
+const FULL_ISIN_HISTORY_DAYS: i64 = 330;
+
 /// What a reading was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     /// Some days of prices, by a backfill.
     Window,
-    /// Everything since the first trade, by the weekly pass.
-    SinceFirstTrade,
-    /// The history of a line known by its ISIN, by its backfill. Nothing else reads that key.
+    /// Everything since the first trade, on that day, by the weekly pass.
+    SinceFirstTrade(NaiveDate),
+    /// The history of a line known by its ISIN, by its backfill: a year, or since a recent first
+    /// trade. Nothing else reads that key.
     IsinHistory,
 }
 
@@ -240,14 +245,25 @@ pub async fn record(
     {
         return tx.commit().await;
     }
-    // A reading that starts after the day of the last one leaves a hole. A window keeps the period
-    // known before as it was. The weekly pass asks from the first trade, so what it read is all
-    // that is needed: it starts the period again, or a line first traded after its last reading
-    // would never be read up to today. So does the backfill of an ISIN, which the weekly pass
-    // never reads: its period would otherwise stay where the first hole left it.
+    // A reading that starts after the day of the last one leaves a hole, and the period known before
+    // stays as it was, unless what was read can stand for it. For the weekly pass, that is when the
+    // line was first traded after its last reading: it would otherwise never be read up to today. A
+    // chart that starts later than the trade it was asked from is cut short. The weekly pass never
+    // reads an ISIN: its own backfill starts the period again, when it covers no less.
     let from = match (before.checked_from, before.checked_at) {
         (Some(known), Some(at)) if reading.from <= day_of(at) => Some(known.min(reading.from)),
-        (Some(_), Some(_)) => (asked != Asked::Window).then_some(reading.from),
+        (Some(known), Some(at)) => {
+            let last = day_of(at);
+            let starts_again = match asked {
+                Asked::Window => false,
+                Asked::SinceFirstTrade(first_day) => first_day > last,
+                Asked::IsinHistory => {
+                    (today - reading.from).num_days()
+                        >= (last - known).num_days().min(FULL_ISIN_HISTORY_DAYS)
+                }
+            };
+            starts_again.then_some(reading.from)
+        }
         _ => Some(reading.from),
     };
     if let Some(from) = from {
@@ -517,7 +533,7 @@ pub async fn refresh_stale(state: &AppState, limit: usize) -> AppResult<usize> {
         let now = state.clock.now();
         match reading {
             Ok(reading) => {
-                let (zone, asked) = (state.clock.zone(), Asked::SinceFirstTrade);
+                let (zone, asked) = (state.clock.zone(), Asked::SinceFirstTrade(line.first_day));
                 match record(&state.db, zone, &line.ticker, &reading, asked).await {
                     Ok(()) => read += 1,
                     // Answered but not stored: it keeps its place.

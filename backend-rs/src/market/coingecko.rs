@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::cooldown::YahooCooldown;
-use super::num::{json_decimal, json_i64, put};
+use super::num::{json_decimal, json_i64, local_time, put};
 use super::yahoo::{QUERY_VALUE, safe, transport_message};
 use crate::clock::AppClock;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
@@ -332,7 +332,10 @@ impl CoinGecko {
             ticker,
             from_epoch,
             to_epoch,
-            |ms| DateTime::from_timestamp_millis(ms).map(|dt| dt.with_timezone(&zone).date_naive()),
+            |ms| {
+                let at = DateTime::from_timestamp_millis(ms)?;
+                local_time(at, zone).map(|t| t.date())
+            },
             |d| *d >= from && *d <= to,
         )
         .await
@@ -353,9 +356,7 @@ impl CoinGecko {
             ticker,
             from_epoch,
             to_epoch,
-            |ms| {
-                DateTime::from_timestamp_millis(ms).map(|dt| dt.with_timezone(&zone).naive_local())
-            },
+            |ms| local_time(DateTime::from_timestamp_millis(ms)?, zone),
             |dt| *dt >= from && *dt <= to,
         )
         .await

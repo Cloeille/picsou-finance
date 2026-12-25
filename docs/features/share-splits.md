@@ -73,10 +73,12 @@ Splits come from two places:
 - Only the weekly pass asks for the whole period, so only it moves `last_pass_at`. A backfill of a
   few days must not make a ticker look freshly read.
 - A reading that starts after the day of the previous one leaves a hole. A backfill keeps the period
-  known before as it was. The weekly pass asks from the first trade, so it starts the period again
-  from what it read: a line first traded after its last reading is then read up to today. So does
-  the backfill of an ISIN, the only reader of that key. A chart whose first bar is after today is
-  no reading.
+  known before as it was. The weekly pass starts the period again from what it read when the line
+  was first traded after its last reading, or it would never be read up to today; a chart that
+  starts later than that is cut short and changes nothing. The backfill of an ISIN, the only
+  reader of that key, starts it again when it covers as many days as the period known, or a year:
+  a member's few days since a recent first trade do not replace a longer period. A chart whose
+  first bar is after today is no reading.
 - An event is dated on its exchange (`meta.gmtoffset`): a Sydney open is the day before in UTC.
 - A line known only by its ISIN is not read by the weekly pass. Its price history goes through the
   Yahoo symbol of the ISIN (`isin_prices`): only the splits that answer lists are stored, for the

@@ -4,7 +4,8 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{NaiveDateTime, Timelike};
+use chrono::{DateTime, NaiveDateTime, Offset, Timelike, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -119,6 +120,13 @@ pub fn java_local_date_time(at: NaiveDateTime) -> String {
     out
 }
 
+/// `at` on the clock of `zone`. None at the very end of the calendar, where the UTC time exists and
+/// the local one does not: `DateTime::date_naive` and `naive_local` panic there.
+pub fn local_time(at: DateTime<Utc>, zone: Tz) -> Option<NaiveDateTime> {
+    let offset = at.with_timezone(&zone).offset().fix();
+    at.naive_utc().checked_add_offset(offset)
+}
+
 /// An ordered map with LinkedHashMap's put: a repeated key keeps its first position and takes the
 /// last value.
 pub fn put<K: PartialEq>(series: &mut Vec<(K, Decimal)>, key: K, value: Decimal) {
@@ -152,6 +160,18 @@ mod tests {
         assert_eq!(retry_after(Some("abc")), DEFAULT_COOLDOWN);
         assert_eq!(retry_after(Some(" 30 ")), Duration::from_secs(30));
         assert_eq!(retry_after(Some("86400")), MAX_COOLDOWN);
+    }
+
+    #[test]
+    fn local_time_is_none_out_of_the_calendar() {
+        let zone = chrono_tz::Pacific::Auckland;
+        let noon = "2026-01-15T12:00:00Z".parse().unwrap();
+        assert_eq!(
+            local_time(noon, zone).map(java_local_date_time).as_deref(),
+            Some("2026-01-16T01:00")
+        );
+        let the_end = DateTime::<Utc>::MAX_UTC - chrono::Duration::minutes(30);
+        assert_eq!(local_time(the_end, zone), None);
     }
 
     #[test]

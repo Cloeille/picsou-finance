@@ -587,6 +587,24 @@ async fn the_weekly_pass_starts_again_a_period_it_cannot_join() {
 }
 
 #[tokio::test]
+async fn a_chart_cut_short_does_not_start_the_period_again() {
+    // Read since before the first trade, then a chart whose only bars come after that reading.
+    let yahoo = MockServer::start().await;
+    let ok = ResponseTemplate::new(200).set_body_json(chart(&[]));
+    stub(&yahoo, "ACME", ok, 1).await;
+    let app = spawn(&yahoo).await;
+    let (_, member) = app.create_member("alice", "pw-alice-123").await;
+    let pea = account(&app, member, AccountType::Pea).await;
+    let last = day("2025-10-01").and_hms_opt(12, 0, 0).unwrap().and_utc();
+    read_at(&app, last, "2025-02-01", &[]).await;
+    bought(&app, pea, "ACME").await;
+
+    assert_eq!(splits::refresh_stale(&app.state, 40).await.unwrap(), 1);
+    assert_eq!(checked_from(&app, "ACME").await, day("2025-02-01"));
+    assert_eq!(last_reading(&app, "ACME").await, last);
+}
+
+#[tokio::test]
 async fn a_split_left_out_once_is_not_doubted_for_a_neighbour_listed_as_before() {
     // A split and a spin-off in one week: two events, both stored.
     let app = TestApp::builder().spawn().await;
@@ -632,6 +650,48 @@ async fn a_bar_dated_at_the_end_of_the_calendar_is_no_reading() {
         assert_eq!(saved, 0);
         assert_eq!(checked(&app, "ACME").await, None);
     }
+}
+
+#[tokio::test]
+async fn the_quotes_and_the_coin_series_leave_out_the_end_of_the_calendar_too() {
+    let the_end = DateTime::<Utc>::MAX_UTC - chrono::Duration::minutes(30);
+    let provider = MockServer::start().await;
+    let mut body = chart(&[]);
+    body["chart"]["result"][0]["timestamp"] = json!([the_end.timestamp()]);
+    body["chart"]["result"][0]["indicators"]["quote"][0]["close"] = json!([25.0]);
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/ACME"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&provider)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/coins/bitcoin/market_chart/range"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"prices": [[the_end.timestamp_millis(), 1000.0]]})),
+        )
+        .expect(2)
+        .mount(&provider)
+        .await;
+    let app = TestApp::builder()
+        .env("YAHOO_FINANCE_BASE_URL", provider.uri())
+        .env("COINGECKO_BASE_URL", provider.uri())
+        .env("APP_TIMEZONE", "Pacific/Auckland")
+        .spawn()
+        .await;
+    let (from, to) = (day("2026-01-14"), day("2026-01-15"));
+    let (start, end) = (
+        from.and_hms_opt(0, 0, 0).unwrap(),
+        to.and_hms_opt(0, 0, 0).unwrap(),
+    );
+
+    let yahoo = app.state.market.yahoo();
+    let quote = yahoo.listing_quote("ACME").await.unwrap().unwrap();
+    assert_eq!((quote.price, quote.as_of), (d("25.0"), None));
+    assert_eq!(yahoo.intraday_prices_eur("ACME", start, end).await, vec![]);
+    let coins = app.state.market.coingecko();
+    assert_eq!(coins.historical_prices_eur("BTC", from, to).await, vec![]);
+    assert_eq!(coins.intraday_prices_eur("BTC", start, end).await, vec![]);
 }
 
 #[tokio::test]
@@ -690,6 +750,31 @@ async fn the_backfill_of_an_isin_starts_again_a_period_it_cannot_join() {
         assert_eq!(checked_from(&app, ISIN).await, day(from));
         assert_eq!(last_reading(&app, ISIN).await, read_at);
     }
+}
+
+#[tokio::test]
+async fn a_few_days_of_an_isin_do_not_replace_the_year_known() {
+    // Another member first buys the same instrument three weeks later: their backfill asks from
+    // that trade.
+    const ISIN: &str = "LU0000000001";
+    let app = TestApp::builder().spawn().await;
+    let now = app.state.clock.now();
+    for (read_at, from) in [
+        (now, "2025-01-16"),
+        (now + chrono::Duration::days(21), "2026-02-02"),
+    ] {
+        let reading = SplitReading {
+            from: day(from),
+            read_at,
+            splits: Vec::new(),
+        };
+        let zone = app.state.clock.zone();
+        splits::record(&app.state.db, zone, ISIN, &reading, Asked::IsinHistory)
+            .await
+            .unwrap();
+    }
+    assert_eq!(checked_from(&app, ISIN).await, day("2025-01-16"));
+    assert_eq!(last_reading(&app, ISIN).await, now);
 }
 
 #[tokio::test]

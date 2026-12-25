@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Offset, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use futures::stream::{self, StreamExt};
 use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
@@ -1105,12 +1105,9 @@ impl YahooFinance {
     }
 }
 
-/// A Yahoo timestamp on the clock of `zone`. None at the very end of the calendar, where the UTC
-/// time exists and the local one does not: `DateTime::date_naive` panics there.
+/// A Yahoo timestamp on the clock of `zone`; None out of the calendar.
 fn local_time(epoch: i64, zone: chrono_tz::Tz) -> Option<NaiveDateTime> {
-    let at = DateTime::from_timestamp(epoch, 0)?;
-    let offset = at.with_timezone(&zone).offset().fix();
-    at.naive_utc().checked_add_offset(offset)
+    num::local_time(DateTime::from_timestamp(epoch, 0)?, zone)
 }
 
 /// The epoch a chart covers from: its first bar, or the first trade when the share was listed after
