@@ -70,9 +70,22 @@ crate::strict_body! {
         /// The operations of the account, each one posted. Absent is not empty either: a
         /// snapshot never removes an operation.
         pub transactions: Option<Vec<SnapshotTransaction>>,
+        /// What the account was worth on past days. Absent says the snapshot carries none: no
+        /// point is ever removed.
+        pub history: Option<Vec<SnapshotPoint>>,
         /// A section the contract names and this version does not write yet: refused when sent,
         /// so a sender never believes it stored.
         pub loans: Option<serde::de::IgnoredAny>,
+    }
+
+    /// What an account was worth at the end of a past day.
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotPoint {
+        pub date: NaiveDate,
+        pub balance: Amount,
+        /// What the account's content had cost by then, when the source knows it.
+        pub invested: Option<Amount>,
     }
 
     /// One position of an account.

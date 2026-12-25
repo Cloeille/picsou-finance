@@ -11,7 +11,8 @@ use rust_decimal::Decimal;
 
 use super::CONTRACT_VERSION;
 use super::model::{
-    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction,
+    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
+    SnapshotTransaction,
 };
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::{AccountType, normalize_isin};
@@ -35,6 +36,8 @@ const POSITION_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 const ACCOUNT_TOLERANCE: Decimal = Decimal::ONE;
 
 pub const MAX_OPERATIONS: usize = 5_000;
+/// Eleven years of days.
+pub const MAX_POINTS: usize = 4_000;
 /// `transaction.external_id` keeps the source's id as it is: a plain token, short enough for
 /// the dedup key that prefixes it with its source.
 static OPERATION_ID: LazyLock<Regex> =
@@ -363,6 +366,9 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         }
         check_operations(found, path, account, operations, positions);
     }
+    if let Some(points) = &account.history {
+        check_history(found, path, points, overdraft);
+    }
     match (&account.holdings, kind) {
         // An empty list is read on every type: it empties an account that held positions.
         (Some(holdings), Some(kind)) if !holdings.is_empty() && !holds_positions(kind) => found
@@ -418,9 +424,13 @@ fn check_currency(
             "must be EUR on an account type that holds positions: this version converts none",
         );
     }
-    if account.transactions.is_some() {
+    let in_euros = [
+        ("transactions", account.transactions.is_some()),
+        ("history", account.history.is_some()),
+    ];
+    for (field, _) in in_euros.iter().filter(|(_, sent)| *sent) {
         found.add(
-            format!("{path}.transactions"),
+            format!("{path}.{field}"),
             "is only read on an account in EUR: this version converts none",
         );
     }
@@ -626,6 +636,36 @@ fn check_operations(
         if operation.amount.0.is_zero() {
             found.add(format!("{path}.amount"), "must not be zero");
         }
+    }
+}
+
+/// The past days of an account: one point a day, in the account's own rules for a balance.
+/// That a day is past is the write's check, which knows what today is.
+fn check_history(found: &mut Found, account: &str, points: &[SnapshotPoint], overdraft: bool) {
+    if points.len() > MAX_POINTS {
+        found.add(
+            format!("{account}.history"),
+            format!("must hold at most {MAX_POINTS} points"),
+        );
+    }
+    let mut days = HashSet::new();
+    for (index, point) in points.iter().enumerate() {
+        let path = format!("{account}.history[{index}]");
+        if !PRICE_YEARS.contains(&point.date.year()) {
+            found.add(
+                format!("{path}.date"),
+                format!(
+                    "must be a date between {} and {}",
+                    PRICE_YEARS.start(),
+                    PRICE_YEARS.end()
+                ),
+            );
+        } else if !days.insert(point.date) {
+            found.add(format!("{path}.date"), "must be unique in the account");
+        }
+        found.amount(format!("{path}.balance"), Some(point.balance), overdraft);
+        let overdrawn = overdraft && point.balance.0.is_sign_negative();
+        found.amount(format!("{path}.invested"), point.invested, overdrawn);
     }
 }
 
@@ -940,6 +980,38 @@ mod tests {
             errors.contains_key("snapshot.accounts[0].holdings"),
             "{errors:?}"
         );
+        let first = chrono::NaiveDate::from_ymd_opt(2001, 1, 1).unwrap();
+        let days = |count: usize| {
+            let days: Vec<Value> = first
+                .iter_days()
+                .take(count)
+                .map(|day| json!({"date": day.to_string(), "balance": "1000"}))
+                .collect();
+            balance_alone("SAVINGS", json!({"history": days}))
+        };
+        assert!(refused_fields(days(MAX_POINTS)).is_empty());
+        let too_many = refused_fields(days(MAX_POINTS + 1));
+        assert_eq!(too_many, ["snapshot.accounts[0].history"]);
+    }
+
+    /// Only a current account can be overdrawn, on a past day as today, and its cost with it.
+    #[test]
+    fn a_past_day_follows_the_rule_of_the_balance() {
+        let day = json!([{"date": "2018-01-01", "balance": "-50.00", "invested": "-50.00"}]);
+        let account = |kind: &str| balance_alone(kind, json!({"history": day.clone()}));
+        assert!(refused_fields(account("CHECKING")).is_empty());
+        let unlikely = json!([{"date": "2018-01-01", "balance": "50.00", "invested": "-50.00"}]);
+        assert_eq!(
+            refused_fields(balance_alone("CHECKING", json!({"history": unlikely}))),
+            ["snapshot.accounts[0].history[0].invested"]
+        );
+        assert_eq!(
+            refused_fields(account("SAVINGS")),
+            [
+                "snapshot.accounts[0].history[0].balance",
+                "snapshot.accounts[0].history[0].invested"
+            ]
+        );
     }
 
     fn cost(account: Value) -> Decimal {
@@ -1080,6 +1152,7 @@ mod tests {
                 pocket(json!({"currency": "USD", "transactions": []})),
                 "transactions",
             ),
+            (pocket(json!({"currency": "USD", "history": []})), "history"),
         ] {
             let expected = vec![format!("snapshot.accounts[0].{field}")];
             assert_eq!(refused_fields(accounts), expected, "{field}");

@@ -2864,6 +2864,7 @@ async fn tools_call_enforces_timeout() {
 }
 
 mod snapshot_currency;
+mod snapshot_history;
 mod snapshot_hook;
 mod snapshot_operations;
 

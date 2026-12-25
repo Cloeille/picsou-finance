@@ -1,6 +1,6 @@
 //! An account of a pushed snapshot in another currency than the euro (#1264): a balance alone
 //! is kept as the source gives it and Picsou converts it, and whatever is stored in euros
-//! (positions, operations) is refused by name.
+//! (positions, operations, past days) is refused by name.
 
 use picsou::ledger::accounts;
 use picsou::ledger::model::Account;
@@ -221,6 +221,14 @@ async fn what_is_stored_in_euros_is_refused_by_name_in_another_currency() {
         (
             with("transactions", json!([operation])),
             "transactions",
+            "account in EUR",
+        ),
+        (
+            with(
+                "history",
+                json!([{"date": "2026-01-01", "balance": "900.00"}]),
+            ),
+            "history",
             "account in EUR",
         ),
         // Three capitals are not a currency yet, and neither is an ounce of gold.
