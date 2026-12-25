@@ -15,8 +15,9 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-Declaring a connector, the administrator's list and a member's connection (signing in, its
-status, removing it) exist. The sync comes next: a connection writes no account yet.
+Declaring a connector, the administrator's list, a member's connection (signing in, its
+status, removing it), the sync, the instance status and what surrounds the accounts
+(`externalSource`, the connection that goes with its last account) exist.
 
 ## How it works
 
@@ -133,6 +134,7 @@ with any 4xx or 5xx status; text beside it is never shown.
 | `/initiate` | `{"fields": {"<id>": "<value>"}, "locale": "fr"}` | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<id of a second factor>"}`, a `processId` of at most 200 bytes |
 | `/complete` | `{"processId": "…", "code": "…"}`, `code` absent for an `app` factor | `{"sessionState": "…"}` |
 | `/logout` | `{"sessionState": "…"}` | any 2xx, within 10 seconds, past which a new sign-in no longer waits for it; asked only with `capabilities.logout` |
+| `/sync` | `{"sessionState": "…"}` | `{"sessionState": "…", "snapshot": {…}}`, the [snapshot](./snapshot-contract.md) |
 
 ### What is kept of a sign-in, and what is not
 
@@ -158,6 +160,36 @@ with any 4xx or 5xx status; text beside it is never shown.
 - The id of a sign-in in progress (`processId`) is Picsou's own; the connector's never leaves
   the backend. It is kept in memory for 15 minutes, for the member who started it alone: a
   restart ends the sign-ins in progress.
+
+### What a sync reads and writes
+
+A sync is queued when a sign-in opens a session, when the member asks (`POST …/sync`) and by
+the scheduled sync, after the built-in sources and in the order of the declaration, for the
+connectors whose manifest says `unattendedSync`. Each connector has a queue of its own: two
+syncs of one connector never overlap, and a slow connector holds nobody else back.
+
+- Picsou calls `POST /sync` with `{"sessionState": "…"}` and nothing else, for `syncSeconds`
+  at most (300 by default, 600 at most). The call is never replayed.
+- The answer is `{"sessionState": "…", "snapshot": {…}}`. The session, when there is one (256
+  KB at most), is stored first: a snapshot that is refused does not cost the member a sign-in.
+- The snapshot is the document of the [snapshot contract](./snapshot-contract.md), read by the
+  reader of the [snapshot hook](./snapshot-hook.md) and written by the same code, under
+  `ext_<id>_` for the member whose session it is. A connector writes nothing a script could
+  not, and nothing outside its own accounts of that member. It is 2 MB at most.
+- Two rules come from the manifest: an account whose type is not in `accountTypes`, or
+  operations when `capabilities.transactions` is not true, refuse the whole snapshot.
+- All or nothing: a snapshot that says it is partial, whose figures do not add up
+  (`PORTFOLIO_INCOMPLETE`), or that breaks the contract or the manifest (`INVALID_DATA`), writes
+  nothing. The sync then reads `FAILED` with that code, and the connection stays usable.
+- A session is only ever sent to the connector it was opened with: one whose connector is
+  another is set aside before a sync is queued, and again when the sync starts.
+- `SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the connection (`isActive: false`) until
+  the member signs in again. No other code does.
+- A log says the code of a failed sync and, for a snapshot whose values break the contract, the
+  paths of the fields at fault (`accounts[0].holdings[2].value`): never a value, never the
+  connector's own words. A document that cannot be read at all (an unknown field, a wrong type)
+  is `INVALID_DATA` and nothing more: validate it where it is written.
+- A sync a restart interrupted reads `FAILED` at the next start, and can be asked again.
 
 ### The API the app builds on
 
@@ -216,6 +248,8 @@ show it, and the member's own connection.
 - `capabilities.logout` changes nothing for the app: removing the connection is always allowed.
 - `session` is the object of `GET …/status` below; a member who never connected has
   `{"connected": false, "isActive": false, "syncStatus": "IDLE"}`.
+- "Sync all" needs no field of an account: it syncs each entry of this list that is `READY` with
+  `session.connected` and `session.isActive`.
 
 **`POST /api/external-connectors/{id}/auth`**: signs in with the values of the form.
 
@@ -243,7 +277,8 @@ It answers `200` with either
 { "mfaRequired": false }
 ```
 
-(the connection is stored), or
+(the connection is stored and its first sync queued at once: the status reads `connected`,
+`isActive` and `QUEUED` from that moment), or
 
 ```json
 { "mfaRequired": true, "processId": "b7c0…", "mfaType": "OTP" }
@@ -267,7 +302,8 @@ to `completeSeconds`. It answers `200` with the status below.
 - The sign-in is finished on the server whether or not the app is still listening, up to 5 seconds
   after `completeSeconds`. If the request is lost (a phone that slept), the app polls the status:
   an `isActive` that turns true says the member is signed in. It says nothing when it was true
-  before, and neither does `connected`, true for a session that is over.
+  before, and neither does `connected`, true for a session that is over: the app then waits for
+  another `lastSyncStartedAt`, or until that time has passed.
 - One call at a time: a second one while the connector is being asked answers `RATE_LIMITED` and
   changes nothing.
 
@@ -293,9 +329,38 @@ means "connect again": the session ended (`SESSION_EXPIRED`, `INVALID_SESSION_ST
 connector is no longer the one it was opened with (another URL, another name). Nothing signs in
 by itself, since a login is never stored.
 
+**`POST /api/external-connectors/{id}/sync`** queues a sync and answers `202` with the status;
+poll the status until it leaves `QUEUED` and `RUNNING`.
+
 **`DELETE /api/external-connectors/{id}/session`** forgets the connection and answers `204`,
 whether or not one existed, whatever the connector's `status` and whether or not it declares
 `logout`. The accounts stay, like those of any removed connection.
+
+**Accounts.** An account written by an external connector, or pushed by a script, carries
+`"externalSource": "my-club"` in the accounts API (the connector's id, or the script's
+`source`), read from the account's stored key. The field is absent on every other account, and
+on one its member keeps by hand since.
+
+**Deleting the last account.** Deleting the member's last account of a connector removes the
+connection with it, as for a built-in connector: `GET /api/accounts/{id}/deletion-impact`
+announces it (`removesConnection`, with the connector's name as `connectionLabel`), the
+sign-ins on their way are voided, and the connector is asked to sign out once the deletion is
+committed, when it says it can. Accounts a script pushed have no connection: nothing is
+announced and nothing removed.
+
+**The snapshot hook.** A script cannot push under the id of a declared connector
+(`422`, `errors.source`): it would write into the accounts that connector syncs.
+
+**Assistants.** `get_sync_status` has one line per connector the member holds a connection
+with, under the source a sync names it by (`ext-<id>`), after the built-in sources:
+`CONNECTED`, `QUEUED`, `RUNNING`, `FAILED` with its code, or `NEEDS_REAUTH`. A connector the
+member never connected to has no line.
+
+**Instance status.** A declared connector that at least one member is connected to, and that is
+not `READY`, is an issue of `GET /api/admin/instance-status`, with `sidecar` set to its id and
+`name` to the name its members' connections kept:
+`CONNECTOR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
+`CONNECTOR_MANIFEST_INVALID`. A connector nobody uses raises none.
 
 **Errors** are the usual problem body. One with a `code` is to be translated by the app, with
 the connector's `name` in the sentence; `detail` is an English diagnostic, never text from the
@@ -319,15 +384,20 @@ connector.
 | 422 | `ACTION_REQUIRED` | something only the member can accept on the provider's site |
 | 422 | `CAPTCHA_BLOCKED`, `RATE_LIMITED` | the provider refused for now: do not retry by itself |
 | 422 | `SESSION_EXPIRED`, `INVALID_SESSION_STATE` | the stored connection is no longer usable: connect again |
-| 422 | `PORTFOLIO_INCOMPLETE`, `UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA` | the provider changed, or the connector's answer cannot be trusted |
+| 422 | `PORTFOLIO_INCOMPLETE`, `UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA` | the sync could not be trusted: nothing was written |
 | 422 | `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR` | the provider or the connector is down: try later |
 | 422 | `SIDECAR_UNAUTHORIZED` | a deployment fault (the key): tell the administrator |
-| 429 | | too many sign-ins or completions; `Retry-After` gives the seconds to wait |
+| 429 | | too many sign-ins, completions or syncs; `Retry-After` gives the seconds to wait |
+
+The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVAILABLE` and
+`SIDECAR_UNAUTHORIZED` excepted.
 
 ### Key files
 
 - `backend-rs/src/config.rs`: `external_connectors`, the declaration and its keys.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
+- `backend-rs/src/connectors/external/sync.rs`: the sync of a connector, on the template the
+  built-in connectors run on (`connectors::sidecar::template`), and its scheduled run.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
   manifest, the administrator's list.
 - `backend-rs/src/connectors/external/connection.rs`: the member's routes, the sign-ins in
@@ -384,6 +454,19 @@ connector.
   session is set aside once its connector is another;
   `an_approval_that_comes_late_signs_in_the_member_who_asked`; removing a connection wins over
   a sign-in on its way; sign-ins are limited by address and connector.
+- `backend-rs/tests/integration/connectors/external_sync.rs`: a sign-in queues a first sync
+  that writes the member's accounts, and asking again changes nothing; a sync writes only the
+  accounts of its connector and its member; a snapshot that cannot be trusted writes nothing
+  and keeps the renewed session; a position no market quotes keeps the value the connector
+  gave; the daily sync runs only the connectors whose manifest allows it; a session is only
+  ever sent to the connector it was opened with; a connector that is not ready syncs nothing,
+  and syncs are limited; a connector in use that is not ready is an issue of the instance,
+  named as its members know it.
+- `backend-rs/tests/integration/connectors/external_accounts.rs`: an account says which
+  connector feeds it and no other account does; deleting the last account of a connector
+  removes its connection and asks the connector to sign out; a script's accounts have no
+  connection to remove; the hook refuses the id of a declared connector; an assistant reads
+  the state of the connectors the member uses.
 
 ## Links
 

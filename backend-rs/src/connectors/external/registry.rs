@@ -206,7 +206,7 @@ impl Registry {
             .header(REVISION_HEADER, REVISION)
     }
 
-    /// The client of a connector's sign-in calls, with the contract headers on each.
+    /// The client of a connector's sign-in and sync calls, with the contract headers on each.
     /// `attempt_expired` is what a bare 410 means for the call, `max_response` the most it answers.
     pub fn client(
         &self,
@@ -284,6 +284,12 @@ impl Registry {
     fn last(&self, id: &str, now: DateTime<Utc>) -> Option<Kept> {
         let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
         manifests.get(id).filter(|kept| now < kept.until).cloned()
+    }
+
+    /// What the last read said, however old: for an alert that does not wait for the next one.
+    pub fn latest(&self, id: &str) -> Option<ManifestState> {
+        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
+        manifests.get(id).map(|kept| kept.state.clone())
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {

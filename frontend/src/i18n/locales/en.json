@@ -3787,7 +3787,13 @@
       "fixBuildIntro": "When building from source, with Compose v2.33 or newer (it builds sidecar-python, sidecar-chromium and sidecar-camoufox first):",
       "updateTitle": "Update available",
       "releaseNotes": "Release notes",
-      "later": "Later"
+      "later": "Later",
+      "connectorUnauthorized": "This external connector refused its key.",
+      "connectorIncompatible": "This external connector speaks another version of the contract.",
+      "connectorManifestInvalid": "The manifest of this external connector breaks the contract.",
+      "connectorUnreachable": "This external connector does not answer as expected. Check that its container is running and that its URL is right.",
+      "connectorsDescription": "An external connector a member uses is not working.",
+      "connectorsIssuesTitle": "External connectors"
     },
     "tabs": {
       "members": "Members & Access",

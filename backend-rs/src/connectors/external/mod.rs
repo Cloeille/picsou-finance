@@ -7,6 +7,7 @@ pub mod connection;
 pub mod manifest;
 pub mod registry;
 mod shown;
+pub mod sync;
 
 pub use manifest::Manifest;
 pub use registry::{ManifestState, Registry};
@@ -21,4 +22,5 @@ pub fn register(routes: &mut Routes) {
             registry::admin_forget,
         );
     connection::register(routes);
+    sync::register(routes);
 }

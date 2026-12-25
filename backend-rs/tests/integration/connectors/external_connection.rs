@@ -16,7 +16,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockGuard, MockServer, Request, ResponseTemplate};
 
 use super::external::{KEY, app, connector, manifest};
-use super::support::{admin, member};
+use super::support::{admin, member, settle};
 
 const OTHER_KEY: &str = "other-key-0123456789abcdef0123456789ab";
 const PASSWORD: &str = "correct-horse-battery-staple";
@@ -191,10 +191,13 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
         app.state.crypto.decrypt(&row.session_state).unwrap(),
         SESSION
     );
+    // Its first sync is queued at once (`external_sync.rs` follows it): this connector answers
+    // none, which fails the sync and leaves the connection usable.
+    settle(&app).await;
     let read = status(&alice, "my-club").await;
     assert_eq!(
         (&read["connected"], &read["isActive"], &read["syncStatus"]),
-        (&json!(true), &json!(true), &json!("IDLE"))
+        (&json!(true), &json!(true), &json!("FAILED"))
     );
 
     // A refused sign-in leaves the connection as it was; one that opens a session replaces it.
@@ -399,7 +402,7 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
     assert_eq!(finished.status, 200, "{}", finished.text());
     assert_eq!(
         finished.json(),
-        json!({"connected": true, "isActive": true, "syncStatus": "IDLE"})
+        json!({"connected": true, "isActive": true, "syncStatus": "QUEUED"})
     );
     assert_eq!(
         received(&server, "/complete").await[1],
@@ -594,7 +597,15 @@ async fn no_secret_reaches_a_log_or_an_answer() {
         ok(json!({"sessionState": SESSION})),
     )
     .await;
+    // The first sync reads a snapshot outside the contract, which repeats them too.
+    let leaking = json!({"contractVersion": 1, "snapshotComplete": true, "accounts": [
+        {"id": "wallet", "name": PASSWORD, "type": "CHECKING", "currency": "EUR", "balance": "1.00",
+         "password": PASSWORD, CODE: SESSION}
+    ]});
+    let echo = ok(json!({"sessionState": SESSION, "snapshot": leaking}));
+    let _sync = answers(&server, KEY, "/sync", echo).await;
     answers_read.push(alice.post(complete).json(&body).send().await);
+    settle(&app).await;
     answers_read.push(alice.get("/api/external-connectors").send().await);
     answers_read.push(
         alice
@@ -618,6 +629,7 @@ async fn no_secret_reaches_a_log_or_an_answer() {
     assert_eq!(answers_read[0].json()["code"], "INVALID_CREDENTIALS");
     assert_eq!(answers_read[1].json()["code"], "UPSTREAM_UNAVAILABLE");
     assert_eq!(answers_read[3].json()["code"], "INVALID_OTP");
+    assert_eq!(answers_read[6].json()["lastSyncError"], "INVALID_DATA");
     assert_eq!(
         received(&server, "/logout").await,
         [json!({"sessionState": SESSION})]
@@ -824,6 +836,8 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
         sign_in(&bob, "my-club", "bob@example.org").await.status,
         200
     );
+    // The first sync of each has run: this connector answers none.
+    settle(&app).await;
     let aside = |read: Value| {
         let read = [
             &read["connected"],

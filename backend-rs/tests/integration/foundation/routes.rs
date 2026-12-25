@@ -56,6 +56,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/external-connectors/{}/auth/complete"),
     ("GET", "/api/external-connectors/{}/logo"),
     ("GET", "/api/external-connectors/{}/status"),
+    ("POST", "/api/external-connectors/{}/sync"),
     ("DELETE", "/api/external-connectors/{}/session"),
     ("GET", "/api/accounts/holdings"),
     ("GET", "/api/accounts/{}/history-gaps"),

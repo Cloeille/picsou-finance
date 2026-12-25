@@ -26,9 +26,6 @@ use crate::ledger::prices::PriceNeeds;
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{accounts, holdings, members, transactions};
 
-/// A new account's colour, until its member picks one.
-const COLOR: &str = "#6b7280";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Outcome {
@@ -212,7 +209,7 @@ async fn write_account(
         name: account.name.trim(),
         account_type: checked.kind(),
         provider: target.provider,
-        color: COLOR,
+        color: target.color,
         balance_eur: balance,
         cash_balance: account.cash.map(|cash| cash.0),
         invested_eur: checked.invested(),

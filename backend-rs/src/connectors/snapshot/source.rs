@@ -20,6 +20,15 @@ pub fn is_source_id(id: &str) -> bool {
     SOURCE.is_match(id)
 }
 
+/// The source an account was written for, read from its stored key (`ext_<source>_<id>`): the
+/// id of an external connector, or the name a script gave its pushes. None for any other account.
+pub fn source_of(external_account_id: &str) -> Option<&str> {
+    let (source, _) = external_account_id
+        .strip_prefix(PUSHED_ACCOUNT_PREFIX)?
+        .split_once('_')?;
+    is_source_id(source).then_some(source)
+}
+
 /// Whether a character is seen: neither a control nor one that hides, turns or leaves blank the
 /// text around it (zero width, direction, fillers), with which a name could look like another.
 fn is_shown(c: char) -> bool {
@@ -50,6 +59,9 @@ pub fn is_blank(text: &str) -> bool {
     as_read(text).is_empty()
 }
 
+/// The colour of a new account whose source gives none.
+const COLOR: &str = "#6b7280";
+
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +72,8 @@ pub struct Target<'a> {
     pub id_prefix: &'a str,
     /// The source's display name, stored as `account.provider`.
     pub provider: &'a str,
+    /// The colour an account is created with; one that exists keeps its own.
+    pub color: &'a str,
 }
 
 impl Target<'_> {
@@ -81,6 +95,7 @@ impl Target<'_> {
 pub struct ExternalSource {
     id_prefix: String,
     provider: String,
+    color: String,
 }
 
 impl ExternalSource {
@@ -117,7 +132,16 @@ impl ExternalSource {
         Ok(Self {
             id_prefix: format!("{PUSHED_ACCOUNT_PREFIX}{source}_"),
             provider: name.to_owned(),
+            color: COLOR.to_owned(),
         })
+    }
+
+    /// The colour the source gives its new accounts, `#rrggbb`, when it has one.
+    pub fn with_color(mut self, color: Option<&str>) -> Self {
+        if let Some(color) = color {
+            color.clone_into(&mut self.color);
+        }
+        self
     }
 
     /// The source's accounts for one member: the only ones its snapshots read and write.
@@ -126,6 +150,7 @@ impl ExternalSource {
             member_id,
             id_prefix: &self.id_prefix,
             provider: &self.provider,
+            color: &self.color,
         }
     }
 }
@@ -135,6 +160,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_source_of_an_account_is_read_from_its_key_alone() {
+        assert_eq!(source_of("ext_my-club_portfolio"), Some("my-club"));
+        // The account's own id may hold underscores: the source has none.
+        assert_eq!(source_of("ext_my-club_wallet_2"), Some("my-club"));
+        for other in [
+            "premiere_brique_1",
+            "ext_",
+            "ext_my-club",
+            "ext_My-Club_1",
+            "ext__1",
+        ] {
+            assert_eq!(source_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn an_external_source_keeps_its_own_prefix_and_never_a_built_in_name() {
         let source = ExternalSource::new("my-club", " My Club ").expect("a source");
         let target = source.target(7);
@@ -142,11 +183,13 @@ mod tests {
             (target.id_prefix, target.provider),
             ("ext_my-club_", "My Club")
         );
+        assert_eq!(target.color, COLOR);
         // A composed emoji holds a joiner.
         let family = "Club \u{1f469}\u{200d}\u{1f467}";
         let source = ExternalSource::new("my-club", family).expect("a source");
+        let source = source.with_color(Some("#0f766e"));
         let target = source.target(7);
-        assert_eq!(target.provider, family);
+        assert_eq!((target.provider, target.color), (family, "#0f766e"));
         for (id, provider, field) in [
             ("My_Club", "My Club", "source"),
             ("a", "My Club", "source"),

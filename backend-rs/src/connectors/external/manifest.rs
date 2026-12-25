@@ -142,6 +142,14 @@ crate::strict_body! {
 }
 
 impl Manifest {
+    /// The account types the connector declared, once [`validate`] accepted them.
+    pub fn account_kinds(&self) -> Vec<AccountType> {
+        self.account_types
+            .iter()
+            .filter_map(|name| name.parse().ok())
+            .collect()
+    }
+
     pub fn can_logout(&self) -> bool {
         self.capabilities.and_then(|c| c.logout).unwrap_or(false)
     }
