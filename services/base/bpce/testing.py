@@ -24,6 +24,7 @@ COOKIE_BANNER_BUTTON = "#no_consent_btn"
 IDENTIFIER_URL = "https://www.icgauth.caisse-epargne.fr/se-connecter/identifier"
 KEYS_URL = "https://www.icgauth.caisse-epargne.fr/se-connecter/icg/mot-de-passe"
 SECURPASS_URL = KEYS_URL + "/(modal:icg/cloudcard)"
+SMS_URL = KEYS_URL + "/(modal:icg/sms)"
 CLIENT_URL = "https://www.caisse-epargne.fr/espace-client/synthese"
 ERROR_URL = "https://www.caisse-epargne.fr/erreur"
 AUTHORIZE_URL = (
@@ -123,7 +124,8 @@ class World:
         self.css_override: str | None = None  # every key shows this CSS value
         self.identifier_ok = True
         self.identifier_error = True  # a refused identifier shows an error banner
-        self.after_valider = "securpass"  # securpass | securpass_text | error | nothing
+        # securpass | securpass_text | sms | sms_page | error | nothing
+        self.after_valider = "securpass"
         self.after_push = "approve"  # approve | refuse | never | erreur
         self.approve_after_reads = 6
         self.authorize_url = authorize_url
@@ -424,6 +426,10 @@ class FakePage:
                 self.stage, self._url = "securpass", self.world.securpass_url
             elif outcome == "securpass_text":
                 self.stage = "securpass"
+            elif outcome == "sms":
+                self.stage, self._url = "sms", SMS_URL
+            elif outcome == "sms_page":
+                self.stage = "sms"
             elif outcome == "error":
                 self.stage, self.error_visible = "refused", True
             else:
@@ -481,8 +487,11 @@ class FakeLocator:
             return True  # a generic selector also matches informational alerts
         if self.selector == login.ERROR_SELECTOR:
             return page.error_visible
+        if self.selector == login.SMS_SELECTOR:
+            return page.stage == "sms"
         if self.selector == login.SECURPASS_SELECTOR:
-            return page.stage == "securpass" and page.world.after_valider == "securpass_text"
+            # The SMS page may name Sécur'Pass as another way in.
+            return page.world.after_valider in ("securpass_text", "sms", "sms_page") and page.stage in ("securpass", "sms")
         if self.selector == COOKIE_BANNER_BUTTON:
             return page.world.cookie_banner and not page.world.cookie_banner_dismissed
         return False
