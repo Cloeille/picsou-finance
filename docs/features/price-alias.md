@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -68,7 +68,10 @@ sync day.
   lines whose missing prices keep a synced PEA's or securities account's past days undrawn, oldest
   period first. A pushed account (`ext_` prefix) has none: its past is what its source states. Computed on each read by `reconstruct::unpriced_lines`, which replays the trades
   against the stored prices up to the latest stored day, as the rebuild after an alias does, with
-  every rate at one (amounts are thrown away): it asks no provider and writes nothing. With its
+  every rate at one (amounts are thrown away): it asks no provider and writes nothing. It reads the
+  account's known cash as the rebuild does: on an emptied account whose cash is known, the shares
+  that left without a trade are taken off, and a line is not named for days on which it had no
+  others. With its
   `gaps` flag set, the replay records each day's held lines without a price. Each line's last
   price is read under the exact tickers the replay reads, the line's spellings in the trades and
   holdings and the instrument it follows, so the `(ticker, date)` index serves it. A long gap is at
@@ -94,6 +97,11 @@ sync day.
   prices of its own and the fund's are more than 45 days apart). The message shown to the owner
   then says that no long period without a price is left to report, and that a day on which a
   held line has no price stays empty; after a reload, or for a co-owner, nothing is shown.
+  On an emptied account whose cash is known, the days whose only shares left without a trade stay
+  empty without a word, since following a price would not draw them; a sale not imported yet counts
+  as such a departure until it is. A sold line whose orders contradict the instrument it follows is
+  not listed for days already drawn, which are not empty: after a reload, the page offers no field
+  to correct that choice.
   Every blocking line of a day is named, so following one price never leaves the curve empty for
   another blocking line without a word. The account page shows them under the summary with why the curve starts
   late, in the four locales, and for the owner a "Follows the price of" field per line: saving it
@@ -182,7 +190,8 @@ sync day.
   still named; no price at all still names the line; prices that start late are named, a later two-week outage
   is not; a daily line whose prices stopped is named from 45 days on, a monthly or quarterly fund
   with an older last price is not, and does not hide a line without a source, nor does a monthly
-  fund still priced; 40 lines over four years in one read.
+  fund still priced; an emptied account with known cash does not name a line that left without a
+  trade; 40 lines over four years in one read.
   `ledger::reconstruct::gaps` unit tests: a weekend, a missed quote or a monthly price is no gap,
   a long run is named though priced later, a run within the usual gap or a short outage is not,
   the usual gap is the median, a holiday is cut from a period, a delisting blocks from then, even
