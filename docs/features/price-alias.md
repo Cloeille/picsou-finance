@@ -56,7 +56,9 @@ sync day.
   count the cash the securities replay cannot see, so they stay, like MANUAL rows. Over the
   replay's window (first trade to the day before the anchor), a reconstructed row on a replayed
   day takes the new figures, one on a day the replay no longer draws is removed (the next sync's
-  reconstruction fills it again once it can), and an empty day is filled. Rows before the first
+  reconstruction fills it again once it can) unless the day is left out for another reason than a
+  missing price (a day worth its cash alone that is not proven, orders that contradict the stored
+  prices: it keeps its figure, even one drawn with the instrument followed before), and an empty day is filled. Rows before the first
   trade are outside the window. A replay that cannot run (no trade it accepts, no price at all)
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
@@ -76,7 +78,11 @@ sync day.
   the run itself lasts a long gap (a source that starts late, a long suspension). A weekend, a
   holiday, a missed quote, a short outage, a fund still priced once a month or a quarter, or the
   weekend before a latest stored day whose prices are not in yet, are never named. The days they leave
-  undrawn are cut from the periods, as are the days a row is stored on, which still count in a
+  undrawn are cut from the periods, as are the days a row is stored on and those left out because
+  the orders of a line contradict its stored prices ([Fortuneo](./fortuneo.md), balance history):
+  the prices are there, and following another one would not draw them. A line without
+  any price of its own whose orders contradict the instrument it follows is listed as one without a
+  price, however short the holding: that choice can be corrected. Both kinds of days still count in a
   run's length but do not break it.
   A fund priced less than once in five days hides no other line: the days it shares with a blocking
   line are listed for that line, though the fund alone leaves most of them undrawn.
@@ -93,7 +99,8 @@ sync day.
   late, in the four locales, and for the owner a "Follows the price of" field per line: saving it
   rebuilds the history (above) and refreshes the list. A line settled that way keeps its field for
   the rest of the visit, since a sold line has no holding panel to correct it from. Nothing is
-  estimated. Not reflected: a rebuild that fails for want of an FX rate (logged) leaves the days
+  estimated. Not reflected: the days left out for contradicting orders, which only the server log
+  of a rebuild (or at debug level) explains; a rebuild that fails for want of an FX rate (logged) leaves the days
   undrawn while the line is no longer listed.
 - **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
   `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the

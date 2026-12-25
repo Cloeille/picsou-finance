@@ -4381,7 +4381,7 @@ async fn pea_after_a_sale(app: &TestApp, member: i64) -> Account {
     pea
 }
 
-fn cash(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, Decimal> {
+pub(super) fn cash(days: &[(u64, &str)]) -> BTreeMap<NaiveDate, Decimal> {
     days.iter()
         .map(|(day, eur)| (days_ago(*day), d(eur)))
         .collect()
@@ -4429,7 +4429,7 @@ async fn stored_an_hour_later(app: &TestApp, which: &str) {
     stored_at(app, which, now() + chrono::Duration::hours(1)).await;
 }
 
-async fn sync_with_cash(
+pub(super) async fn sync_with_cash(
     app: &TestApp,
     member: i64,
     pea: &Account,

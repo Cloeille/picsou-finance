@@ -455,3 +455,123 @@ async fn a_fund_priced_rarely_does_not_hide_a_line_without_a_source() {
         );
     }
 }
+
+/// SPLIT, bought at 40 before a split the ledger never shows (the source has 4 that day) and sold
+/// at 40 after it, is priced every weekday: its orders contradict its prices and its days are left
+/// out (#1515), but no price is missing. An order on a day only REF, which it follows, has a price
+/// does not make REF the cause: SPLIT has prices of its own.
+#[tokio::test]
+async fn a_line_whose_orders_contradict_its_prices_is_not_a_line_without_a_price() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = synced_account(&app, alice).await;
+    holding(&app, cto, "LISTED", "12", Some("40")).await;
+    for ticker in ["LISTED", "SPLIT"] {
+        weekday_prices(&app, ticker, "2025-09-01", "2026-01-14", &[]).await;
+        trade(&app, cto, "2025-09-01", TransactionType::Buy, ticker).await;
+    }
+    for change in [
+        "UPDATE price_snapshot SET price_eur = 4 WHERE ticker = 'SPLIT' AND date = '2025-09-01'"
+            .to_owned(),
+        "UPDATE price_snapshot SET ticker = 'REF' WHERE ticker = 'SPLIT' AND date = '2025-10-15'"
+            .to_owned(),
+        format!(
+            "INSERT INTO price_alias (member_id, ticker, target) VALUES ({alice}, 'SPLIT', 'REF')"
+        ),
+    ] {
+        sql(&app, &change).await;
+    }
+    trade(&app, cto, "2025-10-15", TransactionType::Buy, "SPLIT").await;
+    for _ in 0..2 {
+        trade(&app, cto, "2025-11-28", TransactionType::Sell, "SPLIT").await;
+    }
+    today_point(&app, cto).await;
+    let url = format!("/api/accounts/{cto}/history-gaps");
+
+    assert_eq!(gaps(&get_json(&client, &url).await), vec![]);
+
+    // GONE1 never had a price: it alone keeps the days after the sale of SPLIT undrawn, and
+    // following a price would not draw the ones before.
+    trade(&app, cto, "2025-09-01", TransactionType::Buy, "GONE1").await;
+    trade(&app, cto, "2025-12-16", TransactionType::Sell, "GONE1").await;
+    assert_eq!(
+        gaps(&get_json(&client, &url).await),
+        vec![(
+            "GONE1".to_owned(),
+            "2025-11-28".to_owned(),
+            "2025-12-15".to_owned()
+        )]
+    );
+}
+
+/// GONE1 never had a price and follows REF, which shows 4 on the day GONE1 was bought at 40 and
+/// 52.50 on the day it was sold at 40: the wrong instrument. The line stays listed, or the member
+/// would read that all is settled beside an empty curve, however short the holding.
+#[tokio::test]
+async fn a_line_whose_orders_contradict_the_price_it_follows_stays_listed() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = synced_account(&app, alice).await;
+    holding(&app, cto, "LISTED", "12", Some("40")).await;
+    for ticker in ["LISTED", "REF"] {
+        weekday_prices(&app, ticker, "2025-09-01", "2026-01-14", &[]).await;
+    }
+    for change in [
+        "UPDATE price_snapshot SET price_eur = 4 WHERE ticker = 'REF' AND date = '2025-09-01'"
+            .to_owned(),
+        format!(
+            "INSERT INTO price_alias (member_id, ticker, target) VALUES ({alice}, 'GONE1', 'REF')"
+        ),
+    ] {
+        sql(&app, &change).await;
+    }
+    for ticker in ["LISTED", "GONE1"] {
+        trade(&app, cto, "2025-09-01", TransactionType::Buy, ticker).await;
+    }
+    trade(&app, cto, "2025-09-30", TransactionType::Sell, "GONE1").await;
+    today_point(&app, cto).await;
+
+    let answer = get_json(&client, &format!("/api/accounts/{cto}/history-gaps")).await;
+
+    assert_eq!(
+        gaps(&answer),
+        vec![(
+            "GONE1".to_owned(),
+            "2025-09-01".to_owned(),
+            "2025-09-29".to_owned()
+        )]
+    );
+}
+
+/// ACME, the only line, is priced every weekday. Regrouped on a Monday, then sold at prices that
+/// contradict each other: the weekend before is no part of the three months left out.
+#[tokio::test]
+async fn a_weekend_beside_the_days_left_out_is_not_a_long_run_without_a_price() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = synced_account(&app, alice).await;
+    weekday_prices(&app, "ACME", "2025-09-01", "2026-01-14", &[]).await;
+    trade(&app, cto, "2025-09-01", TransactionType::Buy, "ACME").await;
+    for (date, kind, quantity, price) in [
+        ("2025-10-06", None, "12", None),
+        ("2025-10-06", None, "6", None),
+        ("2025-10-07", Some(TransactionType::Sell), "3", Some("4")),
+        ("2026-01-06", Some(TransactionType::Sell), "3", Some("40")),
+    ] {
+        let mut tx = NewTransaction::new(cto, day(date), "ACME", d("0"));
+        tx.is_manual = false;
+        tx.kind = kind.is_none().then(|| "ECHANGE".to_owned());
+        tx.tx_type = kind;
+        tx.ticker = Some("ACME".to_owned());
+        tx.quantity = Some(d(quantity));
+        tx.price_per_unit = price.map(d);
+        transactions::insert(&app.state.db, &tx, app.state.clock.now())
+            .await
+            .expect("movement");
+    }
+    today_point(&app, cto).await;
+
+    let answer = get_json(&client, &format!("/api/accounts/{cto}/history-gaps")).await;
+
+    assert_eq!(gaps(&answer), vec![]);
+}

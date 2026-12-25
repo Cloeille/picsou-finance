@@ -372,7 +372,13 @@ basis that changed while the line was held leaves the orders of before on one
 side. Between two orders that agree, it is one price that is off, and it is
 ignored. A day left out is a day the replay does not draw: its orders contradict
 each other, most likely a split in the middle of the holding. A figure an earlier
-reconstruction drew on such a day stays, even through a rebuild. Two cases keep
+reconstruction drew on such a day stays, even through a rebuild, and the day is not
+listed among those a line without a price keeps undrawn
+([price alias](./price-alias.md)). The cash of the account does not depend on
+the basis: it is added once, to the corrected value, and a day left out follows
+the rules of a day without a price (below). A line whose orders contradict the
+instrument it follows, without any price of its own, is itself a line without a
+price. Two cases keep
 their stored prices: the holding still open (what is held is valued on today's
 basis, and a fraction of a share left is held), and an order in another
 currency (its ratio would mix in the exchange rate). The days before a split
@@ -515,17 +521,17 @@ the securities history and returns it as `cashMovements`.
   was not known yet either, shows a gain or a loss: they may be the totals of a Finary import, which writes them all at once, cash
   included, and adding the cash would count it twice. Such a day keeps
   its figure when it cannot be drawn, or when shares it held have left since without a
-  trade (a reverse split) and the replay, which only knows today's count, values it
-  otherwise. No day is ever removed.
+  trade (a reverse split the replay does not read) and the replay, which only knows today's count, values it
+  otherwise, the basis of the prices apart. No day is ever removed.
 - **Kept days wait.** The cash stored for a day is the one its figure counts: a day kept
   is stored with the cash known before, so each sync finds the difference again and
-  retries it until its price is back. Days of ours written
+  retries it until its price is back (a day left out for contradicting orders waits the same way). Days of ours written
   together without any gain nor loss (no cost known, for instance) look like Finary totals:
-  they take today's replay too, and wait without a price or after a reverse split, instead of
+  they take today's replay too, and wait without a price or after such a reverse split, instead of
   moving by their cash at once. So does a day worth exactly its cost that the former Java
   backend drew, since it dated each row apart. Three cases are left out. A day whose cash is zero
   before and after, with a late trade or a Finary total and no price, shows no difference and
-  is not retried. After a reverse split a day keeps its figure as long as the replay does not
+  is not retried. After such a reverse split a day keeps its figure as long as the replay does not
   agree with it. A price alias changed meanwhile draws the day with the cash known before;
   the next sync completes it.
 

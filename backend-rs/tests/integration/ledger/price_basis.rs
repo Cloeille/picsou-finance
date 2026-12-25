@@ -9,8 +9,8 @@ use rust_decimal::Decimal;
 
 use super::manual_ledger::{FakePrices, d};
 use super::reconstruct::{
-    anchor, app, days_ago, follow, hold_today, insert_account, movement, now, price,
-    reconstructed_row, snapshots_of, synced_account, today, trade,
+    anchor, app, cash, days_ago, follow, hold_today, insert_account, movement, now, price,
+    reconstructed_row, snapshots_of, sync_with_cash, synced_account, today, trade,
 };
 
 use TransactionType::{Buy, Sell};
@@ -364,4 +364,207 @@ async fn a_line_that_follows_another_is_judged_on_the_prices_it_is_valued_with()
             (0, d("200"), d("200")),
         ]
     );
+}
+
+#[tokio::test]
+async fn the_cash_joins_a_day_valued_on_another_basis_once() {
+    // 100 ACME bought and sold at 2.00, which the source shows at 50 since. The proceeds stay in
+    // the account, beside the 800 of the line kept.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "1100").await;
+    kept_line(&app, &pea, 4).await;
+    stored(&app, "ACME", 4, &["50"; 4]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "100", "2").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "100", "2").await;
+
+    let read = cash(&[(4, "100"), (2, "300")]);
+    sync_with_cash(&app, member, &pea, Some(read.clone())).await;
+
+    let every_day_at = |eur: &str| -> Vec<(u64, Decimal, Decimal)> {
+        (1..=4).rev().map(|day| (day, d(eur), d(eur))).collect()
+    };
+    assert_eq!(drawn(&app, &pea).await[..4], every_day_at("1100"));
+    // The same answer changes nothing; another cash draws the days again, on the same basis.
+    assert_eq!(sync_with_cash(&app, member, &pea, Some(read)).await, 0);
+    let more = cash(&[(4, "150"), (2, "350")]);
+    assert_eq!(sync_with_cash(&app, member, &pea, Some(more)).await, 4);
+    assert_eq!(drawn(&app, &pea).await[..4], every_day_at("1150"));
+}
+
+#[tokio::test]
+async fn a_day_left_out_keeps_the_cash_its_figure_counts() {
+    // The orders contradict each other, as above, and an earlier reconstruction drew one of the
+    // days, at a gain of 100.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 5).await;
+    stored(&app, "ACME", 5, &["10", "10", "10.5", "11", "11"]).await;
+    trade(&app, pea.id, days_ago(5), Buy, "ACME", "10", "100").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "100", "11").await;
+    reconstructed_row(&app, pea.id, days_ago(4), "1800").await;
+    picsou::db::query("UPDATE balance_snapshot SET invested_amount = 1700 WHERE balance = 1800")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let with = |kept: (&str, &str), after: &str| {
+        vec![
+            (4, d(kept.0), d(kept.1)),
+            (2, d(after), d(after)),
+            (1, d(after), d(after)),
+            (0, d("800"), d("800")),
+        ]
+    };
+
+    // Its cash becomes known: the drawn day moves by it, the days not drawn stay out.
+    let first = cash(&[(5, "50")]);
+    sync_with_cash(&app, member, &pea, Some(first)).await;
+    assert_eq!(drawn(&app, &pea).await, with(("1850", "1750"), "850"));
+
+    // Its cash changes: the replay has no figure for it, so it keeps the one that counts 50.
+    let second = cash(&[(5, "70")]);
+    sync_with_cash(&app, member, &pea, Some(second.clone())).await;
+    let kept = with(("1850", "1750"), "870");
+    assert_eq!(drawn(&app, &pea).await, kept);
+
+    // Neither the same answer nor a rebuild adds the cash to it again, or drops it.
+    assert_eq!(sync_with_cash(&app, member, &pea, Some(second)).await, 0);
+    reconstruct::rebuild_securities_history(&app.state, member, "ACME")
+        .await
+        .unwrap();
+    assert_eq!(drawn(&app, &pea).await, kept);
+}
+
+#[tokio::test]
+async fn a_replayed_reverse_split_leaves_no_share_gone_without_a_trade_beside_the_cash() {
+    // 20,000 ACME bought at 0.05, regrouped into 20, sold at 50; the source shows 50 on every
+    // day. The account holds nothing today and its cash is known: 19,980 shares used to be taken
+    // off every day as gone, and what the 20,000 were paid with them.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "1100").await;
+    stored(&app, "ACME", 6, &["50"; 6]).await;
+    trade(&app, pea.id, days_ago(6), Buy, "ACME", "20000", "0.05").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20000").await;
+    movement(&app, pea.id, days_ago(4), None, "ACME", "20").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "20", "50").await;
+
+    let read = cash(&[(6, "100"), (2, "1100")]);
+    sync_with_cash(&app, member, &pea, Some(read)).await;
+
+    // 1,000 of shares paid 1,000 and 100 of cash on both sides of the split. The days after the
+    // sale stay undrawn: a ledger with a movement of shares does not prove nothing else was held.
+    let on_every_day = |eur: &str| {
+        let mut days: Vec<_> = (3..=6).rev().map(|day| (day, d(eur), d(eur))).collect();
+        days.push((0, d("1100"), d("1100")));
+        days
+    };
+    assert_eq!(drawn(&app, &pea).await, on_every_day("1100"));
+
+    // A cash corrected since draws them again: no share is missing that would keep them.
+    let corrected = cash(&[(6, "150"), (2, "1150")]);
+    assert_eq!(sync_with_cash(&app, member, &pea, Some(corrected)).await, 4);
+    assert_eq!(drawn(&app, &pea).await, on_every_day("1150"));
+}
+
+#[tokio::test]
+async fn a_changed_cash_reaches_a_day_drawn_before_the_basis_beside_shares_gone_without_a_trade() {
+    // ACME, traded at 2.00, was drawn at the 50 the source shows since; OTHER left without a
+    // trade. Shares gone keep a day whose securities the replay values otherwise, but here only
+    // the basis of ACME tells the two apart.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 4).await;
+    stored(&app, "ACME", 4, &["50"; 4]).await;
+    stored(&app, "OTHER", 4, &["10"; 4]).await;
+    trade(&app, pea.id, days_ago(4), Buy, "ACME", "100", "2").await;
+    trade(&app, pea.id, days_ago(4), Buy, "OTHER", "5", "10").await;
+    trade(&app, pea.id, days_ago(2), Sell, "ACME", "100", "2").await;
+    for day in [4, 3] {
+        reconstructed_row(&app, pea.id, days_ago(day), "5800").await;
+    }
+    picsou::db::query("UPDATE balance_snapshot SET invested_amount = 1000 WHERE balance = 5800")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "50")]))).await;
+    assert_eq!(drawn(&app, &pea).await[0], (4, d("5850"), d("1050")));
+
+    sync_with_cash(&app, member, &pea, Some(cash(&[(4, "100")]))).await;
+
+    assert_eq!(
+        drawn(&app, &pea).await[..4],
+        [
+            (4, d("1100"), d("1100")),
+            (3, d("1100"), d("1100")),
+            (2, d("900"), d("900")),
+            (1, d("900"), d("900")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_contradicted_line_whose_shares_are_all_taken_off_keeps_no_row() {
+    // The orders of the first ACME holding contradict each other. The second one left without a
+    // trade, so its 10 shares are taken off every day, those of the first included: ACME needs no
+    // price. The day KEPT has none is undrawn because of KEPT alone, and its old row goes.
+    let (app, member) = app().await;
+    let pea = pea(&app, member, "800").await;
+    kept_line(&app, &pea, 6).await;
+    stored(&app, "ACME", 6, &["10"; 6]).await;
+    trade(&app, pea.id, days_ago(6), Buy, "ACME", "10", "100").await;
+    trade(&app, pea.id, days_ago(4), Sell, "ACME", "10", "10").await;
+    trade(&app, pea.id, days_ago(2), Buy, "ACME", "10", "10").await;
+    picsou::db::query("DELETE FROM price_snapshot WHERE ticker = 'KEPT' AND date = $1")
+        .bind(days_ago(5))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    reconstructed_row(&app, pea.id, days_ago(5), "900").await;
+
+    reconstruct::rebuild_securities_history(&app.state, member, "KEPT")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        drawn(&app, &pea).await,
+        [6, 4, 3, 2, 1, 0].map(|day| (day, d("800"), d("800")))
+    );
+}
+
+#[tokio::test]
+async fn a_rebuild_keeps_the_rows_of_a_contradicted_line_that_follows_another() {
+    // The contradicted holding above, priced by REF, which ACME follows, on one day or on all: the
+    // instrument may be the right one, and a split the ledger never shows the cause.
+    for lent in [3..=3, 1..=5] {
+        let (app, member) = app().await;
+        let pea = pea(&app, member, "800").await;
+        kept_line(&app, &pea, 5).await;
+        stored(&app, "ACME", 5, &["10", "10", "10.5", "11", "11"]).await;
+        for day in lent {
+            picsou::db::query(
+                "UPDATE price_snapshot SET ticker = 'REF' WHERE ticker = 'ACME' AND date = $1",
+            )
+            .bind(days_ago(day))
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+        follow(&app, member, "ACME", "REF").await;
+        trade(&app, pea.id, days_ago(5), Buy, "ACME", "10", "100").await;
+        trade(&app, pea.id, days_ago(2), Sell, "ACME", "100", "11").await;
+        reconstructed_row(&app, pea.id, days_ago(4), "1800").await;
+
+        reconstruct::rebuild_securities_history(&app.state, member, "ACME")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            drawn(&app, &pea).await,
+            vec![
+                (4, d("1800"), d("1800")),
+                (2, d("800"), d("800")),
+                (1, d("800"), d("800")),
+                (0, d("800"), d("800")),
+            ]
+        );
+    }
 }
