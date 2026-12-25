@@ -10,8 +10,8 @@ use crate::accounts::validation::ValidJson;
 use crate::auth::Auth;
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
+use crate::ledger::holdings;
 use crate::ledger::model::{AccountType, HoldingDraft};
-use crate::ledger::{accounts, holdings};
 use crate::mcp::tools::{
     ToolSpec, invalid, opt_date, opt_decimal, opt_str, prop_date, prop_enum, prop_int, prop_num,
     prop_str, req_date, req_decimal, req_enum, req_i64, req_str, schema_empty, schema_obj,
@@ -182,7 +182,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "delete_holding",
-            description: "Delete a holding from an account by its ticker.",
+            description: "Delete a holding from an account by its ticker. Only a new statement can remove a synced Groupama fund.",
             scope: "accounts:write",
             input_schema: schema_obj(vec![
                 ("accountId", prop_int("The account id"), true),
@@ -432,16 +432,8 @@ pub async fn call(
         "delete_holding" => {
             let account_id = req_i64(args, "accountId")?;
             let ticker = req_str(args, "ticker")?;
-            let mut tx = state.db.begin().await?;
-            accounts::get_or_throw(&mut tx, account_id, auth.member_id).await?;
-            let holding = holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Holding not found".to_owned()))?;
-            crate::db::query("DELETE FROM account_holding WHERE id = $1")
-                .bind(holding.id)
-                .execute(&mut tx)
+            crate::accounts::holdings::remove_holding(state, account_id, auth.member_id, &ticker)
                 .await?;
-            tx.commit().await?;
             Ok(format!(
                 "Deleted holding {ticker} from account {account_id}"
             ))

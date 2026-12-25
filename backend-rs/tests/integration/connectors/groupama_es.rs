@@ -325,6 +325,22 @@ async fn unit_edits_cannot_replace_the_gain_of_a_synced_groupama_fund() {
             .await
             .0
     );
+    let (error, text) = mcp
+        .call_tool(
+            4,
+            "delete_holding",
+            json!({"accountId": id, "ticker": ticker}),
+        )
+        .await;
+    assert!(error && text.contains("Groupama"), "{text}");
+    let removed = client.delete(&format!("{url}/{ticker}")).send().await;
+    assert_eq!(removed.status, 400, "{}", removed.text());
+    let account = client
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(account["holdingDeletionLocked"], true);
     let lines = client.get(&url).send().await.json();
     assert_eq!(lines.as_array().unwrap().len(), 1);
     let fund = &lines[0];
@@ -374,6 +390,24 @@ async fn a_manual_portfolio_with_the_groupama_label_still_accepts_unit_edits() {
         .await;
     assert_eq!(edited.status, 200, "{}", edited.text());
     assert_eq!(d(&edited.json()["quantity"].to_string()), d("4"));
+    let (error, text) = mcp
+        .call_tool(
+            3,
+            "delete_holding",
+            json!({"accountId": manual, "ticker": "GES-ETF"}),
+        )
+        .await;
+    assert!(!error, "{text}");
+    assert!(
+        !mcp.call_tool(4, "upsert_holding", unit_edit(manual, "GES-ETF"))
+            .await
+            .0
+    );
+    let response = client
+        .delete(&format!("/api/accounts/{manual}/holdings/GES-ETF"))
+        .send()
+        .await;
+    assert_eq!(response.status, 204, "{}", response.text());
 }
 
 #[tokio::test]

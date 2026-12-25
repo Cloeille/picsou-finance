@@ -420,6 +420,8 @@ export interface Account {
   canTakeOver?: boolean
   /** The bank connection determines the provider. Omitted when editable. */
   providerLocked?: boolean
+  /** Only the source can remove holdings. Omitted when false. */
+  holdingDeletionLocked?: boolean
 }
 
 /**

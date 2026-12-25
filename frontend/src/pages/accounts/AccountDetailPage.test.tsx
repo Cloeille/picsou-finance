@@ -877,6 +877,22 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     expect(screen.getByText('common.notFound')).toBeInTheDocument()
   })
 
+  it('keeps imported Groupama funds visible without enabling deletion', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'EMPLOYEE_SAVINGS', isManual: false, holdingDeletionLocked: true },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 }],
+    })
+
+    renderPath('/accounts/42')
+
+    expect(screen.getByRole('button', { name: /^select-GES-/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^delete-GES-/ }))
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+  })
+
   it('opens HoldingDetailSheet when selecting a holding row and confirms before deleting', async () => {
     const mutateAsync = vi.fn().mockResolvedValue(undefined)
     hooks.useDeleteHolding.mockReturnValue({ mutate: vi.fn(), mutateAsync, isPending: false })

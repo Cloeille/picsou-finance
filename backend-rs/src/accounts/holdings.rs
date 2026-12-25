@@ -448,7 +448,7 @@ fn holding_not_found() -> AppError {
 }
 
 /// Groupama reports a total and sometimes a gain, without a unit count or price.
-/// Editing units or their cost would erase that gain and corrupt the next invested amount.
+/// Editing units, changing their cost or deleting the fund would corrupt the invested amount.
 pub(crate) async fn account_for_unit_edit<'e>(
     db: impl DbExec<'e>,
     id: i64,
@@ -507,9 +507,20 @@ async fn remove(
     auth: Auth,
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<StatusCode> {
+    remove_holding(&state, id, auth.member_id, &ticker).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP and MCP must both keep the fund and its gain until a complete statement replaces it.
+pub(crate) async fn remove_holding(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+    ticker: &str,
+) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
-    let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
+    account_for_unit_edit(&mut tx, id, member_id).await?;
+    let holding = holdings::find_by_account_and_ticker(&mut tx, id, ticker)
         .await?
         .ok_or_else(holding_not_found)?;
     db::query("DELETE FROM account_holding WHERE id = $1")
@@ -517,7 +528,7 @@ async fn remove(
         .execute(&mut tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]

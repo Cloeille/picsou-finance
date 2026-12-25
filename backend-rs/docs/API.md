@@ -2349,8 +2349,9 @@ Domain failures use `422` RFC 7807 responses with a stable `code` property:
 
 The five routes require a signed-in member. The connector imports PEE
 plans and their EUR fund valuations in read-only mode.
-A synced plan has no unit prices. `PUT /api/accounts/{id}/holdings/{ticker}`
-returns 400 and MCP `upsert_holding` rejects the edit. Manual portfolios
+A synced plan has no unit prices. The account reports `holdingDeletionLocked: true`.
+Both `PUT` and `DELETE` on `/api/accounts/{id}/holdings/{ticker}` return 400.
+MCP rejects `upsert_holding` and `delete_holding` for these plans. Manual portfolios
 remain editable regardless of their provider label.
 
 | Method and route | Request | Result |
