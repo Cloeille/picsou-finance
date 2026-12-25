@@ -1,7 +1,7 @@
 //! What a snapshot must hold before anything is written, checked on the document alone: the
 //! same rules whoever sends it. The checks that need the stored accounts are the write's.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::Datelike;
@@ -10,6 +10,7 @@ use regex::Regex;
 use rust_decimal::Decimal;
 
 use super::CONTRACT_VERSION;
+use super::logo::{self, Logo, MAX_LOGOS};
 use super::model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
     SnapshotTransaction, SnapshotWeight,
@@ -161,6 +162,7 @@ pub struct CheckedAccount<'a> {
     kind: AccountType,
     invested: Decimal,
     path: String,
+    logos: HashMap<String, Logo>,
 }
 
 impl<'a> CheckedAccount<'a> {
@@ -177,6 +179,11 @@ impl<'a> CheckedAccount<'a> {
     /// of each position, or its balance when a cost is missing (see `invested` below).
     pub fn invested(&self) -> Decimal {
         self.invested
+    }
+
+    /// The logos its positions came with, by position id, as they are to be stored.
+    pub fn logos(&self) -> &HashMap<String, Logo> {
+        &self.logos
     }
 
     /// Where the account is in the document (`snapshot.accounts[0]`), for a refusal that
@@ -304,6 +311,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<Checked<'_>, Refusal> {
         );
     }
     let mut ids = HashSet::new();
+    let mut images_left = MAX_LOGOS;
     let mut accounts = Vec::with_capacity(snapshot.accounts.len());
     for (index, account) in snapshot.accounts.iter().enumerate() {
         let path = format!("snapshot.accounts[{index}]");
@@ -311,6 +319,8 @@ pub fn validate(snapshot: &Snapshot) -> Result<Checked<'_>, Refusal> {
         if !ids.insert(account.id.as_str()) {
             found.add(format!("{path}.id"), "must be unique in the snapshot");
         }
+        let holdings = account.holdings.as_deref().unwrap_or_default();
+        let logos = check_logos(&mut found, &path, holdings, &mut images_left);
         let invested = invested(account, kind);
         if invested.is_none() {
             found.add(
@@ -324,6 +334,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<Checked<'_>, Refusal> {
                 kind,
                 invested,
                 path,
+                logos,
             });
         }
     }
@@ -461,6 +472,44 @@ fn check_currency(
             "is only read on an account in EUR: this version converts none",
         );
     }
+}
+
+/// Reads the logos of an account's positions, by position id: each is decoded and written again
+/// here, once. `left` counts down the images the whole snapshot may still carry.
+fn check_logos(
+    found: &mut Found,
+    account: &str,
+    holdings: &[SnapshotHolding],
+    left: &mut usize,
+) -> HashMap<String, Logo> {
+    let mut logos = HashMap::new();
+    for (index, holding) in holdings.iter().enumerate() {
+        let path = format!("{account}.holdings[{index}]");
+        let mut image = |field: &str, sent: Option<&str>| {
+            let sent = sent?;
+            let read = match left.checked_sub(1) {
+                Some(rest) => {
+                    *left = rest;
+                    logo::read(sent)
+                }
+                None => Err(format!(
+                    "is one too many: a snapshot carries at most {MAX_LOGOS} images, send the \
+                     others in the next ones"
+                )),
+            };
+            read.map_err(|refusal| found.add(format!("{path}.{field}"), refusal))
+                .ok()
+        };
+        let light = image("logo", holding.logo.as_deref());
+        let dark = image("logoDark", holding.logo_dark.as_deref());
+        if holding.logo_dark.is_some() && holding.logo.is_none() {
+            found.add(format!("{path}.logoDark"), "is only read with logo");
+        }
+        if let Some(light) = light {
+            logos.insert(holding.id.clone(), Logo { light, dark });
+        }
+    }
+    logos
 }
 
 fn check_holdings(

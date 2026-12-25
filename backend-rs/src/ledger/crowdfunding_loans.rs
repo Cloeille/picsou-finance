@@ -65,8 +65,13 @@ impl InstalmentRecord {
     /// Still owed: not paid and scheduled, exactly "Programmée" at La Première Brique (as the
     /// sidecar compares it). An unpaid line with any other status, such as a cancelled one, is
     /// not counted as due.
+    /// A manual loan's instalment still owed carries `crowdfunding_schedule::SCHEDULED`.
     pub fn is_scheduled(&self) -> bool {
-        !self.paid && self.status.trim().to_lowercase() == "programmée"
+        !self.paid
+            && matches!(
+                self.status.trim().to_lowercase().as_str(),
+                "programmée" | "scheduled"
+            )
     }
 }
 
@@ -260,4 +265,143 @@ pub async fn instalments<'e>(
     .bind(loan_id)
     .fetch_all(db)
     .await
+}
+
+/// Writes a loan the member recorded by hand (`Provider::Manual`): inserts it when `loan_id` is
+/// None, otherwise rewrites that loan of the account, and replaces its whole schedule. Its
+/// capital repaid and `repaid` follow from the paid instalments; a manual loan is never late.
+/// Returns the loan's id, or None when `loan_id` is not a manual loan of the account.
+pub async fn save_manual(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    loan_id: Option<i64>,
+    loan: &LoanRecord,
+    saved_at: DateTime<Utc>,
+) -> sqlx::Result<Option<i64>> {
+    let capital_repaid: Decimal = loan
+        .instalments
+        .iter()
+        .filter(|line| line.paid)
+        .filter_map(|line| line.capital_eur)
+        .sum();
+    let repaid = !loan.instalments.is_empty() && loan.instalments.iter().all(|line| line.paid);
+    let id: Option<i64> = match loan_id {
+        None => Some(
+            db::query_scalar(
+                "INSERT INTO crowdfunding_loan (account_id, provider, product, project_key, name, \
+                 status, rate_percent, collected_on, maturity_on, invested_eur, \
+                 capital_repaid_eur, repaid, late, last_synced_at, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14) \
+                 RETURNING id",
+            )
+            .bind(account_id)
+            .bind(Provider::Manual.as_str())
+            .bind(loan.product.as_str())
+            .bind(&loan.project_key)
+            .bind(&loan.name)
+            .bind(&loan.status)
+            .bind(loan.rate_percent)
+            .bind(loan.collected_on)
+            .bind(loan.maturity_on)
+            .bind(loan.invested_eur)
+            .bind(capital_repaid)
+            .bind(repaid)
+            .bind(false)
+            .bind(saved_at)
+            .fetch_one(&mut *conn)
+            .await?,
+        ),
+        Some(loan_id) => {
+            db::query_scalar(
+                "UPDATE crowdfunding_loan SET name = $1, rate_percent = $2, collected_on = $3, \
+                 maturity_on = $4, invested_eur = $5, capital_repaid_eur = $6, repaid = $7, \
+                 last_synced_at = $8, updated_at = $8 \
+                 WHERE id = $9 AND account_id = $10 AND provider = $11 RETURNING id",
+            )
+            .bind(&loan.name)
+            .bind(loan.rate_percent)
+            .bind(loan.collected_on)
+            .bind(loan.maturity_on)
+            .bind(loan.invested_eur)
+            .bind(capital_repaid)
+            .bind(repaid)
+            .bind(saved_at)
+            .bind(loan_id)
+            .bind(account_id)
+            .bind(Provider::Manual.as_str())
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+    };
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    db::query("DELETE FROM crowdfunding_instalment WHERE loan_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    for line in &loan.instalments {
+        db::query(
+            "INSERT INTO crowdfunding_instalment (loan_id, number, status, paid, due_on, \
+             paid_on, amount_eur, capital_owed_before_eur, capital_eur, interest_eur, \
+             bonus_eur, penalty_eur, extended) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        )
+        .bind(id)
+        .bind(line.number)
+        .bind(&line.status)
+        .bind(line.paid)
+        .bind(line.due_on)
+        .bind(line.paid_on)
+        .bind(line.amount_eur)
+        .bind(line.capital_owed_before_eur)
+        .bind(line.capital_eur)
+        .bind(line.interest_eur)
+        .bind(line.bonus_eur)
+        .bind(line.penalty_eur)
+        .bind(line.extended)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(Some(id))
+}
+
+/// Removes a manual loan of the account and its schedule; false when there is no such loan.
+pub async fn delete_manual(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    loan_id: i64,
+) -> sqlx::Result<bool> {
+    let found: Option<i64> = db::query_scalar(
+        "SELECT id FROM crowdfunding_loan WHERE id = $1 AND account_id = $2 AND provider = $3",
+    )
+    .bind(loan_id)
+    .bind(account_id)
+    .bind(Provider::Manual.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(id) = found else {
+        return Ok(false);
+    };
+    db::query("DELETE FROM crowdfunding_instalment WHERE loan_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    db::query("DELETE FROM crowdfunding_loan WHERE id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
+}
+
+/// Whether the account holds a loan another provider than `Manual` wrote (a connector's import).
+pub async fn has_imported<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<bool> {
+    let count: i64 = db::query_scalar(
+        "SELECT COUNT(*) FROM crowdfunding_loan WHERE account_id = $1 AND provider <> $2",
+    )
+    .bind(account_id)
+    .bind(Provider::Manual.as_str())
+    .fetch_one(db)
+    .await?;
+    Ok(count > 0)
 }

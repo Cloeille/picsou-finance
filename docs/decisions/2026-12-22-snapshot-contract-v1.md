@@ -107,12 +107,12 @@ here; the rest is listed and left out.
     corrected, since nothing stored tells a value read live from one carried forward and the
     source is the authority on its own account; a statement the member typed is never touched.
     Today is not in `history`: it is the snapshot's `balance`.
-18. **A source writes nothing another member would see** (revision 4). A position may come with
-    its sector and its country (one key or a breakdown). They are written for a position no
-    market quotes, whose stored code is its account's own. On a listed position they are
-    accepted, not written, and counted: the sector and country of a listed instrument are one
-    row for every member who holds it, and stay Picsou's own sources'. The member's own
-    classification wins over both.
+18. **A source writes nothing another member would see** (revisions 4 and 5). A position may come
+    with its sector, its country (one key or a breakdown) and, since revision 5, its logo. They are written for a
+    position no market quotes, whose stored code is its account's own. On a listed position
+    they are accepted, not written, and counted: the sector, country and logo of a listed
+    instrument are one row for every member who holds it, and stay Picsou's own sources'. The
+    member's own classification wins over both.
 
 ## Alternatives considered
 
@@ -189,7 +189,7 @@ Each is an optional field, an accepted value or a new envelope:
 - **SCPI**: the shares, their subscription and withdrawal prices, the distributions.
 - **Dividends to come**: an ex-date, an amount and a payment date per position.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
-- **The sector and country of a listed position**, where no source of Picsou's answers:
+- **The sector, country and logo of a listed position**, where no source of Picsou's answers:
   it needs a rule for whose word a shared row keeps.
 - **More account types** (credit card, loan, SCPI, real estate, precious metals) and their own
   fields, the rate and ceiling of a savings book, completeness per account, the date a snapshot

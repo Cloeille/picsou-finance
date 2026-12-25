@@ -84,6 +84,7 @@ own `currency`. A field the table does not list is refused.
 | holding `unitPrice`, `quoteCurrency`, `priceDate` | optional | the price the source shows, its currency, its date (1900 to 2100) |
 | holding `wealthTier` | optional | where the line sits in the wealth pyramid: `SAFETY_NET`, `REAL_ESTATE`, `EQUITY`, `CRYPTO` or `ALTERNATIVE` (revision 4) |
 | holding `sector`, `sectors[]`, `country`, `countries[]` | optional | where the line belongs, see [Sector and country](#sector-and-country-revision-4) (revision 4) |
+| holding `logo`, `logoDark` | optional | the position's mark, see [Logos](#logos-revision-5) (revision 5) |
 
 `holdings` absent and `holdings: []` are two things. The list is required on the types that hold
 positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
@@ -131,6 +132,41 @@ account types of that tier.
 
 A write says what it did with the lines that came with a sector or a country, when there are
 some: `classified: { "stored": 2, "skippedListed": 1 }`.
+
+### Logos (revision 5)
+
+A position may come with its mark, `logo`, and the same mark drawn for a dark background,
+`logoDark` (only with `logo`). A logo is the bytes of a PNG in base64, never a URL: no browser
+ever loads an image from a host a source chose.
+
+The bytes are untrusted and end up served from Picsou's own origin, so they are read in this
+order (`connectors::snapshot::logo::read`), and the first rule broken refuses the snapshot with
+the field named:
+
+1. the text decodes, as base64, to 48 KB at most;
+2. the bytes start with the PNG signature. No other format is read: an SVG, which is a
+   document that can carry script, never gets further;
+3. the header says 32 to 256 pixels a side. It is read from the first bytes, before anything is
+   inflated, so a small file that announces a huge image is refused on its header alone;
+4. the image decodes, with what the decoder may allocate capped at 4 MB;
+5. it is written again as a plain RGBA PNG, which is what is stored. Nothing of the file the
+   source sent is kept: no text chunk, no colour profile, no second frame. An image so detailed
+   that it passes 256 KB written this way is refused.
+
+A snapshot carries at most 100 images, a dark one counted apart, and a body of 2 MB like any
+other. Since a line sent without a logo keeps its own, a source with more sends them over several
+snapshots, and need not send them again.
+
+The stored PNG goes where the marks of shares and funds already are (`instrument_logo`, see
+[holding-logos.md](./holding-logos.md)) and is served by the same route, as `image/png`. As for
+a sector and a country, it is written for a position no market quotes, under the code that is
+its account's own, and accepted without being written on a listed one, whose mark is Picsou's
+own for every member. A logo sent again as it was is known as unchanged, so its address, and
+the browser's copy, stay. Left out, the stored logo stays; `logoDark` left out stays too while
+`logo` is the same, and goes with another `logo`, whose dark version it is not.
+
+A write says what it did with the logos, when there are some:
+`logos: { "stored": 1, "unchanged": 0, "skippedListed": 0 }`.
 
 ### Operations
 
@@ -378,6 +414,8 @@ The mention is lifted by a release's changelog. From that release on the rules o
 - `backend-rs/src/connectors/snapshot/history.rs`: the write of an account's past days.
 - `backend-rs/src/connectors/snapshot/classification.rs`: the sector and country of the lines
   no market quotes, into `security_profile` and its slices.
+- `backend-rs/src/connectors/snapshot/logo.rs`: reading a logo a source sends (`read`), and the
+  write of the logos of the lines no market quotes, into `instrument_logo`.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 
@@ -434,6 +472,8 @@ Unit tests, in the files they test:
 - `connectors/snapshot/model.rs`: the form of an amount; the stored ticker, and the code of an
   unlisted position (its own, stable, never shared with another account).
 - `connectors/snapshot/source.rs`: the prefix of an external source, and the names it cannot take.
+- `connectors/snapshot/logo.rs`: a PNG stored written again, another type, a truncated file, a
+  side too large or too small, a decompression bomb refused on its header.
 
 Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
 - `operations_are_booked_once_and_each_type_counts_as_it_says`.
@@ -486,6 +526,11 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_lines.rs`):
   breakdown by country and the tier under the line's own code, nothing for the listed line, the
   member's own classification first, and nothing erased by what is left out.
 - `what_a_line_says_outside_the_contract_names_its_field`.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_logos.rs`):
+- `a_line_no_market_quotes_takes_the_logo_its_source_sends_and_a_listed_one_does_not`: stored
+  written again, served as a PNG, kept when left out, known as unchanged when sent again.
+- `a_logo_that_is_not_a_small_png_names_its_field`.
 
 ## Links
 
