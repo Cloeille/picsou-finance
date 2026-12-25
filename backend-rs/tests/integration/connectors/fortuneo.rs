@@ -50,6 +50,13 @@ fn checking(balance: &str, transactions: Vec<Value>) -> Value {
     })
 }
 
+fn balance_only(kind: &str, balance: &str, positions: Option<Vec<Value>>) -> Value {
+    json!({
+        "externalId": format!("{kind}-1"), "name": kind, "type": kind, "balanceEur": n(balance),
+        "cashBalance": null, "positions": positions, "transactions": [], "snapshotComplete": true
+    })
+}
+
 fn tx(id: Option<&str>, date: &str, label: &str, amount: &str) -> Value {
     json!({ "externalId": id, "date": date, "label": label, "amount": n(amount) })
 }
@@ -339,6 +346,145 @@ async fn a_mixed_portfolio_commits_every_account_with_its_snapshot() {
             d("1000"),
             Some("FR0000120271".into())
         )
+    );
+}
+
+#[tokio::test]
+async fn a_life_insurance_and_a_per_are_stored_with_their_balance_only() {
+    let s = Synced::new().await;
+
+    let after = s
+        .sync(json!([
+            balance_only("ASSURANCE_VIE", "2500.50", None),
+            balance_only("PER", "800", None),
+        ]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    let accounts: Vec<(String, Option<Decimal>, String)> =
+        picsou::db::query_as("SELECT type::text, cash_balance, color FROM account ORDER BY id")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    // No cash leg is invented for a product that reports a single balance.
+    assert_eq!(
+        accounts,
+        vec![
+            ("ASSURANCE_VIE".into(), None, "#8b5cf6".into()),
+            ("PER".into(), None, "#8b5cf6".into()),
+        ]
+    );
+    let balances: Vec<Decimal> =
+        picsou::db::query_scalar("SELECT balance FROM balance_snapshot ORDER BY account_id")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, vec![d("2500.50"), d("800")]);
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_life_insurance_with_funds_keeps_them_and_derives_its_invested_amount() {
+    let s = Synced::new().await;
+    let mut euro = position(None, "EURO-FUND", "1000", "1000");
+    euro["buyingPriceEur"] = json!(1);
+    euro["currentPrice"] = json!(1);
+    euro["pnlEur"] = Value::Null;
+    let mut unit = position(None, "UNIT-FUND", "10", "1100");
+    unit["buyingPriceEur"] = json!(100);
+    unit["currentPrice"] = json!(110);
+    unit["pnlEur"] = json!(100);
+
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "2100",
+            Some(vec![euro, unit])
+        )]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        2
+    );
+    let snapshot: (Decimal, Decimal) =
+        picsou::db::query_as("SELECT balance, invested_amount FROM balance_snapshot")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(snapshot, (d("2100"), d("2000")));
+
+    // A later balance-only fallback (positions: null) keeps the stored holdings and cost basis.
+    let fallback = s
+        .sync(json!([balance_only("ASSURANCE_VIE", "2150", None)]))
+        .await;
+    assert_eq!(fallback["syncStatus"], "SUCCESS");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        2
+    );
+    let after_fallback: (Decimal, Decimal) =
+        picsou::db::query_as("SELECT balance, invested_amount FROM balance_snapshot")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(after_fallback, (d("2150"), d("2000")));
+}
+
+#[tokio::test]
+async fn funds_that_do_not_add_up_to_the_balance_refuse_the_whole_snapshot() {
+    let s = Synced::new().await;
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "500",
+            Some(vec![position(None, "A", "1", "100")])
+        )]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn funds_off_by_fifty_euros_on_a_large_contract_refuse_the_snapshot() {
+    let s = Synced::new().await;
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "100000",
+            Some(vec![position(None, "A", "1", "99950")])
+        )]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn an_empty_fund_list_for_a_non_zero_contract_refuses_the_snapshot() {
+    let s = Synced::new().await;
+    let ok = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "2100",
+            Some(vec![position(None, "A", "1", "2100")])
+        )]))
+        .await;
+    assert_eq!(ok["syncStatus"], "SUCCESS");
+
+    let after = s
+        .sync(json!([balance_only("ASSURANCE_VIE", "2100", Some(vec![]))]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        1
     );
 }
 
