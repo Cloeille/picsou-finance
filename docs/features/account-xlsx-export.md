@@ -118,6 +118,11 @@ actually has; a passbook gets the header and stops there.
 | Peer loan | `type == PEER_LOAN` and terms are configured | borrower, principal, dates, rate expressed in the period the member stated (annual or monthly), plan, cash account, note, closure, remaining capital, accrued/received interest, written-off |
 | Repayment journal | the peer loan has at least one repayment | paid on, amount, kind, interest part, capital part, note |
 
+The `ticker` column of Positions is the key the line is stored under. For an unlisted line that
+no source gave a ticker or an ISIN for, it is Picsou's own code (`UNLISTED-…`, see
+[snapshot-contract.md](snapshot-contract.md)): the screens never print it, the workbook keeps it,
+as the one value that tells two such lines apart whatever their names.
+
 **Transactions and balance-snapshot history are deliberately out of scope** for this iteration.
 They live in the GDPR export's `transactions.csv` / `balance_snapshots.csv` for anyone who needs
 them, and per-account transaction sheets would multiply the file size for a use case that had not

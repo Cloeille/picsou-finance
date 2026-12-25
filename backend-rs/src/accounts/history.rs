@@ -17,7 +17,7 @@ use super::scale::{add, sub};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
-use crate::ledger::decimal::divide;
+use crate::ledger::decimal::set_scale;
 use crate::ledger::model::{Account, AccountHolding, AccountType, BalanceSnapshot};
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::{access, accounts, prices, providers, snapshots, valuation};
@@ -774,14 +774,14 @@ pub async fn get_pnl(
     }
     let pnl = sub(live_value, live_invested);
     let percent = |gain: Decimal, base: Decimal| {
-        (base > Decimal::ZERO).then(|| {
-            divide(
-                gain * HUNDRED,
-                base,
-                1,
-                RoundingStrategy::MidpointAwayFromZero,
-            )
-        })
+        // A base next to nothing gives a percentage no Decimal holds: it is left unknown.
+        let hundredfold = gain.checked_mul(HUNDRED).filter(|_| base > Decimal::ZERO)?;
+        let percent = hundredfold.checked_div(base)?;
+        Some(set_scale(
+            percent,
+            1,
+            RoundingStrategy::MidpointAwayFromZero,
+        ))
     };
     let mut response = PnlResponse {
         total: live_total,

@@ -88,7 +88,8 @@ Not used: list endpoints return full arrays (household-scale data).
   `strict_body!` and read with `parse_strict` (`backend-rs/src/http/json.rs`). There an
   unknown or mistyped field is a 422 whose `errors` key is its path in the document
   (`accounts[0].iban`; `body` for the document itself), and a missing one a 422 keyed by the
-  object it is missing from, with a message in English. Text that is not JSON stays a 400.
+  object it is missing from, with a message in English. Text that is not JSON stays a 400. The
+  [snapshot hook](../features/snapshot-hook.md) is read that way.
 
 ### A nullable field arrives as `undefined`, never as `null`
 

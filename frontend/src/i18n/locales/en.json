@@ -1272,6 +1272,7 @@
       "pickAccountFirst": "Pick the funded account first.",
       "noHoldings": "This account holds no positions yet.",
       "amountFor": "Monthly amount on {{ticker}}",
+      "unlistedLine": "Unlisted position",
       "unallocated": "Unallocated",
       "splitEqually": "Split equally",
       "summaryLeft": "{{allocated}} split, {{left}} left.",

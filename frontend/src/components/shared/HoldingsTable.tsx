@@ -18,6 +18,7 @@ import { SortHeader } from '@/components/shared/SortHeader'
 import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, formatQuantity } from '@/lib/utils'
+import { shownTicker } from '@/lib/line-code'
 
 type HoldingSortKey =
   | 'name' | 'quantity' | 'avgBuyIn' | 'price' | 'value' | 'pnl' | 'pnlPercent'
@@ -154,7 +155,7 @@ export function HoldingsTable({
         // The ticker under the name, unless the name is the ticker; the quantity joins it once its
         // own column is gone. A coin's quantity carries the ticker already.
         const sub = [
-          h.name != null && !(countsInCoins && !wide) ? h.ticker : null,
+          h.name != null && !(countsInCoins && !wide) ? shownTicker(h.ticker) : null,
           wide ? null : quantityOf(h),
         ].filter(Boolean)
         return (

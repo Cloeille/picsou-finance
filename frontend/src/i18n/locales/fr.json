@@ -1272,6 +1272,7 @@
       "pickAccountFirst": "Choisissez d'abord le compte alimenté.",
       "noHoldings": "Ce compte ne détient encore aucune position.",
       "amountFor": "Montant mensuel sur {{ticker}}",
+      "unlistedLine": "Ligne non cotée",
       "unallocated": "Non alloué",
       "splitEqually": "Répartir équitablement",
       "summaryLeft": "{{allocated}} répartis, il reste {{left}}.",
