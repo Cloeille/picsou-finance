@@ -54,8 +54,10 @@ after transfer pairing), a synced row of a visible `CHECKING` account whose labe
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
 signed amount, 0 to 5 days apart, and are each other's single candidate. A pushed snapshot that
 corrects operations runs it too, from the oldest one corrected; it gives back the redated rows alone
-(`connectors::snapshot::write`). The pass owns the flag on
-those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
+(`connectors::snapshot::write`). A copy corrected to a label that is not PayPal's stays out, unless
+the same correction changes its amount or its type, or moves it by more than 5 days: it cannot
+follow the same purchase any more. A copy relabelled first and moved by a later push stays out.
+The pass owns the flag on those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
 is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
 older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
