@@ -60,6 +60,7 @@ class FakeSite:
         self.situation_path = situation_path
         self.dashboard_path = dashboard_path
         self.hosts: set[str] = set()
+        self.fund_origin: str | None = None
         self.states = list(states)
         self.requests: list[tuple[str, str]] = []
         self.login_fields: dict[str, list[str]] = {}
@@ -146,6 +147,7 @@ class FakeSite:
         if path == situation_path:
             fields = parse_qs(request.content.decode(), keep_blank_values=True)
             self.fund_fields = fields
+            self.fund_origin = request.headers.get("origin")
             assert fields["$CPT"] == ["opaque-page-state"], "page state must be replayed"
             index = next(
                 int(name.rsplit(":", 1)[1]) for name in fields if name.startswith("_FID_GoFundSummary")
@@ -567,6 +569,7 @@ class CicSiteTest(SiteTestCase):
         self.assertEqual(plan["employer"], "ACME INDUSTRIES")
         self.assertEqual(len(plan["positions"]), 2)
         self.assertEqual(self.site.hosts, {self.CIC_HOST})
+        self.assertEqual(self.site.fund_origin, f"https://{self.CIC_HOST}")
         self.assertIn(("GET", main.LEGACY_SITUATION_PATH), self.site.requests)
         self.assertNotIn(("GET", main.SITUATION_PATH), self.site.requests)
 
