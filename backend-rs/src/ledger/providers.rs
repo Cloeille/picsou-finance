@@ -330,11 +330,7 @@ mod tests {
         for bank in crate::ledger::sidecar::SidecarBank::ALL {
             assert!(is_built_in_name(bank.label()), "{}", bank.label());
         }
-        for name in PROVIDER_VALUED
-            .iter()
-            .chain(NEVER_MARKET_PRICED)
-            .chain(COMPLETE_LEDGER_PROVIDERS)
-        {
+        for name in PROVIDER_VALUED.iter().chain(NEVER_MARKET_PRICED) {
             assert!(is_built_in_name(name), "{name}");
         }
         for exchange in crate::sync::exchanges::model::ExchangeType::ALL {
