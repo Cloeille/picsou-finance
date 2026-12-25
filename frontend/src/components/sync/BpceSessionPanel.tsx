@@ -158,8 +158,9 @@ export function BpceSessionPanel({
   // login always stores a new row (a replaced connection is deleted first, ids are never reused),
   // so a row outside this set is this attempt's, whatever the other connections are.
   const [knownConnectionIds, setKnownConnectionIds] = useState<ReadonlySet<number> | null>(null)
-  // Bumped when a failed removal re-arms the notification, so the effect below runs again even
-  // though nothing else changed.
+  // Bumped each time the notification is armed (the first sync was queued, or a failed removal
+  // re-arms it), so the effect below runs again even though nothing else changed: the new
+  // connection may already be listed as synced when the queueing answers.
   const [notifyRearmed, setNotifyRearmed] = useState(0)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
@@ -199,6 +200,7 @@ export function BpceSessionPanel({
     syncMutate(undefined, {
       onSuccess: () => {
         notifyConnectedOnSuccess.current = true
+        setNotifyRearmed((count) => count + 1)
       },
       onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
     })

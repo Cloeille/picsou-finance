@@ -1111,6 +1111,43 @@ describe('CaisseEpargneTab', () => {
         const rowsShown = screen.getAllByRole('listitem').filter((li) => /connectionLabel/.test(li.textContent ?? ''))
         expect(rowsShown.filter((li) => li.textContent?.includes('sync.caisseEpargne.errors.sessionExpired'))).toHaveLength(1)
       })
+
+      it('tells the caller the login is done when the new connection synced before the sync request answered', async () => {
+        let rows: unknown[] = [KNOWN]
+        let answerSync: () => void = () => undefined
+        apiGet.mockImplementation(async (url: string) => answer(url, aggregate('SUCCESS'), rows))
+        apiPost.mockImplementation(async (url: string) => {
+          if (url === '/caisse-epargne/auth/initiate') return { data: INITIATED }
+          if (url === '/caisse-epargne/auth/keypad') return { data: KEYPAD_DONE }
+          if (url === '/caisse-epargne/auth/complete') return { data: { connected: true } }
+          await new Promise<void>((resolve) => {
+            answerSync = resolve
+          })
+          return { data: aggregate('SUCCESS') }
+        })
+        const onConnected = vi.fn()
+        renderTab({ onConnected })
+        await screen.findByText(/connectionLabel.*123/)
+        fireEvent.click(screen.getByText('sync.caisseEpargne.addConnection'))
+        await signIn('87654321')
+        await screen.findByTestId('caisse-epargne-keypad-grid')
+        pressKeys(4, 0, 9, 9, 2, 7)
+        fireEvent.click(validateButton())
+        await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+
+        // The list already shows the new connection synced while the request that queued it is pending.
+        rows = [KNOWN, { ...NEW_CONNECTION, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }]
+        await act(async () => {
+          await queryClient.invalidateQueries({ queryKey: ['sync', 'caisse-epargne'] })
+        })
+        await screen.findByText(/connectionLabel.*678/)
+        expect(onConnected).not.toHaveBeenCalled()
+
+        await act(async () => {
+          answerSync()
+        })
+        await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      })
     })
 
     describe('before the connection list is known', () => {
