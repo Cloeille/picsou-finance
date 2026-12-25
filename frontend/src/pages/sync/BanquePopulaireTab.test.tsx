@@ -240,9 +240,12 @@ describe('BanquePopulaireTab', () => {
 
   it('goes from region and identifier to the keypad, Sécur’Pass, then one first sync', async () => {
     let syncStatus = 'IDLE'
-    apiGet.mockImplementation(async () => ({
-      data: syncStatus === 'IDLE' ? DISCONNECTED : { ...DISCONNECTED, isActive: true, syncStatus },
-    }))
+    apiGet.mockImplementation(async (url: string) => {
+      if (url.endsWith('/sessions')) {
+        return { data: syncStatus === 'IDLE' ? [] : [{ ...DISCONNECTED, id: 7, isActive: true, syncStatus }] }
+      }
+      return { data: syncStatus === 'IDLE' ? DISCONNECTED : { ...DISCONNECTED, isActive: true, syncStatus } }
+    })
     apiPost.mockImplementation(async (url: string) => {
       if (url === '/banque-populaire/auth/initiate') return { data: INITIATED }
       if (url === '/banque-populaire/auth/keypad') return { data: KEYPAD_DONE }

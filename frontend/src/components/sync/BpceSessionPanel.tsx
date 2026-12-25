@@ -285,14 +285,15 @@ export function BpceSessionPanel({
   const connectionsError =
     sessionsEnabled && !connectionsRead && sessions.isError ? formatError(sessions.error) : null
 
-  // The aggregate stays FAILED while another connection is failed, so the login this attempt
-  // stored also counts as synced once its own row is.
+  // The aggregate is another connection's state too: it stays FAILED while one is failed and is
+  // SUCCESS when only a sibling synced. Once an attempt has its baseline, only the row it stored
+  // (an id outside the baseline) can tell that its own first sync succeeded.
   const attemptSynced =
-    syncStatus === "SUCCESS"
-    || (knownConnectionIds !== null
-      && (Array.isArray(sessions.data) ? sessions.data : []).some(
-        (row) => row.id != null && !knownConnectionIds.has(row.id) && row.syncStatus === "SUCCESS",
-      ))
+    knownConnectionIds === null
+      ? syncStatus === "SUCCESS"
+      : (Array.isArray(sessions.data) ? sessions.data : []).some(
+          (row) => row.id != null && !knownConnectionIds.has(row.id) && row.syncStatus === "SUCCESS",
+        )
   useEffect(() => {
     if (!attemptSynced || !notifyConnectedOnSuccess.current) return
     notifyConnectedOnSuccess.current = false

@@ -1015,7 +1015,9 @@ describe('CaisseEpargneTab', () => {
         .mockResolvedValueOnce({ data: { ...DISCONNECTED, isActive: true, syncStatus: 'QUEUED' } })
       apiGet
         .mockResolvedValueOnce({ data: DISCONNECTED })
-        .mockImplementation(async () => ({ data: { ...DISCONNECTED, isActive: true, syncStatus } }))
+        .mockImplementation(async (url: string) =>
+          answer(url, { ...DISCONNECTED, isActive: true, syncStatus }, [{ ...NEW_CONNECTION, syncStatus }]),
+        )
       renderTab({ onConnected })
       await toSecurPass()
 
@@ -1244,6 +1246,35 @@ describe('CaisseEpargneTab', () => {
           await queryClient.invalidateQueries()
         })
         expect(onConnected).not.toHaveBeenCalled()
+      })
+
+      it('does not tell the caller the login is done when only another connection is synced after the awaited one vanished', async () => {
+        const onConnected = vi.fn()
+        const { settle } = await addAndAwaitFirstSync(onConnected)
+
+        // Another tab removed the awaited connection: the aggregate is the remaining one's SUCCESS.
+        settle([KNOWN])
+        await act(async () => {
+          await queryClient.invalidateQueries()
+        })
+        await waitFor(() => expect(screen.queryByText(/connectionLabel.*678/)).not.toBeInTheDocument())
+        await act(async () => {
+          await queryClient.invalidateQueries()
+        })
+
+        expect(onConnected).not.toHaveBeenCalled()
+      })
+
+      it('tells the caller once the awaited connection itself synced', async () => {
+        const onConnected = vi.fn()
+        const { settle } = await addAndAwaitFirstSync(onConnected)
+
+        settle([KNOWN, { ...FRESH, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }])
+        await act(async () => {
+          await queryClient.invalidateQueries()
+        })
+
+        await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
       })
 
       it('tells the caller once the awaited connection synced when its removal fails', async () => {
