@@ -20,6 +20,6 @@ pub mod web;
 
 pub use client::{CallError, RawResponse, SidecarClient, SidecarHttp};
 pub use error::{JobError, JobResult, SyncError};
-pub use session::{NewSession, SidecarSession, SidecarSyncStatus};
-pub use template::{SyncJob, SyncStrategy, SyncTemplate};
+pub use session::{NewSession, SessionKey, SidecarSession, SidecarSyncStatus};
+pub use template::{Owner, SyncJob, SyncStrategy, SyncTemplate};
 pub use web::{AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSessionState};
