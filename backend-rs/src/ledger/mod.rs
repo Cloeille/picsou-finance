@@ -5,6 +5,7 @@
 pub mod access;
 pub mod accounts;
 pub mod bank_import;
+pub mod cash_history;
 pub mod categorize;
 pub mod crowdfunding_loans;
 pub mod crowdfunding_schedule;
@@ -24,6 +25,7 @@ pub mod merchants;
 pub mod model;
 pub mod paypal;
 pub mod peer_loans;
+pub mod price_basis;
 pub mod prices;
 pub mod providers;
 pub mod purchase_history;

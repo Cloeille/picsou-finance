@@ -33,6 +33,7 @@ import type {
   DiversificationSlice,
   UnclassifiedLine,
 } from '@/types/api'
+import { shownTicker } from '@/lib/line-code'
 
 // Aggregates of whole holdings: cents would only lengthen every amount on the tab.
 const WHOLE = { maximumFractionDigits: 0 }
@@ -392,7 +393,7 @@ function UnclassifiedList({
               label={
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <Text weight="medium" className="[overflow-wrap:anywhere]">{line.name ?? line.ticker}</Text>
-                  {line.name && <Text type="supporting" color="secondary">{line.ticker}</Text>}
+                  {line.name && shownTicker(line.ticker) && <Text type="supporting" color="secondary">{line.ticker}</Text>}
                 </span>
               }
               description={

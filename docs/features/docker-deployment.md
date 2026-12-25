@@ -4,7 +4,7 @@
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and 14 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the same 14 opt-in sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and 15 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the same 15 opt-in sidecars). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -291,7 +291,7 @@ pinned to a new version, the pull fails on the bank's image: update the Compose 
 
 `docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
-- **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
+- **Chromium profiles (9):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `sg` (Société Générale), `tr` (Trade Republic)
 - **Remote Firefox profiles (2):** `amex`, `revolut`
 - **Camoufox profile (1):** `bnp`
 

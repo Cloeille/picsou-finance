@@ -24,6 +24,7 @@ mod premiere_brique;
 mod removal;
 mod revolut;
 mod revolut_remote;
+mod sg;
 mod sidecar;
 mod sofidy;
 mod trade_republic;

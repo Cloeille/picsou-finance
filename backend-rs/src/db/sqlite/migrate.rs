@@ -70,6 +70,12 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
+const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
+
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
+const V31_SG_SIDECAR_SESSION: &str = include_str!("migrations/V31__sg_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -330,6 +336,27 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V28_POINTS_A_SOURCE_GAVE,
             checksum: sha256_checksum(V28_POINTS_A_SOURCE_GAVE),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "29",
+            description: "account cash history",
+            sql: V29_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "31",
+            description: "sg sidecar session",
+            sql: V31_SG_SIDECAR_SESSION,
+            checksum: sha256_checksum(V31_SG_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -1660,5 +1687,74 @@ mod tests {
         })
         .expect("v23");
         db.verify_schema().expect("schema parity after V23");
+    }
+
+    #[test]
+    fn v31_accepts_sg_and_keeps_existing_rows() {
+        let db = super::super::SqliteDb::open_in_memory().expect("open");
+        let all = migrations();
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> rusqlite::Result<Vec<Stored>> {
+            conn.prepare(
+                "SELECT bank, session_state, encrypted_credentials, region, skipped_accounts, last_successful_sync_at
+                   FROM sidecar_session ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..30])?, 30);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('BRICKS', 1, 'b', '2026-01-03T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('AMEX', 1, 'x', 'c');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('LINXEA', 1, 'l', 'linxea-enc');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state)
+                     VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let sg =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SOCIETE_GENERALE', 1, 'c')";
+            assert!(
+                conn.execute(sg, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 4);
+
+            assert_eq!(migrate_with(conn, &all[..31])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(sg, [])?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v31");
+        db.verify_schema().expect("schema parity after V31");
     }
 }

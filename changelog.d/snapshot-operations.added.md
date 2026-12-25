@@ -1,0 +1,1 @@
+- **A pushed snapshot carries the operations of a cash account (#1264).** With `transactions:write`, each operation is booked once, by its id, and corrected in place when the source sends it again with other figures. A category or a merchant the member set by hand stays.

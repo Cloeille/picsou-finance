@@ -17,6 +17,8 @@ use crate::ledger::{accounts, holdings, providers, purchase_history, snapshots, 
 pub const SECURITY_PROFILE_BATCH: usize = 40;
 /// Max dividend histories refreshed in one weekly pass (one chart call per ticker).
 pub const DIVIDEND_HISTORY_BATCH: usize = 40;
+/// Max tickers whose splits are read in one weekly pass (one chart call per ticker).
+pub const SPLIT_BATCH: usize = 40;
 
 async fn member_ids(state: &AppState) -> sqlx::Result<Vec<i64>> {
     crate::db::query_scalar("SELECT id FROM family_member ORDER BY created_at ASC")
@@ -279,6 +281,13 @@ pub async fn refresh_security_profiles(state: &AppState) -> AppResult<usize> {
     Ok(refreshed)
 }
 
+/// Weekly on Sunday at 04:45: reads the splits of up to 40 traded tickers.
+pub async fn refresh_splits(state: &AppState) -> AppResult<usize> {
+    let read = crate::market::splits::refresh_stale(state, SPLIT_BATCH).await?;
+    tracing::info!("Share splits: read {read} ticker(s)");
+    Ok(read)
+}
+
 /// Weekly on Sunday at 04:15: runs the dividend history refresh pass inside the cancellable
 /// scheduler task so shutdown stops it cleanly without leaking detached tasks.
 pub async fn refresh_dividend_history(state: &AppState) -> AppResult<usize> {
@@ -367,6 +376,7 @@ pub fn run_60s_cleanups(state: &AppState) {
     crate::connectors::revolut::evict_expired_pending_logins(state);
     state.connectors.cmes_logins.evict_expired(now);
     state.connectors.natixis_logins.evict_expired(now);
+    state.connectors.sg_logins.evict_expired(now);
 }
 
 /// Every 300 s: marks Natixis sync jobs stuck in QUEUED/RUNNING past their stale threshold as failed.

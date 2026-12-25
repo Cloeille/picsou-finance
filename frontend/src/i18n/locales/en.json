@@ -1272,6 +1272,7 @@
       "pickAccountFirst": "Pick the funded account first.",
       "noHoldings": "This account holds no positions yet.",
       "amountFor": "Monthly amount on {{ticker}}",
+      "unlistedLine": "Unlisted position",
       "unallocated": "Unallocated",
       "splitEqually": "Split equally",
       "summaryLeft": "{{allocated}} split, {{left}} left.",
@@ -1775,7 +1776,8 @@
       "caisseEpargne": "Current account, Livret A, LDDS, PEL, LEP, PER, life insurance, loans and cards at Caisse d'Epargne",
       "banquePopulaire": "Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposit, cooperative shares, PER, and personal and home loans at Banque Populaire",
       "lbp": "Current account, Livret A and LEP at La Banque Postale",
-      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!"
+      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!",
+      "sg": "Current accounts, Livret A and LDDS at Société Générale"
     },
     "manualSource": "Manual entry",
     "otherWays": "Other ways to add",
@@ -2682,6 +2684,7 @@
       "title": "Crédit Mutuel / CIC Employee Savings",
       "login": "Username",
       "password": "Password",
+      "site": "Savings site",
       "otpCode": "Code received by SMS",
       "otpPrompt": "Enter the confirmation code you received by SMS.",
       "appValidationPrompt": "Open your bank's app and confirm the sign-in (mobile confirmation).",
@@ -3082,7 +3085,48 @@
       "incomplete": "Enter every digit before confirming."
     },
     "fileMissing": "Choose a file first.",
-    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site."
+    "unverifiedConnector": "This connector has not been checked on a real account yet. Compare your balances with the ones on the bank's site.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Client number (8 digits)",
+      "password": "Secret code (6 digits)",
+      "otpCode": "Security code",
+      "otpPrompt": "Approve the sign-in in the SG app.",
+      "appValidationPrompt": "Open the SG app and approve the sign-in.",
+      "appValidationHint": "This page updates on its own once you approve.",
+      "connect": "Connect",
+      "connecting": "Connecting…",
+      "validate": "Submit",
+      "validating": "Submitting…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "Société Générale accounts synced.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Syncs your Société Générale current accounts, Livret A and LDDS (read-only). Your client number and secret code are used once and never stored.",
+      "errors": {
+        "tooManyAttempts": "Too many attempts. Wait before retrying.",
+        "invalidSessionState": "The stored Société Générale session is unusable. Please reconnect.",
+        "invalidCredentials": "Société Générale refused the client number or the code. Check them before trying again.",
+        "keypadChanged": "The keypad changed, please start again. Nothing was sent.",
+        "invalidCode": "Invalid code. Please start over.",
+        "appValidationTimeout": "The sign-in was not approved in time. Please start over.",
+        "appValidationCancelled": "The sign-in was not approved in the SG app.",
+        "actionRequired": "Société Générale asks for an action on its website first.",
+        "mfaTypeUnsupported": "Picsou needs the validation in the SG app, which the bank did not offer.",
+        "authAttemptExpired": "The sign-in attempt expired. Please start over.",
+        "sessionExpired": "The Société Générale session expired. Please reconnect.",
+        "portfolioIncomplete": "Société Générale returned an incomplete portfolio. Your existing data was kept.",
+        "formatChanged": "The Société Générale website changed. Your existing data was kept.",
+        "invalidData": "Société Générale returned inconsistent data. Your existing data was kept.",
+        "serverError": "Could not reach Société Générale. Please try again."
+      },
+      "termsWarning": "Société Générale’s terms of use restrict automated access to online banking. Connecting is your own choice; the bank may block your online access.",
+      "termsConfirm": "I understand these terms and choose to connect my Société Générale account",
+      "termsRequired": "Confirm that you understand the terms before connecting."
+    }
   },
   "settings": {
     "install": {
@@ -4397,6 +4441,43 @@
       "error": "Could not read the repayments.",
       "interestSince": "in interest since {{month}}",
       "partial": "partial: an amount was not given"
+    },
+    "manual": {
+      "add": "Record a loan",
+      "addHint": "Picsou builds the schedule from the terms; each instalment counts as paid on its due date, and you can record an early repayment.",
+      "edit": "Edit the loan",
+      "editHint": "Paid instalments are kept; the ones still owed are rebuilt from the new terms.",
+      "emptyHint": "This platform has no connector: record each loan by hand to follow its schedule and its interest. The account value stays the one you enter.",
+      "fields": {
+        "name": "Project",
+        "ratePercent": "Annual rate (%)",
+        "startOn": "Start date",
+        "repayment": "Repayment",
+        "bonus": "Platform bonus"
+      },
+      "repayment": {
+        "BULLET": "At maturity",
+        "MONTHLY": "Monthly",
+        "MONTHLY_INTEREST": "Monthly interest"
+      },
+      "validation": {
+        "name": "Enter the project name.",
+        "nameTooLong": "At most {{max}} characters.",
+        "invested": "Enter an amount above 0.",
+        "rate": "Enter a rate between 0 and 100.",
+        "startOn": "Enter the start date.",
+        "maturityOn": "Enter the maturity date.",
+        "maturityAfterStart": "The maturity comes after the start.",
+        "bonus": "The bonus cannot be negative."
+      },
+      "accrued": "Accrued interest",
+      "accruedHint": "Since the last instalment that fell due (or the loan’s start), to date. Not counted in the account value.",
+      "markPaid": "Paid early",
+      "markUnpaid": "Undo early payment",
+      "undo": "Undo",
+      "deleteTitle": "Delete this loan?",
+      "deleteConfirm": "“{{name}}” and its schedule will be deleted.",
+      "repaymentHint": "At maturity: everything at the end. Monthly: capital and interest each month. Monthly interest: interest each month, capital at the end."
     }
   },
   "property": {

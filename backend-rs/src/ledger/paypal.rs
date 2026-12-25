@@ -162,7 +162,8 @@ pub async fn leave_all_paypal_copies_out_of_budget(
     leave_paypal_copies_out_of_budget(&mut db.pool_handle(), member_id, from, today, |_| true).await
 }
 
-fn is_paypal_label(description: &str) -> bool {
+/// Whether a bank row carries PayPal's creditor name: only such a row is read by the pass.
+pub fn is_paypal_label(description: &str) -> bool {
     let letters: String = description
         .chars()
         .filter(|c| c.is_alphanumeric())

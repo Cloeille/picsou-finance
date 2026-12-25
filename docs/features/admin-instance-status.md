@@ -28,7 +28,7 @@ pop-up for both.
 }
 ```
 
-**Sidecar check.** The registry (`SIDECARS` in `backend-rs/src/admin/status.rs`) covers the thirteen
+**Sidecar check.** The registry (`SIDECARS` in `backend-rs/src/admin/status.rs`) covers the fourteen
 sidecars that a connector calls. A bank that the app serves itself (BoursoBank, CIC, CMES, DEGIRO,
 Natixis, Sofidy, Linxea) has no entry: there is no container to probe.
 Only sidecars the household uses are probed: one with at least one row in its session table,

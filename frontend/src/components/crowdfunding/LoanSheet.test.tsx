@@ -7,7 +7,12 @@ import { toLocalIsoDate } from '@/lib/utils'
 
 let loan: CrowdfundingLoanDetail | undefined
 
-vi.mock('@/features/accounts/hooks', () => ({ useCrowdfundingLoan: () => ({ data: loan, isError: false }) }))
+const setPaid = vi.fn()
+const mutation = (mutateAsync = vi.fn()) => ({ mutateAsync, isPending: false })
+vi.mock('@/features/accounts/hooks', () => ({
+  useCrowdfundingLoan: () => ({ data: loan, isError: false }),
+  useManualLoanMutations: () => ({ create: mutation(), update: mutation(), remove: mutation(), setPaid: mutation(setPaid) }),
+}))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => true }))
 vi.mock('./RepaymentsChart', () => ({
   RepaymentsChart: ({ bars }: { bars: { capital: number; gain: number }[] }) => (
@@ -258,5 +263,96 @@ describe('LoanSheet', () => {
     expect(screen.getByTestId('capital-chart')).toBeInTheDocument()
     expect(screen.getByText('crowdfunding.sheet.noSchedule')).toBeInTheDocument()
     expect(screen.getAllByText('\u2014').length).toBeGreaterThanOrEqual(1)
+  })
+
+  describe('a loan entered by hand', () => {
+    const MANUAL: CrowdfundingLoanDetail = {
+      id: 30, provider: 'MANUAL', product: 'OPERATION', name: 'Prêt synthétique', ratePercent: 6,
+      collectedOn: '2026-10-15', maturityOn: '2027-01-15', investedEur: 300, capitalRepaidEur: 99.01,
+      remainingEur: 200.99, interestEur: 1.5, bonusEur: 0, penaltyEur: 0, gainEur: 1.5, repaid: false, late: false,
+      lastSyncedAt: '2026-12-15T10:00:00Z', accruedInterestEur: 1.02,
+      instalments: [
+        { number: 1, status: 'PAID', paid: true, overdue: false, dueOn: '2026-11-15', paidOn: '2026-11-15',
+          amountEur: 100.5, capitalEur: 99.01, interestEur: 1.5, extended: false },
+        { number: 2, status: 'SCHEDULED', paid: false, overdue: false, dueOn: '2026-12-15',
+          amountEur: 100.5, capitalEur: 99.5, interestEur: 1, extended: false },
+        { number: 3, status: 'SCHEDULED', paid: false, overdue: false, dueOn: '2027-01-15',
+          amountEur: 100.5, capitalEur: 101.49, interestEur: 0.5, extended: false },
+      ],
+    }
+    beforeEach(() => setPaid.mockReset())
+
+    it('shows the interest accrued to date, apart from the account value, and offers to edit or delete it', () => {
+      loan = MANUAL
+      render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+
+      expect(screen.getByText('crowdfunding.manual.accrued').nextElementSibling).toHaveTextContent(/1\.02/)
+      expect(screen.getByText('crowdfunding.manual.accruedHint')).toBeInTheDocument()
+      // Its own status word reads as ours, never "SCHEDULED".
+      expect(screen.queryByText('SCHEDULED')).not.toBeInTheDocument()
+      expect(screen.getAllByText('crowdfunding.instalment.scheduled')).toHaveLength(2)
+      expect(screen.getByRole('button', { name: 'common.edit' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'common.delete' })).toBeInTheDocument()
+    })
+
+    it('pays early only the first instalment owed, and never unmarks one the platform paid when due', () => {
+      loan = MANUAL
+      render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+
+      // No. 1 fell due on 2026-11-15: paid by the platform, nothing to undo.
+      expect(screen.queryByRole('button', { name: 'crowdfunding.manual.markUnpaid' })).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'crowdfunding.manual.markPaid' })).toHaveLength(1)
+      fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.markPaid' }))
+      // No date sent: the server dates it, by its own clock.
+      expect(setPaid).toHaveBeenCalledWith({ loanId: 30, number: 2, paid: true })
+    })
+
+    it("shows an action's error on its own loan only", async () => {
+      loan = MANUAL
+      setPaid.mockImplementationOnce(() => Promise.reject({ response: { status: 400, data: { detail: 'Refused' } } }))
+      const { rerender } = render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+      fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.markPaid' }))
+      expect(await screen.findByText('Refused')).toBeInTheDocument()
+
+      loan = { ...MANUAL, id: 31 }
+      rerender(<LoanSheet accountId={3} loanId={31} open onClose={vi.fn()} canRecord />)
+      expect(screen.getByRole('button', { name: 'crowdfunding.manual.markPaid' })).toBeInTheDocument()
+      expect(screen.queryByText('Refused')).not.toBeInTheDocument()
+    })
+
+    it('offers no change on a loan entered by hand the member may no longer write', () => {
+      loan = MANUAL
+      render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} />)
+
+      expect(screen.queryByRole('button', { name: 'crowdfunding.manual.markPaid' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
+    })
+
+    it('offers no undo for a payment due tomorrow: the server may already be on that day', () => {
+      loan = { ...MANUAL, instalments: MANUAL.instalments.map(line => line.number === 2 ? { ...line, dueOn: '2026-12-16', paid: true, status: 'PAID', paidOn: '2026-12-15' } : line.number === 1 ? line : line) }
+      render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+
+      expect(screen.queryByRole('button', { name: 'crowdfunding.manual.markUnpaid' })).not.toBeInTheDocument()
+    })
+
+    it('undoes an early payment, the last one paid', () => {
+      loan = { ...MANUAL, instalments: MANUAL.instalments.map(line => line.number === 3 ? { ...line, paid: true, status: 'PAID', paidOn: '2026-12-15' } : { ...line, paid: true, status: 'PAID' }) }
+      render(<LoanSheet accountId={3} loanId={30} open onClose={vi.fn()} canRecord />)
+
+      const undo = screen.getByRole('button', { name: 'crowdfunding.manual.markUnpaid' })
+      // One short word in the narrow row of a phone, the whole sentence in its name.
+      expect(undo).toHaveTextContent(/^crowdfunding\.manual\.undo$/)
+      fireEvent.click(undo)
+      expect(setPaid).toHaveBeenCalledWith({ loanId: 30, number: 3, paid: false })
+    })
+
+    it('leaves an imported loan read-only', () => {
+      loan = DETAIL
+      render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+
+      expect(screen.queryByText('crowdfunding.manual.accrued')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /crowdfunding\.manual\.mark/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
+    })
   })
 })

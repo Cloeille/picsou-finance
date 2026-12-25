@@ -616,10 +616,12 @@ pub fn value_holding(
     };
     // abs(): a short's cost basis is negative, and the percentage keeps the P&L's own sign.
     let pnl_percent = match (pnl_eur, cost_basis_eur) {
-        (Some(pnl), Some(cost)) if !cost.is_zero() => Some(jmul(
-            divide(pnl, cost.abs(), 4, HALF_UP),
-            Decimal::ONE_HUNDRED,
-        )),
+        // A cost next to nothing gives a percentage no Decimal holds: it is left unknown.
+        (Some(pnl), Some(cost)) if !cost.is_zero() => pnl
+            .checked_div(cost.abs())
+            .map(|ratio| set_scale(ratio, 4, HALF_UP))
+            .filter(|ratio| ratio.checked_mul(Decimal::ONE_HUNDRED).is_some())
+            .map(|ratio| jmul(ratio, Decimal::ONE_HUNDRED)),
         _ => None,
     };
 
@@ -1087,7 +1089,9 @@ async fn statement_invested(
     // A day a history rebuild drew after the fact leaves the cash out of its value and its invested
     // amount (IBKR aside), while the balance entered counts it: keeping that amount would claim the
     // cash as a gain.
-    let drawn = |s: &BalanceSnapshot| reconstruct::is_drawn(s, zone);
+    // The past days of a pushed account are written after the fact too, but stated by its source.
+    let pushed = super::providers::is_pushed(account);
+    let drawn = |s: &BalanceSnapshot| !pushed && reconstruct::is_drawn(s, zone);
     let at = rows.partition_point(|s| s.date < date);
     let same_day = rows.get(at).filter(|s| s.date == date);
     let after = rows.get(at + usize::from(same_day.is_some()));

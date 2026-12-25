@@ -240,9 +240,11 @@ string_enum!(RuleSource {
 });
 
 string_enum!(
-    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
+    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK);
+    /// `MANUAL`: recorded by the member in an account no connector imports into.
     LoanProvider {
         PremiereBrique = "PREMIERE_BRIQUE",
+        Manual = "MANUAL",
     }
 );
 
@@ -304,6 +306,8 @@ pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
 pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 /// The externalAccountId prefix the Linxea sync writes.
 pub const LINXEA_EXTERNAL_ID_PREFIX: &str = "linxea_";
+/// The externalAccountId prefix the Société Générale sync writes.
+pub const SG_EXTERNAL_ID_PREFIX: &str = "sg_";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]

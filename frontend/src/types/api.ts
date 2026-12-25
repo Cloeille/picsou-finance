@@ -1648,6 +1648,9 @@ export type CmesErrorCode =
 /** `mfaType` is `APP_PUSH` for a mobile confirmation, `SMS` for a code to type. */
 export type CmesAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
+/** The saver's site a CMES login is for: CIC Épargne Salariale runs the same platform on its own host. */
+export type CmesBank = 'CREDIT_MUTUEL' | 'CIC'
+
 interface CicReconnect {
   /** Credentials from the last login are stored, so a reconnect needs no typing. */
   canReconnect: boolean
@@ -2478,6 +2481,23 @@ export interface CrowdfundingLoan {
   overdueCount?: number
   nextDueOn?: string
   lastSyncedAt: string
+  /**
+   * A loan entered by hand, still running: the interest accrued since its last paid instalment,
+   * up to today. Shown on its page only, never part of the account's value.
+   */
+  accruedInterestEur?: number
+}
+
+/** A loan entered by hand in a crowdfunding account no connector imports into. */
+export interface ManualLoanRequest {
+  name: string
+  investedEur: number
+  ratePercent: number
+  startOn: string
+  maturityOn: string
+  /** At maturity; a monthly instalment of capital and interest; or monthly interest, the capital at maturity. */
+  repayment: 'BULLET' | 'MONTHLY' | 'MONTHLY_INTEREST'
+  bonusEur?: number | null
 }
 
 /** One instalment of a loan's schedule, paid or scheduled. Amounts are gross. */

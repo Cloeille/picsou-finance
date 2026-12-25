@@ -16,6 +16,7 @@ pub const HELLO_BANK: &str = "Hello bank!";
 pub const CIC: &str = "CIC";
 /// Crédit Mutuel accounts the CIC connector imports; Enable Banking names its own the same.
 pub const CREDIT_MUTUEL: &str = "Crédit Mutuel";
+pub const SOCIETE_GENERALE: &str = "Société Générale";
 pub const CAISSE_EPARGNE: &str = "Caisse d'Epargne";
 /// The externalAccountId prefix of Caisse d'Epargne accounts.
 pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
@@ -89,8 +90,12 @@ pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
 pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 
-/// A Natixis, CMES, or Linxea fund code, or a La Première Brique loan: no market quotes it, so
-/// neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
+/// The prefix of a line no market quotes, whatever its source: a position reported with neither
+/// an ISIN nor a ticker is stored under it (the snapshot contract of #1264).
+pub const UNLISTED_LINE_PREFIX: &str = "UNLISTED-";
+
+/// A Natixis, CMES or Linxea fund code, a La Première Brique loan or an unlisted line: no market
+/// quotes it, so neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     [
@@ -98,19 +103,77 @@ pub fn is_fund_code(ticker: &str) -> bool {
         CMES_FUND_CODE_PREFIX,
         LINXEA_FUND_CODE_PREFIX,
         PREMIERE_BRIQUE_LINE_PREFIX,
+        UNLISTED_LINE_PREFIX,
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// Whether a line can have a security profile (sector, country, composition). A La Première
-/// Brique loan has none: the weekly sweep would only spend its batch on them, ahead of the
-/// member's real instruments, since a ticker never fetched goes first.
+/// Whether a provider can be asked for a line's security profile (sector, country, composition).
+/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
+/// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
+/// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
-    !ticker
-        .trim()
-        .to_uppercase()
-        .starts_with(PREMIERE_BRIQUE_LINE_PREFIX)
+    let upper = ticker.trim().to_uppercase();
+    ![PREMIERE_BRIQUE_LINE_PREFIX, UNLISTED_LINE_PREFIX]
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+/// The names built-in code knows accounts by: what the connectors write as `account.provider`,
+/// and the older labels some of them still match (BoursoBank's and Hello bank!'s families,
+/// PayPal). Syncs and the valuation still find accounts by that label (the lists above, the
+/// Trade Republic import), so an account written for another source must never carry one. The
+/// regional Banque Populaire names are covered by their family name in [`is_built_in_name`].
+const BUILT_IN_NAMES: &[&str] = &[
+    BOURSE_DIRECT,
+    AMUNDI,
+    "Amundi",
+    CMES,
+    NATIXIS,
+    BOURSO,
+    FORTUNEO,
+    BNP,
+    BRICKS,
+    HELLO_BANK,
+    CIC,
+    CREDIT_MUTUEL,
+    CAISSE_EPARGNE,
+    BANQUE_POPULAIRE,
+    PREMIERE_BRIQUE,
+    SOCIETE_GENERALE,
+    "American Express",
+    "Amex",
+    "Binance",
+    "Boursorama",
+    "Boursorama Banque",
+    "CORUM",
+    "DEGIRO",
+    "Finary",
+    "Hello bank",
+    "Interactive Brokers",
+    "Kraken",
+    "La Banque Postale",
+    "Linxea",
+    "Louve",
+    "Louve Invest",
+    "Meria",
+    "OKX",
+    "PayPal",
+    "Revolut",
+    "SimpleFIN",
+    "Sofidy",
+    "Trade Republic",
+    "Wise Jars",
+    "Yomoni",
+];
+
+/// Whether `name` is a built-in connector's, whatever its case and outer spaces. A name holding
+/// "Banque Populaire" is one: each regional bank stamps its own ("BRED Banque Populaire").
+pub fn is_built_in_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name.contains(&BANQUE_POPULAIRE.to_lowercase())
+        || BUILT_IN_NAMES.iter().any(|n| n.to_lowercase() == name)
 }
 
 /// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
@@ -123,6 +186,18 @@ pub fn is_provider_valued(account: &Account) -> bool {
             .provider
             .as_deref()
             .is_some_and(|p| PROVIDER_VALUED.contains(&p))
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with (#1264).
+pub const PUSHED_ACCOUNT_PREFIX: &str = "ext_";
+
+/// Whether a source outside Picsou writes this account: its figures and its past are what the
+/// source states, never what Picsou works out from its lines or its operations.
+pub fn is_pushed(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
@@ -244,6 +319,72 @@ mod tests {
         assert!(!has_complete_ledger_id(Some("")));
         // The user-editable provider label is not an id: "Revolut" alone matches nothing.
         assert!(!has_complete_ledger_id(Some("Revolut")));
+    }
+
+    #[test]
+    fn an_unlisted_line_is_never_quoted_and_the_fund_codes_keep_their_rules() {
+        assert!(is_fund_code("UNLISTED-0A1B2C3D4E5F6071"));
+        assert!(is_fund_code("unlisted-0a1b"));
+        assert!(!has_security_profile("UNLISTED-0A1B2C3D4E5F6071"));
+        assert!(!is_fund_code("UNLISTED"));
+        // Natixis and CMES fund codes are still never quoted and still profiled; a La Première
+        // Brique line is neither; a market ticker is both.
+        for (ticker, fund_code, profiled) in [
+            ("NATIXIS-123", true, true),
+            ("CMES-456", true, true),
+            ("LPB-OPERATION-0A1B2C", true, false),
+            ("CW8", false, true),
+        ] {
+            assert_eq!(is_fund_code(ticker), fund_code, "{ticker}");
+            assert_eq!(has_security_profile(ticker), profiled, "{ticker}");
+        }
+    }
+
+    #[test]
+    fn every_sidecar_bank_and_valuation_list_name_is_built_in() {
+        for bank in crate::ledger::sidecar::SidecarBank::ALL {
+            assert!(is_built_in_name(bank.label()), "{}", bank.label());
+        }
+        for name in PROVIDER_VALUED.iter().chain(NEVER_MARKET_PRICED) {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        for exchange in crate::sync::exchanges::model::ExchangeType::ALL {
+            assert!(is_built_in_name(exchange.as_str()), "{exchange:?}");
+        }
+        // The connectors whose constant is public; the others' names are repeated below.
+        for name in [
+            crate::connectors::corum::life::PROVIDER,
+            crate::sync::louve::scpi::PROVIDER,
+            crate::sync::louve::scpi::DISPLAY_NAME,
+            crate::sync::wise::PROVIDER,
+            crate::sync::yomoni::PROVIDER,
+        ] {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        // Trade Republic (CSV import, import window, reconnection) and Revolut (its wallets,
+        // its status) find their accounts by this name alone; BoursoBank and BNP also match
+        // their older labels (their `PROVIDER_FAMILY`), PayPal its own whatever the case, and
+        // each regional Banque Populaire stamps its official name.
+        for name in [
+            "Trade Republic",
+            "Revolut",
+            "DEGIRO",
+            "American Express",
+            "Interactive Brokers",
+            "La Banque Postale",
+            "SimpleFIN",
+            "Boursorama",
+            "Boursorama Banque",
+            "Hello bank",
+            "Hello Bank",
+            "paypal",
+            "Banque Populaire Val de France",
+            "BRED Banque Populaire",
+        ] {
+            assert!(is_built_in_name(name), "{name}");
+        }
+        assert!(is_built_in_name("  fortuneo "));
+        assert!(!is_built_in_name("My Club"));
     }
 
     #[test]

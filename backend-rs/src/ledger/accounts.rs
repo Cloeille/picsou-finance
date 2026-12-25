@@ -158,7 +158,8 @@ pub fn kept_by_hand(account: &Account, provider: &str) -> bool {
     let kept = account.is_kept_by_hand();
     if kept {
         tracing::info!(
-            "{provider} left an account alone: the member keeps it by hand (member={}; account={})",
+            "{} left an account alone: the member keeps it by hand (member={}; account={})",
+            crate::identity::common::log_safe(provider),
             account.member_id,
             account.id
         );
@@ -311,6 +312,72 @@ pub async fn find_first_by_iban_member_and_providers<'e>(
     .bind(member_id)
     .bind(providers)
     .fetch_optional(db)
+    .await
+}
+
+/// Lowest-id non-manual payment (checking) account of the member matching an exact IBAN and
+/// provider family.
+pub async fn find_first_payment_by_iban_member_and_providers<'e>(
+    db: impl DbExec<'e>,
+    iban: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id LIMIT 1",
+        select(
+            "a.iban = $1 AND a.member_id = $2 AND a.provider = ANY($3) \
+             AND a.type = 'CHECKING' AND a.is_manual = false"
+        )
+    ))
+    .bind(iban)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_optional(db)
+    .await
+}
+
+/// Lowest-id non-manual payment (checking) account of the member whose 27-character French IBAN
+/// carries `account_number` at positions 15..=25 (the 11-character account number after bank and
+/// branch codes).
+pub async fn find_first_payment_by_fr_account_number<'e>(
+    db: impl DbExec<'e>,
+    account_number: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id LIMIT 1",
+        select(
+            "a.member_id = $2 AND a.provider = ANY($3) AND a.type = 'CHECKING' \
+             AND a.is_manual = false AND a.iban IS NOT NULL AND length(a.iban) = 27 \
+             AND substr(a.iban, 1, 2) = 'FR' AND substr(a.iban, 15, 11) = $1"
+        )
+    ))
+    .bind(account_number)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_optional(db)
+    .await
+}
+
+/// Whether a soft-deleted payment (checking) account of the member matches the 11-character
+/// account number inside a 27-character French IBAN (positions 15..=25) in the provider family.
+pub async fn exists_soft_deleted_payment_by_fr_account_number<'e>(
+    db: impl DbExec<'e>,
+    account_number: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE member_id = $2 AND provider = ANY($3) \
+         AND type = 'CHECKING' AND iban IS NOT NULL AND length(iban) = 27 \
+         AND substr(iban, 1, 2) = 'FR' AND substr(iban, 15, 11) = $1 AND deleted_at IS NOT NULL)",
+    )
+    .bind(account_number)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_one(db)
     .await
 }
 

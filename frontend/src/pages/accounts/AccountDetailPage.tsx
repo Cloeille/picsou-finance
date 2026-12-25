@@ -109,14 +109,19 @@ export function AccountDetailPage() {
   // Demo mode answers `{}` to an endpoint it does not know.
   const loans = Array.isArray(loansQuery.data) ? loansQuery.data : []
   const showLoans = isCrowdfunding && (loansQuery.isLoading || loans.length > 0)
-  const showGenericHoldings = showHoldings && !showLoans
+  // Loans entered by hand only where no connector imports: the backend refuses them elsewhere.
+  const canRecordLoans = isCrowdfunding && account?.isManual === true && account.isOwner !== false && !account.lastSyncedAt
+    && loansQuery.isSuccess && Array.isArray(loansQuery.data) && loans.every(loan => loan.provider === 'MANUAL')
+  // An account of loans typed by hand keeps its typed lines as positions: "Other lines" sorts an
+  // import's lines against the loans it brought, which a manual account has none of.
+  const showGenericHoldings = showHoldings && (!showLoans || canRecordLoans)
   const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
   const { data: positions } = useAccountPositions(accountId, showGenericHoldings)
   // Lines no running loan stands for still count in the account's value: a subscription still in
   // collection joins the positions, any other line stays under "Other lines", a repaid loan's
   // leftover line (a default whose capital LPB still lists) included.
   const runningLoans = loans.filter(loan => !loan.repaid)
-  const unmatched = showLoans && loans.length > 0 && holdings ? holdings.filter(h => !loanForLine(runningLoans, h)) : []
+  const unmatched = showLoans && !canRecordLoans && loans.length > 0 && holdings ? holdings.filter(h => !loanForLine(runningLoans, h)) : []
   const collecting = unmatched.filter(isCollectingLine)
     .map(h => ({ ticker: h.ticker, name: h.name ?? h.ticker, valueEur: h.currentValueEur ?? 0 }))
   const otherHoldings = unmatched.filter(h => !isCollectingLine(h))
@@ -624,8 +629,8 @@ export function AccountDetailPage() {
           another account. This route keeps the same component across a change of :id, so without
           the key a sort chosen on one portfolio would silently carry over to the next. The prefix
           keeps it distinct from the realized P&L section's key: both are siblings here. */}
-      {showLoans && (loans.length > 0 ? (
-        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
+      {(showLoans || canRecordLoans) && (loans.length > 0 || canRecordLoans ? (
+        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} canRecord={canRecordLoans} platform={account?.provider} />
       ) : (
         <Card padding={5}>
           <Skeleton height={128} />

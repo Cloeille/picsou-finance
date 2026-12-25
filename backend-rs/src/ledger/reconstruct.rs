@@ -13,9 +13,11 @@ use http::StatusCode;
 use rust_decimal::Decimal;
 use unicode_normalization::UnicodeNormalization;
 
+use super::cash_history::{self, CashByDay};
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
 use super::model::{Account, AccountHolding, AccountType, Transaction, TransactionType};
+use super::price_basis::{self, Basis};
 use super::prices::{PriceNeeds, PriceRead};
 use super::snapshots::{self, NewSnapshot};
 use super::transactions;
@@ -164,6 +166,130 @@ pub enum Redrawn {
     },
 }
 
+/// Draws the past days of a securities account whose cash is known (`cash`: before this read,
+/// after), from one replay: the holes are filled, and the days a reconstruction drew are brought to
+/// the cash now known.
+///
+/// - The day's cash was not known: its securities are right as they were drawn, so it moves by the
+///   cash, on value and basis alike. No price is needed. Except when a trade up to that day was
+///   stored after it was drawn (its shares are not in the row), or when no day written with it
+///   whose cash was not known either shows a gain or a loss: it may be another import's total,
+///   cash included (Finary).
+/// - The day's cash was known and changed: a movement was posted late, moved or withdrawn, and
+///   shares may have moved with it.
+///
+/// In both exceptions the day takes the replay's figures. It keeps its own if the replay has none,
+/// or if shares it held have left since without a trade and the replay values it otherwise.
+///
+/// No row is removed; a day before the first trade, a point a sync wrote on its own day and a MANUAL
+/// row are not touched. Returns how many days were written, and the days kept: their figure still
+/// counts the cash known before, which the caller stores for them ([`cash_history::keeping`]) so
+/// that the next sync sees the difference again.
+#[allow(clippy::too_many_arguments)]
+async fn draw_with_cash(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    prices: &dyn PriceRead,
+    ledger: &[Transaction],
+    as_of: NaiveDate,
+    now: DateTime<Utc>,
+    zone: Tz,
+    (before, after): (&CashByDay, &CashByDay),
+) -> AppResult<(usize, Vec<NaiveDate>)> {
+    let trades: Vec<&Transaction> = ledger
+        .iter()
+        .filter(|tx| {
+            matches!(
+                tx.tx_type,
+                Some(TransactionType::Buy | TransactionType::Sell)
+            )
+        })
+        .collect();
+    let Some(from) = trades.iter().map(|tx| tx.date).min() else {
+        return Ok((0, Vec::new()));
+    };
+    let replay = securities(
+        conn, account, prices, ledger, as_of, zone, after, true, false,
+    )
+    .await?;
+    let replayed: HashMap<NaiveDate, &NewSnapshot> =
+        replay.days.iter().map(|day| (day.date, day)).collect();
+    let stored =
+        snapshots::find_by_account_between(&mut *conn, account.id, from, as_of - Days::new(1))
+            .await?;
+    let known = |cash: &CashByDay, day: NaiveDate| cash.range(..=day).next().is_some();
+    // Another import's totals (Finary) count the cash already. It writes them all at once, each with
+    // its value for basis: days written together with one that shows a gain or a loss are ours. One
+    // whose cash was known proves nothing: a total drawn again shows a gain too.
+    let ours: HashSet<DateTime<Utc>> = stored
+        .iter()
+        .filter(|row| is_drawn(row, zone) && !known(before, row.date))
+        .filter(|row| row.balance != row.invested_amount)
+        .map(|row| row.created_at)
+        .collect();
+    let (mut corrected, mut kept) = (0, Vec::new());
+    for row in stored
+        .iter()
+        .filter(|row| is_drawn(row, zone) && known(after, row.date))
+    {
+        let (was, is) = (
+            cash_history::on(before, row.date),
+            cash_history::on(after, row.date),
+        );
+        let was_known = known(before, row.date);
+        let late_trade = || {
+            trades
+                .iter()
+                .any(|tx| tx.date <= row.date && tx.created_at > row.created_at)
+        };
+        if was_known && was == is {
+            continue;
+        }
+        let maybe_a_total = !ours.contains(&row.created_at);
+        let figures = if was_known || late_trade() || maybe_a_total {
+            // Shares gone since without a trade are taken off every past day: a replay that then
+            // values the day's securities otherwise than they were drawn may be the wrong one,
+            // unless only the basis of a price tells them apart.
+            replayed
+                .get(&row.date)
+                .filter(|day| {
+                    let drawn = row.balance - was;
+                    !replay.trimmed.contains(&row.date)
+                        || day.balance - is == drawn
+                        || replay.before_basis.get(&row.date) == Some(&drawn)
+                })
+                .map(|day| (day.balance, day.invested_amount))
+        } else {
+            Some((row.balance + is, row.invested_amount + is))
+        };
+        let Some((balance, invested)) = figures else {
+            kept.push(row.date);
+            continue;
+        };
+        if (balance, invested) != (row.balance, row.invested_amount) {
+            snapshots::update_amounts(&mut *conn, row.id, balance, invested).await?;
+            corrected += 1;
+        }
+    }
+    if !kept.is_empty() {
+        tracing::warn!(
+            "{} past day(s) of account {} could not be drawn again with the cash now known, and keep \
+             their balance until they can be",
+            kept.len(),
+            account.id
+        );
+    }
+    let taken: HashSet<NaiveDate> = stored.iter().map(|row| row.date).collect();
+    let holes: Vec<NewSnapshot> = replay
+        .days
+        .iter()
+        .filter(|day| !taken.contains(&day.date))
+        .cloned()
+        .collect();
+    let filled = persist(conn, account, &holes, now).await?;
+    Ok((corrected + filled, kept))
+}
+
 /// Whether a reconstruction drew a day of the account before `as_of`: a row
 /// [`persist_replacing`] would redraw.
 pub async fn has_drawn_days(
@@ -272,7 +398,10 @@ pub async fn rebuild_securities_history(
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| {
-        !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+        !a.is_manual
+            && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+            // The trades of a pushed snapshot may start halfway: no past day is drawn from them.
+            && !super::providers::is_pushed(a)
     }) {
         let mut savepoint = tx.begin().await?;
         let outcome: AppResult<usize> = async {
@@ -301,11 +430,10 @@ pub async fn rebuild_securities_history(
             else {
                 return Ok(0);
             };
-            // An IBKR account's cash counts in its past days too (#1090), or the rebuild would
-            // drop it from every day it redraws; empty for any other account.
+            // The known cash counts in the past days too (#1090), or the rebuild would drop it
+            // from every day it redraws; empty for an account whose provider gives none.
             let cash_by_day =
-                crate::sync::ibkr::connection::cash_history(&mut savepoint.as_handle(), account.id)
-                    .await?;
+                cash_history::of_account(&mut savepoint.as_handle(), account.id).await?;
             let replay = securities(
                 &mut savepoint.as_handle(),
                 account,
@@ -383,8 +511,11 @@ pub(crate) fn is_reconstructable_type(account_type: AccountType) -> bool {
         || (account_type.is_ledger() && !account_type.is_liability())
 }
 
+/// Never a pushed account: its past is what its source states.
 fn is_reconstructable_account(account: &Account) -> bool {
-    !account.is_manual && is_reconstructable_type(account.account_type)
+    !account.is_manual
+        && !super::providers::is_pushed(account)
+        && is_reconstructable_type(account.account_type)
 }
 
 /// Rebuilds the history holes of the given synced (non-manual) accounts of `member_id` (ids of
@@ -398,10 +529,24 @@ pub async fn reconstruct_accounts(
     member_id: i64,
     account_ids: &[i64],
 ) -> AppResult<usize> {
+    reconstruct_accounts_with_cash(state, member_id, account_ids, &HashMap::new()).await
+}
+
+/// [`reconstruct_accounts`] for a provider that gives the cash of a securities account day by day.
+/// `read` holds what this sync read for each account; `None` means its cash was asked and not
+/// read. The cash is stored in the account's savepoint, with the days drawn from it: those already
+/// drawn are corrected ([`draw_with_cash`]) and the holes are filled. An account whose cash is
+/// known but was not read this time is left alone: its holes would be drawn with an outdated cash.
+pub async fn reconstruct_accounts_with_cash(
+    state: &AppState,
+    member_id: i64,
+    account_ids: &[i64],
+    read: &HashMap<i64, Option<CashByDay>>,
+) -> AppResult<usize> {
     if account_ids.is_empty() {
         return Ok(0);
     }
-    sweep(state, member_id, Some(account_ids)).await
+    sweep(state, member_id, Some(account_ids), read).await
 }
 
 /// Whether the once-per-cycle member sweep covers this account — an affirmative allow-list,
@@ -438,7 +583,7 @@ fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
 /// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
 /// created. Which accounts are eligible is decided by [`kept_by_member_sweep`].
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
-    sweep(state, member_id, None).await
+    sweep(state, member_id, None, &HashMap::new()).await
 }
 
 /// Rebuilds the history holes of the accounts one bank's job wrote for `member_id`, after that
@@ -466,7 +611,12 @@ pub async fn reconstruct_provider_accounts(
     reconstruct_accounts(state, member_id, &ids).await
 }
 
-async fn sweep(state: &AppState, member_id: i64, account_ids: Option<&[i64]>) -> AppResult<usize> {
+async fn sweep(
+    state: &AppState,
+    member_id: i64,
+    account_ids: Option<&[i64]>,
+    read: &HashMap<i64, Option<CashByDay>>,
+) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
     let zone = state.clock.zone();
@@ -512,7 +662,22 @@ async fn sweep(state: &AppState, member_id: i64, account_ids: Option<&[i64]>) ->
     for row in transactions::find_synced_by_accounts(&mut tx.as_handle(), &eligible_ids).await? {
         ledgers.entry(row.account_id).or_default().push(row);
     }
+    let known_cash = cash_history::of_accounts(&mut tx.as_handle(), &eligible_ids).await?;
+    let no_cash = CashByDay::new();
     for account in eligible {
+        let stored_cash = known_cash.get(&account.id).unwrap_or(&no_cash);
+        let read_cash = match read.get(&account.id) {
+            Some(None) if !stored_cash.is_empty() => {
+                tracing::info!(
+                    "The cash of account {} was not read by this sync; its missing days are drawn \
+                     once it is",
+                    account.id
+                );
+                continue;
+            }
+            Some(Some(read)) => read,
+            _ => &no_cash,
+        };
         // A nested savepoint per account: a failed account rolls back alone, the others keep
         // their results.
         let mut savepoint = tx.begin().await?;
@@ -522,17 +687,41 @@ async fn sweep(state: &AppState, member_id: i64, account_ids: Option<&[i64]>) ->
             let Some(anchor) = anchors.get(&account.id) else {
                 return Ok(None);
             };
-            let no_cash = BTreeMap::new();
+            let cash = cash_history::merged(stored_cash, read_cash);
+            let ledger = ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]);
+            if !cash.is_empty()
+                && matches!(
+                    account.account_type,
+                    AccountType::Pea | AccountType::CompteTitres
+                )
+            {
+                let (written, kept) = draw_with_cash(
+                    &mut savepoint.as_handle(),
+                    account,
+                    &prices,
+                    ledger,
+                    anchor.date,
+                    now,
+                    zone,
+                    (stored_cash, &cash),
+                )
+                .await?;
+                let counted = cash_history::keeping(&cash, stored_cash, &kept);
+                if counted != *stored_cash {
+                    cash_history::store(&mut savepoint.as_handle(), account.id, &counted).await?;
+                }
+                return Ok(Some(written));
+            }
             reconstruct_with_ledger(
                 &mut savepoint.as_handle(),
                 account,
                 &prices,
-                ledgers.get(&account.id).map(Vec::as_slice).unwrap_or(&[]),
+                ledger,
                 anchor.balance,
                 anchor.date,
                 now,
                 zone,
-                &no_cash,
+                &cash,
             )
             .await
             .map(Some)
@@ -818,7 +1007,8 @@ struct Position {
 /// What the replay cannot price is added at today's figure, so the history meets today's live
 /// point instead of stepping up to it: a line held today that has no price at all (an unlisted
 /// share, a loyalty-bonus line under its own ISIN) at the value the provider reports, from the
-/// first day the ledger mentions it. The cash pocket stays out (see [`fixed_lines`]).
+/// first day the ledger mentions it. The cash counts from the first day `cash_by_day` knows it,
+/// never today's figure carried back.
 ///
 /// A conversion the provider reports as untyped movements (the whole position out under one
 /// ticker, a new line in under another, the same day) is replayed as a sale of the old line and,
@@ -979,7 +1169,13 @@ async fn securities(
     } else {
         existing_dates(conn, account.id, first_day, last_day).await?
     };
-    let excess = unrecorded_exits(&holdings, &anchor_trades);
+    // An account whose cash is known has read its positions in full: none means none, or the shares
+    // it no longer holds would count along with what they were paid.
+    let excess = if holdings.is_empty() && cash_by_day.is_empty() {
+        HashMap::new()
+    } else {
+        unrecorded_exits(&holdings, &anchor_trades)
+    };
     // A line the trades never move would otherwise be in neither `held` nor the fixed lines.
     let following = if current {
         followed_lines(
@@ -994,6 +1190,62 @@ async fn securities(
         Vec::new()
     };
 
+    // The source adjusts its past prices for splits and rights issues it does not all list. The
+    // prices a line was traded at say on which basis the stored ones are: a closed holding is
+    // valued on the basis of its own trades, and left out when they contradict each other. The
+    // shares of before a split replayed under their ticker are another holding than those of
+    // after.
+    let breaks: BTreeSet<(String, NaiveDate)> = converted
+        .iter()
+        .filter(|tx| is_same_line_split(tx))
+        .filter_map(|tx| Some((tx.ticker.clone()?, tx.date)))
+        .collect();
+    let mut contradicted: HashSet<(String, NaiveDate)> = HashSet::new();
+    let mut contradicted_by_followed: HashSet<(String, NaiveDate)> = HashSet::new();
+    let mut misled: HashMap<String, Vec<(NaiveDate, NaiveDate)>> = HashMap::new();
+    let mut as_stored: HashMap<(String, NaiveDate), Decimal> = HashMap::new();
+    for period in price_basis::of_closed_holdings(&trades, &prices_map, &breaks) {
+        // Without any price of its own, a line is contradicted by the instrument it follows: it is
+        // one without a price, and the member may have it follow another.
+        let borrowed =
+            period.basis == Basis::Unknown && !rows.iter().any(|p| p.ticker == period.ticker);
+        if borrowed {
+            misled
+                .entry(period.ticker.to_uppercase())
+                .or_default()
+                .push((period.from, period.until - Days::new(1)));
+        }
+        let mut day = period.from;
+        while day < period.until {
+            let key = (period.ticker.clone(), day);
+            match period.basis {
+                Basis::Ratio(ratio) => {
+                    if let Some(price) = prices_map.get_mut(&key) {
+                        as_stored.insert(key, *price);
+                        *price = price.checked_div(ratio).unwrap_or(*price);
+                    }
+                }
+                Basis::Unknown => {
+                    prices_map.remove(&key);
+                    if borrowed {
+                        contradicted_by_followed.insert(key);
+                    } else {
+                        contradicted.insert(key);
+                    }
+                }
+            }
+            day = day + Days::new(1);
+        }
+        note_basis(account, &period, borrowed, replace);
+    }
+
+    let unseen = may_hold_unseen_shares(&holdings, ledger);
+    let mut unproven = HashSet::new();
+    let mut trimmed = HashSet::new();
+    let mut withheld = HashSet::new();
+    let mut misled_days = HashSet::new();
+    let mut before_basis = HashMap::new();
+
     let mut created = Vec::new();
     let mut unpriced = BTreeMap::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -1003,6 +1255,23 @@ async fn securities(
         while next < trades.len() && trades[next].date <= day {
             apply(&mut held, trades[next], prices).await?;
             next += 1;
+        }
+        // A line whose shares are all taken off needs no price: it leaves no day out.
+        let counts_one_of = |lines: &HashSet<(String, NaiveDate)>| {
+            held.iter().any(|(ticker, position)| {
+                lines.contains(&(ticker.clone(), day))
+                    && position.quantity
+                        > excess
+                            .get(&ticker.to_uppercase())
+                            .copied()
+                            .unwrap_or_default()
+            })
+        };
+        if counts_one_of(&contradicted) {
+            withheld.insert(day);
+        }
+        if counts_one_of(&contradicted_by_followed) {
+            misled_days.insert(day);
         }
         if let Some(followed_today) = followed_on(&following, day, &prices_map)? {
             let (fixed_value, fixed_basis) = fixed_on(&fixed, day, &held, &excess, &traded)?;
@@ -1014,22 +1283,55 @@ async fn securities(
                     .checked_add(followed_today.1)
                     .ok_or_else(overflow)?,
             );
-            if let Some((value, invested)) =
+            if held.iter().any(|(ticker, position)| {
+                !position.quantity.is_zero() && excess.contains_key(&ticker.to_uppercase())
+            }) {
+                trimmed.insert(day);
+            }
+            if let Some((value, invested, holds)) =
                 value_on(day, &held, &excess, &fixed_tickers, extra, &prices_map)?
             {
+                // Everything sold: the day is worth its cash, down to none, when that is known
+                // and no share the replay cannot see was held.
+                let cash_known = cash_by_day.range(..=day).next_back().is_some();
+                if value.is_zero() && (holds || unseen || !cash_known) {
+                    if cash_known {
+                        unproven.insert(day);
+                    }
+                    day = day + Days::new(1);
+                    continue;
+                }
+                if trimmed.contains(&day) {
+                    let of_day = |ticker: &String| {
+                        let key = (ticker.clone(), day);
+                        let price = *as_stored.get(&key).or_else(|| prices_map.get(&key))?;
+                        Some((key, price))
+                    };
+                    let stored_prices = held.keys().filter_map(of_day).collect();
+                    if let Some((drawn, _, _)) =
+                        value_on(day, &held, &excess, &fixed_tickers, extra, &stored_prices)?
+                        && drawn != value
+                    {
+                        before_basis.insert(day, drawn);
+                    }
+                }
                 // The cash counts on both sides, as in today's valuation: held, not a gain.
-                let cash = cash_by_day
-                    .range(..=day)
-                    .next_back()
-                    .map_or(Decimal::ZERO, |(_, cash)| *cash);
+                let cash = cash_history::on(cash_by_day, day);
                 let value = value.checked_add(cash).ok_or_else(overflow)?;
                 let invested = invested.checked_add(cash).ok_or_else(overflow)?;
                 add_if_absent(&mut created, account, day, value, invested, &mut existing);
             }
         }
         if gaps {
-            let missing =
-                gaps::unpriced_on(day, &held, &excess, &fixed_tickers, &following, &prices_map);
+            let missing = gaps::unpriced_on(
+                day,
+                &held,
+                &excess,
+                &fixed_tickers,
+                &following,
+                &prices_map,
+                &contradicted,
+            );
             if !missing.is_empty() {
                 unpriced.insert(day, missing);
             }
@@ -1040,7 +1342,48 @@ async fn securities(
         from: Some(first_day),
         days: created,
         unpriced,
+        unproven,
+        trimmed,
+        withheld,
+        misled,
+        misled_days,
+        before_basis,
     })
+}
+
+/// One line per holding valued on another basis than its stored prices, or left out: at info
+/// level for a rebuild, which rewrites days, at debug level for the replay after each sync.
+fn note_basis(account: &Account, period: &price_basis::Period, borrowed: bool, rebuild: bool) {
+    let line = if super::instrument::is_isin(&period.ticker) {
+        "an ISIN line"
+    } else {
+        period.ticker.as_str()
+    };
+    let last = period.until - Days::new(1);
+    let message = match period.basis {
+        Basis::Ratio(ratio) => format!(
+            "{line} from {} to {last} is valued at its stored prices divided by {}: what its \
+             orders were paid at (account={})",
+            period.from,
+            ratio.round_sf(3).unwrap_or(ratio).normalize(),
+            account.id
+        ),
+        Basis::Unknown => format!(
+            "{line} from {} to {last} is not drawn: its orders contradict {} (account={})",
+            period.from,
+            if borrowed {
+                "the prices of the instrument it follows"
+            } else {
+                "its stored prices"
+            },
+            account.id
+        ),
+    };
+    if rebuild {
+        tracing::info!("{message}");
+    } else {
+        tracing::debug!("{message}");
+    }
 }
 
 /// What one securities replay drew. `from` is the first day it walked, `None` when it could not
@@ -1051,6 +1394,25 @@ struct Replay {
     days: Vec<NewSnapshot>,
     /// With `gaps` only: the held lines without a price on each day, stored or not (#1513).
     unpriced: BTreeMap<NaiveDate, Vec<String>>,
+    /// Days whose cash is known but not proven to be all there was: no share is counted, and
+    /// one may have been held. One drawn while it was keeps
+    /// its row: no price is missing there.
+    unproven: HashSet<NaiveDate>,
+    /// Days a held line counts fewer shares than its trades, because they are gone today (a reverse
+    /// split, a redemption): right after it, too low before.
+    trimmed: HashSet<NaiveDate>,
+    /// The days left out because the orders of a line contradict its stored prices: what was
+    /// drawn on them before stays, and no price is missing there. Not those of a line contradicted
+    /// by the instrument it follows, without any price of its own: that one has no price.
+    withheld: HashSet<NaiveDate>,
+    /// The first and last days of those holdings, by upper-cased line.
+    misled: HashMap<String, Vec<(NaiveDate, NaiveDate)>>,
+    /// Their days on which the line counts: what was drawn on them before stays too.
+    misled_days: HashSet<NaiveDate>,
+    /// The securities of a `trimmed` day at the stored prices, when a holding is valued on another
+    /// basis: what a reconstruction that did not know the basis drew. A row drawn on a basis another
+    /// order has moved since, or before a second holding had one, matches neither.
+    before_basis: HashMap<NaiveDate, Decimal>,
 }
 
 /// A held line the trades never move (a loyalty bonus attributed, shares transferred in) that has
@@ -1152,22 +1514,17 @@ fn followed_on(
 /// Shares per ticker that replaying every trade leaves beyond what the account holds today.
 ///
 /// A broker reports a reverse split or a conversion as two movements that are neither a purchase
-/// nor a sale (the old shares out, fewer new ones in), so the replay never sees the old shares
-/// leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
-/// position worth a few hundred euros is drawn as millions. Only an account that reports holdings is anchored; without any, there is nothing to
-/// compare with and the replay stands as it is. A line held beyond the replay (shares transferred
+/// nor a sale (the old shares out, fewer new ones in). Those [`conversions`] cannot read (a label
+/// it does not know, a count that is not the position) are not replayed, so the replay never sees
+/// the old shares leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
+/// position worth a few hundred euros is drawn as millions. Only an account that reports holdings, or whose cash is known, is anchored; for
+/// another there is nothing to compare with and the replay stands as it is. A line held beyond the replay (shares transferred
 /// in) is left alone: its date is unknown and adding it would invent value.
 fn unrecorded_exits(
     holdings: &[AccountHolding],
     trades: &[&Transaction],
 ) -> HashMap<String, Decimal> {
-    if holdings.is_empty() {
-        return HashMap::new();
-    }
-    let mut held_today: HashMap<String, Decimal> = HashMap::new();
-    for holding in holdings {
-        *held_today.entry(holding.ticker.to_uppercase()).or_default() += holding.quantity;
-    }
+    let held_today = held_today(holdings);
     let mut replayed: HashMap<String, Decimal> = HashMap::new();
     for tx in trades {
         let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) else {
@@ -1190,6 +1547,45 @@ fn unrecorded_exits(
         .collect()
 }
 
+/// Whether the account may have held shares the replay does not see, so that a day it holds nothing
+/// is not proven to be all cash: a line held today beyond what its trades bought, or sold before
+/// they bought it (shares transferred in, a short sale), a trade skipped for want of an instrument
+/// or a quantity, a movement of shares that is no trade (a transfer, an exchange).
+fn may_hold_unseen_shares(holdings: &[AccountHolding], ledger: &[Transaction]) -> bool {
+    let mut rows: Vec<&Transaction> = ledger.iter().collect();
+    // A purchase first on its day: selling the same day what was just bought is no shortfall.
+    rows.sort_by_key(|tx| (tx.date, tx.tx_type != Some(TransactionType::Buy)));
+    let mut replayed: HashMap<String, Decimal> = HashMap::new();
+    for tx in rows {
+        let quantity = tx.quantity.unwrap_or_default().abs();
+        match (tx.tx_type, tx.ticker.as_deref()) {
+            (Some(TransactionType::Buy | TransactionType::Sell), Some(ticker))
+                if !quantity.is_zero() =>
+            {
+                let held = replayed.entry(ticker.to_uppercase()).or_default();
+                *held += signed(tx.tx_type, quantity);
+                if *held < Decimal::ZERO {
+                    return true;
+                }
+            }
+            (Some(TransactionType::Buy | TransactionType::Sell), _) => return true,
+            (None, _) if !quantity.is_zero() => return true,
+            _ => {}
+        }
+    }
+    held_today(holdings)
+        .into_iter()
+        .any(|(ticker, quantity)| quantity > replayed.get(&ticker).copied().unwrap_or_default())
+}
+
+fn held_today(holdings: &[AccountHolding]) -> HashMap<String, Decimal> {
+    let mut held: HashMap<String, Decimal> = HashMap::new();
+    for holding in holdings {
+        *held.entry(holding.ticker.to_uppercase()).or_default() += holding.quantity;
+    }
+    held
+}
+
 /// A held line the replay cannot draw from prices, at today's figure.
 #[derive(Debug, Clone)]
 struct FixedLine {
@@ -1210,8 +1606,8 @@ struct FixedLine {
 /// value minus P&L, else the average buy-in, else the value, so no gain is invented). A line the
 /// trades never move counts whole from the first ledger row naming it (the replay's first day
 /// when none does). A line that has prices but no trades (shares transferred in) is left out, as
-/// the replay always did. The cash pocket is left out: the ledger records no deposit, so its
-/// past balance is unknown, and counting today's on past days would double recent sale proceeds.
+/// the replay always did. The cash is no fixed line: counting today's on past days would double
+/// recent sale proceeds. The replay adds each day's own when it is known (`cash_history`).
 fn fixed_lines(
     holdings: &[AccountHolding],
     ledger: &[Transaction],
@@ -1465,10 +1861,15 @@ fn priced_throughout(
 /// only the unambiguous shape is read: one movement whose quantity (signed negative exits take
 /// precedence when present; otherwise positive unsigned quantities) is exactly the position held
 /// in that ticker on that day (the whole line out), and at least one movement with a positive
-/// quantity under another ticker (the new line in). A movement under the same ticker (a reverse
-/// split: old count out, new count in) is not a conversion and is left as it was, and so is an
-/// "out" that does not match the position (a restructuring the ledger only partly shows) or a
-/// group where two lines go out whole.
+/// quantity under another ticker (the new line in). An "out" that does not match the position (a
+/// restructuring the ledger only partly shows) or a group where two lines go out whole is left
+/// as it was.
+///
+/// A group of two movements under one ticker, one of them the position held that day and the
+/// other another count, is a split or a reverse split ([`same_line_split`]): the line takes its
+/// new count on that day and keeps what was paid for it. Without it the replay would keep the
+/// old shares, and the holdings anchor would take them off every day of the line's history, the
+/// holdings sold long before included. The same count twice (a change of form) is left as it was.
 ///
 /// A new line is bought only when its prices cover the days it is actually valued in the replay,
 /// without a longer gap than [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every
@@ -1503,7 +1904,8 @@ fn conversions(
         events.sort_by_key(|tx| tx.date);
         let newly_unpriced: Vec<i64> = synthetic
             .iter()
-            .filter(|tx| tx.tx_type == Some(TransactionType::Buy))
+            // A split brings in no new line: the one it restates was held already.
+            .filter(|tx| tx.tx_type == Some(TransactionType::Buy) && !is_same_line_split(tx))
             .filter(|purchase| {
                 let Some(ticker) = purchase.ticker.as_deref() else {
                     return false;
@@ -1544,6 +1946,21 @@ fn conversion_schedule(
                 *position.entry(ticker).or_default() += signed(tx.tx_type, quantity);
             }
             next += 1;
+        }
+        if let Some((entry, ticker, shares)) = same_line_split(movements, &position, &unbought) {
+            let before = position.insert(ticker, shares).unwrap_or_default();
+            let mut restated = entry.clone();
+            restated.tx_type = Some(if shares > before {
+                TransactionType::Buy
+            } else {
+                TransactionType::Sell
+            });
+            restated.kind = Some(SAME_LINE_SPLIT.to_owned());
+            restated.quantity = Some((shares - before).abs());
+            restated.price_per_unit = None;
+            restated.fees = None;
+            synthetic.push(restated);
+            continue;
         }
         let held = |tx: &Transaction| {
             let ticker = tx.ticker.as_deref().unwrap_or_default();
@@ -1608,6 +2025,42 @@ fn conversion_schedule(
         }
     }
     synthetic
+}
+
+/// The `kind` of the synthetic trade that brings a line to its count of shares after a split
+/// reported under its own ticker: it moves shares and no cost.
+const SAME_LINE_SPLIT: &str = "split:same-line";
+
+/// Whether `tx` restates the shares of a line after a split: what was paid for them stays whole.
+fn is_same_line_split(tx: &Transaction) -> bool {
+    tx.kind.as_deref() == Some(SAME_LINE_SPLIT)
+}
+
+/// The split a group shows under one ticker: its two movements, one the whole position held that
+/// day (the old shares out, negative when the provider signs them), the other the new count in.
+/// Returns the movement in, its ticker and its count. None when neither movement is the position
+/// (a restructuring the ledger only partly shows), when both are (the same movement written
+/// twice, as for a change of form or a transfer), or when part of the position is not held by the
+/// replay.
+fn same_line_split<'a>(
+    movements: &[&'a Transaction],
+    position: &HashMap<&str, Decimal>,
+    unbought: &HashMap<&str, Decimal>,
+) -> Option<(&'a Transaction, &'a str, Decimal)> {
+    let [a, b] = movements else {
+        return None;
+    };
+    let ticker = a.ticker.as_deref().filter(|_| a.ticker == b.ticker)?;
+    let held = position.get(ticker).copied().unwrap_or_default();
+    if held <= Decimal::ZERO || unbought.contains_key(ticker) {
+        return None;
+    }
+    let (entry, shares) = match (a.quantity?, b.quantity?) {
+        (out, shares) if out.abs() == held && shares.abs() != held => (*b, shares),
+        (shares, out) if out.abs() == held && shares.abs() != held => (*a, shares),
+        _ => return None,
+    };
+    (shares > Decimal::ZERO).then_some((entry, ticker, shares))
 }
 
 /// A trade's quantity as it moves the position: in for a purchase, out for anything else.
@@ -1704,7 +2157,15 @@ async fn apply(
         cost_basis: Some(Decimal::ZERO),
     });
     let quantity = quantity.abs();
-    let next = if tx.tx_type == Some(TransactionType::Buy) {
+    let next = if is_same_line_split(tx) {
+        Position {
+            quantity: current
+                .quantity
+                .checked_add(signed(tx.tx_type, quantity))
+                .ok_or_else(overflow)?,
+            cost_basis: current.cost_basis,
+        }
+    } else if tx.tx_type == Some(TransactionType::Buy) {
         let cost = match tx.price_per_unit {
             Some(price) => {
                 let cost = quantity.checked_mul(price).ok_or_else(overflow)?;
@@ -1764,7 +2225,9 @@ fn basis_after_sale(current: &Position, remaining: Decimal) -> AppResult<Option<
 }
 
 /// Values the day and the basis of the very same lines; an unknown basis falls back to the value,
-/// so the day claims no gain rather than a wrong one.
+/// so the day claims no gain rather than a wrong one. The flag tells whether any share was held: a
+/// zero value with one means the only shares held are left out of it (they left through a movement
+/// the replay cannot date). None when a held line has no price that day.
 fn value_on(
     date: NaiveDate,
     held: &BTreeMap<String, Position>,
@@ -1772,14 +2235,16 @@ fn value_on(
     fixed_tickers: &HashSet<String>,
     (fixed_value, fixed_basis): (Decimal, Decimal),
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
-) -> AppResult<Option<(Decimal, Decimal)>> {
+) -> AppResult<Option<(Decimal, Decimal, bool)>> {
     // The priced positions keep their rule (an unknown cost makes their basis their value, so no
     // gain is claimed on them); the fixed lines' basis is known and added apart, so one unknown
     // cost never discards it.
     let mut priced_value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
+    let mut holds = false;
     for (ticker, position) in held {
         let upper = ticker.to_uppercase();
+        holds |= !position.quantity.is_zero();
         let quantity = position.quantity - excess.get(&upper).copied().unwrap_or_default();
         if quantity <= Decimal::ZERO || fixed_tickers.contains(&upper) {
             continue;
@@ -1811,8 +2276,7 @@ fn value_on(
         .unwrap_or(priced_value)
         .checked_add(fixed_basis)
         .ok_or_else(overflow)?;
-    let value = round8(value);
-    Ok((value > Decimal::ZERO).then(|| (value, round8(invested))))
+    Ok(Some((round8(value), round8(invested), holds)))
 }
 
 async fn manual_dates(
@@ -1837,8 +2301,10 @@ async fn manual_dates(
 /// see) are the bank's figures and stay, like MANUAL rows. A reconstructed row on a replayed day
 /// takes the new figures; one on a day the replay no longer draws (the line it priced lost its
 /// price) is removed when `remove_undrawn`, and the next sync's reconstruction fills it again once
-/// it can, else kept as it was. A replay that could not run changes nothing. Returns how many
-/// rows were written and how many were kept.
+/// it can, else kept as it was. A day the replay left out because the orders of a line contradict
+/// its stored prices ([`Replay::withheld`]), or those it follows, is always kept: nothing says its figure is worse than
+/// none. A replay that could not run changes nothing. Returns how many rows were written and how
+/// many were kept.
 async fn persist_replacing(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -1873,7 +2339,11 @@ async fn persist_replacing(
                     written += 1;
                 }
             }
-            None if remove_undrawn => {
+            None if remove_undrawn
+                && !replay.unproven.contains(&row.date)
+                && !replay.withheld.contains(&row.date)
+                && !replay.misled_days.contains(&row.date) =>
+            {
                 snapshots::delete(&mut *conn, row.id).await?;
                 removed += 1;
             }

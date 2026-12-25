@@ -1272,6 +1272,7 @@
       "pickAccountFirst": "Choisissez d'abord le compte alimenté.",
       "noHoldings": "Ce compte ne détient encore aucune position.",
       "amountFor": "Montant mensuel sur {{ticker}}",
+      "unlistedLine": "Ligne non cotée",
       "unallocated": "Non alloué",
       "splitEqually": "Répartir équitablement",
       "summaryLeft": "{{allocated}} répartis, il reste {{left}}.",
@@ -1775,7 +1776,8 @@
       "caisseEpargne": "Compte courant, Livret A, LDDS, PEL, LEP, PER, assurance vie, prêts et cartes à la Caisse d'Epargne",
       "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
       "lbp": "Compte courant, Livret A et LEP à La Banque Postale",
-      "bnp": "Synchronisez vos comptes courants, votre épargne et vos placements BNP Paribas ou Hello bank!."
+      "bnp": "Synchronisez vos comptes courants, votre épargne et vos placements BNP Paribas ou Hello bank!.",
+      "sg": "Comptes courants, Livret A et LDDS chez Société Générale"
     },
     "manualSource": "Saisie manuelle",
     "otherWays": "Autres façons d'ajouter",
@@ -2682,6 +2684,7 @@
       "title": "Crédit Mutuel / CIC Épargne Salariale",
       "login": "Identifiant",
       "password": "Mot de passe",
+      "site": "Site d'épargne salariale",
       "otpCode": "Code reçu par SMS",
       "otpPrompt": "Saisissez le code de confirmation reçu par SMS.",
       "appValidationPrompt": "Ouvrez l'application de votre banque et confirmez la connexion (confirmation mobile).",
@@ -3082,7 +3085,48 @@
       "incomplete": "Saisissez tous les chiffres avant de valider."
     },
     "fileMissing": "Choisissez d'abord un fichier.",
-    "unverifiedConnector": "Ce connecteur n'a pas encore été vérifié sur un vrai compte. Comparez vos soldes avec ceux du site de la banque."
+    "unverifiedConnector": "Ce connecteur n'a pas encore été vérifié sur un vrai compte. Comparez vos soldes avec ceux du site de la banque.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Identifiant client (8 chiffres)",
+      "password": "Code secret (6 chiffres)",
+      "otpCode": "Code de sécurité",
+      "otpPrompt": "Validez la connexion dans l'application SG.",
+      "appValidationPrompt": "Ouvrez l'application SG et validez la connexion.",
+      "appValidationHint": "La page se met à jour dès que vous avez validé.",
+      "connect": "Se connecter",
+      "connecting": "Connexion…",
+      "validate": "Valider",
+      "validating": "Validation…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation…",
+      "syncSuccess": "Comptes Société Générale synchronisés.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Synchronise vos comptes courants, Livret A et LDDS Société Générale (lecture seule). Votre code client et votre code secret ne sont utilisés qu’une fois et jamais enregistrés.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Patientez avant de réessayer.",
+        "invalidSessionState": "La session Société Générale conservée est inutilisable. Reconnectez-vous.",
+        "invalidCredentials": "La Société Générale a refusé l'identifiant ou le code. Vérifiez-les avant de réessayer.",
+        "keypadChanged": "Le clavier a changé, recommencez. Rien n'a été envoyé.",
+        "invalidCode": "Code invalide. Recommencez.",
+        "appValidationTimeout": "La connexion n'a pas été validée à temps. Recommencez.",
+        "appValidationCancelled": "La connexion n'a pas été validée dans l'application SG.",
+        "actionRequired": "La Société Générale demande d'abord une action sur son site.",
+        "mfaTypeUnsupported": "Picsou a besoin de la validation dans l'application SG, que la banque n'a pas proposée.",
+        "authAttemptExpired": "La tentative de connexion a expiré. Recommencez.",
+        "sessionExpired": "La session Société Générale a expiré. Reconnectez-vous.",
+        "portfolioIncomplete": "La Société Générale a renvoyé un portefeuille incomplet. Vos données ont été conservées.",
+        "formatChanged": "Le site de la Société Générale a changé. Vos données ont été conservées.",
+        "invalidData": "La Société Générale a renvoyé des données incohérentes. Vos données ont été conservées.",
+        "serverError": "Société Générale injoignable. Réessayez."
+      },
+      "termsWarning": "Les conditions générales de Société Générale restreignent l’accès automatisé à l’espace client. Vous choisissez librement de connecter ce compte\u00a0; la banque peut bloquer votre accès en ligne.",
+      "termsConfirm": "Je comprends ces conditions et je choisis de connecter mon compte Société Générale",
+      "termsRequired": "Confirmez que vous acceptez ces conditions avant de vous connecter."
+    }
   },
   "settings": {
     "install": {
@@ -4397,6 +4441,43 @@
       "error": "Impossible de lire les remboursements.",
       "interestSince": "d'intérêts depuis {{month}}",
       "partial": "partiel : un montant n'a pas été communiqué"
+    },
+    "manual": {
+      "add": "Ajouter un prêt",
+      "addHint": "Picsou construit l’échéancier à partir des conditions ; chaque échéance compte comme payée à sa date, et vous pouvez noter un remboursement anticipé.",
+      "edit": "Modifier le prêt",
+      "editHint": "Les échéances payées sont gardées ; celles encore dues sont recalculées avec les nouvelles conditions.",
+      "emptyHint": "Cette plateforme n’a pas de connecteur : saisissez chaque prêt à la main pour suivre son échéancier et ses intérêts. La valeur du compte reste celle que vous saisissez.",
+      "fields": {
+        "name": "Projet",
+        "ratePercent": "Taux annuel (%)",
+        "startOn": "Date de début",
+        "repayment": "Remboursement",
+        "bonus": "Bonus de la plateforme"
+      },
+      "repayment": {
+        "BULLET": "In fine",
+        "MONTHLY": "Mensuel",
+        "MONTHLY_INTEREST": "Intérêts mensuels"
+      },
+      "validation": {
+        "name": "Saisissez le nom du projet.",
+        "nameTooLong": "{{max}} caractères au plus.",
+        "invested": "Saisissez un montant supérieur à 0.",
+        "rate": "Saisissez un taux entre 0 et 100.",
+        "startOn": "Saisissez la date de début.",
+        "maturityOn": "Saisissez la date d’échéance.",
+        "maturityAfterStart": "L’échéance vient après le début.",
+        "bonus": "Le bonus ne peut pas être négatif."
+      },
+      "accrued": "Intérêts courus",
+      "accruedHint": "Depuis la dernière échéance passée (ou le début du prêt), à ce jour. Non comptés dans la valeur du compte.",
+      "markPaid": "Payée en avance",
+      "markUnpaid": "Annuler le paiement anticipé",
+      "undo": "Annuler",
+      "deleteTitle": "Supprimer ce prêt ?",
+      "deleteConfirm": "« {{name}} » et son échéancier seront supprimés.",
+      "repaymentHint": "In fine : tout à l’échéance. Mensuel : capital et intérêts chaque mois. Intérêts mensuels : intérêts chaque mois, capital à l’échéance."
     }
   },
   "property": {

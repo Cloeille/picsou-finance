@@ -23,6 +23,13 @@ vi.mock('./LoanSheet', () => ({
   ),
 }))
 
+vi.mock('@/features/accounts/hooks', () => ({
+  useManualLoanMutations: () => ({ create: { mutateAsync: vi.fn(), isPending: false } }),
+}))
+vi.mock('./ManualLoanDialog', () => ({
+  ManualLoanDialog: ({ open }: { open: boolean }) => <div data-testid="manual-loan-dialog">{open ? 'open' : 'closed'}</div>,
+}))
+
 function loan(partial: Partial<CrowdfundingLoan>): CrowdfundingLoan {
   return {
     id: 1, provider: 'PREMIERE_BRIQUE', product: 'OPERATION', name: 'Projet Alpha', status: 'Finalisée',
@@ -222,5 +229,25 @@ describe('CrowdfundingLoansSection', () => {
   it('shows no upcoming instalments once every loan is repaid', () => {
     render(<CrowdfundingLoansSection accountId={3} loans={[repaid({})]} />)
     expect(screen.queryByText('upcoming')).not.toBeInTheDocument()
+  })
+
+  it('offers to record a first loan in an account no connector imports into', () => {
+    render(<CrowdfundingLoansSection accountId={3} loans={[]} canRecord />)
+    expect(screen.getByText('crowdfunding.manual.emptyHint')).toBeInTheDocument()
+    expect(screen.getByTestId('manual-loan-dialog')).toHaveTextContent('closed')
+    fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.add' }))
+    expect(screen.getByTestId('manual-loan-dialog')).toHaveTextContent('open')
+  })
+
+  it('offers to record another loan beside the running ones, and never in an imported account', () => {
+    const manual = loan({ provider: 'MANUAL', ticker: undefined })
+    const { unmount } = render(<CrowdfundingLoansSection accountId={3} loans={[manual]} canRecord />)
+    fireEvent.click(screen.getByRole('button', { name: 'crowdfunding.manual.add' }))
+    expect(screen.getByTestId('manual-loan-dialog')).toHaveTextContent('open')
+    unmount()
+
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({})]} />)
+    expect(screen.queryByRole('button', { name: 'crowdfunding.manual.add' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('manual-loan-dialog')).not.toBeInTheDocument()
   })
 })
