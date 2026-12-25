@@ -1,0 +1,117 @@
+//! Whose accounts a snapshot writes: the fence of a write, and the rules a sender outside
+//! Picsou is named by.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::validate::{Found, Refusal};
+use crate::ledger::providers;
+
+/// A source id is part of the stored account key `ext_<source>_<account id>`: it has no
+/// underscore, so the key reads one way only.
+static SOURCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-z][a-z0-9-]{1,23}$").expect("regex"));
+/// `account.provider` is a VARCHAR(100).
+const PROVIDER_MAX: usize = 100;
+
+/// Whether `id` can name a source: it is part of stored keys and of configuration.
+pub fn is_source_id(id: &str) -> bool {
+    SOURCE.is_match(id)
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with.
+const PREFIX: &str = "ext_";
+
+/// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
+/// a built-in connector names its own prefix and provider.
+#[derive(Debug, Clone, Copy)]
+pub struct Target<'a> {
+    pub member_id: i64,
+    /// What the external id of every account of the source starts with (`ext_<source>_`): the
+    /// fence of the write, which reads and writes no account outside it.
+    pub id_prefix: &'a str,
+    /// The source's display name, stored as `account.provider`.
+    pub provider: &'a str,
+}
+
+/// Who a snapshot comes from when its sender is outside Picsou: a script through the hook, or
+/// an external connector. Built from the sender's own words, so the same rules bind them all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSource {
+    id_prefix: String,
+    provider: String,
+}
+
+impl ExternalSource {
+    /// `source` and `provider` as the envelope gives them, or the fields that break the rules.
+    pub fn new(source: &str, provider: &str) -> Result<Self, Refusal> {
+        let mut found = Found::default();
+        if !is_source_id(source) {
+            found.add(
+                "source".to_owned(),
+                "must be 2 to 24 lowercase letters, digits or dashes, starting with a letter",
+            );
+        }
+        let name = provider.trim();
+        if name.is_empty()
+            || name.encode_utf16().count() > PROVIDER_MAX
+            || name.chars().any(char::is_control)
+        {
+            found.add(
+                "provider".to_owned(),
+                format!("must be 1 to {PROVIDER_MAX} printable characters"),
+            );
+        } else if providers::is_built_in_name(name) {
+            // Built-in code still finds accounts by this name alone: an account carrying it
+            // would be written to, restored or valued as one of that connector's.
+            found.add(
+                "provider".to_owned(),
+                "must not be the name of a built-in connector",
+            );
+        }
+        if !found.0.is_empty() {
+            return Err(Refusal::Invalid(found.0));
+        }
+        Ok(Self {
+            id_prefix: format!("{PREFIX}{source}_"),
+            provider: name.to_owned(),
+        })
+    }
+
+    /// The source's accounts for one member: the only ones its snapshots read and write.
+    pub fn target(&self, member_id: i64) -> Target<'_> {
+        Target {
+            member_id,
+            id_prefix: &self.id_prefix,
+            provider: &self.provider,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_external_source_keeps_its_own_prefix_and_never_a_built_in_name() {
+        let source = ExternalSource::new("my-club", " My Club ").expect("a source");
+        let target = source.target(7);
+        assert_eq!(
+            (target.id_prefix, target.provider),
+            ("ext_my-club_", "My Club")
+        );
+        for (id, provider, field) in [
+            ("My_Club", "My Club", "source"),
+            ("a", "My Club", "source"),
+            ("my-club", "  ", "provider"),
+            ("my-club", " trade REPUBLIC ", "provider"),
+            ("my-club", "Revolut", "provider"),
+        ] {
+            let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, provider) else {
+                panic!("accepted: {id} / {provider}");
+            };
+            assert!(errors.contains_key(field), "{errors:?}");
+        }
+    }
+}
