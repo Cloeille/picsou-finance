@@ -207,6 +207,45 @@ async fn mcp_reuses_the_original_fund_when_the_private_key_differs_in_case_or_sp
 
 #[tokio::test]
 async fn mcp_preserves_the_exact_key_of_a_previously_entered_private_fund() {
+    check_legacy_key("ges-a1b2c3d4e5f6a1b2c3d4e5f6").await;
+}
+
+#[tokio::test]
+async fn mcp_reuses_a_legacy_key_for_an_uppercase_request() {
+    check_legacy_key("GES-A1B2C3D4E5F6A1B2C3D4E5F6").await;
+}
+
+#[tokio::test]
+async fn mcp_refuses_ambiguous_fund_keys_without_changing_either_line() {
+    let server = MockServer::start().await;
+    let (app, client, id) = converted_fund(&server).await;
+    let key = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
+    // A previous manual entry coexists with the imported line.
+    picsou::db::query("INSERT INTO account_holding (account_id, ticker, quantity, created_at, updated_at) VALUES ($1, $2, 1, $3, $3)")
+        .bind(id).bind(key.to_ascii_lowercase()).bind(app.state.clock.now())
+        .execute(&app.state.db).await.unwrap();
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let url = format!("/api/accounts/{id}/holdings");
+    let before = client.get(&url).send().await.json();
+    let snapshots = history(&app, id).await;
+    let (error, message) = mcp
+        .call_tool(2, "upsert_holding", unit_edit(id, &format!(" {key} ")))
+        .await;
+    assert!(error && message.contains("Groupama"), "{message}");
+    assert_eq!(client.get(&url).send().await.json(), before);
+    assert_eq!(history(&app, id).await, snapshots);
+    let (error, message) = mcp.call_tool(3, "upsert_holding", unit_edit(id, key)).await;
+    assert!(!error, "{message}");
+    let after = client.get(&url).send().await.json();
+    let lines = after.as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        let expected = if line["ticker"] == key { "3" } else { "1" };
+        assert_eq!(d(&line["quantity"].to_string()), d(expected));
+    }
+}
+
+async fn check_legacy_key(input: &str) {
     let server = MockServer::start().await;
     let (app, client, id) = converted_fund(&server).await;
     let ticker = "ges-a1b2c3d4e5f6a1b2c3d4e5f6";
@@ -220,7 +259,7 @@ async fn mcp_preserves_the_exact_key_of_a_previously_entered_private_fund() {
     let before = history(&app, id).await;
     let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
     let (error, message) = mcp
-        .call_tool(2, "upsert_holding", unit_edit(id, ticker))
+        .call_tool(2, "upsert_holding", unit_edit(id, input))
         .await;
     assert!(!error, "{message}");
     let lines = client

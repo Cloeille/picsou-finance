@@ -438,22 +438,31 @@ fn manual_groupama_key(account: &Account, ticker: &str) -> Option<String> {
     providers::is_groupama_fund_code(&key).then_some(key)
 }
 
-/// An upsert must not create another line for a different spelling of an imported key.
-/// An earlier manually entered line keeps its own exact key.
+/// Match only within the locked plan. An exact key wins even if older entries
+/// differ only in casing or spaces. A non-exact match must be unambiguous.
 pub(crate) async fn ticker_for_upsert<'e>(
     db: impl DbExec<'e>,
     account: &Account,
     ticker: String,
-) -> sqlx::Result<String> {
-    if let Some(key) = manual_groupama_key(account, &ticker)
-        && key != ticker
-        && holdings::find_by_account_and_ticker(db, account.id, &ticker)
-            .await?
-            .is_none()
-    {
-        return Ok(key);
+) -> AppResult<String> {
+    let Some(key) = manual_groupama_key(account, &ticker) else {
+        return Ok(ticker);
+    };
+    let lines = holdings::find_by_account(db, account.id).await?;
+    if lines.iter().any(|line| line.ticker == ticker) {
+        return Ok(ticker);
     }
-    Ok(ticker)
+    let mut matches = lines
+        .into_iter()
+        .map(|line| line.ticker)
+        .filter(|stored| stored.trim().eq_ignore_ascii_case(&key));
+    let matched = matches.next();
+    if matches.next().is_some() {
+        return Err(AppError::BadRequest(
+            "Use the exact Groupama fund key when several lines match".to_owned(),
+        ));
+    }
+    Ok(matched.unwrap_or(key))
 }
 
 /// Zero is the import's marker for unknown units. A manual edit must not turn

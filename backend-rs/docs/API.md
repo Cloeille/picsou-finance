@@ -2358,8 +2358,9 @@ and gain. An explicit average buy-in recalculates the gain from the new cost.
 Zero marks an unknown unit count on import. Edits to those funds through
 `PUT` or MCP require a quantity that stays positive at eight decimal places,
 including when reusing an existing buy-in.
-For those private fund keys, MCP keeps an exact match and otherwise trims
-surrounding spaces and uses the uppercase key to avoid creating a second line.
+For these private fund keys, MCP prefers the stored spelling. It reuses a single
+match ignoring case and surrounding spaces. Multiple matches require the exact
+key. An ambiguous request leaves the positions and their history unchanged.
 
 | Method and route | Request | Result |
 |---|---|---|
