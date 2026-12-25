@@ -12,9 +12,19 @@ use zeroize::Zeroize;
 
 /// A choice that must survive mobile or SMS confirmation without being sent to the bank.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct LoginSite {
-    pub(crate) bank: crate::ledger::cic::Site,
-    pub select_accounts: bool,
+pub enum LoginSite {
+    Cic {
+        bank: crate::ledger::cic::Site,
+        select_accounts: bool,
+    },
+    Cmes(CmesSite),
+}
+
+/// The employee savings connector defaults to Crédit Mutuel, the banking connector to CIC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmesSite {
+    CreditMutuel,
+    Cic,
 }
 
 #[derive(Clone)]

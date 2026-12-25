@@ -117,7 +117,7 @@ async fn auth_post<T: serde::de::DeserializeOwned>(
         return Err(client.map_status(message, &response, None).into());
     }
     Ok(client
-        .decode(message, &response)?
+        .decode(message, response)?
         .ok_or_else(|| invalid("Société Générale returned an empty response"))?)
 }
 
@@ -351,7 +351,7 @@ impl SyncStrategy for Strategy {
                 .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
                 .into());
         }
-        let raw_value: Value = serde_json::from_slice(&response.body).map_err(|_| {
+        let raw_value = response.json::<Value>().map_err(|_| {
             client.coded(
                 SidecarErrorCode::UpstreamUnavailable,
                 "Société Générale returned malformed JSON",

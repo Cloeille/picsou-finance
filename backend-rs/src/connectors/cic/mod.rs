@@ -391,7 +391,7 @@ async fn initiate_with(
             Pending {
                 login: credentials.login.clone(),
                 password: credentials.password.clone(),
-                site: Some(LoginSite {
+                site: Some(LoginSite::Cic {
                     bank: credentials.site,
                     select_accounts,
                 }),
@@ -506,10 +506,13 @@ pub async fn complete_auth(
         require_generation(state, member_id, found.generation)?;
         found
     };
-    let LoginSite {
+    let Some(LoginSite::Cic {
         bank: site,
         select_accounts,
-    } = attempt.site.ok_or_else(attempt_expired)?;
+    }) = attempt.site
+    else {
+        return Err(attempt_expired().into());
+    };
     let mut body = Map::new();
     body.insert("processId".into(), process_id.into());
     body.insert("code".into(), code.into());

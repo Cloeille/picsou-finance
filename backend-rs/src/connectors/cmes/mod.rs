@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::sidecar::flow::non_blank;
-use super::sidecar::pending::{Pending, PendingLogins};
+use super::sidecar::pending::{CmesSite as Site, LoginSite, Pending, PendingLogins};
 use super::sidecar::plans::{PlanData, PlanRules, PreparedPlan};
 use super::sidecar::portfolio::{self, PortfolioAccount};
 use super::sidecar::session;
@@ -80,12 +80,6 @@ pub fn register(routes: &mut Routes) {
 
 /// The site a login is for. Crédit Mutuel is the default, and is never written out: the stored
 /// credentials and the sidecar bodies of a Crédit Mutuel login stay what they were before CIC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Site {
-    CreditMutuel,
-    Cic,
-}
-
 impl Site {
     const CIC: &'static str = "CIC";
 
@@ -333,7 +327,7 @@ async fn initiate_auth(
             Pending {
                 login: credentials.login.clone(),
                 password: credentials.password.clone(),
-                site: credentials.site.code(),
+                site: Some(LoginSite::Cmes(credentials.site)),
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,
@@ -363,7 +357,9 @@ pub async fn complete_auth(
         .get(process_id)
         .filter(|p| p.member_id == member_id && p.expires_at > state.clock.now())
         .ok_or_else(attempt_expired)?;
-    let site = Site::parse(attempt.site).ok_or_else(attempt_expired)?;
+    let Some(LoginSite::Cmes(site)) = attempt.site else {
+        return Err(attempt_expired().into());
+    };
     let mut body = Map::new();
     body.insert("processId".into(), process_id.into());
     body.insert("code".into(), code.into());
