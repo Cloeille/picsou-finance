@@ -107,6 +107,22 @@ crate::strict_body! {
         pub value: Amount,
         pub pnl: Option<Amount>,
         pub price_date: Option<NaiveDate>,
+        /// Where the line sits in the wealth pyramid, when the source knows better than the
+        /// account's type. The member's own tier wins.
+        pub wealth_tier: Option<String>,
+        /// Where the position belongs, each axis stated once: one key, or a breakdown.
+        pub sector: Option<String>,
+        pub sectors: Option<Vec<SnapshotWeight>>,
+        pub country: Option<String>,
+        pub countries: Option<Vec<SnapshotWeight>>,
+    }
+
+    /// One share of a breakdown: a key of its axis, or `other`, and its weight in percent.
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SnapshotWeight {
+        pub key: String,
+        pub weight: Amount,
     }
 }
 

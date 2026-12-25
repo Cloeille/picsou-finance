@@ -2,11 +2,12 @@
 //! positions replaced and the day's balance point, through `sidecar::portfolio` as the built-in
 //! connectors do. The caller's transaction makes it all or nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Days, Utc};
 use serde::Serialize;
 
+use super::classification::{self, LinesClassified};
 use super::history::{self, PointsWritten};
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
@@ -18,7 +19,7 @@ use crate::connectors::sidecar::{JobError, JobResult};
 use crate::db::DbHandle;
 use crate::error::AppError;
 use crate::ledger::categorize::{self, CategorizationContext};
-use crate::ledger::model::{Account, HoldingDraft};
+use crate::ledger::model::{Account, HoldingDraft, WealthTier};
 use crate::ledger::paypal;
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -55,6 +56,9 @@ pub struct Written {
     /// What became of its past days, when the snapshot carried some and the account was
     /// written.
     pub history: Option<PointsWritten>,
+    /// What became of the sector and country its lines came with, when some did and the
+    /// account was written.
+    pub classified: Option<LinesClassified>,
 }
 
 /// Writes every account of the snapshot inside the caller's transaction, in the document's
@@ -166,6 +170,7 @@ async fn write_account(
                 status: Outcome::SkippedManual,
                 transactions: None,
                 history: None,
+                classified: None,
             });
         }
         // A new balance beside the positions of an earlier snapshot would show a wrong total.
@@ -208,12 +213,15 @@ async fn write_account(
         invested_eur: checked.invested(),
     };
     let lines = target.line_scope(&external_id);
-    let drafts: Vec<HoldingDraft> = account
+    let mut drafts: Vec<HoldingDraft> = account
         .holdings
         .iter()
         .flatten()
         .map(|holding| draft(holding, &lines, synced_at))
         .collect();
+    if let Some(stored) = &stored {
+        keep_tiers(conn, stored.id, &mut drafts).await?;
+    }
     let mut saved = if account.currency == "EUR" {
         portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?
     } else {
@@ -227,6 +235,7 @@ async fn write_account(
         known.opened_at = Some(opened);
         *known = accounts::update(&mut *conn, known, state.clock.now()).await?;
     }
+    let held = account.holdings.as_deref().unwrap_or_default();
     // A tax or a fee counts by the account's type (`operations::meaning`), those not sent again too.
     if let (Some(saved), Some(stored)) = (&saved, &stored) {
         let securities = saved.account_type.is_investment();
@@ -239,11 +248,17 @@ async fn write_account(
     }
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {
-            let held = account.holdings.as_deref().unwrap_or_default();
             let now = state.clock.now();
             Some(operations::write(conn, target, saved, operations, held, ctx, now).await?)
         }
         _ => None,
+    };
+    let classified = match &saved {
+        Some(_) => {
+            let now = state.clock.now();
+            classification::write(conn, &lines, target.provider, held, now).await?
+        }
+        None => None,
     };
     let history = match (&saved, &account.history) {
         (Some(saved), Some(points)) => {
@@ -261,6 +276,7 @@ async fn write_account(
         },
         transactions,
         history,
+        classified,
     })
 }
 
@@ -294,6 +310,30 @@ async fn write_foreign_balance(
     Ok(Some(saved))
 }
 
+/// A tier the source leaves out is the one the line already has: absent never erases.
+async fn keep_tiers(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    drafts: &mut [HoldingDraft],
+) -> sqlx::Result<()> {
+    if drafts
+        .iter()
+        .all(|line| line.provider_wealth_tier.is_some())
+    {
+        return Ok(());
+    }
+    let known: HashMap<String, WealthTier> = holdings::find_by_account(&mut *conn, account_id)
+        .await?
+        .into_iter()
+        .filter_map(|line| Some((line.ticker, line.provider_wealth_tier?)))
+        .collect();
+    for line in drafts {
+        let kept = known.get(&line.ticker).copied();
+        line.provider_wealth_tier = line.provider_wealth_tier.or(kept);
+    }
+    Ok(())
+}
+
 fn refused(checked: &CheckedAccount<'_>, field: &str, message: &str) -> JobError {
     AppError::from(Refusal::field(
         format!("{}.{field}", checked.path()),
@@ -315,6 +355,10 @@ fn draft(holding: &SnapshotHolding, account_key: &str, synced_at: DateTime<Utc>)
         provider_price_date: holding.price_date,
         provider_pnl_eur: holding.pnl.map(|pnl| pnl.0),
         last_synced_at: Some(synced_at),
-        provider_wealth_tier: None,
+        // Checked with the document: a tier that is not one of the pyramid's never gets here.
+        provider_wealth_tier: holding
+            .wealth_tier
+            .as_deref()
+            .and_then(|tier| tier.parse().ok()),
     }
 }

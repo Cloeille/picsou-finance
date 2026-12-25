@@ -108,8 +108,9 @@ pub fn is_fund_code(ticker: &str) -> bool {
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// Whether a line can have a security profile (sector, country, composition). A La Première
-/// Brique loan or an unlisted line has none: the weekly sweep would only spend its batch on
+/// Whether a provider can be asked for a line's security profile (sector, country, composition).
+/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
+/// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
 /// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
