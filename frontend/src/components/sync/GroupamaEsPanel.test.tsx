@@ -15,6 +15,16 @@ beforeEach(() => {
   post.mockReset()
 })
 
+it('warns that Groupama has not been verified on a live account before sign-in', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GroupamaEsPanel />
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('sync.unverifiedConnector')).toBeInTheDocument()
+  expect(post).not.toHaveBeenCalled()
+})
+
 async function signIn() {
   const onConnected = vi.fn()
   render(

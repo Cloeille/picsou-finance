@@ -2,6 +2,9 @@
 
 > Last updated: 2026-12-25
 
+**Unverified connector.** The sign-in and import tests use a simulated portal.
+A saver still needs to confirm the flow on a real Groupama account.
+
 ## Scope
 
 From Add account or Connections, choose **Groupama Épargne Salariale**. This read-only

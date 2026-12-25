@@ -8,6 +8,7 @@ export function GroupamaEsPanel({ onConnected }: { onConnected?: () => void } = 
       translationPrefix="sync.groupamaEs"
       fieldIdPrefix="groupama-es"
       loginIcon={PiggyBank}
+      unverified
       otpRetryable
       onConnected={onConnected}
     />
