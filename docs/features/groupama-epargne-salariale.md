@@ -77,6 +77,9 @@ and security lookup requests.
 ## Running and testing
 
 Enable the `groupama-es` Compose profile with the shared `APP_SIDECAR_API_KEY`.
+Both database variants put the browser API on a private bridge shared only with
+the app. A separate bridge provides outbound access to the portal. Keep port
+8001 unpublished and other services off both Groupama networks.
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8023`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.

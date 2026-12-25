@@ -56,6 +56,7 @@ services:
       default:
       amex-auth-net:
       revolut-auth-net:
+      groupama-es-auth-net:
 
   # Shared browser sidecar base images (services/base). Never started (`scale: 0`).
   # `docker compose pull` fetches them by name; their layers are shared with the
@@ -271,6 +272,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
+    networks:
+      - groupama-es-auth-net
+      - groupama-es-egress
 
   fortuneo-auth:
     image: ghcr.io/cloeille/picsou-finance/fortuneo-auth:${PICSOU_TAG:-latest}
@@ -385,6 +389,13 @@ networks:
     driver: bridge
     internal: true
   revolut-egress:
+    driver: bridge
+  # The Groupama API shares a network with the app alone. Its browser needs
+  # a separate outbound network to reach the savings portal.
+  groupama-es-auth-net:
+    driver: bridge
+    internal: true
+  groupama-es-egress:
     driver: bridge
 
 volumes:
