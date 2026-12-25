@@ -288,6 +288,7 @@ export function AccountDetailPage() {
   }
   const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
   const canManageHoldings = account?.isOwner !== false
+  const canDeleteHoldings = canManageHoldings && !account?.holdingDeletionLocked
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -642,12 +643,13 @@ export function AccountDetailPage() {
           key={`other-holdings-${accountId}`}
           title={t('crowdfunding.otherLines')}
           holdings={otherHoldings}
+          isManual={account?.isManual}
           // A crowdfunding account's lines: their buy-in and price are the member's own amounts.
           privatePrices
           onSelect={(h) => setSelectedTicker(h.ticker)}
           onEdit={canManageHoldings ? setEditingHolding : undefined}
           onClassify={canManageHoldings ? setClassifyingHolding : undefined}
-          onDelete={canManageHoldings ? (h) => {
+          onDelete={canDeleteHoldings ? (h) => {
             setDeleteHoldingError(null)
             setDeletingHolding(h)
           } : undefined}
@@ -662,12 +664,13 @@ export function AccountDetailPage() {
             <HoldingsTable
               key={`holdings-${accountId}`}
               holdings={holdings}
+              isManual={account?.isManual}
               countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
               privatePrices={account?.type === 'CROWDFUNDING'}
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
-              onDelete={canManageHoldings ? (h) => {
+              onDelete={canDeleteHoldings ? (h) => {
                 setDeleteHoldingError(null)
                 setDeletingHolding(h)
               } : undefined}

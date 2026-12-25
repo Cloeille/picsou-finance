@@ -18,6 +18,7 @@ mod corum;
 mod degiro;
 mod euro_info;
 mod fortuneo;
+mod groupama_es;
 mod lbp;
 mod natixis;
 mod premiere_brique;

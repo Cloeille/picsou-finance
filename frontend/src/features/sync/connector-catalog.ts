@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
+import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine, PiggyBank } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
   AmexLogo,
@@ -51,12 +51,12 @@ export const ADD_ACCOUNT_GROUPS: AddAccountGroup[] = ['banks', 'investing', 'cry
 export type SyncConnectorId =
   | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
-  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'finary' | 'actual'
+  | 'cmes' | 'groupama-es' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility' | 'yomoni'
 
 export type AddAccountSourceKey =
   | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
-  | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
+  | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'groupamaEs' | 'natixis'
   | 'corum' | 'sofidy' | 'premiereBrique' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
 /** A connector's own page on the Connections page; the sync-all dialog's reconnect links open it too. */
@@ -124,6 +124,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'ibkr', syncCategory: 'investing', labelKey: 'sync.ibkr.title', descKey: 'addAccount.desc.ibkr', icon: IbkrLogo, keywords: 'ibkr interactive brokers flex', addAccount: { key: 'ibkr' } },
   { id: 'amundi', syncCategory: 'investing', labelKey: 'sync.amundi.title', descKey: 'addAccount.desc.amundi', icon: AmundiLogo, keywords: 'amundi epargne salariale pee per', addAccount: { key: 'amundi' } },
   { id: 'cmes', syncCategory: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
+  { id: 'groupama-es', syncCategory: 'investing', labelKey: 'sync.groupamaEs.title', descKey: 'addAccount.desc.groupamaEs', icon: PiggyBank, keywords: 'groupama epargne salariale pee fcpe', addAccount: { key: 'groupamaEs' } },
   { id: 'natixis', syncCategory: 'investing', labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis', icon: NatixisLogo, keywords: 'natixis interepargne pee per', addAccount: { key: 'natixis' } },
 
   { id: 'exchanges', syncCategory: 'cryptoAndWealth', labelKey: 'sync.exchanges.title', descKey: 'addAccount.desc.exchanges', icon: BitcoinLogo, keywords: 'binance meria okx crypto exchange', addAccount: { key: 'exchanges' } },

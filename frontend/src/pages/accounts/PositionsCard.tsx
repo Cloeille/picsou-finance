@@ -20,7 +20,7 @@ import { GROUP_ICON } from './AccountRow'
 import { PlatformLoanSheet } from '@/components/crowdfunding/PlatformLoanSheet'
 import { isCollectingLine, isPlatformLoanLine, linePlatformName, loanForLine } from '@/components/crowdfunding/platform-line'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
-import { shownTicker } from '@/lib/line-code'
+import { isGroupamaFund, shownTicker } from '@/lib/line-code'
 
 /** Past a phone screen of rows, a search earns its place; below it, it is one more control. */
 const SEARCH_FROM = 9
@@ -169,8 +169,8 @@ function PositionMark({ line, name }: { line: PortfolioLine; name: string }) {
   const kind = line.isCash ? 'EURO_FUND' : ASSET_GROUP_OF[line.accountType]
   const Glyph = line.isCash ? PiggyBank : GROUP_ICON[ASSET_GROUP_OF[line.accountType]]
   const glyph = <Glyph className="size-5" aria-hidden data-position-mark={kind} />
-  // A euro fund has no issuer, so no mark to look up.
-  if (line.isCash) {
+  // Euro funds and private fund references have no public mark to look up.
+  if (line.isCash || isGroupamaFund(line.ticker)) {
     return (
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
         {glyph}
@@ -209,13 +209,14 @@ function PositionRow({ line, onOpen, loanGainPercent }: {
   const name = line.nameKey ? t(line.nameKey) : line.name
   const quantity = line.quantity > 0 ? money.quantity(formatQuantity(line.quantity)) : null
   // A coin is counted in its own unit ("0,032 BTC"); "0,032 shares" of Bitcoin meant nothing.
-  const inCoins = ASSET_GROUP_OF[line.accountType] === 'CRYPTO' && line.ticker != null
+  const ticker = shownTicker(line.ticker)
+  const inCoins = ASSET_GROUP_OF[line.accountType] === 'CRYPTO' && ticker != null
   // A crowdfunding platform's loan: its ticker is an internal key, and its gain is the loan's own
   // (the line's reads 0 by construction, worth the capital it still owes).
   const platformLoan = isPlatformLoanLine(line)
   const gainPercent = platformLoan ? loanGainPercent ?? null : line.pnlPercent
   const what = [
-    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${line.ticker}` : shownTicker(line.ticker),
+    line.isCash || platformLoan ? null : inCoins ? quantity && `${quantity} ${ticker}` : ticker,
     line.accountName,
   ]
     .filter(Boolean)

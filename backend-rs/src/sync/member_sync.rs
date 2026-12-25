@@ -36,6 +36,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "finary",
     "degiro",
     SidecarBank::Cmes.source(),
+    SidecarBank::GroupamaEs.source(),
     SidecarBank::Cic.source(),
     SidecarBank::Corum.source(),
     SidecarBank::Natixis.source(),

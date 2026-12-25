@@ -1,3 +1,4 @@
+import { isGroupamaFund } from '@/lib/line-code'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -112,6 +113,7 @@ function isPricedByTicker(line: { accountType: Account['type']; ticker?: string 
     && !line.isin
     && line.ticker != null
     && line.ticker !== 'EUR'
+    && !isGroupamaFund(line.ticker)
 }
 
 const HOLDING_VALUE_FIELDS: readonly (keyof HoldingResponse)[] = [
@@ -953,7 +955,7 @@ export function useSecurityInsight(
   return useQuery({
     queryKey: ['security-insight', ticker, line?.accountId ?? null, line?.ticker ?? null],
     queryFn: () => accountsApi.securityInsight(ticker!, name, line),
-    enabled: enabled && !!ticker,
+    enabled: enabled && !!ticker && !isGroupamaFund(ticker),
     staleTime: 24 * 60 * 60 * 1000,
   })
 }
@@ -970,7 +972,7 @@ export function usePriceHistory(ticker: string | null, months: number, range: st
       }
       return accountsApi.priceHistory(ticker!, months, line)
     },
-    enabled: !!ticker,
+    enabled: !!ticker && !isGroupamaFund(ticker),
     staleTime: 2 * 60 * 1000,
   })
 }

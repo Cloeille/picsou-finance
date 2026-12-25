@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { makeMoneyFormatter } from '@/lib/money'
+import { localeFromLanguage } from '@/lib/utils'
 import { StubImage } from '@/test/stubImage'
 import type { HoldingResponse } from '@/types/api'
 import { useAppStore } from '@/stores/app-store'
@@ -42,6 +44,8 @@ const HOLDINGS: HoldingResponse[] = [
   holding({ ticker: 'ZZZ', name: 'Zeta', quantity: 9 }),
   holding({ ticker: 'AAPL', name: 'Apple', quantity: 1, currentValueEur: 100, pnlEur: 10, pnlPercent: 11 }),
 ]
+
+const GROUPAMA_FUND = holding({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 })
 
 const BTC_LOGO = 'https://coin-images.coingecko.com/coins/images/1/small/bitcoin.png'
 
@@ -89,6 +93,48 @@ describe('HoldingsTable unlisted line', () => {
 })
 
 describe('HoldingsTable sorting', () => {
+  it('keeps a regular symbol starting with GES editable and shows its units', async () => {
+    const ordinary = holding({ ticker: 'GES-ABC', name: 'Example', quantity: 3 })
+    const edit = vi.fn()
+    render(<HoldingsTable holdings={[ordinary]} onEdit={edit} />)
+    const row = rowFor('Example')
+    expect(row.getByText('GES-ABC')).toBeInTheDocument()
+    expect(row.getAllByRole('cell')[1]).toHaveTextContent(/^3$/)
+    const actions = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actions, { button: 0, ctrlKey: false })
+    fireEvent.click(actions)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(edit).toHaveBeenCalledWith(ordinary)
+  })
+
+  it('lets a manual owner edit a private fund without disclosing its key', async () => {
+    const edit = vi.fn()
+    const { rerender } = render(<HoldingsTable holdings={[GROUPAMA_FUND]} onEdit={edit} />)
+    expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+
+    rerender(<HoldingsTable holdings={[GROUPAMA_FUND]} isManual onEdit={edit} />)
+    const actions = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actions, { button: 0, ctrlKey: false })
+    fireEvent.click(actions)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(edit).toHaveBeenCalledWith(GROUPAMA_FUND)
+
+    rerender(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3, averageBuyIn: 8 }]} isManual />)
+    expect(rowFor('Fonds A').getAllByRole('cell')[1]).toHaveTextContent(/^3$/)
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
+
+  it('distinguishes an unknown Groupama fund unit count from zero', () => {
+    render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
+    const cells = rowFor('Fonds A').getAllByRole('cell')
+    expect(screen.queryByText(/GES-A1B2C3D4E5F6A1B2C3D4E5F6|dashboard\.shares/)).not.toBeInTheDocument()
+    expect(cells[1]).toHaveTextContent(/^—$/)
+    expect(cells[3]).toHaveTextContent(/^—$/)
+    const money = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') })
+    expect(cells[4].textContent).toBe(money.amount(30))
+  })
+
   it('opens on the largest position, without being asked', () => {
     render(<HoldingsTable holdings={HOLDINGS} />)
     expect(renderedTickers()).toEqual(['CW8', 'ESE', 'AAPL', 'ZZZ'])
@@ -265,6 +311,13 @@ describe('HoldingsTable columns by width', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows manually recorded units on a phone without using the private code as a coin', () => {
+    measuredAt(303)
+    render(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3 }]} isManual countsInCoins />)
+    expect(rowFor('Fonds A').getByText('3 dashboard.shares')).toBeInTheDocument()
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+  })
+
   it('keeps every column on a wide card, the ticker under the name', () => {
     render(<HoldingsTable holdings={[AAPL]} />)
 
@@ -330,6 +383,19 @@ describe('HoldingsTable in privacy mode', () => {
 
   beforeEach(() => { useAppStore.getState().setHideAmounts(true) })
   afterEach(() => { useAppStore.getState().setHideAmounts(false) })
+
+  it('masks private fund prices entered by the member', () => {
+    render(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3, averageBuyIn: 987654, currentPrice: 876543 }]} isManual />)
+    expect(digits()).not.toContain('987654')
+    expect(digits()).not.toContain('876543')
+  })
+
+  it('masks the Groupama value even when there is no unit price', () => {
+    render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
+    const cells = rowFor('Fonds A').getAllByRole('cell')
+    const money = makeMoneyFormatter({ hidden: true, locale: localeFromLanguage('fr') })
+    expect(cells[4].textContent).toBe(money.amount(30))
+  })
 
   it('masks the buy-in and the price when they are the member own figures', () => {
     render(<HoldingsTable holdings={[LOAN]} privatePrices />)

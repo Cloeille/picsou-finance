@@ -47,6 +47,11 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/revolut/webview/cancel/{}"),
     ("GET", "/api/revolut/webview/view/{}"),
     // Additive Rust endpoints (not in Java).
+    ("POST", "/api/groupama-es/auth/initiate"),
+    ("POST", "/api/groupama-es/auth/complete"),
+    ("GET", "/api/groupama-es/status"),
+    ("POST", "/api/groupama-es/sync"),
+    ("DELETE", "/api/groupama-es/session"),
     ("POST", "/api/admin/settings/ai/models"),
     ("GET", "/api/accounts/deleted"),
     ("GET", "/api/accounts/holdings"),

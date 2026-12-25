@@ -2,6 +2,8 @@
 {{- range $name, $sc := .Values.sidecars }}
 {{- if and $sc.enabled (not (include "picsou.sidecar.isNative" (dict "ctx" $ "name" $name))) }}
 {{- $fullName := include "picsou.sidecarName" (dict "ctx" $ "name" $name) }}
+{{- $tls := eq $name "groupama-es-auth" }}
+{{- $portName := ternary "https" "http" $tls }}
 {{- /* Resources and security contexts are merged over sidecarDefaults; probes and scheduling replace them. */}}
 {{- $resources := mergeOverwrite (deepCopy ($d.resources | default dict)) ($sc.resources | default dict) }}
 {{- $podSec := mergeOverwrite (deepCopy ($d.podSecurityContext | default dict)) ($sc.podSecurityContext | default dict) }}
@@ -56,8 +58,21 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if $tls }}
+          command: ["uvicorn"]
+          args:
+            - main:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - {{ $sc.port | quote }}
+            - --ssl-keyfile
+            - /run/groupama-tls/tls.key
+            - --ssl-certfile
+            - /run/groupama-tls/tls.crt
+          {{- end }}
           ports:
-            - name: http
+            - name: {{ $portName }}
               containerPort: {{ $sc.port }}
               protocol: TCP
           env:
@@ -87,8 +102,13 @@ spec:
           {{- end }}
           {{- $persist := and $sc.persistence $sc.persistence.enabled }}
           {{- $shm := and $sc.shm $sc.shm.sizeLimit }}
-          {{- if or $persist $shm }}
+          {{- if or $persist $shm $tls }}
           volumeMounts:
+            {{- if $tls }}
+            - name: groupama-tls
+              mountPath: /run/groupama-tls
+              readOnly: true
+            {{- end }}
             {{- if $persist }}
             - name: data
               mountPath: {{ $sc.persistence.mountPath }}
@@ -98,8 +118,19 @@ spec:
               mountPath: /dev/shm
             {{- end }}
           {{- end }}
-      {{- if or $persist $shm }}
+      {{- if or $persist $shm $tls }}
       volumes:
+        {{- if $tls }}
+        - name: groupama-tls
+          secret:
+            secretName: {{ $sc.tlsSecret | quote }}
+            defaultMode: 288 # 0440 in octal, readable by the pod group
+            items:
+              - key: tls.key
+                path: tls.key
+              - key: tls.crt
+                path: tls.crt
+        {{- end }}
         {{- if $persist }}
         - name: data
           persistentVolumeClaim:
@@ -134,9 +165,9 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - name: http
+    - name: {{ $portName }}
       port: {{ $sc.port }}
-      targetPort: http
+      targetPort: {{ $portName }}
       protocol: TCP
   selector:
     {{- include "picsou.selectorLabels" (dict "ctx" $ "component" $name) | nindent 4 }}

@@ -1,13 +1,14 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 20 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 15 opt-in connector services). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
+- **`groupama-es-auth`** — [Groupama Épargne Salariale PEE](groupama-epargne-salariale.md) login, confirmation code and fund valuations on the shared Chromium base. The app reads `GROUPAMA_ES_AUTH_URL` from the sidecar registry.
 - **`amundi-auth`** — Amundi login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/amundi-auth`.
 - **`bourso-auth`** — BoursoBank login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourso-auth`.
 - **`caisse-epargne-auth`** — Caisse d'Epargne browser-assisted login (keypad + Sécur'Pass) and session-replay read sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/caisse-epargne-auth`.
@@ -239,6 +240,13 @@ Both Compose files declare them. The Helm chart cannot split networks; its `pics
 `picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
 internet, with private, link-local, CGNAT and loopback ranges excluded).
 
+### Groupama savings browser network
+
+Both Compose files put `groupama-es-auth` and the app on `groupama-es-auth-net`,
+an internal bridge for the browser API. Only the browser joins `groupama-es-egress`
+for outbound access. HTTP is accepted for the exact Compose service name or
+loopback. A remote browser requires [HTTPS](./groupama-epargne-salariale.md#running-and-testing).
+
 ### Opt-in connectors — Compose profiles
 
 No connector runs by default. Each `*-auth` service has two profiles: its own name without
@@ -283,16 +291,28 @@ release and serve only with `APP_NATIVE_SIDECARS=false`.
 
 `docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
-- **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
+- **Chromium profiles (9):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `groupama-es`, `lbp`, `tr` (Trade Republic)
 - **Remote Firefox profiles (2):** `amex`, `revolut`
 - **Camoufox profile (1):** `bnp`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default`, `amex-auth-net` and `revolut-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` and `revolut-auth` are the exceptions (each has its own `*-auth-net` / `*-egress` pair: `amex-auth-net` / `amex-egress`, `revolut-auth-net` / `revolut-egress`), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default`, `amex-auth-net` and `revolut-auth-net` in the override (`networks: [default, amex-auth-net, revolut-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on four.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts
+only `app`. Sidecar URLs come from `backend-rs/src/sidecars.tsv`. For example,
+`TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network.
+Compose passes `APP_SIDECAR_API_KEY` to `app` and each sidecar. The app sends it
+in the `X-Picsou-Sidecar-Key` header.
+
+With SQLite, `fortuneo-auth` stays on `default`. AMEX, Revolut and Groupama each
+have a private API network and their own egress bridge. Revolut also keeps the
+`revolut_profiles` volume. An override adding an external reverse proxy should
+keep the app on all four of its existing networks. For a network named `proxy`,
+set `networks: [default, amex-auth-net, revolut-auth-net, groupama-es-auth-net, proxy]`
+under `app`. Tell the proxy which network to use, for example with the
+`traefik.docker.network` label.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
 The backend and every `*-auth` sidecar (Trade Republic, Revolut, BoursoBank, Caisse d'Epargne, Banque Populaire,
-Bourse Direct, Amundi, Fortuneo, DEGIRO, AMEX, CORUM, Crédit Mutuel / CIC
+Bourse Direct, Amundi, Groupama Épargne Salariale, Fortuneo, DEGIRO, AMEX, CORUM, Crédit Mutuel / CIC
 Épargne Salariale, CIC online banking) share one secret.
 Generate it with `openssl rand -base64 32`. `docker/docker-compose.yml` and `docker/compose.sqlite.yml` forward it
 explicitly to the app and to every sidecar service. It is required only when a
@@ -561,6 +581,7 @@ docker compose -f docker/docker-compose.yml up        # COMPOSE_PROFILES selects
   → revolut-auth (uvicorn:8002, internal only)
   → bourse-direct-auth (uvicorn:8001, internal only)
   → amundi-auth (uvicorn:8001, internal only)
+  → groupama-es-auth (uvicorn:8001, internal only)
   → bourso-auth (uvicorn:8001, internal only)
   → caisse-epargne-auth (uvicorn:8001, internal only)
   → banque-populaire-auth (uvicorn:8001, internal only)

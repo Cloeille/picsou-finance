@@ -1,6 +1,6 @@
 # Feature: Live Prices in Holdings
 
-> Last updated: 2026-12-21
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -9,6 +9,11 @@ Holdings (PEA, Compte-Titres, Crypto) display prices that are only updated durin
 ## How it works
 
 The frontend fetches holdings and live prices in parallel, then merges them client-side. The backend also computes live values server-side for Goals and Dashboard.
+
+[Groupama PEE](groupama-epargne-salariale.md) funds use their last imported EUR
+valuation. The portfolio, account table and details exclude internal `GES-`
+codes from price, history and security lookups. The total is a private amount
+and follows the member's hide-amounts setting.
 
 ### Frontend data flow (holdings table)
 

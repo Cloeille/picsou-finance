@@ -130,6 +130,16 @@ afterEach(() => {
 })
 
 describe('PositionsCard', () => {
+  it('shows the plan and fund name without the technical Groupama reference', () => {
+    const ticker = 'GES-A1B2C3D4E5F6A1B2C3D4E5F6'
+    setPortfolio([{ ...holding, ticker, accountType: 'EMPLOYEE_SAVINGS', accountName: 'PEE', name: 'Fonds A', quantity: 0 }])
+    render(<PositionsCard accountIds={ids(1)} />)
+    const row = screen.getByRole('listitem')
+    expect(row).toHaveTextContent('Fonds A')
+    expect(row).toHaveTextContent('PEE')
+    expect(row).not.toHaveTextContent(ticker)
+  })
+
   it("lists the given accounts' lines, largest first, and nothing for an account without one", () => {
     setPortfolio([
       { ...holding, id: 'small', name: 'Small', valueEur: 50 },

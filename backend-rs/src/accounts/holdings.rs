@@ -20,6 +20,7 @@ use crate::auth::Auth;
 use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::model::{
     Account, AccountHolding, AccountType, HOLDING_COLUMNS, HoldingDraft, WealthTier,
 };
@@ -429,10 +430,70 @@ async fn list(
     Ok(axum::Json(lines))
 }
 
+fn manual_groupama_key(account: &Account, ticker: &str) -> Option<String> {
+    if !account.is_manual || !providers::is_groupama_plan(account) {
+        return None;
+    }
+    let key = ticker.trim().to_ascii_uppercase();
+    providers::is_groupama_fund_code(&key).then_some(key)
+}
+
+/// Match only within the locked plan. An exact key wins even if older entries
+/// differ only in casing or spaces. A non-exact match must be unambiguous.
+pub(crate) async fn ticker_for_upsert<'e>(
+    db: impl DbExec<'e>,
+    account: &Account,
+    ticker: String,
+) -> AppResult<String> {
+    let Some(key) = manual_groupama_key(account, &ticker) else {
+        return Ok(ticker);
+    };
+    let lines = holdings::find_by_account(db, account.id).await?;
+    if lines.iter().any(|line| line.ticker == ticker) {
+        return Ok(ticker);
+    }
+    let mut matches = lines
+        .into_iter()
+        .map(|line| line.ticker)
+        .filter(|stored| stored.trim().eq_ignore_ascii_case(&key));
+    let matched = matches.next();
+    if matches.next().is_some() {
+        return Err(AppError::BadRequest(
+            "Use the exact Groupama fund key when several lines match".to_owned(),
+        ));
+    }
+    Ok(matched.unwrap_or(key))
+}
+
+/// Zero is the import's marker for unknown units. A manual edit must not turn
+/// a new or retained buy-in into a zero cost, even at the column's scale.
+pub(crate) fn validate_fund_units(
+    account: &Account,
+    ticker: &str,
+    quantity: Decimal,
+) -> AppResult<()> {
+    if manual_groupama_key(account, ticker).is_some()
+        && quantity.round_dp_with_strategy(8, HALF_UP) <= Decimal::ZERO
+    {
+        return Err(AppError::BadRequest(
+            "Groupama fund edits require a positive unit count".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// A member's edit of a line invalidates the broker's value and P&L as a pair, except where the
 /// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
 /// never-market-priced account): the P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
+    // A former Groupama plan has no public unit price. Entering the missing units
+    // leaves its reported total and gain intact. A new buy-in replaces only the gain.
+    if manual_groupama_key(account, &draft.ticker).is_some() && draft.provider_value_eur.is_some() {
+        if draft.average_buy_in.is_some() {
+            draft.provider_pnl_eur = None;
+        }
+        return;
+    }
     if !account.is_synced_corum_life()
         && !account.is_synced_yomoni_life()
         && !providers::is_insurer_contract(account)
@@ -447,6 +508,22 @@ fn holding_not_found() -> AppError {
     AppError::NotFound("Holding not found".to_owned())
 }
 
+/// Groupama reports a total and sometimes a gain, without a unit count or price.
+/// Editing units, changing their cost or deleting the fund would corrupt the invested amount.
+pub(crate) async fn account_for_unit_edit<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> AppResult<Account> {
+    let account = accounts::lock_or_throw(db, id, member_id).await?;
+    if providers::is_synced_groupama(&account) {
+        return Err(AppError::BadRequest(
+            "Synced Groupama funds do not support unit edits".to_owned(),
+        ));
+    }
+    Ok(account)
+}
+
 async fn update(
     State(state): State<AppState>,
     auth: Auth,
@@ -454,7 +531,7 @@ async fn update(
     Json(request): Json<HoldingRequest>,
 ) -> AppResult<axum::Json<HoldingResponse>> {
     let mut tx = state.db.begin().await?;
-    let account = accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
+    let account = account_for_unit_edit(&mut tx, id, auth.member_id).await?;
     let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
         .await?
         .ok_or_else(holding_not_found)?;
@@ -467,6 +544,7 @@ async fn update(
     if let Some(buy_in) = request.average_buy_in {
         draft.average_buy_in = Some(buy_in);
     }
+    validate_fund_units(&account, &draft.ticker, draft.quantity)?;
     invalidate_provider_valuation(&account, &mut draft);
     let mut saved = holdings::update(&mut tx, holding.id, &draft, state.clock.now()).await?;
     tx.commit().await?;
@@ -491,9 +569,20 @@ async fn remove(
     auth: Auth,
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<StatusCode> {
+    remove_holding(&state, id, auth.member_id, &ticker).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP and MCP must both keep the fund and its gain until a complete statement replaces it.
+pub(crate) async fn remove_holding(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+    ticker: &str,
+) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
-    let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
+    account_for_unit_edit(&mut tx, id, member_id).await?;
+    let holding = holdings::find_by_account_and_ticker(&mut tx, id, ticker)
         .await?
         .ok_or_else(holding_not_found)?;
     db::query("DELETE FROM account_holding WHERE id = $1")
@@ -501,7 +590,7 @@ async fn remove(
         .execute(&mut tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]

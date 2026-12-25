@@ -428,8 +428,8 @@ With the default, `nativeSidecars: true`:
   `revolut-auth`, `tr-auth`, `fortuneo-auth`, etc.) are unaffected.
 
 Sidecar Service names stay single-label (`<release>-bourso-auth`) and the app
-reaches them in its own namespace: the backend accepts plain HTTP to a sidecar
-on such a name or loopback; other hosts require HTTPS. Fullnames must start with
+reaches them in its own namespace. Groupama uses HTTPS. Other sidecars allow
+HTTP to a single-label name or loopback and require HTTPS elsewhere. Fullnames must start with
 a lowercase letter so Java parses these hosts; set `fullnameOverride` when a
 release name starts with a digit. Disabled sidecars receive
 `http://127.0.0.1:<port>` so backend defaults cannot send credentials to a similarly
@@ -450,6 +450,30 @@ for that group. Override `fsGroup` if your storage requires another group.
 Resource names are capped at 40 characters before the sidecar name: a longer
 release name is cut to 33 characters plus a hash of the full name, so two long
 names never collide.
+
+### Groupama employee savings
+
+Groupama is off by default. To enable it, first provision an existing Secret
+in the release namespace. Put the issuing CA certificates in `ca.crt`, the
+server certificate chain in `tls.crt`, and the matching unencrypted server key
+in `tls.key`. Use PEM files. The certificate must include the rendered Service
+name as a DNS subject alternative name, for example `picsou-groupama-es-auth`
+for a release named `picsou`. Set the following values.
+
+```yaml
+sidecars:
+  groupama-es-auth:
+    enabled: true
+    tlsSecret: groupama-browser-tls
+```
+
+The app receives only `ca.crt` from this Secret. It verifies the hostname
+and trusts this issuer only for Groupama. The browser mounts the server key
+and certificate read-only. Keep its supplemental group so it can read them.
+Use one browser replica and keep the ingress policy enabled. After renewing
+the server certificate restart the browser. When changing issuers, load both
+public roots in the app and restart it before the browser starts using its new
+certificate. Remove the old root and restart the app once rotation is complete.
 
 ### Keeping up with the Compose file
 

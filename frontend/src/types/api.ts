@@ -420,6 +420,8 @@ export interface Account {
   canTakeOver?: boolean
   /** The bank connection determines the provider. Omitted when editable. */
   providerLocked?: boolean
+  /** Only the source can remove holdings. Omitted when false. */
+  holdingDeletionLocked?: boolean
 }
 
 /**
@@ -1196,8 +1198,15 @@ export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends objec
       }
   )
 
+export interface LegacyAccountChoice {
+  id: number
+  sameLogin: boolean
+}
+
 /** What the shared panel and the status poll read from any provider's session status. */
 export interface SidecarSessionStatus extends SidecarSyncTimes {
+  /** Earlier plans with no known owner. Only a fresh sign-in can link them. */
+  legacyAccounts?: { id: number; name: string; deleted: boolean }[]
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncError: string | null
@@ -1589,6 +1598,26 @@ export type AmundiErrorCode =
   | 'APP_VALIDATION_TIMEOUT'
   | 'AUTH_ATTEMPT_EXPIRED'
   | 'SESSION_EXPIRED'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+export type GroupamaEsSessionStatus = SidecarSessionStatusOf<
+  GroupamaEsErrorCode, Pick<SidecarSessionStatus, 'legacyAccounts'>
+>
+export type GroupamaEsAuthInitResponse = SidecarAuthInitResponse<'SMS'>
+
+export type GroupamaEsErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'INVALID_OTP'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'ACTION_REQUIRED'
+  | 'MFA_TYPE_UNSUPPORTED'
+  | 'SESSION_EXPIRED'
+  | 'INVALID_SESSION_STATE'
   | 'PORTFOLIO_INCOMPLETE'
   | 'UPSTREAM_FORMAT_CHANGED'
   | 'UPSTREAM_UNAVAILABLE'

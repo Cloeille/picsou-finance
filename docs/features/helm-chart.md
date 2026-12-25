@@ -127,12 +127,21 @@ helm upgrade
        └─ success → app Deployment recreated → startup Flyway (no-op) → ready
 ```
 
+### Groupama browser
+
+The optional Groupama browser uses HTTPS between pods because sign-in and
+portfolio requests include credentials or session data. The application loads
+the private issuer's public certificate from the existing Secret. Only the
+browser mounts its server key. The network policy allows ingress from the app
+on the named HTTPS port. See the [chart guide](../../charts/picsou/README.md#groupama-employee-savings)
+for certificate names, activation and rotation.
+
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | TLS on the Ingress/Gateway, no Caddy | Clusters already have a controller and a certificate source (cert-manager, internal CA); the chart only needs `X-Forwarded-Proto` | Shipping the Caddy terminator of the `tls` Compose profile |
-| Sidecar Services named `<release>-<sidecar>`, URLs without a domain | `SidecarBaseUrl` accepts plain HTTP only on a single-label host; the fullname starts with a lowercase letter for Java URI parsing and is capped at 40 characters (a 33-character prefix plus a six-character hash for longer names) so the longest name stays a valid DNS label | Cluster FQDNs (`*.svc.cluster.local`), which would require HTTPS between pods |
+| Sidecar Services named `<release>-<sidecar>`, URLs without a domain | Short Service names resolve within the namespace. The 40-character fullname limit keeps the longest Service name within a DNS label. Groupama requires HTTPS with a certificate for that short name. | Cluster FQDNs tied to a specific domain |
 | JWT and encryption keys left to the app by default | Matches Compose and keeps the encryption key off any value the chart could regenerate | Generating them in the chart Secret, which a `helm template` renderer would rotate on every sync and make stored secrets unreadable |
 | `lookup` + `helm.sh/resource-policy: keep` for the generated Secret | Values survive upgrades and uninstall | Regenerating on each upgrade |
 | Chart version and `appVersion` stamped at publish time | One chart per release and per commit of main, each pinned to its own images, without a manual bump | A version kept in `Chart.yaml` and bumped by hand |

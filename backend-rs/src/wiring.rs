@@ -567,6 +567,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             kind,
             ConnectionKind::Bnp
                 | ConnectionKind::Cmes
+                | ConnectionKind::GroupamaEs
                 | ConnectionKind::Cic
                 | ConnectionKind::Lbp
                 | ConnectionKind::Natixis
@@ -587,6 +588,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 RemovalLock::new(kind, state.connectors.cmes_logins.write_lock_owned().await)
             }
             K::Cic => RemovalLock::new(kind, state.connectors.cic_logins.write_lock_owned().await),
+            K::GroupamaEs => RemovalLock::new(
+                kind,
+                state.connectors.groupama_es_logins.write_lock_owned().await,
+            ),
             K::Natixis => RemovalLock::new(
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
@@ -604,6 +609,31 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             ),
             _ => RemovalLock::none(),
         }
+    }
+
+    async fn would_remove_session(
+        &self,
+        conn: &mut DbHandle<'_>,
+        connection: &ConnectionRef,
+        member_id: i64,
+        account_id: i64,
+    ) -> AppResult<bool> {
+        if connection.kind != ConnectionKind::GroupamaEs {
+            return Ok(true);
+        }
+        let state = self
+            .0
+            .get()
+            .ok_or_else(|| AppError::internal("AppState unavailable during connection lookup"))?;
+        let (_, disconnects) = connectors::groupama_es::plan_removal(
+            &state,
+            conn,
+            member_id,
+            &connection.discriminator,
+            account_id,
+        )
+        .await?;
+        Ok(disconnects)
     }
 
     async fn lock_connection(
@@ -665,6 +695,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        account_id: i64,
         lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         use ConnectionKind as K;
@@ -705,6 +736,29 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 debug_assert!(lock.covers(K::Cic));
                 state.connectors.cic_logins.forget_member(member_id);
                 delete_sidecar(&state, &mut *conn, SidecarBank::Cic, member_id).await?
+            }
+            K::GroupamaEs => {
+                debug_assert!(lock.covers(K::GroupamaEs));
+                // The global sidecar removal marker is reserved for explicit disconnects.
+                // The Groupama lock protects both the session and pending sign-ins.
+                let (removal, disconnects) = connectors::groupama_es::plan_removal(
+                    &state,
+                    conn,
+                    member_id,
+                    &connection.discriminator,
+                    account_id,
+                )
+                .await?;
+                let removed = disconnects
+                    && session::delete_of_member(&mut *conn, SidecarBank::GroupamaEs, member_id)
+                        .await?;
+                let release = state.clone();
+                return Ok(RemovedConnection {
+                    removed,
+                    after_commit: Some(Box::new(move || {
+                        connectors::groupama_es::plan_removed(&release, member_id, removal);
+                    })),
+                });
             }
             K::Natixis => {
                 debug_assert!(lock.covers(K::Natixis));
@@ -812,6 +866,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
         K::Cmes => Some(SidecarBank::Cmes),
         K::Corum => Some(SidecarBank::Corum),
         K::Fortuneo => Some(SidecarBank::Fortuneo),
+        K::GroupamaEs => Some(SidecarBank::GroupamaEs),
         K::Linxea => Some(SidecarBank::Linxea),
         K::Natixis => Some(SidecarBank::Natixis),
         K::PremiereBrique => Some(SidecarBank::PremiereBrique),
@@ -1530,6 +1585,11 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::Cmes) => connectors::cmes::resync_reporting(state, member_id).await,
             Some(Bank::Corum) => connectors::corum::resync_reporting(state, member_id).await,
             Some(Bank::Fortuneo) => connectors::fortuneo::resync_reporting(state, member_id).await,
+            Some(Bank::GroupamaEs) => {
+                connectors::groupama_es::template()
+                    .resync_reporting(state, member_id)
+                    .await
+            }
             Some(Bank::Linxea) => connectors::linxea::resync_reporting(state, member_id).await,
             Some(Bank::Natixis) => connectors::natixis::resync_reporting(state, member_id).await,
             Some(Bank::PremiereBrique) => {

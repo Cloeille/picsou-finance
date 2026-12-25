@@ -138,6 +138,23 @@ class ComposeRemoteBrowserNetworkIsolationTest(unittest.TestCase):
                         self.assertRegex(match.group(1), r"(?m)^    driver: bridge$")
                         self.assertEqual(bool(re.search(r"(?m)^    internal: true$", match.group(1))), internal)
 
+    def test_groupama_shares_its_private_api_only_with_the_app(self):
+        for compose in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            with self.subTest(compose=compose.name):
+                api, egress = "groupama-es-auth-net", "groupama-es-egress"
+                self.assertEqual(self._networks_of("groupama-es-auth", compose), [api, egress])
+                self.assertIn(api, self._networks_of("app", compose))
+                self.assertNotIn(egress, self._networks_of("app", compose))
+                self.assertNotIn("ports:", service_block("groupama-es-auth", compose))
+                for service in service_names(compose):
+                    if service not in ("app", "groupama-es-auth"):
+                        self.assertNotIn(api, service_block(service, compose))
+                        self.assertNotIn(egress, service_block(service, compose))
+                networks = top_level_block("networks", compose)
+                self.assertIn(f"  {api}:\n    driver: bridge\n    internal: true", networks)
+                self.assertIn(f"  {egress}:\n    driver: bridge", networks)
+                self.assertNotIn(f"  {egress}:\n    driver: bridge\n    internal: true", networks)
+
     def test_remote_browser_sidecars_get_more_shared_memory_than_the_docker_default(self):
         # Firefox crashes on the 64 MB /dev/shm default.
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):

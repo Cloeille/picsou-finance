@@ -76,6 +76,9 @@ pub struct AccountResponse {
     /// Share the edit rule without exposing the connector's external account ID.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub provider_locked: bool,
+    /// A sync owns these positions. Their unit cost may still be editable.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holding_deletion_locked: bool,
     /// The viewer pinned the account to their dashboard; omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dashboard_pinned: bool,
@@ -122,6 +125,7 @@ impl AccountResponse {
             is_insurer_contract: crate::ledger::providers::is_insurer_contract(a),
             can_take_over: a.can_be_taken_over(),
             provider_locked: super::connection::provider_names_the_bank(a),
+            holding_deletion_locked: crate::ledger::providers::is_synced_groupama(a),
             dashboard_pinned: false,
         }
     }

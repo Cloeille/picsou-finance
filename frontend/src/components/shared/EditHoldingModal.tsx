@@ -9,7 +9,7 @@ import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { totalFromAvg, avgFromTotal } from '@/features/accounts/cost-basis'
 import type { HoldingResponse } from '@/types/api'
-import { lineCodeOrName, shownTicker } from '@/lib/line-code'
+import { isGroupamaFund, lineCodeOrName, shownTicker } from '@/lib/line-code'
 
 interface EditHoldingModalProps {
   open: boolean
@@ -120,6 +120,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
     }
   }
 
+  const BuyInField = isGroupamaFund(holding.ticker) ? PrivateAmountField : NumericField
   return (
     <DialogForm
       title={t('holdings.editTitle', { ticker: lineCodeOrName(holding.ticker, holding.name) })}
@@ -142,7 +143,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
       />
       <div className="flex flex-col gap-2">
         <div className="grid gap-4 sm:grid-cols-2">
-          <NumericField
+          <BuyInField
             label={t('holdings.avgBuyIn')}
             value={averageBuyIn}
             onChange={onAvgChange}

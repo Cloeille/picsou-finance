@@ -8,6 +8,7 @@ import {
   caisseEpargneApi,
   cicApi,
   cmesApi,
+  groupamaEsApi,
   natixisApi,
   premiereBriqueApi,
   sgApi,
@@ -25,6 +26,7 @@ import type {
   CorumSessionStatus,
   PremiereBriqueSessionStatus,
   AmexSessionStatus,
+  LegacyAccountChoice,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
 } from '@/types/api'
@@ -38,7 +40,8 @@ type LoginCredentials = { login: string; password: string }
  */
 export interface Credentials extends LoginCredentials {
   remember?: boolean
-  [key: string]: string | boolean | undefined
+  legacyAccounts?: LegacyAccountChoice[]
+  [key: string]: string | boolean | LegacyAccountChoice[] | undefined
 }
 
 export type SecondFactor = { processId: string; code?: string }
@@ -201,6 +204,14 @@ export const sidecarProviders = {
       cmesApi.initiateAuth(login, password, bank === 'CIC' ? bank : 'CREDIT_MUTUEL'),
   },
 
+  groupamaEs: {
+    queryKey: syncKeys.groupamaEs(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(groupamaEsApi),
+    initiate: ({ login, password, legacyAccounts }: Credentials) =>
+      groupamaEsApi.initiateAuth(login, password, legacyAccounts),
+  },
+
   natixis: {
     queryKey: syncKeys.natixis(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
@@ -344,6 +355,7 @@ export const panelFields = {
   bourseDirect: { otp: [6, 6] },
   cic: { otp: [4, 8] },
   cmes: { otp: [4, 8] },
+  groupamaEs: { otp: [4, 8] },
   fortuneo: { otp: [6, 6] },
   natixis: { otp: [4, 12] },
   sofidy: { otp: [6, 6], loginDigits: 6 },

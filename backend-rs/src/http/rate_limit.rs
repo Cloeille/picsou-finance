@@ -84,6 +84,8 @@ pub mod policies {
         CIC_COMPLETE = "cicCompleteBuckets": [10 / 15];
         CMES_AUTH = "cmesAuthBuckets": [5 / 15];
         CMES_COMPLETE = "cmesCompleteBuckets": [10 / 15];
+        GROUPAMA_ES_AUTH = "groupamaEsAuthBuckets": [5 / 15];
+        GROUPAMA_ES_COMPLETE = "groupamaEsCompleteBuckets": [10 / 15];
         NATIXIS_AUTH = "natixisAuthBuckets": [5 / 15];
         NATIXIS_COMPLETE = "natixisCompleteBuckets": [10 / 15];
         LINXEA_AUTH = "linxeaAuthBuckets": [5 / 15];

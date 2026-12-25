@@ -357,6 +357,7 @@ async fn scheduled_read_budget_is_per_bank_and_excludes_session_renewal() {
         (Bank::Bnp, "BNP_AUTH_URL", "/accounts", 1),
         (Bank::SocieteGenerale, "SG_AUTH_URL", "/accounts", 1),
         (Bank::Bricks, "BRICKS_AUTH_URL", "/portfolio", 1),
+        (Bank::GroupamaEs, "GROUPAMA_ES_AUTH_URL", "/positions", 1),
         (Bank::Natixis, "NATIXIS_AUTH_URL", "/positions", 1),
         (
             Bank::PremiereBrique,

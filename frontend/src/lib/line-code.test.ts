@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { isInternalLineCode, lineCodeOrName, shownTicker } from './line-code'
+import { isGroupamaFund, isInternalLineCode, lineCodeOrName, shownTicker } from './line-code'
 
 describe('line-code', () => {
+  it('hides only exact Groupama keys wherever a ticker is printed or read aloud', () => {
+    const privateCode = ' ges-a1b2c3d4e5f6a1b2c3d4e5f6 '
+    expect(isGroupamaFund(privateCode)).toBe(true)
+    expect(shownTicker(privateCode)).toBeNull()
+    expect(lineCodeOrName(privateCode, 'Example fund')).toBe('Example fund')
+    expect(shownTicker('GES-ETF')).toBe('GES-ETF')
+    expect(shownTicker('GES-A1B2C3D4E5F6A1B2C3D4E5FG')).toBe('GES-A1B2C3D4E5F6A1B2C3D4E5FG')
+    expect(isGroupamaFund('UNLISTED-0A1B2C3D4E5F6071')).toBe(false)
+  })
+
   it('tells the key of an unlisted line from a code a market or an issuer gave', () => {
     expect(isInternalLineCode('UNLISTED-0A1B2C3D4E5F6071')).toBe(true)
     expect(isInternalLineCode(' unlisted-0a1b2c3d4e5f6071')).toBe(true)

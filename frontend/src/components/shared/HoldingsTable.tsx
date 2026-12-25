@@ -18,7 +18,9 @@ import { SortHeader } from '@/components/shared/SortHeader'
 import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, formatQuantity } from '@/lib/utils'
-import { shownTicker } from '@/lib/line-code'
+import { hasUnknownFundQuantity, isGroupamaFund, shownTicker } from '@/lib/line-code'
+
+const holdingName = (h: HoldingResponse) => h.name ?? shownTicker(h.ticker) ?? '—'
 
 type HoldingSortKey =
   | 'name' | 'quantity' | 'avgBuyIn' | 'price' | 'value' | 'pnl' | 'pnlPercent'
@@ -29,8 +31,8 @@ type HoldingSortKey =
  */
 const HOLDING_COLUMNS: SortColumns<HoldingResponse, HoldingSortKey> = {
   // Falls back to the ticker exactly as the cell does, so the column sorts on what is on screen.
-  name: { kind: 'text', value: h => h.name ?? h.ticker },
-  quantity: { kind: 'number', value: h => h.quantity },
+  name: { kind: 'text', value: holdingName },
+  quantity: { kind: 'number', value: h => hasUnknownFundQuantity(h.ticker, h.quantity) ? null : h.quantity },
   avgBuyIn: { kind: 'number', value: h => h.averageBuyIn },
   price: { kind: 'number', value: h => h.currentPrice },
   value: { kind: 'number', value: h => h.currentValueEur },
@@ -56,6 +58,8 @@ type Row = { key: string; h: HoldingResponse }
 
 interface HoldingsTableProps {
   holdings: HoldingResponse[]
+  /** Manual accounts can record the units and cost of a former Groupama fund. */
+  isManual?: boolean
   /** The card's title; the holdings by default. */
   title?: string
   /** A crypto account counts in coins ("0.5 BTC"), anything else in shares. */
@@ -80,6 +84,7 @@ interface HoldingsTableProps {
  */
 export function HoldingsTable({
   holdings,
+  isManual = false,
   title,
   countsInCoins = false,
   privatePrices = false,
@@ -124,21 +129,25 @@ export function HoldingsTable({
     } satisfies TablePlugin<Row>,
   }), [ariaSort, onSelect])
 
-  const hasActions = Boolean(onEdit || onClassify || onDelete)
+  const supportsEdit = (h: HoldingResponse) => isManual || !isGroupamaFund(h.ticker)
+  const hasActions = Boolean(onClassify || onDelete || (onEdit && holdings.some(supportsEdit)))
   const wide = tier === 'wide'
   const narrow = tier === 'narrow'
 
   // `money.quantity` masks; the number itself is formatted first, or a French reader gets "0.5".
   const quantity = (value: number) => money.quantity(formatQuantity(value))
-  const quantityOf = (h: HoldingResponse) =>
-    countsInCoins ? `${quantity(h.quantity)} ${h.ticker}` : `${quantity(h.quantity)} ${t('dashboard.shares')}`
+  const quantityOf = (h: HoldingResponse) => {
+    if (hasUnknownFundQuantity(h.ticker, h.quantity)) return null
+    const unit = countsInCoins ? shownTicker(h.ticker) : null
+    return `${quantity(h.quantity)} ${unit ?? t('dashboard.shares')}`
+  }
 
   const actionsFor = (h: HoldingResponse): DropdownMenuOption[] => [
-    ...(onEdit ? [{ label: t('common.edit'), icon: <Icon icon={PencilSimple} />, onClick: () => onEdit(h) }] : []),
+    ...(onEdit && supportsEdit(h) ? [{ label: t('common.edit'), icon: <Icon icon={PencilSimple} />, onClick: () => onEdit(h) }] : []),
     ...(onClassify
       ? [{ label: t('analysis.classification.action'), icon: <Icon icon={Tag} />, onClick: () => onClassify(h) }]
       : []),
-    ...(onDelete && (onEdit || onClassify) ? [{ type: 'divider' as const }] : []),
+    ...(onDelete && ((onEdit && supportsEdit(h)) || onClassify) ? [{ type: 'divider' as const }] : []),
     ...(onDelete
       ? [{ label: t('common.delete'), icon: <Icon icon={Trash} />, variant: 'destructive' as const, onClick: () => onDelete(h) }]
       : []),
@@ -151,7 +160,7 @@ export function HoldingsTable({
       // Twice a figure column: a name like "Amazon.com Inc." keeps one line beside its mark.
       width: proportional(2, { minWidth: NAME_MIN }),
       renderCell: ({ h }) => {
-        const name = h.name ?? h.ticker
+        const name = holdingName(h)
         // The ticker under the name, unless the name is the ticker; the quantity joins it once its
         // own column is gone. A coin's quantity carries the ticker already.
         const sub = [
@@ -187,14 +196,14 @@ export function HoldingsTable({
       key: 'quantity',
       header: <SortHeader sortKey="quantity" sort={sort} onSort={toggle}>{t('holdings.quantity')}</SortHeader>,
       align: 'end' as const,
-      renderCell: ({ h }: Row) => <Text hasTabularNumbers>{quantity(h.quantity)}</Text>,
+      renderCell: ({ h }: Row) => <Text hasTabularNumbers>{hasUnknownFundQuantity(h.ticker, h.quantity) ? '—' : quantity(h.quantity)}</Text>,
     }, {
       key: 'avgBuyIn',
       header: <SortHeader sortKey="avgBuyIn" sort={sort} onSort={toggle}>{t('holdings.avgBuyIn')}</SortHeader>,
       width: proportional(1.1, { minWidth: FIGURE_MIN }),
       align: 'end' as const,
       renderCell: ({ h }: Row) => (
-        <span className="whitespace-nowrap">{h.averageBuyIn != null ? <CurrencyDisplay value={h.averageBuyIn} publicQuote={!privatePrices} /> : '—'}</span>
+        <span className="whitespace-nowrap">{h.averageBuyIn != null ? <CurrencyDisplay value={h.averageBuyIn} publicQuote={!privatePrices && !isGroupamaFund(h.ticker)} /> : '—'}</span>
       ),
     }] : []),
     ...(!narrow ? [{
@@ -207,7 +216,7 @@ export function HoldingsTable({
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <PriceFreshnessDot priceUpdatedAt={h.priceUpdatedAt} staleAsOf={h.priceStale ? h.priceAsOf : null} />
           {h.currentPrice != null
-            ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices} />
+            ? <CurrencyDisplay value={h.currentPrice} currency={h.quoteCurrency ?? undefined} publicQuote={!privatePrices && !isGroupamaFund(h.ticker)} />
             : '—'}
         </span>
       ),
@@ -257,9 +266,12 @@ export function HoldingsTable({
       header: <span className="sr-only">{t('common.actions')}</span>,
       width: pixel(56),
       align: 'end' as const,
-      renderCell: ({ h }: Row) => (
-        <MoreMenu label={t('common.actions')} size="sm" items={actionsFor(h)} alignment="end" presentation="adaptive" />
-      ),
+      renderCell: ({ h }: Row) => {
+        const items = actionsFor(h)
+        return items.length > 0
+          ? <MoreMenu label={t('common.actions')} size="sm" items={items} alignment="end" presentation="adaptive" />
+          : null
+      },
     }] : []),
   ]
 

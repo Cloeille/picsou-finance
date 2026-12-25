@@ -2,6 +2,7 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
   Account,
   CicSessionStatus,
+  SidecarSessionStatusOf,
   DeletedAccount,
   PeerLoanDetail,
   PeerLoanFromTransactionRequest,
@@ -1725,37 +1726,30 @@ handlers.set(key('POST', '/cmes/auth/complete'), () => demoCmesStatus)
 handlers.set(key('POST', '/cmes/sync'), () => demoCmesStatus)
 handlers.set(key('DELETE', '/cmes/session'), () => null)
 
-// Natixis Interépargne — simulates the SMS-challenge login so Connect in demo
-// mode ends on an active session instead of an unexplained "No active session".
-const NATIXIS_DISCONNECTED = {
-  isActive: false,
-  syncStatus: 'IDLE',
-  lastSyncStartedAt: null,
-  lastSyncCompletedAt: null,
-  lastSyncError: null,
-}
-let demoNatixisStatus: typeof NATIXIS_DISCONNECTED | Record<string, unknown> = NATIXIS_DISCONNECTED
-const activateDemoNatixis = () => {
-  const now = new Date().toISOString()
-  demoNatixisStatus = {
-    isActive: true,
-    syncStatus: 'SUCCESS',
-    lastSyncStartedAt: now,
-    lastSyncCompletedAt: now,
-    lastSyncError: null,
+// Each provider has its own demo session. Neither credentials nor codes are retained.
+for (const provider of ['natixis', 'groupama-es']) {
+  const disconnected: SidecarSessionStatusOf<never> = {
+    isActive: false, syncStatus: 'IDLE', lastSyncStartedAt: null, lastSyncCompletedAt: null, lastSyncError: null,
   }
-  return demoNatixisStatus
+  let session = disconnected
+  const activate = () => {
+    const now = new Date().toISOString()
+    session = {
+      isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now, lastSyncError: null,
+    }
+    return session
+  }
+  handlers.set(key('GET', `/${provider}/status`), () => session)
+  handlers.set(key('POST', `/${provider}/auth/initiate`), () => ({
+    processId: `demo-${provider}`, mfaRequired: true, mfaType: 'SMS',
+  }))
+  handlers.set(key('POST', `/${provider}/auth/complete`), activate)
+  handlers.set(key('POST', `/${provider}/sync`), () => (session.isActive ? activate() : session))
+  handlers.set(key('DELETE', `/${provider}/session`), () => {
+    session = disconnected
+    return null
+  })
 }
-handlers.set(key('GET', '/natixis/status'), () => demoNatixisStatus)
-handlers.set(key('POST', '/natixis/auth/initiate'), () => ({
-  processId: 'demo-natixis', mfaRequired: true, mfaType: 'SMS',
-}))
-handlers.set(key('POST', '/natixis/auth/complete'), activateDemoNatixis)
-handlers.set(key('POST', '/natixis/sync'), () => (demoNatixisStatus.isActive ? activateDemoNatixis() : demoNatixisStatus))
-handlers.set(key('DELETE', '/natixis/session'), () => {
-  demoNatixisStatus = NATIXIS_DISCONNECTED
-  return null
-})
 
 // BoursoBank — same convention. Its demo accounts already carry
 // `provider: 'BoursoBank'`, so without these the Sync-all modal would list a

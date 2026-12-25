@@ -23,7 +23,7 @@ import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
-import { shownTicker } from '@/lib/line-code'
+import { hasUnknownFundQuantity, isGroupamaFund, shownTicker } from '@/lib/line-code'
 
 type ChartMode = 'price' | 'holding'
 
@@ -81,12 +81,14 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
   const isPhone = useIsMobile()
   const [now] = useState(() => nowProp ?? new Date())
   const [range, setRange] = useState<HoldingRange>('1Y')
-  const [mode, setMode] = useState<ChartMode>('price')
+  const [selectedMode, setMode] = useState<ChartMode>('price')
   const [classifying, setClassifying] = useState(false)
   // Kept while the panel slides out, so its content does not blank during the exit.
   const [kept, setKept] = useState(line)
   if (line && line !== kept) setKept(line)
   const shown = line ?? kept
+  const valuationOnly = isGroupamaFund(shown?.ticker)
+  const mode = valuationOnly ? 'holding' : selectedMode
 
   const lineId = line?.id ?? null
   const [prevLineId, setPrevLineId] = useState(lineId)
@@ -110,7 +112,7 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
 
   const is24H = range === '24H'
   const { data: rawHistory, isLoading } = usePriceHistory(
-    shown?.isin ?? shown?.ticker ?? null,
+    valuationOnly ? null : shown?.isin ?? shown?.ticker ?? null,
     monthsFor(range, now),
     range,
     priceLine,
@@ -176,19 +178,21 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
       >
         {shown && (
           <div className="flex min-w-0 flex-col gap-6">
-            <SegmentedControl
-              label={t('holdings.chartShows')}
-              value={mode}
-              onChange={(v) => setMode(v as ChartMode)}
-              layout="fill"
-            >
-              <SegmentedControlItem value="price" label={t('holdings.assetPrice')} />
-              <SegmentedControlItem value="holding" label={t('holdings.myPosition')} />
-            </SegmentedControl>
+            {!valuationOnly && (
+              <SegmentedControl
+                label={t('holdings.chartShows')}
+                value={mode}
+                onChange={(v) => setMode(v as ChartMode)}
+                layout="fill"
+              >
+                <SegmentedControlItem value="price" label={t('holdings.assetPrice')} />
+                <SegmentedControlItem value="holding" label={t('holdings.myPosition')} />
+              </SegmentedControl>
+            )}
 
             <div className="flex flex-col gap-4">
               <div className="flex items-center gap-3">
-                {shown.ticker && (
+                {shown.ticker && !valuationOnly && (
                   <HoldingLogo
                     logoUrl={shown.logoUrl}
                     logoUrlDark={shown.logoUrlDark}
@@ -202,40 +206,44 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
                   <Text type="display-3" weight="semibold" hasTabularNumbers>{money.amount(headline)}</Text>
                 </div>
               </div>
-              {delta != null && (
-                <PeriodChange delta={delta} share={share} period={t(`holdings.periodChange.${range}`)} />
-              )}
-              <SegmentedControl
-                label={t('dashboard.period')}
-                value={range}
-                onChange={(v) => setRange(v as HoldingRange)}
-                size="sm"
-                layout="fill"
-              >
-                {RANGES.map((r) => (
-                  <SegmentedControlItem key={r} value={r} label={rangeLabel(r)} className={isPhone ? 'flex-auto' : undefined} />
-                ))}
-              </SegmentedControl>
-              {isLoading || points == null ? (
-                <Skeleton height={220} />
-              ) : points.length < 2 ? (
-                <div className="flex h-[220px] items-center justify-center">
-                  <Text color="secondary">{t(is24H ? 'dashboard.marketsClosed' : 'dashboard.noHistoryForRange')}</Text>
-                </div>
-              ) : (
-                <ValueChart
-                  points={points}
-                  label={valueLabel}
-                  planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
-                />
-              )}
-              {followed && points != null && points.length >= 2 && (
-                <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
+              {!valuationOnly && (
+                <>
+                  {delta != null && (
+                    <PeriodChange delta={delta} share={share} period={t(`holdings.periodChange.${range}`)} />
+                  )}
+                  <SegmentedControl
+                    label={t('dashboard.period')}
+                    value={range}
+                    onChange={(v) => setRange(v as HoldingRange)}
+                    size="sm"
+                    layout="fill"
+                  >
+                    {RANGES.map((r) => (
+                      <SegmentedControlItem key={r} value={r} label={rangeLabel(r)} className={isPhone ? 'flex-auto' : undefined} />
+                    ))}
+                  </SegmentedControl>
+                  {isLoading || points == null ? (
+                    <Skeleton height={220} />
+                  ) : points.length < 2 ? (
+                    <div className="flex h-[220px] items-center justify-center">
+                      <Text color="secondary">{t(is24H ? 'dashboard.marketsClosed' : 'dashboard.noHistoryForRange')}</Text>
+                    </div>
+                  ) : (
+                    <ValueChart
+                      points={points}
+                      label={valueLabel}
+                      planLabel={invested != null ? t('holdings.capitalInvested') : undefined}
+                    />
+                  )}
+                  {followed && points != null && points.length >= 2 && (
+                    <Text type="supporting" color="secondary">{t('holdings.followedPrice', { target: followed })}</Text>
+                  )}
+                </>
               )}
             </div>
 
             <FactTable>
-              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{money.quantity(formatQuantity(shown.quantity))}</span></>} />
+              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{hasUnknownFundQuantity(shown.ticker, shown.quantity) ? '—' : money.quantity(formatQuantity(shown.quantity))}</span></>} />
               <FactRow label={t('holdings.capitalInvested')} value={shown.costBasisEur != null ? (
                   <span className="flex flex-col">
                     <span className="tabular-nums">{money.amount(shown.costBasisEur)}</span>
@@ -281,11 +289,11 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
               <FactRow label={t('holdings.lastUpdated')} value={shown.priceUpdatedAt ? formatDate(shown.priceUpdatedAt) : '–'} />
             </FactTable>
 
-            <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} line={priceLine} />
+            {!valuationOnly && <HoldingInsightSection ticker={shown.ticker} name={shown.name} open={line != null} line={priceLine} />}
 
             {/* Two corrections a member rarely needs, folded away: the price a line without a
                 quote of its own follows, and how the security is classified. */}
-            {shown.ticker && (
+            {shown.ticker && !valuationOnly && (
               <div className="border-t border-border pt-2">
                 <Collapsible trigger={<Text weight="semibold">{t('holdings.advanced')}</Text>} defaultIsOpen={false}>
                   <div className="flex flex-col gap-5 pt-2">

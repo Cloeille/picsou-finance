@@ -10,6 +10,7 @@ revolut-auth	REVOLUT_AUTH_URL	http://revolut-auth:8002	http://127.0.0.1:8010
 bourse-direct-auth	BOURSE_DIRECT_AUTH_URL	http://bourse-direct-auth:8001	http://127.0.0.1:8002
 degiro-auth	DEGIRO_AUTH_URL	http://degiro-auth:8001	http://127.0.0.1:8011
 amundi-auth	AMUNDI_AUTH_URL	http://amundi-auth:8001	http://127.0.0.1:8003
+groupama-es-auth	GROUPAMA_ES_AUTH_URL	http://groupama-es-auth:8001	http://127.0.0.1:8023
 cmes-auth	CMES_AUTH_URL	http://cmes-auth:8001	http://127.0.0.1:8009
 cic-auth	CIC_AUTH_URL	http://cic-auth:8001	http://127.0.0.1:8012
 natixis-auth	NATIXIS_AUTH_URL	http://natixis-auth:8001	http://127.0.0.1:8016

@@ -144,6 +144,7 @@ pub enum ConnectionKind {
     Exchange,
     Amundi,
     Cmes,
+    GroupamaEs,
     Cic,
     TradeRepublic,
     BourseDirect,
@@ -225,6 +226,18 @@ pub trait ConnectionRemoval: Send + Sync {
         RemovalLock::none()
     }
 
+    /// A connector with pending account links can only decide which plans
+    /// share a login from its own session. Check again under the lock on delete.
+    async fn would_remove_session(
+        &self,
+        _conn: &mut DbHandle<'_>,
+        _connection: &ConnectionRef,
+        _member_id: i64,
+        _account_id: i64,
+    ) -> AppResult<bool> {
+        Ok(true)
+    }
+
     /// Locks the connection's row until the transaction ends. Call it before writing any of its
     /// accounts: a sync locks that row first too, and in the other order each would wait for the
     /// other.
@@ -242,6 +255,7 @@ pub trait ConnectionRemoval: Send + Sync {
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        account_id: i64,
         lock: &RemovalLock,
     ) -> AppResult<RemovedConnection>;
 }
@@ -256,6 +270,7 @@ impl ConnectionRemoval for NoSyncConnections {
         _conn: &mut DbHandle<'_>,
         _connection: &ConnectionRef,
         _member_id: i64,
+        _account_id: i64,
         _lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         Ok(RemovedConnection::simple(false))

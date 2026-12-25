@@ -93,6 +93,12 @@ struct PreparedPosition {
 }
 
 impl PreparedPlan {
+    pub(in crate::connectors) fn tickers(&self) -> impl Iterator<Item = &str> {
+        self.positions
+            .iter()
+            .map(|position| position.ticker.as_str())
+    }
+
     /// The plan's lines as holdings, priced in EUR when the provider gave a unit value.
     pub fn holdings(&self, synced_at: DateTime<Utc>) -> Vec<HoldingDraft> {
         self.positions

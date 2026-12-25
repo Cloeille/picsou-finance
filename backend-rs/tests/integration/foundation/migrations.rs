@@ -587,3 +587,62 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     .unwrap();
     assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
 }
+
+/// The prototype rebuilt the constraints from V170 and could no longer accept a
+/// BRICKS or LINXEA row. Exercise the upgrade on an already populated table.
+#[tokio::test]
+async fn v185_keeps_existing_sessions_and_account_history_when_adding_groupama() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let migrations = flyway::migrations().unwrap();
+    let script = |name: &str| {
+        migrations
+            .iter()
+            .find(|m| m.script == name)
+            .unwrap()
+            .sql
+            .as_str()
+    };
+    // V184 is the last change to the checks before this migration.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(script("V184__sg_sidecar_session.sql")))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO family_member (id, display_name) VALUES (901, 'Example');
+         INSERT INTO account (id, member_id, name, type, provider, currency, current_balance, is_manual)
+            VALUES (910, 901, 'Savings', 'EMPLOYEE_SAVINGS', 'CMES', 'EUR', 100, FALSE);
+         INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source)
+            VALUES (910, '2026-01-01', 80, 60, now(), 'MANUAL');
+         INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES
+            ('BRICKS', 901, 'a', NULL), ('LINXEA', 901, 'b', 'test-linxea'),
+            ('AMEX', 901, 'c', 'test-amex'), ('CMES', 901, 'd', NULL),
+            ('SOCIETE_GENERALE', 901, 'e', NULL);
+         UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'SESSION_EXPIRED'
+            WHERE bank IN ('BRICKS', 'SOCIETE_GENERALE');
+         CREATE TEMP TABLE saved AS SELECT * FROM sidecar_session;"
+    ).execute(&mut conn).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(script(
+        "V185__groupama_es_sidecar_session.sql",
+    )))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let intact: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT * FROM saved EXCEPT SELECT * FROM sidecar_session)
+         AND EXISTS (SELECT 1 FROM balance_snapshot WHERE account_id = 910 AND balance = 80 AND invested_amount = 60)",
+    ).fetch_one(&mut conn).await.unwrap();
+    assert!(intact);
+    sqlx::query("INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('GROUPAMA_ES', 901, 'test')")
+        .execute(&mut conn).await.unwrap();
+    let error = sqlx::query(
+        "UPDATE sidecar_session SET encrypted_credentials = 'blocked' WHERE bank = 'GROUPAMA_ES'",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().constraint(),
+        Some("ck_sidecar_session_credentials")
+    );
+}

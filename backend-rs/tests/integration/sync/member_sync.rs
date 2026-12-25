@@ -177,6 +177,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "amex",
             "degiro",
             "cmes",
+            "groupama-es",
             "cic",
             "corum",
             "natixis",

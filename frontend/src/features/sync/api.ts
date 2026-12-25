@@ -57,6 +57,9 @@ import type {
   CmesSessionStatus,
   CmesAuthInitResponse,
   CmesBank,
+  GroupamaEsSessionStatus,
+  LegacyAccountChoice,
+  GroupamaEsAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
   SidecarAuthInitResponse,
@@ -495,7 +498,7 @@ export const degiroApi = {
 // --- Browser-sidecar providers sharing one HTTP contract ---
 
 /**
- * Bourse Direct, Amundi, CMES, Natixis and CIC expose the same five endpoints under their
+ * Bourse Direct, Amundi, CMES, Groupama ES, Natixis and CIC expose the same five endpoints under their
  * own prefix; a provider that deviates (BoursoBank, Amex, Sofidy...) keeps its
  * own object below. `code` is the SMS code, omitted for a mobile confirmation.
  */
@@ -535,6 +538,17 @@ export const cmesApi = {
   // `bank` is the saver's site the login is for: each has its own accounts.
   initiateAuth: (login: string, password: string, bank: CmesBank = 'CREDIT_MUTUEL') =>
     api.post<CmesAuthInitResponse>('/cmes/auth/initiate', { login, password, bank }).then(r => r.data),
+}
+
+// --- Groupama Épargne Salariale ---
+
+export const groupamaEsApi = {
+  ...sidecarApi<GroupamaEsSessionStatus, GroupamaEsAuthInitResponse>('/groupama-es'),
+  initiateAuth: (login: string, password: string, legacyAccounts?: LegacyAccountChoice[]) =>
+    api.post<GroupamaEsAuthInitResponse>(
+      '/groupama-es/auth/initiate',
+      legacyAccounts?.length ? { login, password, legacyAccounts } : { login, password },
+    ).then(r => r.data),
 }
 
 // --- Natixis Interépargne (the login is an e-mail, sent as `email`; the code arrives by SMS, e-mail or voice call) ---

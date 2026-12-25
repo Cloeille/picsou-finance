@@ -79,6 +79,7 @@ describe('connector-catalog', () => {
     ['boursorama', 'bourso', 'bourso'],
     ['transferwise', 'wise', 'wise'],
     ['amex', 'amex', 'amex'],
+    ['groupama épargne salariale pee', 'groupama-es', 'groupamaEs'],
     ['lbp', 'lbp', 'lbp'],
   ])('matches alias keyword "%s" in both catalogs', (query, syncId, modalKey) => {
     const syncEntry = CONNECTOR_CATALOG.find((c) => c.id === syncId)!

@@ -65,6 +65,11 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
         Sessions::Bank("BOURSE_DIRECT"),
     ),
     ("amundi-auth", BASE_CHROMIUM, Sessions::Bank("AMUNDI")),
+    (
+        "groupama-es-auth",
+        BASE_CHROMIUM,
+        Sessions::Bank("GROUPAMA_ES"),
+    ),
     ("fortuneo-auth", BASE_CHROMIUM, Sessions::Bank("FORTUNEO")),
     ("corum-auth", BASE_CHROMIUM, Sessions::Bank("CORUM")),
     ("lbp-auth", BASE_CHROMIUM, Sessions::Table("lbp_session")),
@@ -301,14 +306,9 @@ async fn probe(
             .is_none()
             .then(|| issue(IssueCode::SidecarUnreachable));
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(PROBE_TIMEOUT)
-        .timeout(PROBE_TIMEOUT)
-        .build()
-        .ok()?;
+    let client = state.connectors.sidecar_client(name);
     let health = format!("{}/health", url.trim().trim_end_matches('/'));
-    match client.get(&health).send().await {
+    match client.get(&health).timeout(PROBE_TIMEOUT).send().await {
         Ok(response) if response.status().is_success() => {
             let body = response.json::<Value>().await.ok();
             health_issue(body.as_ref(), name, expected)

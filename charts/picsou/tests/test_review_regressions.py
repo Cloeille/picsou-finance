@@ -57,6 +57,53 @@ class ReviewRegressionsTest(unittest.TestCase):
                              "https://operator.example" if source else "http://127.0.0.1:8001")
             self.assertEqual(env["TR_AUTH_URL"]["value"], "http://picsou-tr-auth:8001")
 
+    def test_groupama_requires_a_tls_secret_when_enabled(self):
+        default = self.resources()
+        self.assertFalse(any(r["metadata"]["name"] == "picsou-groupama-es-auth" for r in default))
+        result = self.render("--set", "sidecars.groupama-es-auth.enabled=true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sidecars.groupama-es-auth.tlsSecret", result.stderr)
+
+    def test_groupama_tls_credentials_are_scoped_to_their_consumers(self):
+        resources = self.resources(
+            "--set", "sidecars.groupama-es-auth.enabled=true",
+            "--set", "sidecars.groupama-es-auth.tlsSecret=groupama-tls",
+        )
+        name = "picsou-groupama-es-auth"
+        pods = {r["metadata"]["name"]: r["spec"]["template"]["spec"]
+                for r in resources if r["kind"] == "Deployment"}
+        app = pods["picsou"]
+        env = {e["name"]: e for e in app["containers"][0]["env"]}
+        self.assertEqual(env["GROUPAMA_ES_AUTH_URL"]["value"], f"https://{name}:8001")
+        self.assertEqual(env["GROUPAMA_ES_CA_CERT"]["valueFrom"]["secretKeyRef"],
+                         {"name": "groupama-tls", "key": "ca.crt"})
+        self.assertNotIn("tls.key", json.dumps(app))
+        self.assertEqual(env["TR_AUTH_URL"]["value"], "http://picsou-tr-auth:8001")
+        self.assertNotIn("groupama-tls", json.dumps(pods["picsou-tr-auth"]))
+
+        pod = pods[name]
+        self.assertTrue(pod["securityContext"]["fsGroup"])
+        secret = next(v for v in pod["volumes"] if v["name"] == "groupama-tls")["secret"]
+        self.assertEqual(secret["secretName"], "groupama-tls")
+        self.assertEqual(secret["defaultMode"], 0o440)
+        self.assertEqual({i["key"]: i["path"] for i in secret["items"]},
+                         {"tls.key": "tls.key", "tls.crt": "tls.crt"})
+        container = pod["containers"][0]
+        mount = next(v for v in container["volumeMounts"] if v["name"] == "groupama-tls")
+        self.assertTrue(mount["readOnly"])
+        args = container["args"]
+        for flag, file in (("--ssl-keyfile", "tls.key"), ("--ssl-certfile", "tls.crt")):
+            self.assertEqual(args[args.index(flag) + 1], f'{mount["mountPath"]}/{file}')
+        self.assertEqual(args[args.index("--port") + 1], "8001")
+        self.assertEqual(container["ports"][0]["name"], "https")
+        for probe in ("readinessProbe", "livenessProbe"):
+            self.assertEqual(container[probe]["httpGet"],
+                             {"path": "/health", "port": "https", "scheme": "HTTPS"})
+        service = next(r for r in resources if r["kind"] == "Service" and r["metadata"]["name"] == name)
+        self.assertEqual(service["spec"]["ports"][0]["targetPort"], "https")
+        policy = next(r for r in resources if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == name)
+        self.assertEqual(policy["spec"]["ingress"][0]["ports"][0]["port"], "https")
+
     def test_inline_secret_rotation_exposes_no_fingerprint_or_implicit_rollout(self):
         def pod_templates(*args):
             return {r["metadata"]["name"]: r["spec"]["template"] for r in self.resources(*args)

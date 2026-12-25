@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login } from './helpers'
+import { login, setupLocale } from './helpers'
 import { Buffer } from 'node:buffer'
 
 test.describe('Connections page', () => {
@@ -30,6 +30,7 @@ test.describe('Connections page', () => {
       'Yomoni',
       'Amundi',
       'Crédit Mutuel / CIC Épargne Salariale',
+      'Groupama Épargne Salariale',
       'Natixis Interépargne',
       'CIC / Crédit Mutuel (livrets)',
       'Fortuneo',
@@ -144,4 +145,22 @@ test.describe('Connections page', () => {
     await page.goto('/sync?tab=exchanges')
     await expect(page.getByText('Ajouter une plateforme')).toBeVisible()
   })
+})
+
+test('connects a Groupama PEE from Add account with a confirmation code', async ({ page }) => {
+  await setupLocale(page)
+  await page.goto('/accounts')
+  await page.getByRole('button', { name: 'Ajouter un compte' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('searchbox').fill('groupama')
+  await modal.getByRole('button', { name: /Groupama Épargne Salariale/ }).click()
+  await expect(modal.getByText(/PEE.*lecture seule/)).toBeVisible()
+  await modal.getByLabel('Numéro de client').fill('fixture')
+  await modal.getByLabel('Mot de passe').fill('example')
+  await modal.getByRole('button', { name: 'Se connecter' }).click()
+  await modal.getByLabel('Code de confirmation').fill('001234')
+  await modal.getByRole('button', { name: 'Valider le code' }).click()
+  await expect(modal.getByRole('heading', { name: 'Vos comptes' })).toBeVisible()
+  await modal.getByRole('button', { name: 'Terminer' }).click()
+  await expect(modal).toBeHidden()
 })

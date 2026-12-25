@@ -782,6 +782,10 @@ async fn a_snapshot_outside_the_contract_names_every_broken_field() {
         // A built-in connector finds its accounts by this name.
         (club_with("/provider", json!("fortuneo")), "provider"),
         (
+            club_with("/provider", json!(" groupama épargne salariale ")),
+            "provider",
+        ),
+        (
             club_with("/snapshot/contractVersion", json!(2)),
             "snapshot.contractVersion",
         ),

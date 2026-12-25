@@ -6,6 +6,26 @@ use super::model::{Account, AccountType};
 pub const BOURSE_DIRECT: &str = "Bourse Direct";
 pub const AMUNDI: &str = "Amundi Épargne Salariale";
 pub const CMES: &str = "Crédit Mutuel Épargne Salariale";
+pub const GROUPAMA_ES: &str = "Groupama Épargne Salariale";
+pub const GROUPAMA_ES_ID_PREFIX: &str = "groupama_es_";
+
+/// Groupama originally keyed plans only by label. The empty owner represents those
+/// accounts and cannot match a new login. A portal plan id must not supply its own owner.
+pub(crate) fn groupama_login(external: &str) -> Option<&str> {
+    let tail = external.strip_prefix(GROUPAMA_ES_ID_PREFIX)?;
+    let (owner, plan) = match tail.split_once('_') {
+        Some((owner, plan))
+            if owner.len() == 32 && owner.bytes().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            (owner, plan)
+        }
+        Some(_) => return None,
+        None => ("", tail),
+    };
+    (!plan.is_empty() && plan.len() <= 54 && plan.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .then_some(owner)
+}
+
 pub const NATIXIS: &str = "Natixis Interépargne";
 pub const LINXEA: &str = "Linxea";
 pub const BOURSO: &str = "BoursoBank";
@@ -74,17 +94,17 @@ pub const PROVIDER_VALUED: &[&str] = &[
     HELLO_BANK,
 ];
 
-/// Accounts never priced from market quotes: Natixis and CMES employer funds (provider-valued)
+/// Accounts never priced from market quotes: Natixis, CMES and Groupama employer funds
 /// are quoted nowhere, so a quote found for one of their tickers belongs to another instrument,
-/// and asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. La Première Brique's
-/// lines are loans, each carrying its own value (the capital still owed). Synced Linxea
-/// contracts are checked separately via [`Account::is_synced_linxea`] so manual accounts labelled
-/// `"Linxea"` keep live market pricing.
+/// and asking for their internal fund codes only gets 404s. La Première Brique's
+/// lines are loans, each carrying its own value (the capital still owed). Linxea and
+/// Groupama are recognized by their imported account ids so manual portfolios keep live prices.
 pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, PREMIERE_BRIQUE];
 
-/// The fund codes the Natixis and CMES syncs store as tickers (their `fund_code_prefix`).
+/// The fund codes these syncs store as tickers (their `fund_code_prefix`).
 pub const NATIXIS_FUND_CODE_PREFIX: &str = "NATIXIS-";
 pub const CMES_FUND_CODE_PREFIX: &str = "CMES-";
+pub const GROUPAMA_ES_FUND_CODE_PREFIX: &str = "GES-";
 /// The ticker of a Linxea support without an ISIN (the euro fund).
 pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
@@ -94,8 +114,28 @@ pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
 /// an ISIN nor a ticker is stored under it (the snapshot contract of #1264).
 pub const UNLISTED_LINE_PREFIX: &str = "UNLISTED-";
 
-/// A Natixis, CMES or Linxea fund code, a La Première Brique loan or an unlisted line: no market
-/// quotes it, so neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
+/// The service hashes the support id or label to 24 hex digits. A public symbol can
+/// start with GES- too. Only this precise format is private.
+pub(crate) fn is_groupama_fund_code(upper: &str) -> bool {
+    upper
+        .strip_prefix(GROUPAMA_ES_FUND_CODE_PREFIX)
+        .is_some_and(|code| code.len() == 24 && code.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+pub(crate) fn is_groupama_plan(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .and_then(groupama_login)
+        .is_some()
+}
+
+pub(crate) fn is_synced_groupama(account: &Account) -> bool {
+    !account.is_manual && is_groupama_plan(account)
+}
+
+/// No market quotes an employee savings or Linxea fund code, a La Première Brique loan
+/// or an unlisted line. Skip price, history and dividend queries for these keys.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     [
@@ -107,17 +147,19 @@ pub fn is_fund_code(ticker: &str) -> bool {
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
+        || is_groupama_fund_code(&upper)
 }
 
 /// Whether a provider can be asked for a line's security profile (sector, country, composition).
-/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
-/// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
-/// them, ahead of the member's real instruments, since a ticker never fetched goes first.
+/// Keep private Groupama codes and La Première Brique loans out of the weekly sweep.
+/// Unlisted lines already get their profile from their source (`connectors::snapshot::classification`).
+/// A ticker never fetched goes first, so querying those lines would crowd out public instruments.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
     ![PREMIERE_BRIQUE_LINE_PREFIX, UNLISTED_LINE_PREFIX]
         .iter()
         .any(|prefix| upper.starts_with(prefix))
+        && !is_groupama_fund_code(&upper)
 }
 
 /// The names built-in code knows accounts by: what the connectors write as `account.provider`,
@@ -130,6 +172,7 @@ const BUILT_IN_NAMES: &[&str] = &[
     AMUNDI,
     "Amundi",
     CMES,
+    GROUPAMA_ES,
     NATIXIS,
     BOURSO,
     FORTUNEO,
@@ -179,7 +222,8 @@ pub fn is_built_in_name(name: &str) -> bool {
 /// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
 /// provider-valued provider.
 pub fn is_provider_valued(account: &Account) -> bool {
-    account.is_synced_corum_life()
+    is_synced_groupama(account)
+        || account.is_synced_corum_life()
         || account.is_synced_yomoni_life()
         || account.is_synced_linxea()
         || account
@@ -201,7 +245,8 @@ pub fn is_pushed(account: &Account) -> bool {
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
-    account.is_synced_linxea()
+    is_synced_groupama(account)
+        || account.is_synced_linxea()
         || account
             .provider
             .as_deref()

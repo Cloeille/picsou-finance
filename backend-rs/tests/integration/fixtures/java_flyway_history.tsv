@@ -178,3 +178,4 @@
 178	182	account cash history	SQL	V182__account_cash_history.sql	-1836935993	t
 179	183	price split	SQL	V183__price_split.sql	-1899356211	t
 180	184	sg sidecar session	SQL	V184__sg_sidecar_session.sql	93463708	t
+181	185	groupama es sidecar session	SQL	V185__groupama_es_sidecar_session.sql	-1438766741	t

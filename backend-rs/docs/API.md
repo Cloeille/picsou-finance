@@ -2345,6 +2345,57 @@ Domain failures use `422` RFC 7807 responses with a stable `code` property:
 
 ---
 
+### Groupama Épargne Salariale — `/api/groupama-es`
+
+The five routes require a signed-in member. The connector imports PEE
+plans and their EUR fund valuations in read-only mode.
+A synced plan has no unit prices. The account reports `holdingDeletionLocked: true`.
+Both `PUT` and `DELETE` on `/api/accounts/{id}/holdings/{ticker}` return 400.
+MCP rejects `upsert_holding` and `delete_holding` for these plans. Manual portfolios
+remain editable regardless of their provider label. For a former plan under
+manual management, entering the missing units keeps the last reported fund value
+and gain. An explicit average buy-in recalculates the gain from the new cost.
+Zero marks an unknown unit count on import. Edits to those funds through
+`PUT` or MCP require a quantity that stays positive at eight decimal places,
+including when reusing an existing buy-in.
+For these private fund keys, MCP prefers the stored spelling. It reuses a single
+match ignoring case and surrounding spaces. Multiple matches require the exact
+key. An ambiguous request leaves the positions and their history unchanged.
+
+| Method and route | Request | Result |
+|---|---|---|
+| `POST /api/groupama-es/auth/initiate` | `login` and `password` (1–100 characters each), with `legacyAccounts` when requested below | 200 with `mfaRequired`. A challenge includes `processId` and `mfaType`. Otherwise the import is queued. |
+| `POST /api/groupama-es/auth/complete` | `processId` and `code` (4–8 digits as a string) | 200 with queued session status |
+| `POST /api/groupama-es/sync` | Empty | 202 with queued or running session status |
+| `GET /api/groupama-es/status` | Empty | 200 with the member's session status and any earlier plans awaiting a choice |
+| `DELETE /api/groupama-es/session` | Empty | 204. The session and pending challenge are removed. Imported accounts remain. |
+
+When disconnected, status may include `legacyAccounts`, an array of
+`{id, name, deleted}` for plans imported before customer numbers were distinguished.
+Send one `{id, sameLogin}` per listed account in `legacyAccounts` on initiation.
+The boolean `sameLogin` explicitly links a matching plan to the supplied login.
+A missing, repeated or foreign id fails with `ACTION_REQUIRED` before sign-in.
+Only matched accounts move to the new key. A missing match or conflicting
+account rolls back the queued import and requests a fresh choice.
+
+The browser session is encrypted. Credentials and codes are never persisted.
+The member can retry an invalid code within the original ten-minute window.
+The initiation and completion budgets per IP are 5 and 10 attempts per
+15 minutes respectively. A rate limit returns 429.
+
+Immediate domain failures return 422 with a stable `code` field. Authentication may report
+`INVALID_CREDENTIALS`, `INVALID_OTP`, `AUTH_ATTEMPT_EXPIRED`, `CAPTCHA_BLOCKED`,
+`MFA_TYPE_UNSUPPORTED` or `ACTION_REQUIRED`.
+
+A 202 from `/sync` means the import was queued or already running. Poll
+`GET /api/groupama-es/status` for the outcome. A failed import sets `syncStatus`
+to `FAILED` and reports its code in `lastSyncError`. For example, an incomplete PEE
+sets `PORTFOLIO_INCOMPLETE` after the 202 response. The previous accounts, holdings
+and snapshots remain intact. A stored session becomes inactive on `SESSION_EXPIRED`
+or `INVALID_SESSION_STATE`, or when `ACTION_REQUIRED` calls for a new sign-in.
+
+---
+
 ### 16. DEGIRO — `/api/degiro`
 
 The connector is read-only and **session-only**: DEGIRO's session cookie expires

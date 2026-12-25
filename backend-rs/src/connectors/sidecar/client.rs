@@ -79,7 +79,7 @@ impl SidecarHttp {
             None
         };
         Self {
-            http: state.connectors.sidecar_http.clone(),
+            http: state.connectors.sidecar_client(service).clone(),
             base,
             key: state.connectors.api_key().map(str::to_owned),
             sidecar_name,

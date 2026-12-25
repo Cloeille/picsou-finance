@@ -119,18 +119,23 @@ vi.mock('@/components/crowdfunding/LoanInterestChange', () => ({ LoanInterestCha
 vi.mock('@/components/crowdfunding/LoanRepaymentsView', () => ({ LoanRepaymentsView: () => null }))
 vi.mock('@/components/shared/HoldingsTable', () => ({
   HoldingsTable: ({
+    isManual,
     holdings,
     onSelect,
+    onEdit,
     onDelete,
   }: {
+    isManual?: boolean
     holdings: Array<{ ticker: string; name: string | null }>
     onSelect?: (h: { ticker: string; name: string | null }) => void
+    onEdit?: (h: { ticker: string; name: string | null }) => void
     onDelete?: (h: { ticker: string; name: string | null }) => void
   }) => (
-    <div data-testid="holdings-table">
+    <div data-testid="holdings-table" data-manual={isManual}>
       {holdings.map((h) => (
         <div key={h.ticker}>
           <button type="button" onClick={() => onSelect?.(h)}>{`select-${h.ticker}`}</button>
+          {onEdit && <button type="button" onClick={() => onEdit(h)}>{`edit-${h.ticker}`}</button>}
           <button type="button" onClick={() => onDelete?.(h)}>{`delete-${h.ticker}`}</button>
         </div>
       ))}
@@ -956,6 +961,38 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     expect(hooks.useAccountPositions).toHaveBeenCalledWith(Number.NaN, false)
     expect(hooks.useHistory).toHaveBeenCalledWith([], 1200)
     expect(screen.getByText('common.notFound')).toBeInTheDocument()
+  })
+
+  it('allows the owner to edit fund units after switching a plan to manual management', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'BROKERAGE', isManual: true, isOwner: true },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 }],
+    })
+
+    renderPath('/accounts/42')
+
+    expect(screen.getByTestId('holdings-table')).toHaveAttribute('data-manual', 'true')
+    expect(screen.getByRole('button', { name: /^edit-GES-/ })).toBeVisible()
+  })
+
+  it('keeps imported Groupama funds visible without enabling deletion', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'EMPLOYEE_SAVINGS', isManual: false, holdingDeletionLocked: true },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', name: 'Fonds A', quantity: 0, currentValueEur: 30 }],
+    })
+
+    renderPath('/accounts/42')
+
+    expect(screen.getByTestId('holdings-table')).toHaveAttribute('data-manual', 'false')
+    expect(screen.getByRole('button', { name: /^select-GES-/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^delete-GES-/ }))
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
   })
 
   it('opens HoldingDetailSheet when selecting a holding row and confirms before deleting', async () => {
