@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -13,13 +13,18 @@ same published images, same configuration surface, Kubernetes-native exposure an
 
 One release creates:
 
-- **app** — a `Recreate` Deployment of `ghcr.io/cloeille/picsou-finance` (one non-root Spring Boot
+- **app** — a `Recreate` Deployment of `ghcr.io/cloeille/picsou-finance` (one non-root Rust
   process), a `/data` PVC and a `ClusterIP` Service on 8080. Rendering
   rejects more than one replica; zero is supported for maintenance. Custom pod labels
   cannot override the three selector labels on the app or migration pod.
-- **sidecars** — one Deployment and Service per entry of `sidecars` (the `*-auth` services of
-  the Compose file), each toggled by `enabled`. The app receives the matching
-  `*_AUTH_URL` for every sidecar: the release Service when enabled, loopback
+- **CIC and Crédit Mutuel** run in the app by default. The chart leaves `CIC_AUTH_URL`
+  unset so the backend uses `native://cic-auth`. It ignores old `sidecars.cic-auth` entries
+  on upgrade. Explicit `app.env` and `app.extraEnv` overrides still apply.
+- **sidecars** — one Deployment and Service per enabled container in `sidecars`.
+  The default `nativeSidecars: true` runs BoursoBank, CMES, DEGIRO and Natixis
+  inside the app. Sofidy, CIC and Crédit Mutuel stay there in either mode.
+  The chart omits their workloads and generated URLs. For each remaining sidecar,
+  `*_AUTH_URL` points at the release Service when enabled and at loopback
   (`http://127.0.0.1:<port>`) when disabled, preventing fallback to unrelated Services.
   Explicit app environment overrides still take precedence. `revolut-auth` gets a PVC for its browser profiles.
   Its pod sets `fsGroup: 1000` so the non-root process can write to a fresh volume through

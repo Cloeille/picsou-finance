@@ -1,10 +1,10 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars, five of which serve only with `APP_NATIVE_SIDECARS=false`) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS and opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, a single container by default and opt-in browser-based sidecars). Both stacks run CIC and Crédit Mutuel inside the app. Four optional Python containers on PostgreSQL still support `APP_NATIVE_SIDECARS=false` for their own banks.
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -21,7 +21,6 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **Sofidy** has no sidecar: the app serves it in-process (`SOFIDY_AUTH_URL` defaults to `native://sofidy-auth` in `sidecars.tsv`). The `sofidy-auth` image is no longer published. An explicit `SOFIDY_AUTH_URL=http://…` still routes to a container you run yourself, from an image you keep yourself.
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
 - **`natixis-auth`** — browserless Natixis Interépargne login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/natixis-auth`. The backend reaches it at `NATIXIS_AUTH_URL` (`sidecars.tsv` defaults to `http://natixis-auth:8001`); see [`natixis-interepargne.md`](natixis-interepargne.md).
-- **`cic-auth`** — browserless CIC online-banking login/2FA and account sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cic-auth`. The backend reaches it at `CIC_AUTH_URL` (`sidecars.tsv` defaults to `http://cic-auth:8001`); see [`cic-banking.md`](cic-banking.md).
 - **`credit-agricole-auth`** — browserless Crédit Agricole login (regional bank, keypad, SécuriPass or SMS) and balances sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/credit-agricole-auth`. Opt-in through the Compose profile `credit-agricole` (or `all-connectors`); `sidecars.tsv` reserves `CREDIT_AGRICOLE_AUTH_URL` (`http://credit-agricole-auth:8001`) for the backend connector that comes next. Off in the Helm chart until then; see [`credit-agricole.md`](credit-agricole.md).
 - **`amex-auth`** — American Express login and account sidecar, on the shared `sidecar-python` base plus Mozilla's `firefox` release and `tigervnc-standalone-server`, published as `ghcr.io/cloeille/picsou-finance/amex-auth`. The card member logs in in a Firefox shown through VNC; the `amex-profiles` volume mounted on `/data` keeps the Firefox profiles; see [`amex-sidecar.md`](amex-sidecar.md).
 - **`degiro-auth`** — browserless DEGIRO authentication and portfolio sidecar, published as `ghcr.io/cloeille/picsou-finance/degiro-auth`.
@@ -239,20 +238,41 @@ Both Compose files declare them. The Helm chart cannot split networks; its `pics
 `picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
 internet, with private, link-local, CGNAT and loopback ranges excluded).
 
+### CIC and Crédit Mutuel online banking
+
+Both banks run in the Rust app on PostgreSQL and SQLite. The production and dev
+defaults in `backend-rs/src/sidecars.tsv` are `native://cic-auth` even when
+`APP_NATIVE_SIDECARS=false`. No profile or `APP_SIDECAR_API_KEY` is needed for them.
+
+On upgrade, remove `cic` from `COMPOSE_PROFILES` and unset any `CIC_AUTH_URL` that
+points at the former service. Retire the old container if it is still running.
+To keep using an independently managed sidecar, set its URL and matching shared
+key in `docker/.env`. An explicit URL takes precedence over native dispatch.
+[Employee savings](cmes-epargne-salariale.md) runs in the app by default and keeps
+its own `cmes` fallback profile. See [CIC and Crédit Mutuel](cic-banking.md).
+
+Leave the upstream bank overrides `CIC_BASE_URL`, `CREDIT_MUTUEL_BASE_URL`, `CMES_BASE_URL`,
+`DEGIRO_BASE_URL` and `SOFIDY_BASE_URL` unset for normal deployments. Startup validates
+them even if a separate sidecar is selected. An override must be an HTTPS origin without
+credentials, path, query or fragment. Local tests can use HTTP on loopback.
+This check is separate from the `*_AUTH_URL` settings for sidecar services.
+
 ### Opt-in connectors — Compose profiles
 
-No connector runs by default. Each `*-auth` service has two profiles: its own name without
-`-auth` (`bourso`, `revolut`, `tr`, …) and `all-connectors`. The app depends on `db` only,
-so `docker compose up` with no profile pulls and starts the app and the database. The
-operator lists the banks in `COMPOSE_PROFILES` in `docker/.env`, which Compose reads for
+With no profiles selected, the PostgreSQL stack starts the app, its data permissions
+helper and the database. Each `*-auth` service belongs to `all-connectors` and a profile
+named after the service without `-auth` (`bourso`, `revolut`, `tr`, …).
+List the banks in `COMPOSE_PROFILES` in `docker/.env`, which Compose reads for
 every command, so `pull`, `up` and `down` all address the same connectors. Add `tls` to this
 list when you use the bundled proxy. Do not pass `--profile` on these commands. Any command-line
 profile selection replaces `COMPOSE_PROFILES`, even when that environment variable lists every
 connector.
 
-`bourso`, `cic`, `cmes`, `degiro` and `natixis` run inside the app on every stack
-([ADR](../decisions/2026-12-23-native-banks-by-default.md)), like Sofidy. Their services and profiles stay for one
-release and serve only with `APP_NATIVE_SIDECARS=false`.
+`bourso`, `cmes`, `degiro` and `natixis` run inside the app by default
+([ADR](../decisions/2026-12-23-native-banks-by-default.md)). The PostgreSQL stack
+still ships their fallback services and profiles for `APP_NATIVE_SIDECARS=false`.
+When that setting is present without a CIC override, startup warns that CIC and
+Crédit Mutuel now run in the app regardless of the flag.
 
 - A disabled connector's service is still resolved by Compose: its variables are
   interpolated, so no sidecar uses `${VAR:?}`. A required variable there would make
@@ -281,7 +301,7 @@ release and serve only with `APP_NATIVE_SIDECARS=false`.
 
 #### SQLite Compose stack (`docker/compose.sqlite.yml`)
 
-`docker/compose.sqlite.yml` has no service for the five connectors that run inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
+`docker/compose.sqlite.yml` runs CIC, Crédit Mutuel and the four connectors with a PostgreSQL fallback inside `app`. To sync a browser-based connector on SQLite, Trade Republic (`tr-auth`, Chromium) included, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
 - **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
 - **Remote Firefox profiles (2):** `amex`, `revolut`
@@ -291,16 +311,13 @@ With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts 
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
-The backend and every `*-auth` sidecar (Trade Republic, Revolut, BoursoBank, Caisse d'Epargne, Banque Populaire,
-Bourse Direct, Amundi, Fortuneo, DEGIRO, AMEX, CORUM, Crédit Mutuel / CIC
-Épargne Salariale, CIC online banking) share one secret.
+The backend shares one secret with the sidecars running in separate containers.
 Generate it with `openssl rand -base64 32`. `docker/docker-compose.yml` and `docker/compose.sqlite.yml` forward it
-explicitly to the app and to every sidecar service. It is required only when a
-connector is enabled: the app starts without it, and each sidecar refuses to start
-when it is missing or empty. Sidecar URLs are set in one place,
-`backend-rs/src/sidecars.tsv` (the Compose service name, and one `127.0.0.1` port per
-sidecar under the dev profile). Compose and the
-entrypoint set none. The AMEX, BNP Paribas and Revolut services use `init: true` so an init process reaps orphaned
+explicitly to the app and to every sidecar service. The app can start without the key.
+Each separate sidecar requires a nonempty key. Native connectors do not use it.
+`backend-rs/src/sidecars.tsv` defines the default URLs. A native connector uses
+`native://<service>`. A container uses its Compose service name in production and
+a `127.0.0.1` port in development. The AMEX, BNP Paribas and Revolut services use `init: true` so an init process reaps orphaned
 browser children during repeated logins. The app does not generate the
 shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.
@@ -319,10 +336,9 @@ cannot read the app's `/data/.secrets/` volume.
   `test_sidecar_auth.py` runs the same contract (`picsou_sidecar.contract`)
   against its own app.
 - A missing or wrong key returns HTTP 401 `{"detail": "UNAUTHORIZED"}` with
-  `WWW-Authenticate: Picsou-Sidecar-Key`. The backend matches on that challenge
-  and raises `SidecarAuthenticationException` (`SIDECAR_UNAUTHORIZED`), so a key
-  mismatch never reads as a bank-side 401 such as `INVALID_CREDENTIALS` or
-  `SESSION_EXPIRED`.
+  `WWW-Authenticate: Picsou-Sidecar-Key`. The backend uses that challenge to
+  distinguish `SIDECAR_UNAUTHORIZED` from a bank-side 401 such as
+  `INVALID_CREDENTIALS` or `SESSION_EXPIRED`.
 - The key is never logged. After rotating it, recreate the backend and every
   sidecar together.
 - If a connector starts without the key, its lifespan check exits and Compose restarts it.
@@ -569,7 +585,6 @@ docker compose -f docker/docker-compose.yml up        # COMPOSE_PROFILES selects
   → corum-auth (uvicorn:8001, internal only)
   → cmes-auth (uvicorn:8001, internal only)
   → natixis-auth (uvicorn:8001, internal only)
-  → cic-auth (uvicorn:8001, internal only)
   → amex-auth (uvicorn:8001, internal only)
   → degiro-auth (uvicorn:8001, internal only)
 ```
@@ -640,7 +655,6 @@ docker save ghcr.io/cloeille/picsou-finance:latest \
   ghcr.io/cloeille/picsou-finance/fortuneo-auth:latest \
   ghcr.io/cloeille/picsou-finance/corum-auth:latest \
   ghcr.io/cloeille/picsou-finance/cmes-auth:latest \
-  ghcr.io/cloeille/picsou-finance/cic-auth:latest \
   ghcr.io/cloeille/picsou-finance/natixis-auth:latest \
   ghcr.io/cloeille/picsou-finance/amex-auth:latest \
   ghcr.io/cloeille/picsou-finance/degiro-auth:latest \
@@ -726,7 +740,6 @@ docker pull ghcr.io/cloeille/picsou-finance/banque-populaire-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/fortuneo-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/corum-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/cmes-auth:1.1.0
-docker pull ghcr.io/cloeille/picsou-finance/cic-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/natixis-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/amex-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/degiro-auth:1.1.0

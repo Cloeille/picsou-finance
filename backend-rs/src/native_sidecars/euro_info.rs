@@ -17,7 +17,7 @@ use url::Url;
 use super::NativeSidecarError;
 use super::common::{
     MAX_RESPONSE_BYTES, MemoryCookieJar, PendingStore, build_http_client, html_text,
-    normalize_base_url, read_capped_text, safe_log, same_origin_url, unescape_html,
+    read_capped_text, safe_log, same_origin_url, unescape_html,
 };
 
 pub const LOGIN_FORM: &str = "bloc_ident";
@@ -159,16 +159,14 @@ pub fn parse_forms(page: &str) -> Vec<Form> {
                     form.buttons
                         .insert(name, field_attrs.get("value").cloned().unwrap_or_default());
                 }
-                "checkbox" | "radio" => {
-                    if has_checked_attr(raw_attrs) {
-                        form.fields.insert(
-                            name,
-                            field_attrs
-                                .get("value")
-                                .cloned()
-                                .unwrap_or_else(|| "on".to_owned()),
-                        );
-                    }
+                "checkbox" | "radio" if has_checked_attr(raw_attrs) => {
+                    form.fields.insert(
+                        name,
+                        field_attrs
+                            .get("value")
+                            .cloned()
+                            .unwrap_or_else(|| "on".to_owned()),
+                    );
                 }
                 "hidden" | "text" | "password" | "email" | "tel" | "number" | "" => {
                     form.fields
@@ -242,7 +240,7 @@ static OTP_CODE_RE: LazyLock<Regex> =
 #[derive(Debug, Clone)]
 pub struct Site {
     pub name: &'static str,
-    pub base_url: String,
+    pub base_url: Url,
     pub login_path: &'static str,
     pub logged_in_marker: &'static str,
     pub action_needed_path_markers: &'static [&'static str],
@@ -368,17 +366,13 @@ struct InitiateResponse {
 
 pub struct EuroInfoClient {
     site: Site,
-    base_url: Url,
     pending: PendingStore<PendingMfa>,
 }
 
 impl EuroInfoClient {
-    pub fn new(mut site: Site) -> Self {
-        site.base_url = normalize_base_url(&site.base_url);
-        let base_url = Url::parse(&site.base_url).expect("valid Euro-Information base URL");
+    pub fn new(site: Site) -> Self {
         Self {
             site,
-            base_url,
             pending: PendingStore::new(Duration::from_secs(PENDING_TTL_SECONDS), Some(MAX_PENDING)),
         }
     }
@@ -388,7 +382,7 @@ impl EuroInfoClient {
     }
 
     pub fn base_url(&self) -> &Url {
-        &self.base_url
+        &self.site.base_url
     }
 
     pub fn new_session_client(
@@ -405,7 +399,7 @@ impl EuroInfoClient {
     }
 
     pub fn same_origin(&self, current: &Url, target: &str) -> Result<Url, UpstreamError> {
-        same_origin_url(&self.base_url, current, target).ok_or_else(|| {
+        same_origin_url(self.base_url(), current, target).ok_or_else(|| {
             UpstreamError::new("UPSTREAM_FORMAT_CHANGED", "A link left the bank's site")
         })
     }
@@ -431,7 +425,7 @@ impl EuroInfoClient {
     ) -> Result<HttpPage, NativeSidecarError> {
         let mut req = client
             .post(url)
-            .header("Origin", &self.site.base_url)
+            .header("Origin", self.base_url().origin().ascii_serialization())
             .form(fields);
         if let Some(referer) = referer {
             req = req.header("Referer", referer);
@@ -511,7 +505,7 @@ impl EuroInfoClient {
         path: &str,
         label: &str,
     ) -> Result<HttpPage, NativeSidecarError> {
-        let url = self.base_url.join(path).map_err(|_| {
+        let url = self.base_url().join(path).map_err(|_| {
             NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
         })?;
         let mut page = self.get_url(client, url).await?;
@@ -562,9 +556,9 @@ impl EuroInfoClient {
         let req: InitiateRequest = serde_json::from_value(body)
             .map_err(|_| NativeSidecarError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"))?;
         if req.login.is_empty()
-            || req.login.len() > 100
+            || req.login.chars().count() > 100
             || req.password.is_empty()
-            || req.password.len() > 100
+            || req.password.chars().count() > 100
             || req
                 .session_state
                 .as_ref()
@@ -756,7 +750,7 @@ impl EuroInfoClient {
         login: &str,
         password: &str,
     ) -> Result<HttpPage, NativeSidecarError> {
-        let login_url = self.base_url.join(self.site.login_path).map_err(|_| {
+        let login_url = self.base_url().join(self.site.login_path).map_err(|_| {
             NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
         })?;
         let first = self.get_url(client, login_url).await?;
@@ -1578,7 +1572,7 @@ mod tests {
     #[tokio::test]
     async fn a_poll_sent_on_a_connection_the_bank_closed_is_sent_again() {
         let addr = bank_that_closes_after_one_answer().await;
-        let site = crate::native_sidecars::cic::default_site("https://www.cic.fr");
+        let site = crate::native_sidecars::cic::default_site("https://www.cic.fr".parse().unwrap());
         let (client, _jar) = EuroInfoClient::new(site)
             .new_session_client()
             .expect("client");

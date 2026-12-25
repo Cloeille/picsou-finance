@@ -367,6 +367,58 @@ pub async fn insert_if_absent<'e>(
     .rows_affected())
 }
 
+/// A visibility change alone does not stop snapshots. A CIC pause must also stop
+/// yesterday's balance being copied forward, even if it was saved during valuation.
+pub async fn insert_daily_if_tracked(
+    db: &crate::db::Db,
+    account: &super::model::Account,
+    snapshot: &NewSnapshot,
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    // A hand-kept CIC account can become bank-managed again during valuation.
+    // Recheck the fields that determine tracking before using the earlier value.
+    let Some(key) = account
+        .external_account_id
+        .as_deref()
+        .filter(|key| key.starts_with(super::cic::PREFIX))
+    else {
+        return insert_if_absent(db, snapshot, now).await;
+    };
+    let mut tx = db.begin().await?;
+    // Both pause and resume take this account lock. Read the pause in a second
+    // statement so PostgreSQL sees a selection committed while waiting for it.
+    let live: Option<i64> = crate::db::query_scalar(
+        "SELECT id FROM account WHERE id = $1 AND member_id = $2 AND external_account_id = $3 \
+         AND is_manual = $4 AND type = $5::account_type AND deleted_at IS NULL \
+         AND (last_synced_at IS NOT NULL) = $6 FOR UPDATE",
+    )
+    .bind(snapshot.account_id)
+    .bind(account.member_id)
+    .bind(key)
+    .bind(account.is_manual)
+    .bind(account.account_type)
+    .bind(account.last_synced_at.is_some())
+    .fetch_optional(&mut tx)
+    .await?;
+    if live.is_none() {
+        return Ok(0);
+    }
+    let paused: bool = crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM cic_account_pause WHERE member_id = $1 AND account_id = $2)",
+    )
+    .bind(account.member_id)
+    .bind(snapshot.account_id)
+    .fetch_one(&mut tx)
+    .await?;
+    let written = if paused && super::cic::tracks_balance(account) {
+        0
+    } else {
+        insert_if_absent(&mut tx, snapshot, now).await?
+    };
+    tx.commit().await?;
+    Ok(written)
+}
+
 /// Inserts a batch of snapshots only where no row exists for `(account_id, date)`.
 /// Chunked to stay well under both PostgreSQL and SQLite bind-parameter limits while avoiding
 /// one SQL round-trip per reconstructed day. Returns the total number of rows written.

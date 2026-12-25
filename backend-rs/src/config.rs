@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use chrono_tz::Tz;
 use regex::Regex;
+use url::{Host, Url};
 
 use crate::crypto::secrets;
 
@@ -509,7 +510,7 @@ pub struct Config {
     pub sso: SsoConfig,
     pub enablebanking: EnableBankingConfig,
     pub sidecars: HashMap<&'static str, String>,
-    /// APP_NATIVE_SIDECARS, true by default: the 5 pure-HTTP bank connectors run in-process
+    /// APP_NATIVE_SIDECARS, true by default: the four banks with a Python fallback run in-process
     /// (`native://<service>`). `false` sends them back to their Python sidecars for one release.
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
@@ -546,7 +547,7 @@ pub struct Config {
     /// Base URLs of the providers Java hard-codes (sync module), overridable for tests.
     pub sync_urls: HashMap<&'static str, String>,
     /// Upstream bank base URLs for native in-process sidecars, overridable for wiremock tests.
-    pub native_sidecar_urls: HashMap<&'static str, String>,
+    pub native_sidecar_urls: NativeSidecarUrls,
     pub startup_sync_enabled: bool,
     pub instrument_logos_enabled: bool,
     pub dev_profile: bool,
@@ -667,34 +668,67 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
 ];
 
 /// Upstream bank URLs for native in-process sidecars; overridable so tests point them at wiremock.
-pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
-    ("degiro", "DEGIRO_BASE_URL", "https://trader.degiro.nl"),
-    ("cmes", "CMES_BASE_URL", "https://www.creditmutuel-ere.fr"),
-    ("cic-ere", "CIC_ERE_BASE_URL", "https://www.cic-ere.fr"),
-    ("sofidy", "SOFIDY_BASE_URL", "https://moncompte.sofidy.com"),
-    ("cic", "CIC_BASE_URL", "https://www.cic.fr"),
-    (
-        "credit-mutuel",
-        "CREDIT_MUTUEL_BASE_URL",
-        "https://www.creditmutuel.fr",
-    ),
-];
+#[derive(Debug, Clone)]
+pub struct NativeSidecarUrls {
+    pub degiro: Url,
+    pub cmes: Url,
+    pub cic_ere: Url,
+    pub sofidy: Url,
+    pub cic: Url,
+    pub credit_mutuel: Url,
+}
 
-/// Sidecars with built-in native Rust implementations, used unless `APP_NATIVE_SIDECARS=false`
+impl NativeSidecarUrls {
+    fn load(env: &Env) -> Result<Self, ConfigError> {
+        let read = |key: &str, default: &str| {
+            let raw = env.or(key, default).trim();
+            let error = || {
+                invalid(format!(
+                    "{key} must be a bank origin (HTTPS, or HTTP on loopback) without credentials, path, query or fragment"
+                ))
+            };
+            let url = Url::parse(raw).map_err(|_| error())?;
+            let loopback = match url.host() {
+                Some(Host::Domain("localhost")) => true,
+                Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(Host::Ipv6(ip)) => ip.is_loopback(),
+                _ => false,
+            };
+            if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+                || !raw.contains("://")
+                || !url.has_host()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || !url.path().trim_matches('/').is_empty()
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return Err(error());
+            }
+            Ok(url)
+        };
+        use crate::native_sidecars::{cic, cmes, degiro, sofidy};
+        Ok(Self {
+            degiro: read("DEGIRO_BASE_URL", degiro::DEFAULT_BASE_URL)?,
+            cmes: read("CMES_BASE_URL", cmes::DEFAULT_BASE_URL)?,
+            cic_ere: read("CIC_ERE_BASE_URL", cmes::CIC_BASE_URL)?,
+            sofidy: read("SOFIDY_BASE_URL", sofidy::DEFAULT_BASE_URL)?,
+            cic: read("CIC_BASE_URL", cic::DEFAULT_BASE_URL)?,
+            credit_mutuel: read("CREDIT_MUTUEL_BASE_URL", cic::CREDIT_MUTUEL_BASE_URL)?,
+        })
+    }
+}
+
+/// Connectors with a Python fallback. Their native implementations run unless `APP_NATIVE_SIDECARS=false`
 /// or an explicit `<BANK>_AUTH_URL` says otherwise.
-pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
-    "bourso-auth",
-    "cic-auth",
-    "cmes-auth",
-    "degiro-auth",
-    "natixis-auth",
-];
+pub const NATIVE_SIDECAR_SERVICES: &[&str] =
+    &["bourso-auth", "cmes-auth", "degiro-auth", "natixis-auth"];
 
 /// Sidecars that exist only in-process (no container, no row in sidecars.tsv), with the URL
 /// variable that may still point them elsewhere (tests point it at a wiremock sidecar).
 pub const NATIVE_ONLY_SIDECAR_SERVICES: &[(&str, &str)] = &[("linxea-auth", "LINXEA_AUTH_URL")];
 
-/// Sidecar compose service name, its URL variable, the production default and the dev default:
+/// Sidecar identifier, its URL variable, the production default and the dev default:
 /// the rows of sidecars.tsv, which the Helm chart check and the workflow tests read too.
 pub fn sidecars() -> impl Iterator<Item = [&'static str; 4]> {
     include_str!("sidecars.tsv")
@@ -905,6 +939,11 @@ impl Config {
         };
 
         let native_sidecars = bool_or(env, "APP_NATIVE_SIDECARS", true)?;
+        if !native_sidecars && env.get("CIC_AUTH_URL").is_none() {
+            tracing::warn!(
+                "APP_NATIVE_SIDECARS=false no longer selects a Python container for CIC and Crédit Mutuel. These banks now run inside Picsou."
+            );
+        }
         let sidecars = sidecars()
             .map(|[name, var, prod, dev_url]| {
                 let value = match env.get(var) {
@@ -1113,10 +1152,7 @@ impl Config {
                 .iter()
                 .map(|(name, var, default)| (*name, env.or(var, default).to_owned()))
                 .collect(),
-            native_sidecar_urls: NATIVE_SIDECAR_URLS
-                .iter()
-                .map(|(name, var, default)| (*name, env.or(var, default).to_owned()))
-                .collect(),
+            native_sidecar_urls: NativeSidecarUrls::load(env)?,
             startup_sync_enabled: bool_or(env, "APP_STARTUP_SYNC_ENABLED", true)?,
             archive_env: ArchiveEnv::capture(env, &private_key_path),
             archive_max_upload_bytes: env
@@ -1143,17 +1179,9 @@ impl Config {
             .expect("a provider listed in SYNC_URLS")
     }
 
-    /// The URL of a connector sidecar by its compose service name.
+    /// The URL of a connector sidecar by its service identifier.
     pub fn sidecar_url(&self, name: &str) -> Option<&str> {
         self.sidecars.get(name).map(String::as_str)
-    }
-
-    /// The upstream bank base URL for a native in-process sidecar.
-    pub fn native_sidecar_url(&self, name: &str) -> &str {
-        self.native_sidecar_urls
-            .get(name)
-            .map(String::as_str)
-            .expect("a bank listed in NATIVE_SIDECAR_URLS")
     }
 }
 
@@ -1191,7 +1219,78 @@ mod tests {
     }
 
     #[test]
-    fn native_sidecars_default_on_and_opt_out_for_the_five_http_banks() {
+    fn invalid_native_origins_are_reported_by_variable_without_the_value() {
+        for key in [
+            "CIC_BASE_URL",
+            "CREDIT_MUTUEL_BASE_URL",
+            "CMES_BASE_URL",
+            "CIC_ERE_BASE_URL",
+            "DEGIRO_BASE_URL",
+            "SOFIDY_BASE_URL",
+        ] {
+            for value in [
+                "",
+                "sensitive",
+                "https://",
+                "ftp://sensitive.invalid",
+                "https://user:sensitive@bank.invalid",
+                "http://sensitive.invalid",
+                "https://bank.invalid/sensitive",
+                "https://bank.invalid/?sensitive",
+                "https://bank.invalid/#sensitive",
+            ] {
+                let mut env = base_env();
+                env.set("CIC_AUTH_URL", "http://legacy-cic:8001");
+                env.set(key, value);
+                let error = Config::load(&env).expect_err("invalid origin").to_string();
+                assert!(error.contains(key), "{error}");
+                assert!(!error.contains("sensitive"), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_bank_origins_allow_loopback_mocks_and_https_with_a_port() {
+        for origin in [
+            "http://localhost:1234",
+            "http://127.0.0.1:1234",
+            "http://[::1]:1234",
+            "https://bank.invalid:444",
+        ] {
+            let mut env = base_env();
+            env.set("CIC_BASE_URL", format!("  {origin}/  "));
+            let config = Config::load(&env).unwrap();
+            assert_eq!(
+                config
+                    .native_sidecar_urls
+                    .cic
+                    .origin()
+                    .ascii_serialization(),
+                origin
+            );
+        }
+    }
+
+    #[test]
+    fn cic_defaults_to_native_in_both_profiles_and_honours_a_sidecar_override() {
+        for profile in ["prod", "dev"] {
+            for native in ["false", "true"] {
+                let mut env = base_env();
+                env.set("SPRING_PROFILES_ACTIVE", profile);
+                env.set("APP_NATIVE_SIDECARS", native);
+                let config = Config::load(&env).unwrap();
+                assert_eq!(config.sidecar_url("cic-auth"), Some("native://cic-auth"));
+
+                let legacy = "http://legacy-cic:8001";
+                env.set("CIC_AUTH_URL", legacy);
+                let config = Config::load(&env).unwrap();
+                assert_eq!(config.sidecar_url("cic-auth"), Some(legacy));
+            }
+        }
+    }
+
+    #[test]
+    fn native_sidecars_default_on_and_opt_out_for_the_four_http_banks() {
         let mut env = base_env();
         env.set("APP_NATIVE_SIDECARS", "false");
         let off = Config::load(&env).unwrap();

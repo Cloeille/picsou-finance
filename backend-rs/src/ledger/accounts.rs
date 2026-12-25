@@ -4,6 +4,7 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
+use super::cic;
 use super::model::{ACCOUNT_COLUMNS, ACCOUNT_RETURNING, Account, AccountType, CardNature};
 use crate::db::{DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
@@ -211,6 +212,22 @@ pub async fn find_all_by_member_and_external_id_prefix_for_update<'e>(
     ))
     .bind(member_id)
     .bind(prefix)
+    .fetch_all(db)
+    .await
+}
+
+/// Lock both live and soft-deleted keys in one pass so a concurrent restoration cannot
+/// move an account between the two sets while the connector resolves a listing.
+pub(crate) async fn lock_cic_accounts<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<Vec<Account>> {
+    crate::db::query_as(&format!(
+        "SELECT {ACCOUNT_COLUMNS} FROM account a WHERE a.member_id = $1 \
+         AND substr(a.external_account_id, 1, length($2)) = $2 ORDER BY a.id FOR UPDATE"
+    ))
+    .bind(member_id)
+    .bind(cic::PREFIX)
     .fetch_all(db)
     .await
 }
@@ -520,20 +537,36 @@ pub async fn find_soft_deleted_by_id_and_member<'e>(
     .await
 }
 
-/// Whether another live account of the member already carries this `external_account_id`.
-pub async fn exists_live_by_external_id_other_than<'e>(
+/// Check both generations of CIC keys before restoring an account under an old id.
+pub(crate) async fn restore_would_duplicate_external_id<'e>(
     db: impl DbExec<'e>,
-    external_account_id: &str,
+    row: &DeletedAccountRow,
     member_id: i64,
-    id: i64,
 ) -> sqlx::Result<bool> {
+    let Some(external_account_id) = row
+        .external_account_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Ok(false);
+    };
+    if let Some(key) = cic::AccountKey::stored(external_account_id, row.provider.as_deref()) {
+        let accounts = lock_cic_accounts(db, member_id).await?;
+        return Ok(accounts
+            .iter()
+            .filter(|a| a.deleted_at.is_none() && a.id != row.id)
+            .filter_map(|a| {
+                cic::AccountKey::stored(a.external_account_id.as_deref()?, a.provider.as_deref())
+            })
+            .any(|other| key.conflicts_with(other)));
+    }
     crate::db::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM account WHERE deleted_at IS NULL AND external_account_id = $1 \
          AND member_id = $2 AND id <> $3)",
     )
     .bind(external_account_id)
     .bind(member_id)
-    .bind(id)
+    .bind(row.id)
     .fetch_one(db)
     .await
 }

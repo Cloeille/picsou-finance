@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod bank_import;
 pub mod cash_history;
 pub mod categorize;
+pub(crate) mod cic;
 pub mod crowdfunding_loans;
 pub mod crowdfunding_schedule;
 pub mod decimal;

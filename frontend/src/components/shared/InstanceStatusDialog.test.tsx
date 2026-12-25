@@ -178,6 +178,19 @@ describe('InstanceStatusDialog', () => {
     expect(screen.queryByText('admin.instanceStatus.title')).not.toBeInTheDocument()
   })
 
+  it('shows an external CIC outage without suggesting a Compose rebuild', async () => {
+    instanceStatus({
+      update: null,
+      issues: [{ code: 'SIDECAR_UNREACHABLE', sidecar: 'cic-auth', expectedBase: null }],
+    })
+    renderDialog()
+    expect(await screen.findByText('cic-auth')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.unreachable')).toBeInTheDocument()
+    expect(screen.queryByText('admin.instanceStatus.expectedBase')).not.toBeInTheDocument()
+    expect(screen.queryByText('admin.instanceStatus.fixIntro')).not.toBeInTheDocument()
+    expect(screen.queryByText(/docker compose/)).not.toBeInTheDocument()
+  })
+
   it('opens on issues and shows the sidecar name and its expected base', async () => {
     instanceStatus({
       update: null,

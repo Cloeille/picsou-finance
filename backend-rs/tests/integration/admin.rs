@@ -1097,10 +1097,12 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"base": "sidecar-python-old"})),
         )
+        .expect(2)
         .mount(&sidecar)
         .await;
     let app = TestApp::builder()
         .env("BOURSO_AUTH_URL", sidecar.uri())
+        .env("CIC_AUTH_URL", sidecar.uri())
         .env("TR_AUTH_URL", "http://127.0.0.1:9")
         .with_admin()
         .spawn()
@@ -1109,8 +1111,8 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
         .fetch_one(&app.state.db)
         .await
         .unwrap();
-    // SOFIDY is in use but runs in-process: it has no registry entry, so no container is probed.
-    for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY"] {
+    // SOFIDY runs in-process. The external CIC service has no required Docker base.
+    for bank in ["BOURSO", "TRADE_REPUBLIC", "SOFIDY", "CIC"] {
         picsou::db::query("INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ($1, $2, '{}', true)")
             .bind(bank)
             .bind(member)
@@ -1130,6 +1132,39 @@ async fn instance_status_probes_only_the_sidecars_in_use() {
             {"code": "SIDECAR_OUTDATED", "sidecar": "bourso-auth", "expectedBase": "sidecar-python"},
             {"code": "SIDECAR_UNREACHABLE", "sidecar": "tr-auth", "expectedBase": "sidecar-chromium"},
         ])
+    );
+}
+
+#[tokio::test]
+async fn instance_status_reports_an_external_cic_outage_only_for_a_stored_session() {
+    let service = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&service)
+        .await;
+    let app = TestApp::builder()
+        .env("CIC_AUTH_URL", service.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let status = admin.get("/api/admin/instance-status").send().await.json();
+    assert_eq!(status["issues"], json!([]));
+    assert!(service.received_requests().await.unwrap().is_empty());
+
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, is_active) \
+         SELECT 'CIC', member_id, '{}', false FROM app_user LIMIT 1",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let status = admin.get("/api/admin/instance-status").send().await.json();
+    assert_eq!(
+        status["issues"],
+        json!([{"code": "SIDECAR_UNREACHABLE", "sidecar": "cic-auth", "expectedBase": null}])
     );
 }
 

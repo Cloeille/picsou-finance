@@ -153,10 +153,8 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
     None
 }
 
-/// Whether the provider is the only record of the synced account's bank: BNP Paribas and Hello
-/// bank!, like CIC and Crédit Mutuel, share a connector and its id prefix, and a sync closes only
-/// the accounts of the bank it read. An account already under another label may take the bank's
-/// name back.
+/// Preserve the bank label on shared connectors. Legacy CIC / Crédit Mutuel keys still need
+/// this label until their next import. A custom label can be changed back to the bank name.
 pub(super) fn provider_names_the_bank(account: &Account) -> bool {
     !account.is_manual
         && matches!(
@@ -343,6 +341,7 @@ pub async fn delete_account_with_impact(
             break (tx, account, links, connection);
         };
     let locked = match connection.as_ref().map(|c| c.kind) {
+        Some(ConnectionKind::Cic) => Some(LockedConnection::Cic),
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Fortuneo) => Some(LockedConnection::Fortuneo),
         Some(ConnectionKind::Ibkr) => Some(LockedConnection::Ibkr),
@@ -352,7 +351,7 @@ pub async fn delete_account_with_impact(
         _ => None,
     };
     if let Some(locked) = locked {
-        // Serialize with a running sync that locks the member first, then read its links again.
+        // Take the same first lock as the connector, before soft-deleting the account.
         state
             .ledger
             .connection_locks
@@ -518,12 +517,7 @@ pub async fn restore_account(
     let row = accounts::find_soft_deleted_by_id_and_member(&mut tx, id, auth.member_id)
         .await?
         .ok_or_else(accounts::account_not_found)?;
-    if let Some(ext) = row
-        .external_account_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        && accounts::exists_live_by_external_id_other_than(&mut tx, ext, auth.member_id, id).await?
-    {
+    if accounts::restore_would_duplicate_external_id(&mut tx, &row, auth.member_id).await? {
         return Err(AppError::coded(
             StatusCode::CONFLICT,
             "ACCOUNT_RESTORE_DUPLICATE",

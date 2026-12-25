@@ -10,12 +10,29 @@ use chrono::{DateTime, Utc};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard, OwnedMutexGuard};
 use zeroize::Zeroize;
 
+/// A choice that must survive mobile or SMS confirmation without being sent to the bank.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LoginSite {
+    Cic {
+        bank: crate::ledger::cic::Site,
+        select_accounts: bool,
+    },
+    Cmes(CmesSite),
+}
+
+/// The employee savings connector defaults to Crédit Mutuel, the banking connector to CIC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmesSite {
+    CreditMutuel,
+    Cic,
+}
+
 #[derive(Clone)]
 pub struct Pending {
     pub login: String,
     pub password: String,
     /// The site the login is for, on a connector that serves several (CIC and Crédit Mutuel).
-    pub site: Option<&'static str>,
+    pub site: Option<LoginSite>,
     pub expires_at: DateTime<Utc>,
     pub member_id: i64,
     pub generation: u64,

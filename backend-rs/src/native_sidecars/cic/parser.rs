@@ -1,273 +1,68 @@
-//! Native Rust port of `services/cic-auth/` (CIC online banking accounts & balances), which also
-//! serves Crédit Mutuel: `www.creditmutuel.fr` is the same platform on another host.
-//!
-//! Endpoints:
-//! - `GET /health` -> `{"status": "ok"}`
-//! - `POST /initiate` `{login, password, sessionState?, unattended?}`
-//! - `POST /complete` `{processId, code?}`
-//! - `POST /accounts` `{sessionState}` -> `[{externalId, name, type, balanceEur, snapshotComplete}]`
-//! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"]}`
-//!
-//! Every `POST` body takes an optional `bank`, `"CIC"` (the default) or `"CREDIT_MUTUEL"`: the
-//! site the request is for. The Python sidecar takes the same field.
+//! Complete CIC and Crédit Mutuel account listings. This module has no session or HTTP state.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
-use std::time::Duration;
 
-use async_trait::async_trait;
-use http::{Method, StatusCode};
 use regex::Regex;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
-use super::common::unescape_html;
-use super::euro_info::{
-    APP_VALIDATION_POLL_SECONDS, APP_VALIDATION_TIMEOUT_SECONDS, EuroInfoClient, Site,
-    UpstreamError,
-};
-use super::{NativeSidecar, NativeSidecarError};
+use crate::native_sidecars::common::unescape_html;
 
-pub const DEFAULT_BASE_URL: &str = "https://www.cic.fr";
-pub const CREDIT_MUTUEL_BASE_URL: &str = "https://www.creditmutuel.fr";
-pub const BANK_CIC: &str = "CIC";
-pub const BANK_CREDIT_MUTUEL: &str = "CREDIT_MUTUEL";
-pub const LOGIN_PATH: &str = "/fr/authentification.html";
-pub const ACCOUNTS_PATH: &str = "/fr/banque/comptes-et-contrats.html";
-pub const DEFAULT_STATE_PATH: &str = "/fr/banque/async/otp/SOSD_OTP_GetTransactionState.htm";
-pub const DEFAULT_CANCEL_PATH: &str = "/fr/banque/async/otp/SOSD_OTP_CancelTransaction.htm";
-
-pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
-pub const CHECKING_CATEGORY: &str = "comptes courants";
-pub const SAVINGS_CATEGORY: &str = "livrets et comptes d'épargne";
-
-const ACTION_NEEDED_MARKERS: &[&str] = &[
-    "conditions-generales",
-    "paci_wsd_pdta",
-    "residencefiscale",
-    "migr_gestion_pouvoirs",
-];
-const CIC_SKIP_PHRASES: &[&str] = &["passer cette etape", "passer cette étape", "plus tard"];
-
-pub fn default_site(base_url: &str) -> Site {
-    Site {
-        name: "CIC",
-        base_url: base_url.to_owned(),
-        login_path: LOGIN_PATH,
-        logged_in_marker: "deconnexion/deconnexion.cgi",
-        action_needed_path_markers: ACTION_NEEDED_MARKERS,
-        skip_phrases: CIC_SKIP_PHRASES,
-        postpone_button: Some("_FID_DoStopPaciAndRemind"),
-        default_state_path: Some(DEFAULT_STATE_PATH),
-        default_cancel_path: Some(DEFAULT_CANCEL_PATH),
-        replayed_cookies: None,
-        unreadable_poll_expires: false,
-        app_validation_timeout: Duration::from_secs(APP_VALIDATION_TIMEOUT_SECONDS),
-        app_validation_poll: Duration::from_secs(APP_VALIDATION_POLL_SECONDS),
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Category {
+    Checking,
+    Savings,
 }
 
-/// Crédit Mutuel's site: CIC's pages and paths under its own host.
-pub fn credit_mutuel_site(base_url: &str) -> Site {
-    Site {
-        name: "Crédit Mutuel",
-        ..default_site(base_url)
-    }
-}
-
-/// One client per site: a pending second factor and a session belong to the site they started on.
-pub struct NativeCic {
-    cic: EuroInfoClient,
-    credit_mutuel: EuroInfoClient,
-}
-
-impl Default for NativeCic {
-    fn default() -> Self {
-        Self::with_base_url(DEFAULT_BASE_URL)
-    }
-}
-
-impl NativeCic {
-    pub fn with_base_url(base_url: &str) -> Self {
-        Self::with_site(default_site(base_url))
-    }
-
-    pub fn with_base_urls(cic: &str, credit_mutuel: &str) -> Self {
-        Self::with_sites(default_site(cic), credit_mutuel_site(credit_mutuel))
-    }
-
-    pub fn with_site(site: Site) -> Self {
-        Self::with_sites(site, credit_mutuel_site(CREDIT_MUTUEL_BASE_URL))
-    }
-
-    pub fn with_sites(cic: Site, credit_mutuel: Site) -> Self {
-        Self {
-            cic: EuroInfoClient::new(cic),
-            credit_mutuel: EuroInfoClient::new(credit_mutuel),
-        }
-    }
-
-    /// The client of the body's `bank`, which is taken out: the routes refuse unknown fields.
-    fn client_of(&self, body: &mut Value) -> Result<&EuroInfoClient, NativeSidecarError> {
-        let bank = body
-            .as_object_mut()
-            .and_then(|fields| fields.remove("bank"));
-        match bank.as_ref().map(Value::as_str) {
-            None => Ok(&self.cic),
-            Some(Some(BANK_CIC)) => Ok(&self.cic),
-            Some(Some(BANK_CREDIT_MUTUEL)) => Ok(&self.credit_mutuel),
-            Some(_) => Err(NativeSidecarError::new(
-                StatusCode::BAD_REQUEST,
-                "INVALID_DATA",
-            )),
-        }
-    }
-
-    async fn read_accounts(
-        &self,
-        euro: &EuroInfoClient,
-        body: Value,
-    ) -> Result<AccountsResponse, NativeSidecarError> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Req {
-            session_state: String,
-        }
-        let req: Req = serde_json::from_value(body)
-            .map_err(|_| NativeSidecarError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"))?;
-        if req.session_state.len() < 2 || req.session_state.len() > 2_000_000 {
-            return Err(NativeSidecarError::new(
-                StatusCode::BAD_REQUEST,
-                "INVALID_DATA",
-            ));
-        }
-
-        let site = euro.site().name;
-        let (client, jar) = euro.new_session_client()?;
-        jar.restore_json(&req.session_state, "INVALID_DATA")?;
-
-        let page = euro.fetch_page(&client, ACCOUNTS_PATH, "Accounts").await?;
-        let (parsed, skipped, categories) = parse_accounts_listing(&page).map_err(|e| {
-            tracing::warn!("{site} accounts rejected (code={}): {}", e.code, e.message);
-            UpstreamError::new(e.code, e.message).into_sidecar_error()
-        })?;
-        if !skipped.is_empty() {
-            let bounded: Vec<String> = skipped
-                .iter()
-                .map(|c| c.chars().take(60).collect())
-                .collect();
-            tracing::info!("{site}: skipped out-of-scope categories {:?}", bounded);
-        }
-        if parsed.is_empty() {
-            return Err(UpstreamError::new(
-                "PORTFOLIO_INCOMPLETE",
-                "No current or savings account on the page",
-            )
-            .into_sidecar_error());
-        }
-
-        let mut accounts = Vec::with_capacity(parsed.len());
-        for a in parsed {
-            let external_id = format!("cic_{}", a.id);
-            if external_id.is_empty()
-                || external_id.chars().count() > 100
-                || a.name.is_empty()
-                || a.name.chars().count() > 200
-            {
-                return Err(NativeSidecarError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "INVALID_DATA",
-                ));
-            }
-            accounts.push(AccountPayload {
-                external_id,
-                name: a.name,
-                account_type: a.account_type,
-                balance_eur: a.balance_eur,
-                snapshot_complete: true,
-            });
-        }
-
-        Ok(AccountsResponse {
-            accounts,
-            categories_read: categories,
-        })
-    }
-}
-
-#[async_trait]
-impl NativeSidecar for NativeCic {
-    async fn call(
-        &self,
-        method: Method,
-        path: &str,
-        mut body: Value,
-    ) -> Result<Value, NativeSidecarError> {
-        if (&method, path) == (&Method::GET, "/health") {
-            return Ok(json!({ "status": "ok" }));
-        }
-        if !matches!(
-            (&method, path),
-            (
-                &Method::POST,
-                "/initiate" | "/complete" | "/accounts" | "/accounts/listing"
-            )
-        ) {
-            return Err(NativeSidecarError::new(StatusCode::NOT_FOUND, "Not Found"));
-        }
-        let euro = self.client_of(&mut body)?;
-        match path {
-            "/initiate" => euro.handle_initiate(body).await,
-            "/complete" => euro.handle_complete(body).await,
-            "/accounts" => {
-                let listing = self.read_accounts(euro, body).await?;
-                Ok(serde_json::to_value(listing.accounts).expect("serialize CIC accounts"))
-            }
-            _ => {
-                let listing = self.read_accounts(euro, body).await?;
-                Ok(serde_json::to_value(listing).expect("serialize CIC listing"))
-            }
+impl Category {
+    fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "comptes courants" => Some(Self::Checking),
+            "livrets et comptes d'épargne" => Some(Self::Savings),
+            _ => None,
         }
     }
 }
 
-// ─── Contract payloads ──────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountPayload {
-    pub external_id: String,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub account_type: &'static str,
-    pub balance_eur: Decimal,
-    pub snapshot_complete: bool,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountsListing {
+    pub accounts: Vec<ParsedAccount>,
+    pub skipped_categories: Vec<String>,
+    pub categories_read: Vec<Category>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountsResponse {
-    pub accounts: Vec<AccountPayload>,
-    pub categories_read: Vec<&'static str>,
-}
-
-// ─── Accounts parser (port of services/cic-auth/accounts_parser.py) ─────────
-
-#[derive(Debug, Clone)]
-pub struct AccountsFormatError {
-    pub code: &'static str,
-    pub message: String,
-}
-
-impl AccountsFormatError {
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
+/// A bounded category name still contains bank-provided text. Keep it out of diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AccountsFormatError {
+    #[error("Unreadable account balance")]
+    UnreadableBalance,
+    #[error("Balance is not in euros")]
+    ForeignCurrency,
+    #[error("Incomplete accounts page")]
+    IncompletePage,
+    #[error("No contract table on the accounts page")]
+    MissingTables,
+    #[error("Unterminated contract table on the accounts page")]
+    UnterminatedTable,
+    #[error("Ambiguous contract table structure")]
+    AmbiguousTable,
+    #[error("Account data outside the contract tables")]
+    OutsideTables,
+    #[error("Account data outside a recognized account row")]
+    OutsideRows,
+    #[error("An account row has no unique title, number, or balance")]
+    MalformedRow,
+    #[error("An account row has an empty number")]
+    MissingNumber,
+    #[error("The same account is listed twice")]
+    DuplicateNumber,
+    #[error("An account row has an empty title")]
+    MissingTitle,
+    #[error("An account table has an unrecognized category '{0}'")]
+    UnknownCategory(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,9 +85,8 @@ static CLOSE_TABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)</table>").expect("static regex"));
 static CLOSE_TR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)</tr>").expect("static regex"));
-static CAPTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)<caption\b[^>]*>(?P<text>.*?)</caption>").expect("static regex")
-});
+static CLOSE_CAPTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)</caption\s*>").expect("static regex"));
 static CATEGORY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)cat[ée]gorie\s*:\s*(?P<name>.+)$").expect("static regex"));
 static ROW_RE: LazyLock<Regex> =
@@ -309,9 +103,19 @@ static AMOUNT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)class="[^"]*\bei_sdsf_montant\b[^"]*"[^>]*>(?P<amount>.*?)</span>"#)
         .expect("static regex")
 });
+// Check the groups before removing separators. A decimal point in a new upstream
+// format (12.34 EUR) must never turn cents into whole euros.
 static MONEY_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?P<sign>[+-]?)\s*(?P<value>\d[\d\s.]*(?:,\d+)?)\s*(?P<currency>[A-Z]{3}|€)$")
-        .expect("static regex")
+    Regex::new(
+        r"(?x)
+        ^(?P<sign>[+-]?)\s*
+        (?P<value>
+            (?:[0-9]+|[0-9]{1,3}(?:\s[0-9]{3})+|[0-9]{1,3}(?:\.[0-9]{3})+)
+            (?:,[0-9]{1,2})?
+        )
+        \s*(?P<currency>[A-Z]{3}|€)$",
+    )
+    .expect("static regex")
 });
 static GROUPED_THOUSANDS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,3}(?:\s+\d{3})+$").expect("static regex"));
@@ -969,25 +773,17 @@ fn has_account_data(fragment: &str, contract: bool) -> bool {
 // ─── Public parser API ──────────────────────────────────────────────────────
 
 pub fn parse_amount(raw: &str) -> Result<Decimal, AccountsFormatError> {
-    let normalized = text_of(raw).replace(['\u{00A0}', '\u{202F}'], " ");
+    let normalized = text_of(raw);
     let cap = MONEY_RE
         .captures(&normalized)
-        .ok_or_else(|| AccountsFormatError::new(FORMAT_CHANGED, "Unreadable account balance"))?;
+        .ok_or(AccountsFormatError::UnreadableBalance)?;
     let currency = &cap["currency"];
     if currency != "EUR" && currency != "€" {
-        return Err(AccountsFormatError::new(
-            FORMAT_CHANGED,
-            "Balance is not in euros",
-        ));
+        return Err(AccountsFormatError::ForeignCurrency);
     }
-    let digits: String = cap["value"]
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '.')
-        .map(|c| if c == ',' { '.' } else { c })
-        .collect();
-    let value: Decimal = digits
-        .parse()
-        .map_err(|_| AccountsFormatError::new(FORMAT_CHANGED, "Unreadable account balance"))?;
+    let digits = cap["value"].replace([' ', '.'], "").replace(',', ".");
+    let value =
+        Decimal::from_str_exact(&digits).map_err(|_| AccountsFormatError::UnreadableBalance)?;
     Ok(if &cap["sign"] == "-" { -value } else { value })
 }
 
@@ -1007,8 +803,8 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-pub fn account_type(category: &str, label: &str) -> &'static str {
-    if category == CHECKING_CATEGORY {
+pub fn account_type(category: Category, label: &str) -> &'static str {
+    if category == Category::Checking {
         return "CHECKING";
     }
     let upper = fold_upper(label);
@@ -1020,15 +816,40 @@ pub fn account_type(category: &str, label: &str) -> &'static str {
     "SAVINGS"
 }
 
-fn category_of_table(table: &str) -> String {
-    let Some(caption) = CAPTION_RE.captures(table) else {
-        return String::new();
-    };
-    let text = text_of(&caption["text"]);
-    match CATEGORY_RE.captures(&text) {
-        Some(cap) => cap["name"].trim().to_lowercase().replace('\u{2019}', "'"),
-        None => String::new(),
+/// A lost </table> can put a different product's rows under this caption.
+/// Check the boundaries in either order before certifying or skipping a table.
+fn category_of_table(mut body: &str) -> Result<String, AccountsFormatError> {
+    let mut label = String::new();
+    let mut can_have_caption = true;
+    while let Some((_, tag)) = body.split_once('<') {
+        if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            body = tag;
+            continue;
+        }
+        let end = tag
+            .find([' ', '\t', '\r', '\n', '\x0c', '/', '>'])
+            .unwrap_or(tag.len());
+        let name = &tag[..end];
+        // A quoted attribute can itself contain text such as "<table>".
+        body = &tag[scan_tag_end(tag.as_bytes(), end)..];
+        let caption = name.eq_ignore_ascii_case("caption");
+        if name.eq_ignore_ascii_case("table") || (caption && !can_have_caption) {
+            return Err(AccountsFormatError::AmbiguousTable);
+        }
+        if caption {
+            let close = CLOSE_CAPTION_RE
+                .find(body)
+                .ok_or(AccountsFormatError::AmbiguousTable)?;
+            let text = text_of(&body[..close.start()]);
+            if let Some(cap) = CATEGORY_RE.captures(&text) {
+                label = cap["name"].trim().to_lowercase().replace('\u{2019}', "'");
+            }
+        }
+        if caption || name.eq_ignore_ascii_case("tr") {
+            can_have_caption = false;
+        }
     }
+    Ok(label)
 }
 
 fn title_case(s: &str) -> String {
@@ -1054,30 +875,20 @@ fn title_case(s: &str) -> String {
     out
 }
 
-fn category_group(category: &str) -> Option<&'static str> {
-    if category == CHECKING_CATEGORY {
-        Some("CHECKING")
-    } else if category == SAVINGS_CATEGORY {
-        Some("SAVINGS")
-    } else {
-        None
-    }
-}
-
-pub fn categories_read(page: &str) -> Vec<&'static str> {
+/// Discover categories in isolated HTML fragments as well as complete pages.
+/// Only `parse_accounts_listing` can certify a snapshot for an import.
+pub fn categories_read(page: &str) -> Vec<Category> {
     let visible = visible_html(page);
-    let mut found = HashSet::new();
-    for cap in TABLE_RE.captures_iter(&visible) {
-        found.insert(category_of_table(&cap["body"]));
+    let mut found = BTreeSet::new();
+    for table in TABLE_RE.captures_iter(&visible) {
+        let Ok(label) = category_of_table(&table["body"]) else {
+            return Vec::new();
+        };
+        if let Some(category) = Category::from_label(&label) {
+            found.insert(category);
+        }
     }
-    let mut out = Vec::new();
-    if found.contains(CHECKING_CATEGORY) {
-        out.push("CHECKING");
-    }
-    if found.contains(SAVINGS_CATEGORY) {
-        out.push("SAVINGS");
-    }
-    out
+    found.into_iter().collect()
 }
 
 fn unparsed_container_has_account_data(remainder: &str) -> bool {
@@ -1109,81 +920,61 @@ fn unparsed_container_has_account_data(remainder: &str) -> bool {
     false
 }
 
-pub fn parse_accounts(
-    page: &str,
-) -> Result<(Vec<ParsedAccount>, Vec<String>), AccountsFormatError> {
-    let (accounts, skipped, _) = parse_accounts_listing(page)?;
-    Ok((accounts, skipped))
-}
-
-pub type AccountsListing = (Vec<ParsedAccount>, Vec<String>, Vec<&'static str>);
-
 pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFormatError> {
     if !DOCUMENT_END_RE.is_match(page) {
-        return Err(AccountsFormatError::new(
-            FORMAT_CHANGED,
-            "Incomplete accounts page",
-        ));
+        return Err(AccountsFormatError::IncompletePage);
     }
 
     let visible = visible_html(page);
     let tables: Vec<regex::Captures<'_>> = TABLE_RE.captures_iter(&visible).collect();
     if tables.is_empty() {
-        return Err(AccountsFormatError::new(
-            FORMAT_CHANGED,
-            "No contract table on the accounts page",
-        ));
+        return Err(AccountsFormatError::MissingTables);
     }
     if tables.iter().any(|t| t["closing_tag"].is_empty()) {
-        return Err(AccountsFormatError::new(
-            FORMAT_CHANGED,
-            "Unterminated contract table on the accounts page",
-        ));
+        return Err(AccountsFormatError::UnterminatedTable);
     }
     let remainder = TABLE_RE.replace_all(&visible, "");
     if unparsed_container_has_account_data(&remainder) {
-        return Err(AccountsFormatError::new(
-            FORMAT_CHANGED,
-            "Account data outside the contract tables",
-        ));
+        return Err(AccountsFormatError::OutsideTables);
     }
 
     let mut accounts: Vec<ParsedAccount> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut found: HashSet<String> = HashSet::new();
+    let mut found = BTreeSet::new();
 
     for table in tables {
         let body = &table["body"];
-        let category = category_of_table(body);
-        let supported = category_group(&category).is_some();
-        if supported {
-            found.insert(category.clone());
+        let label = category_of_table(body)?;
+        let category = Category::from_label(&label);
+        if let Some(category) = category {
+            found.insert(category);
         }
         let outside_rows = ROW_RE.replace_all(body, "");
-        if has_account_data(&outside_rows, supported) {
-            return Err(AccountsFormatError::new(
-                FORMAT_CHANGED,
-                "Account data outside a recognized account row",
-            ));
+        if has_account_data(&outside_rows, category.is_some()) {
+            return Err(AccountsFormatError::OutsideRows);
+        }
+
+        // These products have balances of their own. Neither table proves that
+        // the bank returned the member's current accounts or savings accounts.
+        if matches!(label.as_str(), "crédits" | "épargne financière") {
+            skipped.push(label);
+            continue;
         }
 
         for row_cap in ROW_RE.captures_iter(body) {
             let cells = &row_cap["row"];
-            if !supported {
+            let Some(category) = category else {
                 if has_balance(cells) {
-                    let display_cat: String = if category.is_empty() {
+                    let display_cat: String = if label.is_empty() {
                         "unnamed".to_owned()
                     } else {
-                        category.chars().take(60).collect()
+                        label.chars().take(60).collect()
                     };
-                    return Err(AccountsFormatError::new(
-                        FORMAT_CHANGED,
-                        format!("An account table has an unrecognized category '{display_cat}'"),
-                    ));
+                    return Err(AccountsFormatError::UnknownCategory(display_cat));
                 }
                 continue;
-            }
+            };
             if !has_account_data(cells, true) {
                 continue;
             }
@@ -1191,57 +982,42 @@ pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFor
             let numbers: Vec<_> = NUMBER_RE.captures_iter(cells).collect();
             let amounts: Vec<_> = AMOUNT_RE.captures_iter(cells).collect();
             if titles.len() != 1 || numbers.len() != 1 || amounts.len() != 1 {
-                return Err(AccountsFormatError::new(
-                    FORMAT_CHANGED,
-                    "An account row has no unique title, number, or balance",
-                ));
+                return Err(AccountsFormatError::MalformedRow);
             }
             let account_id: String = text_of(&numbers[0]["number"])
                 .chars()
                 .filter(char::is_ascii_digit)
                 .collect();
             if account_id.is_empty() {
-                return Err(AccountsFormatError::new(
-                    FORMAT_CHANGED,
-                    "An account row has an empty number",
-                ));
+                return Err(AccountsFormatError::MissingNumber);
             }
             if !seen.insert(account_id.clone()) {
-                return Err(AccountsFormatError::new(
-                    FORMAT_CHANGED,
-                    "The same account is listed twice",
-                ));
+                return Err(AccountsFormatError::DuplicateNumber);
             }
             let label = text_of(&titles[0]["title"]);
             if label.is_empty() {
-                return Err(AccountsFormatError::new(
-                    FORMAT_CHANGED,
-                    "An account row has an empty title",
-                ));
+                return Err(AccountsFormatError::MissingTitle);
             }
             accounts.push(ParsedAccount {
                 id: account_id,
                 name: title_case(&label),
-                account_type: account_type(&category, &label),
+                account_type: account_type(category, &label),
                 balance_eur: parse_amount(&amounts[0]["amount"])?,
             });
         }
 
-        if !supported {
-            skipped.push(if category.is_empty() {
+        if category.is_none() {
+            skipped.push(if label.is_empty() {
                 "unnamed".to_owned()
             } else {
-                category
+                label
             });
         }
     }
 
-    let mut categories = Vec::new();
-    if found.contains(CHECKING_CATEGORY) {
-        categories.push("CHECKING");
-    }
-    if found.contains(SAVINGS_CATEGORY) {
-        categories.push("SAVINGS");
-    }
-    Ok((accounts, skipped, categories))
+    Ok(AccountsListing {
+        accounts,
+        skipped_categories: skipped,
+        categories_read: found.into_iter().collect(),
+    })
 }

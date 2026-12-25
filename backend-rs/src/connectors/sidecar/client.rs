@@ -8,11 +8,12 @@ use bytes::{Bytes, BytesMut};
 use http::{HeaderMap, Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use super::error::SyncError;
 use crate::AppState;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
-use crate::native_sidecars::{NativeSidecar, is_native_url, transient_gateway};
+use crate::native_sidecars::{NativeSidecar, native_target, transient_gateway};
 
 /// Positive evidence from the adapter. Older adapters omit this header.
 const TRANSIENT_HEADER: &str = "x-picsou-upstream-transient";
@@ -31,12 +32,41 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub struct RawResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
-    pub body: Bytes,
+    body: ResponseBody,
+}
+
+#[derive(Debug, Clone)]
+enum ResponseBody {
+    Http(Bytes),
+    Native(Value),
 }
 
 impl RawResponse {
     pub fn json<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
-        serde_json::from_slice(&self.body)
+        match &self.body {
+            ResponseBody::Http(bytes) => serde_json::from_slice(bytes),
+            ResponseBody::Native(value) => T::deserialize(value),
+        }
+    }
+
+    /// Only external adapters can return non-JSON data, e.g. a CSV export.
+    pub(crate) fn http_bytes(&self) -> Option<&[u8]> {
+        match &self.body {
+            ResponseBody::Http(bytes) => Some(bytes),
+            ResponseBody::Native(_) => None,
+        }
+    }
+
+    pub(crate) fn is_blank(&self) -> bool {
+        self.http_bytes()
+            .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_whitespace))
+    }
+
+    fn into_json(self) -> serde_json::Result<Value> {
+        match self.body {
+            ResponseBody::Http(bytes) => serde_json::from_slice(&bytes),
+            ResponseBody::Native(value) => Ok(value),
+        }
     }
 
     pub fn is_success(&self) -> bool {
@@ -55,49 +85,50 @@ pub enum CallError {
     Transport(String),
 }
 
-/// SidecarWebClientFactory.create: one sidecar's base URL, the shared key and the capped reader,
-/// or an in-process [`NativeSidecar`] handler when configured with `"native"` / `"native://<service>"`.
+/// Resolve the transport once. A missing native handler never falls back to HTTP.
 #[derive(Clone)]
-pub struct SidecarHttp {
+pub struct SidecarHttp(Transport);
+
+#[derive(Clone)]
+enum Transport {
+    Http(HttpSidecar),
+    Native(Arc<dyn NativeSidecar>),
+    MissingNative,
+}
+
+#[derive(Clone)]
+struct HttpSidecar {
     http: reqwest::Client,
     base: String,
     key: Option<String>,
     sidecar_name: &'static str,
-    native: Option<Arc<dyn NativeSidecar>>,
-    native_configured: bool,
 }
 
 impl SidecarHttp {
     /// `service` is the compose service name the URL is configured under, `sidecar_name` the
     /// label error messages use.
     pub fn new(state: &AppState, service: &'static str, sidecar_name: &'static str) -> Self {
-        let base = state.connectors.base_url(service).to_owned();
-        let native_configured = is_native_url(&base);
-        let native = if native_configured {
-            state.connectors.native.resolve(service, &base)
-        } else {
-            None
-        };
-        Self {
+        let base = state.connectors.base_url(service);
+        if let Some(target) = native_target(service, base) {
+            return Self(
+                state
+                    .connectors
+                    .native
+                    .resolve_target(service, target)
+                    .map_or(Transport::MissingNative, Transport::Native),
+            );
+        }
+        Self(Transport::Http(HttpSidecar {
             http: state.connectors.sidecar_http.clone(),
-            base,
+            base: base.to_owned(),
             key: state.connectors.api_key().map(str::to_owned),
             sidecar_name,
-            native,
-            native_configured,
-        }
+        }))
     }
 
     /// Constructs a `SidecarHttp` backed directly by a specific in-process [`NativeSidecar`].
-    pub fn with_native(native: Arc<dyn NativeSidecar>, sidecar_name: &'static str) -> Self {
-        Self {
-            http: reqwest::Client::new(),
-            base: "native".to_owned(),
-            key: None,
-            sidecar_name,
-            native: Some(native),
-            native_configured: true,
-        }
+    pub fn with_native(native: Arc<dyn NativeSidecar>) -> Self {
+        Self(Transport::Native(native))
     }
 
     pub async fn send<B: Serialize + ?Sized>(
@@ -107,43 +138,67 @@ impl SidecarHttp {
         body: Option<&B>,
         timeout: Duration,
     ) -> Result<RawResponse, CallError> {
-        if self.native_configured {
-            let Some(handler) = &self.native else {
-                return Err(CallError::Unreachable);
-            };
-            let payload = match body {
-                Some(b) => {
-                    serde_json::to_value(b).map_err(|e| CallError::Transport(e.to_string()))?
-                }
-                None => serde_json::Value::Null,
-            };
-            let outcome = tokio::time::timeout(timeout, handler.call(method, path, payload))
-                .await
-                .map_err(|_| CallError::Timeout)?;
-            let mut headers = HeaderMap::new();
-            let (status, json_body) = match outcome {
-                Ok(value) => (StatusCode::OK, value),
-                Err(err) => {
-                    if err.transient {
-                        headers.insert(TRANSIENT_HEADER, http::HeaderValue::from_static("1"));
+        match &self.0 {
+            Transport::Http(http) => http.send(method, path, body, timeout).await,
+            Transport::MissingNative => Err(CallError::Unreachable),
+            Transport::Native(handler) => {
+                let payload =
+                    serde_json::to_value(body).map_err(|e| CallError::Transport(e.to_string()))?;
+                let outcome = tokio::time::timeout(timeout, handler.call(method, path, payload))
+                    .await
+                    .map_err(|_| CallError::Timeout)?;
+                let mut headers = HeaderMap::new();
+                let (status, json_body) = match outcome {
+                    Ok(value) => (StatusCode::OK, value),
+                    Err(err) => {
+                        if err.transient {
+                            headers.insert(TRANSIENT_HEADER, http::HeaderValue::from_static("1"));
+                        }
+                        (err.status, err.to_json_body())
                     }
-                    (err.status, err.to_json_body())
-                }
-            };
-            let bytes =
-                serde_json::to_vec(&json_body).map_err(|e| CallError::Transport(e.to_string()))?;
-            if bytes.len() > MAX_RESPONSE_BYTES {
-                return Err(CallError::Transport(format!(
-                    "response exceeds {MAX_RESPONSE_BYTES} bytes"
-                )));
+                };
+                check_json_size(&json_body)?;
+                Ok(RawResponse {
+                    status,
+                    headers,
+                    body: ResponseBody::Native(json_body),
+                })
             }
-            return Ok(RawResponse {
-                status,
-                headers,
-                body: Bytes::from(bytes),
-            });
         }
+    }
+}
 
+/// Keep the same encoded size limit, including JSON escaping, without allocating a
+/// second copy of the native payload or parsing the serialised bytes again.
+fn check_json_size(value: &Value) -> Result<(), CallError> {
+    struct Budget(usize);
+    impl std::io::Write for Budget {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(buf.len())
+                .ok_or(std::io::ErrorKind::FileTooLarge)?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Budget(MAX_RESPONSE_BYTES), value).map_err(|_| oversized())
+}
+
+fn oversized() -> CallError {
+    CallError::Transport(format!("response exceeds {MAX_RESPONSE_BYTES} bytes"))
+}
+
+impl HttpSidecar {
+    async fn send<B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        timeout: Duration,
+    ) -> Result<RawResponse, CallError> {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
@@ -175,16 +230,14 @@ impl SidecarHttp {
         let mut body = BytesMut::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
             if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                return Err(CallError::Transport(format!(
-                    "response exceeds {MAX_RESPONSE_BYTES} bytes"
-                )));
+                return Err(oversized());
             }
             body.extend_from_slice(&chunk);
         }
         Ok(RawResponse {
             status,
             headers,
-            body: body.freeze(),
+            body: ResponseBody::Http(body.freeze()),
         })
     }
 }
@@ -250,7 +303,7 @@ impl SidecarClient {
         if !response.is_success() {
             return Err(self.map_status(message, &response, auth_failure));
         }
-        self.decode(message, &response)?
+        self.decode(message, response)?
             .ok_or_else(|| self.coded(SidecarErrorCode::UpstreamUnavailable, message))
     }
 
@@ -273,7 +326,7 @@ impl SidecarClient {
         if !response.is_success() {
             return Err(self.map_status(message, &response, None));
         }
-        match self.decode::<Vec<T>>(message, &response)? {
+        match self.decode::<Vec<T>>(message, response)? {
             Some(list) if !list.is_empty() => Ok(list),
             _ => Err(self.coded(empty_code, empty_message)),
         }
@@ -295,7 +348,7 @@ impl SidecarClient {
     pub fn decode<T: DeserializeOwned>(
         &self,
         message: &str,
-        response: &RawResponse,
+        response: RawResponse,
     ) -> Result<Option<T>, SyncError> {
         let Some(value) = self.decode_json(message, response)? else {
             return Ok(None);
@@ -313,12 +366,12 @@ impl SidecarClient {
     pub(super) fn decode_json(
         &self,
         message: &str,
-        response: &RawResponse,
+        response: RawResponse,
     ) -> Result<Option<serde_json::Value>, SyncError> {
-        if response.body.iter().all(u8::is_ascii_whitespace) {
+        if response.is_blank() {
             return Ok(None);
         }
-        let value: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
+        let value = response.into_json().map_err(|_| {
             tracing::error!(
                 "{message}: the {} sidecar answered malformed JSON",
                 self.bank.label()
@@ -349,7 +402,7 @@ impl SidecarClient {
                 tracing::warn!("{message}: sidecar is unreachable");
                 let mut error = self.coded(SidecarErrorCode::UpstreamUnavailable, message);
                 // A missing in-process handler is a configuration error.
-                error.transient = !self.http.native_configured;
+                error.transient = matches!(&self.http.0, Transport::Http(_));
                 error
             }
             CallError::Transport(detail) => {
@@ -396,7 +449,7 @@ impl SidecarClient {
                 response.status.as_u16()
             );
             let mut error = self.declared(SidecarErrorCode::UpstreamUnavailable, message);
-            error.transient = gateway_outage && response.body.iter().all(u8::is_ascii_whitespace);
+            error.transient = gateway_outage && response.is_blank();
             return error;
         }
         tracing::error!("{message} (status {})", response.status.as_u16());
@@ -406,7 +459,7 @@ impl SidecarClient {
     /// The code this bank declared in the body's `detail`; None when the body has none, is not
     /// JSON, or names a code the bank does not declare (its session table would refuse it).
     pub fn response_code(&self, response: &RawResponse) -> Option<SidecarErrorCode> {
-        let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
+        let Ok(body) = response.json::<Value>() else {
             tracing::warn!(
                 "Could not parse {} sidecar error response (status={})",
                 self.bank.label(),
@@ -441,5 +494,33 @@ impl SidecarClient {
     /// The code with the bank's own wording for it.
     fn declared(&self, code: SidecarErrorCode, fallback: &str) -> SyncError {
         SyncError::new(code, self.bank.message(code).unwrap_or(fallback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_size_cap_counts_quotes_and_escaped_characters() {
+        let mut text = "a".repeat(MAX_RESPONSE_BYTES - 2);
+        assert!(check_json_size(&Value::String(text.clone())).is_ok());
+        text.pop();
+        text.push('\n');
+        assert!(matches!(
+            check_json_size(&Value::String(text)),
+            Err(CallError::Transport(_))
+        ));
+    }
+
+    #[test]
+    fn a_missing_native_handler_is_not_a_retryable_network_outage() {
+        let client = SidecarClient {
+            http: SidecarHttp(Transport::MissingNative),
+            bank: SidecarBank::Cic,
+            attempt_expired: SidecarErrorCode::AuthAttemptExpired,
+        };
+        let error = client.map_call_error("not registered", CallError::Unreachable);
+        assert!(!error.transient);
     }
 }

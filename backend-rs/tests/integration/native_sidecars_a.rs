@@ -11,6 +11,7 @@ use http::{Method, StatusCode};
 use picsou::connectors::sidecar::base_url;
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::native_sidecars::NativeSidecar;
+use picsou::native_sidecars::cic::parser::{self, AccountsFormatError, Category};
 use picsou::native_sidecars::cic::{self, NativeCic};
 use picsou::native_sidecars::cmes::{self, NativeCmes};
 use picsou::native_sidecars::degiro::{self, CashBalanceOutput, NativeDegiro, RawPosition};
@@ -70,6 +71,78 @@ fn base_url_accepts_native_schemes_and_rejects_malformed_ones() {
     ] {
         assert!(base_url::validate("x", bad).is_err(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn cic_warns_only_when_the_global_python_fallback_no_longer_applies() {
+    for (flag, url, expected) in [
+        ("true", None, false),
+        ("false", None, true),
+        ("false", Some("http://legacy-cic:8001"), false),
+    ] {
+        let (logs, _guard) = euro_info_login::capture_logs();
+        let mut builder = TestApp::builder().env("APP_NATIVE_SIDECARS", flag);
+        if let Some(url) = url {
+            builder = builder.env("CIC_AUTH_URL", url);
+        }
+        let app = builder.spawn().await;
+        assert_eq!(
+            app.state.config.sidecar_url("cic-auth"),
+            Some(url.unwrap_or("native://cic-auth"))
+        );
+        assert_eq!(
+            logs.text()
+                .contains("APP_NATIVE_SIDECARS=false no longer selects a Python container for CIC"),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn mixed_case_native_urls_resolve_the_same_handler_and_unknown_targets_stay_local() {
+    use picsou::connectors::sidecar::{CallError, SidecarHttp};
+
+    let app = TestApp::builder()
+        .env("CIC_AUTH_URL", "NaTiVe://CIC-AUTH/")
+        .env("CMES_AUTH_URL", "NaTiVe://missing")
+        .spawn()
+        .await;
+    let cic = SidecarHttp::new(&app.state, "cic-auth", "CIC");
+    let health = cic
+        .send::<Value>(Method::GET, "/health", None, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(health.json::<Value>().unwrap(), json!({"status": "ok"}));
+    let registry = &app.state.connectors.native;
+    assert!(registry.resolve("cic-auth", "native://CIC").is_some());
+    assert!(registry.resolve("cic-auth", "native").is_some());
+    assert!(registry.resolve("cic-auth", "NaTiVe://CMES-AUTH").is_none());
+    let missing = SidecarHttp::new(&app.state, "cmes-auth", "CMES");
+    assert!(matches!(
+        missing
+            .send::<Value>(Method::GET, "/health", None, Duration::from_secs(2))
+            .await,
+        Err(CallError::Unreachable)
+    ));
+}
+
+#[tokio::test]
+async fn a_cic_login_cannot_be_routed_to_the_installed_cmes_handler() {
+    let bank = MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CIC_AUTH_URL", "NaTiVe://CMES-AUTH")
+        .env("CMES_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+    let response = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(response.json()["code"], "UPSTREAM_UNAVAILABLE");
+    assert!(bank.received_requests().await.unwrap().is_empty());
 }
 
 // ============================================================================
@@ -205,7 +278,7 @@ fn degiro_portfolio_parser_handles_live_quirks_and_enrichment() {
 #[tokio::test]
 async fn degiro_portfolio_url_rejects_malicious_session_blobs() {
     let bank = MockServer::start().await;
-    let degiro = NativeDegiro::with_base_url(&bank.uri());
+    let degiro = NativeDegiro::with_base_url(bank.uri().parse().unwrap());
     let valid_sid = "8F1A2B3C4D5E6F708192A3B4C5D6E7F8.prod_b_112_1";
 
     for bad_acct in [
@@ -1125,7 +1198,7 @@ async fn cmes_reads_the_plans_of_a_saver_still_on_the_legacy_space() {
         .respond_with(CmesResponder(fake))
         .mount(&bank)
         .await;
-    let sidecar = NativeCmes::with_site(cmes::default_site(&bank.uri()));
+    let sidecar = NativeCmes::with_site(cmes::default_site(bank.uri().parse().unwrap()));
 
     let login = sidecar
         .call(
@@ -1170,7 +1243,7 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
         .mount(&bank)
         .await;
 
-    let mut site = cmes::default_site(&bank.uri());
+    let mut site = cmes::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cmes_sidecar = NativeCmes::with_site(site);
 
@@ -1299,7 +1372,7 @@ async fn an_unknown_confirmation_state_is_named_in_the_log() {
         .respond_with(CmesResponder(fake.clone()))
         .mount(&bank)
         .await;
-    let mut site = cmes::default_site(&bank.uri());
+    let mut site = cmes::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cmes_sidecar = NativeCmes::with_site(site);
     let init = cmes_sidecar
@@ -1497,9 +1570,12 @@ async fn cmes_fake_bank(saver_space: &'static str) -> (MockServer, Arc<CmesFakeS
 async fn cmes_cic_saver_logs_in_and_reads_the_old_saver_space_on_its_own_host() {
     let (credit_mutuel, _) = cmes_fake_bank(cmes::SAVER_SPACE).await;
     let (cic, cic_fake) = cmes_fake_bank(cmes::LEGACY_SAVER_SPACE).await;
-    let mut cic_site = cmes::cic_site(&cic.uri());
+    let mut cic_site = cmes::cic_site(cic.uri().parse().unwrap());
     cic_site.app_validation_poll = Duration::ZERO;
-    let sidecar = NativeCmes::with_sites(cmes::default_site(&credit_mutuel.uri()), cic_site);
+    let sidecar = NativeCmes::with_sites(
+        cmes::default_site(credit_mutuel.uri().parse().unwrap()),
+        cic_site,
+    );
 
     let init = sidecar
         .call(
@@ -1560,7 +1636,10 @@ async fn cmes_cic_saver_logs_in_and_reads_the_old_saver_space_on_its_own_host() 
 async fn cmes_bodies_without_a_bank_stay_on_credit_mutuel_and_an_unknown_bank_is_refused() {
     let (credit_mutuel, _) = cmes_fake_bank(cmes::SAVER_SPACE).await;
     let (cic, _) = cmes_fake_bank(cmes::LEGACY_SAVER_SPACE).await;
-    let sidecar = NativeCmes::with_base_urls(&credit_mutuel.uri(), &cic.uri());
+    let sidecar = NativeCmes::with_base_urls(
+        credit_mutuel.uri().parse().unwrap(),
+        cic.uri().parse().unwrap(),
+    );
 
     for body in [
         json!({"login": "12345678", "password": "secret"}),
@@ -1735,7 +1814,7 @@ fn sofidy_positions_parser_covers_all_validation_rules() {
 #[tokio::test]
 async fn sofidy_contract_outcomes_retry_and_redirect_security() {
     let bank = MockServer::start().await;
-    let sofidy_sidecar = NativeSofidy::with_base_url(&bank.uri());
+    let sofidy_sidecar = NativeSofidy::with_base_url(bank.uri().parse().unwrap());
 
     // Validation errors -> 400 INVALID_REQUEST
     let bad_code = sofidy_sidecar
@@ -2060,59 +2139,65 @@ const CIC_AUTHORITY_PAGE: &str = r#"<html><body>
 fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     // Amounts
     assert_eq!(
-        cic::parse_amount("+1&nbsp;234,56 EUR").unwrap(),
+        parser::parse_amount("+1&nbsp;234,56 EUR").unwrap(),
         d("1234.56")
     );
-    assert_eq!(cic::parse_amount("-42,10 EUR").unwrap(), d("-42.10"));
-    assert_eq!(cic::parse_amount("+0,00 €").unwrap(), d("0.00"));
+    assert_eq!(parser::parse_amount("-42,10 EUR").unwrap(), d("-42.10"));
+    assert_eq!(parser::parse_amount("+0,00 €").unwrap(), d("0.00"));
     for bad in ["+12,00 USD", "", "N/A"] {
-        assert!(cic::parse_amount(bad).is_err(), "{bad}");
+        assert!(parser::parse_amount(bad).is_err(), "{bad}");
     }
 
     // Linear-time scanning on long digit runs (no quadratic backtracking)
     let long_run = format!("<td>{}</td>", "1 ".repeat(20_000));
     let started = Instant::now();
-    assert!(!cic::has_balance(&long_run));
-    assert!(cic::has_balance(&format!("{long_run}<td>12,34 EUR</td>")));
+    assert!(!parser::has_balance(&long_run));
+    assert!(parser::has_balance(&format!(
+        "{long_run}<td>12,34 EUR</td>"
+    )));
     assert!(started.elapsed() < Duration::from_secs(1));
 
     // Account types & diacritic folding
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET A SUP"),
+        parser::account_type(Category::Savings, "LIVRET A SUP"),
         "LIVRET_A"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET BLEU"),
+        parser::account_type(Category::Savings, "LIVRET BLEU"),
         "LIVRET_A"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "Plan d\u{2019}épargne logement"),
+        parser::account_type(Category::Savings, "Plan d\u{2019}épargne logement"),
         "PEL"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "COMPTE ÉPARGNE LOGEMENT"),
+        parser::account_type(Category::Savings, "COMPTE ÉPARGNE LOGEMENT"),
         "CEL"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET D'ÉPARGNE POPULAIRE"),
+        parser::account_type(Category::Savings, "LIVRET D'ÉPARGNE POPULAIRE"),
         "LEP"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET JEUNE"),
+        parser::account_type(Category::Savings, "LIVRET JEUNE"),
         "LIVRET_JEUNE"
     );
     assert_eq!(
-        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET PREMIERE EPARGNE"),
+        parser::account_type(Category::Savings, "LIVRET PREMIERE EPARGNE"),
         "SAVINGS"
     );
     assert_eq!(
-        cic::account_type(cic::CHECKING_CATEGORY, "COMPTE COURANT"),
+        parser::account_type(Category::Checking, "COMPTE COURANT"),
         "CHECKING"
     );
 
     // Standard full page
     let page = cic_accounts_page();
-    let (accounts, skipped, categories) = cic::parse_accounts_listing(&page).unwrap();
+    let parser::AccountsListing {
+        accounts,
+        skipped_categories,
+        categories_read,
+    } = parser::parse_accounts_listing(&page).unwrap();
     assert_eq!(accounts.len(), 4);
     assert_eq!(accounts[0].id, "1000000012345601");
     assert_eq!(accounts[0].name, "Compte Courant");
@@ -2121,12 +2206,18 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     assert_eq!(accounts[1].account_type, "LIVRET_A");
     assert_eq!(accounts[2].account_type, "LDDS");
     assert_eq!(accounts[3].account_type, "PEL");
-    assert_eq!(skipped, vec!["autres contrats liés"]);
-    assert_eq!(categories, vec!["CHECKING", "SAVINGS"]);
+    assert_eq!(skipped_categories, vec!["autres contrats liés"]);
+    assert_eq!(categories_read, [Category::Checking, Category::Savings]);
 
     // Typographic apostrophe in category caption
     let typo = page.replace("d&#39;épargne", "d’épargne");
-    assert_eq!(cic::parse_accounts(&typo).unwrap().0.len(), 4);
+    assert_eq!(
+        parser::parse_accounts_listing(&typo)
+            .unwrap()
+            .accounts
+            .len(),
+        4
+    );
 
     // Incidental prose, ambiguous words, percentage offers, scripts/styles/comments keep all accounts
     for extra in [
@@ -2143,16 +2234,19 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     ] {
         let with_extra = page.replace("</body>", &format!("{extra}</body>"));
         assert_eq!(
-            cic::parse_accounts(&with_extra).unwrap().0.len(),
+            parser::parse_accounts_listing(&with_extra)
+                .unwrap()
+                .accounts
+                .len(),
             4,
             "should succeed for: {extra}"
         );
     }
 
     // Truncated page, unterminated comment, content after </html>, unknown balances fail closed
-    assert!(cic::parse_accounts(&page[..page.find("</html>").unwrap()]).is_err());
-    assert!(cic::parse_accounts(&format!("{page}<p>trailing</p>")).is_err());
-    assert!(cic::parse_accounts(&page.replace("<body>", "<body><!-- help")).is_err());
+    assert!(parser::parse_accounts_listing(&page[..page.find("</html>").unwrap()]).is_err());
+    assert!(parser::parse_accounts_listing(&format!("{page}<p>trailing</p>")).is_err());
+    assert!(parser::parse_accounts_listing(&page.replace("<body>", "<body><!-- help")).is_err());
 
     for bad_row in [
         r#"<td>EUR 0</td>"#,
@@ -2170,8 +2264,12 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     ] {
         let tbl = cic_accounts_table("Nouveaux comptes", &format!("<tr>{bad_row}</tr>"));
         let p = page.replace("</body>", &format!("{tbl}</body>"));
-        let err = cic::parse_accounts(&p).unwrap_err();
-        assert_eq!(err.code, cic::FORMAT_CHANGED, "must fail for: {bad_row}");
+        let err = parser::parse_accounts_listing(&p).unwrap_err();
+        assert_eq!(
+            err,
+            AccountsFormatError::UnknownCategory("nouveaux comptes".into()),
+            "must fail for: {bad_row}"
+        );
     }
 
     // Error omits private product text and truncates category name to 60 chars
@@ -2181,11 +2279,189 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
         &long_cat,
         &format!(r#"<tr><td><span class="ei_sdsf_title">{private_title}</span></td></tr>"#),
     );
-    let err = cic::parse_accounts(&format!("<html><body>{tbl}</body></html>")).unwrap_err();
-    assert!(!err.message.contains("EXAMPLE"));
-    assert!(!err.message.contains("12 500"));
-    assert!(err.message.contains(&"c".repeat(60)));
-    assert!(!err.message.contains(&"c".repeat(61)));
+    let err =
+        parser::parse_accounts_listing(&format!("<html><body>{tbl}</body></html>")).unwrap_err();
+    let message = err.to_string();
+    assert!(!message.contains("EXAMPLE"));
+    assert!(!message.contains("12 500"));
+    assert!(message.contains(&"c".repeat(60)));
+    assert!(!message.contains(&"c".repeat(61)));
+}
+
+#[test]
+fn cic_requires_consistent_thousands_groups_before_importing_any_balance() {
+    for (raw, expected) in [
+        ("+1.234,56 EUR", "1234.56"),
+        ("- 1.234.567,89 €", "-1234567.89"),
+        ("1&nbsp;234&#8239;567,8 EUR", "1234567.8"),
+        ("1234567 EUR", "1234567"),
+    ] {
+        assert_eq!(parser::parse_amount(raw).unwrap(), d(expected), "{raw}");
+    }
+    let page = cic_accounts_page();
+    for invalid in [
+        "12.34 EUR",
+        "0.05 €",
+        "1..000 EUR",
+        "1 2 EUR",
+        "1 23 456 EUR",
+        "1234.000,00 EUR",
+        "1.234 567,89 EUR",
+        "1,234 EUR",
+    ] {
+        // A bad amount in the last row must also reject the earlier, valid accounts.
+        let broken = page.replace("+3&nbsp;100,50 EUR", invalid);
+        assert_eq!(
+            parser::parse_accounts_listing(&broken),
+            Err(AccountsFormatError::UnreadableBalance),
+            "{invalid}",
+        );
+    }
+}
+
+#[test]
+fn cic_named_spaces_and_apostrophes_preserve_the_account_listing() {
+    let page = cic_accounts_page();
+    let expected = parser::parse_accounts_listing(&page).unwrap();
+    for space in ["&numsp;", "&NonBreakingSpace;", "&hairsp;"] {
+        let variant = page.replace("&nbsp;", space);
+        assert_ne!(variant, page);
+        assert_eq!(
+            parser::parse_accounts_listing(&variant).unwrap(),
+            expected,
+            "{space}"
+        );
+    }
+    let variant = page.replace("&#39;", "&rsquor;");
+    assert_ne!(variant, page);
+    assert_eq!(parser::parse_accounts_listing(&variant).unwrap(), expected);
+}
+
+#[test]
+fn cic_only_reports_savings_as_read_after_parsing_a_complete_table() {
+    let checking = cic_accounts_table(
+        "Comptes courants",
+        &cic_account_row(0, "COMPTE COURANT", "10000 000123456 01", "+1,00 EUR"),
+    );
+    let savings = "Livrets et comptes d&#39;épargne";
+    let listing = |extra: &str| {
+        parser::parse_accounts_listing(&format!("<html><body>{checking}{extra}</body></html>"))
+    };
+
+    // Only an empty table is evidence that the last savings account was closed.
+    assert_eq!(listing("").unwrap().categories_read, [Category::Checking]);
+    let empty = cic_accounts_table(savings, "");
+    assert_eq!(
+        parser::categories_read(&format!("{checking}{empty}")),
+        [Category::Checking, Category::Savings]
+    );
+    assert_eq!(
+        listing(&empty).unwrap().categories_read,
+        [Category::Checking, Category::Savings]
+    );
+
+    let row = cic_account_row(1, "LIVRET A", "10000 000123456 02", "+5,00 EUR");
+    let table = cic_accounts_table(savings, &row);
+    for (broken, expected) in [
+        (
+            empty.replace("</table>", ""),
+            AccountsFormatError::UnterminatedTable,
+        ),
+        (
+            table.replace("ei_comptescontrats", "ei_savingscontracts"),
+            AccountsFormatError::OutsideTables,
+        ),
+        (
+            table.replace("ei_sdsf_montant", "unknown"),
+            AccountsFormatError::MalformedRow,
+        ),
+        (
+            cic_accounts_table(savings, &format!("{row}{row}")),
+            AccountsFormatError::DuplicateNumber,
+        ),
+    ] {
+        assert_eq!(listing(&broken).unwrap_err(), expected);
+    }
+}
+
+fn cic_other_products() -> String {
+    let contract = |label, title, amount| {
+        cic_accounts_table(
+            label,
+            &format!(
+                r#"<tr><td><span class="ei_sdsf_title">{title}</span></td>
+<td class="ei_sdsf_solde"><span class="ei_sdsf_montant">{amount}</span></td></tr>"#
+            ),
+        )
+    };
+    contract("Cr&#233;dits", "PRÊT", "-800,00 EUR")
+        + &contract("Épargne&nbsp;financi&egrave;re", "TITRES", "+250,00 EUR")
+}
+
+#[test]
+fn cic_loans_and_investments_are_neither_accounts_nor_evidence_of_a_savings_table() {
+    let extra = cic_other_products();
+    let page = format!("<html>{extra}</html>");
+    let listing = parser::parse_accounts_listing(&page).unwrap();
+    assert!(listing.accounts.is_empty());
+    assert!(listing.categories_read.is_empty());
+    assert_eq!(
+        listing.skipped_categories,
+        ["crédits", "épargne financière"]
+    );
+    assert!(parser::categories_read(&page).is_empty());
+
+    // A changed caption or a lost table boundary must not hide an account.
+    for broken in [
+        extra.replace("financi&egrave;re", "disponible"),
+        extra.replace("Cr&#233;dits", "Crédits et comptes"),
+        extra.replacen("</table>", "", 1),
+        extra.replacen("</tr>", "", 1),
+    ] {
+        let page = cic_accounts_page().replace("</form>", &format!("{broken}</form>"));
+        assert!(parser::parse_accounts_listing(&page).is_err());
+    }
+}
+
+#[test]
+fn cic_a_missing_boundary_cannot_turn_a_loan_into_savings_or_hide_a_livret() {
+    let loan = cic_accounts_table(
+        "Crédits",
+        &cic_account_row(8, "PRÊT", "10000 000123456 08", "-800,00 EUR"),
+    );
+    let savings = cic_accounts_table(
+        "Livrets et comptes d'épargne",
+        &cic_account_row(1, "LIVRET A", "10000 000123456 02", "+500,00 EUR"),
+    );
+    for (first, second) in [(&loan, &savings), (&savings, &loan)] {
+        let open = first.replace("</table>", "");
+        let page = format!("<html>{open}{second}</html>");
+        assert!(parser::categories_read(&page).is_empty());
+        assert_eq!(
+            parser::parse_accounts_listing(&page).unwrap_err(),
+            AccountsFormatError::AmbiguousTable
+        );
+    }
+}
+
+#[test]
+fn cic_a_caption_must_be_unique_and_precede_account_rows() {
+    let table = cic_accounts_table("Crédits", "<tr><td>12 EUR</td></tr>");
+    for extra in ["<CAPTION>Épargne", "<table>", "<caption>Autre</caption>"] {
+        let page = format!("<html>{}</html>", table.replace("</tbody>", extra));
+        assert_eq!(
+            parser::parse_accounts_listing(&page).unwrap_err(),
+            AccountsFormatError::AmbiguousTable
+        );
+    }
+    let quoted = table.replace("<td>", r#"<td title="<table> <caption>">"#);
+    assert!(parser::parse_accounts_listing(&format!("<html>{quoted}</html>")).is_ok());
+    let fake = r#"<html><table class="ei_comptescontrats">
+<tr><td title="<caption>Catégorie : Crédits</caption>">12 EUR</td></tr></table></html>"#;
+    assert!(matches!(
+        parser::parse_accounts_listing(fake),
+        Err(AccountsFormatError::UnknownCategory(_))
+    ));
 }
 
 struct CicFakeBank {
@@ -2305,6 +2581,61 @@ impl Respond for CicResponder {
 }
 
 #[tokio::test]
+async fn cic_diagnostics_never_log_skipped_or_rejected_bank_captions() {
+    #[derive(Clone, Default)]
+    struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Logs {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let bank = MockServer::start().await;
+    let sidecar = NativeCic::with_site(cic::default_site(bank.uri().parse().unwrap()));
+    let session = json!({"cookies":[{"name":"IdSes","value":"live","domain":"127.0.0.1"}]});
+    let body = json!({"sessionState":session.to_string()});
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let _serial = crate::LOG_CAPTURE.lock().await;
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    for (caption, row) in [
+        ("private-skipped", "<tr><td>Offre</td></tr>"),
+        ("private-rejected", "<tr><td>1,00 EUR</td></tr>"),
+    ] {
+        bank.reset().await;
+        let table = cic_accounts_table(caption, row);
+        let page = cic_accounts_page().replace("</body>", &format!("{table}</body>"));
+        Mock::given(method("GET"))
+            .and(path(cic::ACCOUNTS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string(page))
+            .mount(&bank)
+            .await;
+        let result = sidecar
+            .call(Method::POST, "/accounts/listing", body.clone())
+            .await;
+        if caption == "private-skipped" {
+            assert_eq!(result.unwrap()["accounts"].as_array().unwrap().len(), 4);
+        } else {
+            assert_eq!(result.unwrap_err().detail, "UPSTREAM_FORMAT_CHANGED");
+        }
+    }
+    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(text.contains("skipped") && text.contains("UPSTREAM_FORMAT_CHANGED"));
+    assert!(!text.contains("private-skipped"));
+    assert!(!text.contains("private-rejected"));
+}
+
+#[tokio::test]
 async fn cic_mobile_confirmation_authority_notice_poll_errors_and_remembered_device() {
     let bank = MockServer::start().await;
     let fake = Arc::new(CicFakeBank {
@@ -2319,7 +2650,7 @@ async fn cic_mobile_confirmation_authority_notice_poll_errors_and_remembered_dev
         .mount(&bank)
         .await;
 
-    let mut site = cic::default_site(&bank.uri());
+    let mut site = cic::default_site(bank.uri().parse().unwrap());
     site.app_validation_poll = Duration::ZERO;
     let cic_sidecar = NativeCic::with_site(site);
 
@@ -2396,23 +2727,11 @@ async fn cic_mobile_confirmation_authority_notice_poll_errors_and_remembered_dev
 }
 
 #[tokio::test]
-async fn cic_end_to_end_native_through_test_app() {
-    let bank = MockServer::start().await;
-    let fake = Arc::new(CicFakeBank {
-        second_factor: "sms",
-        authority_notice: AtomicUsize::new(0),
-        poll_calls: AtomicUsize::new(0),
-        poll_status: AtomicUsize::new(0),
-        cancelled: AtomicUsize::new(0),
-    });
-    Mock::given(wiremock::matchers::any())
-        .respond_with(CicResponder(fake))
-        .mount(&bank)
-        .await;
+async fn cic_runs_natively_by_default_through_test_app() {
+    let bank = cic_bank("sms").await;
 
     let app = TestApp::builder()
         .with_admin()
-        .env("CIC_AUTH_URL", "native://cic-auth")
         .env("CIC_BASE_URL", bank.uri())
         .spawn()
         .await;
@@ -2451,28 +2770,34 @@ async fn cic_end_to_end_native_through_test_app() {
         rows,
         vec![
             (
-                "cic_1000000012345601".into(),
+                "cic_cic_1000000012345601".into(),
                 "CHECKING".into(),
                 d("1234.56")
             ),
             (
-                "cic_1000000012345602".into(),
+                "cic_cic_1000000012345602".into(),
                 "LIVRET_A".into(),
                 d("5000.00")
             ),
-            ("cic_1000000012345603".into(), "LDDS".into(), d("800.00")),
-            ("cic_1000000012345604".into(), "PEL".into(), d("3100.50")),
+            (
+                "cic_cic_1000000012345603".into(),
+                "LDDS".into(),
+                d("800.00")
+            ),
+            (
+                "cic_cic_1000000012345604".into(),
+                "PEL".into(),
+                d("3100.50")
+            ),
         ]
     );
-
-    let _ = SidecarBank::Cic; // verify bank enum linkage
 }
 
-/// A fake bank without a second factor: a login lands in the customer space at once.
-async fn cic_bank_without_second_factor() -> MockServer {
+/// An empty second factor lets the login land in the customer space at once.
+async fn cic_bank(second_factor: &'static str) -> MockServer {
     let bank = MockServer::start().await;
     let fake = Arc::new(CicFakeBank {
-        second_factor: "",
+        second_factor,
         authority_notice: AtomicUsize::new(0),
         poll_calls: AtomicUsize::new(0),
         poll_status: AtomicUsize::new(0),
@@ -2490,10 +2815,106 @@ async fn requests_to(bank: &MockServer) -> usize {
 }
 
 #[tokio::test]
+async fn cic_renews_a_python_session_on_its_original_site_and_reuses_it_the_next_day() {
+    use picsou::connectors::sidecar::session::{self, NewSession};
+
+    for bank in [cic::BANK_CIC, cic::BANK_CREDIT_MUTUEL] {
+        let cic_site = cic_bank("sms").await;
+        let cm_site = cic_bank("sms").await;
+        let app = TestApp::builder()
+            .with_admin()
+            .env("CIC_BASE_URL", cic_site.uri())
+            .env("CREDIT_MUTUEL_BASE_URL", cm_site.uri())
+            .spawn()
+            .await;
+        let (client, member_id) = admin_client(&app).await;
+        let mut credentials = json!({"login": "12345678", "password": "secret"});
+        let (site, other) = if bank == cic::BANK_CREDIT_MUTUEL {
+            credentials["bank"] = bank.into();
+            (&cm_site, &cic_site)
+        } else {
+            (&cic_site, &cm_site)
+        };
+        // Same cookie fields as the old Python connector. Only the device is still valid.
+        let previous = json!({"cookies": [
+            {"name":"IdSes","value":"expired","domain":"127.0.0.1","path":"/"},
+            {"name":"auth_client_state","value":"trusted-device","domain":"127.0.0.1","path":"/"},
+            {"name":"device_guid","value":"dev1","domain":"127.0.0.1","path":"/"}
+        ]});
+        let now = app.state.clock.now();
+        let stored = NewSession {
+            bank: SidecarBank::Cic,
+            member_id,
+            session_state: app.state.crypto.encrypt(&previous.to_string()).unwrap(),
+            encrypted_credentials: Some(
+                app.state.crypto.encrypt(&credentials.to_string()).unwrap(),
+            ),
+            unsupported_contracts: None,
+            region: None,
+            validated_at: now,
+        };
+        session::insert(&app.state.db, &stored, now).await.unwrap();
+
+        assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+        settle(&app).await;
+        let status = client.get("/api/cic/status").send().await.json();
+        assert_eq!(status["syncStatus"], "SUCCESS", "{bank}");
+
+        app.clock.advance(Duration::from_secs(24 * 60 * 60));
+        let result = picsou::connectors::cic::resync_reporting(&app.state, member_id).await;
+        assert_eq!(result.status, picsou::ledger::sidecar::SyncStatus::Queued);
+        settle(&app).await;
+        let saved = session::find(&app.state.db, SidecarBank::Cic, member_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.last_successful_sync_at, Some(app.state.clock.now()));
+
+        let requests = site.received_requests().await.unwrap();
+        let count = |path| requests.iter().filter(|r| r.url.path() == path).count();
+        assert_eq!(count(cic::LOGIN_PATH), 2); // One GET and one POST.
+        assert_eq!(count(cic::ACCOUNTS_PATH), 3); // Expired, renewed, then reused.
+        assert_eq!(requests_to(other).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn cic_accepts_the_python_limit_of_100_characters_per_login_field() {
+    let bank = cic_bank("").await;
+    let sidecar =
+        NativeCic::with_base_urls(bank.uri().parse().unwrap(), bank.uri().parse().unwrap());
+    let credentials = json!({
+        "bank": cic::BANK_CREDIT_MUTUEL,
+        "login": "é".repeat(100),
+        "password": format!("secret{}", "é".repeat(94)),
+    });
+
+    for field in ["login", "password"] {
+        let mut too_long = credentials.clone();
+        too_long[field] = "é".repeat(101).into();
+        let error = sidecar
+            .call(Method::POST, "/initiate", too_long)
+            .await
+            .unwrap_err();
+        assert_eq!(error.detail, "INVALID_DATA", "{field}");
+    }
+    assert_eq!(requests_to(&bank).await, 0);
+
+    let init = sidecar
+        .call(Method::POST, "/initiate", credentials)
+        .await
+        .unwrap();
+    assert!(init["sessionState"].is_string());
+}
+
+#[tokio::test]
 async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_host() {
-    let cic_bank = cic_bank_without_second_factor().await;
-    let credit_mutuel = cic_bank_without_second_factor().await;
-    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+    let cic_site = cic_bank("").await;
+    let credit_mutuel = cic_bank("").await;
+    let sidecar = NativeCic::with_base_urls(
+        cic_site.uri().parse().unwrap(),
+        credit_mutuel.uri().parse().unwrap(),
+    );
 
     let init = sidecar
         .call(
@@ -2515,14 +2936,17 @@ async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_hos
     assert_eq!(listing["accounts"].as_array().unwrap().len(), 4);
     assert_eq!(listing["accounts"][0]["externalId"], "cic_1000000012345601");
     assert!(requests_to(&credit_mutuel).await > 0);
-    assert_eq!(requests_to(&cic_bank).await, 0);
+    assert_eq!(requests_to(&cic_site).await, 0);
 }
 
 #[tokio::test]
 async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
-    let cic_bank = cic_bank_without_second_factor().await;
-    let credit_mutuel = cic_bank_without_second_factor().await;
-    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+    let cic_site = cic_bank("").await;
+    let credit_mutuel = cic_bank("").await;
+    let sidecar = NativeCic::with_base_urls(
+        cic_site.uri().parse().unwrap(),
+        credit_mutuel.uri().parse().unwrap(),
+    );
 
     for bank in ["credit_mutuel", "BECM", ""] {
         let err = sidecar
@@ -2539,25 +2963,15 @@ async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
             "{bank}"
         );
     }
-    assert_eq!(requests_to(&cic_bank).await, 0);
+    assert_eq!(requests_to(&cic_site).await, 0);
     assert_eq!(requests_to(&credit_mutuel).await, 0);
 }
 
 #[tokio::test]
 async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() {
-    let bank = MockServer::start().await;
-    let fake = Arc::new(CicFakeBank {
-        second_factor: "sms",
-        authority_notice: AtomicUsize::new(0),
-        poll_calls: AtomicUsize::new(0),
-        poll_status: AtomicUsize::new(0),
-        cancelled: AtomicUsize::new(0),
-    });
-    Mock::given(wiremock::matchers::any())
-        .respond_with(CicResponder(fake))
-        .mount(&bank)
-        .await;
-    let sidecar = NativeCic::with_base_urls(&bank.uri(), &bank.uri());
+    let bank = cic_bank("sms").await;
+    let sidecar =
+        NativeCic::with_base_urls(bank.uri().parse().unwrap(), bank.uri().parse().unwrap());
 
     let init = sidecar
         .call(
@@ -2593,13 +3007,60 @@ async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() 
 }
 
 #[tokio::test]
-async fn credit_mutuel_end_to_end_native_through_test_app() {
-    let cic_bank = cic_bank_without_second_factor().await;
-    let credit_mutuel = cic_bank_without_second_factor().await;
+async fn credit_mutuel_imports_a_current_account_beside_loans_without_closing_missing_savings() {
+    let bank = cic_bank("").await;
     let app = TestApp::builder()
         .with_admin()
-        .env("CIC_AUTH_URL", "native://cic-auth")
-        .env("CIC_BASE_URL", cic_bank.uri())
+        .env("CREDIT_MUTUEL_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, member_id) = admin_client(&app).await;
+    let init = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200);
+    settle(&app).await;
+    let balances = || async {
+        picsou::db::query_as::<(i64, Decimal)>(
+            "SELECT id, current_balance FROM account WHERE member_id = $1 ORDER BY external_account_id",
+        )
+        .bind(member_id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let mut expected = balances().await;
+    assert_eq!(expected.len(), 4);
+    let checking = cic_accounts_table(
+        "Comptes courants",
+        &cic_account_row(0, "COMPTE COURANT", "10000 000123456 01", "+99,00 EUR"),
+    );
+    let extra = cic_other_products();
+    bank.reset().await;
+    Mock::given(method("GET"))
+        .and(path(cic::ACCOUNTS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            "<html><body>{CIC_LOGOUT}{checking}{extra}</body></html>"
+        )))
+        .mount(&bank)
+        .await;
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    let status = client.get("/api/cic/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    expected[0].1 = d("99");
+    assert_eq!(balances().await, expected);
+}
+
+#[tokio::test]
+async fn credit_mutuel_runs_natively_by_default_through_test_app() {
+    let cic_site = cic_bank("").await;
+    let credit_mutuel = cic_bank("").await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CIC_BASE_URL", cic_site.uri())
         .env("CREDIT_MUTUEL_BASE_URL", credit_mutuel.uri())
         .spawn()
         .await;
@@ -2626,7 +3087,7 @@ async fn credit_mutuel_end_to_end_native_through_test_app() {
     .unwrap();
     assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|(_, provider)| provider == "Crédit Mutuel"));
-    assert_eq!(requests_to(&cic_bank).await, 0);
+    assert_eq!(requests_to(&cic_site).await, 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2705,6 +3166,7 @@ pub(crate) fn assert_never_panics(
 fn cic_parsers_never_panic_on_a_mangled_page() {
     let pages = [
         cic_accounts_page(),
+        format!("<html>{}</html>", cic_other_products()),
         CIC_LOGIN_PAGE.to_owned(),
         CIC_MOBILE_MFA.to_owned(),
         CIC_SMS_MFA.to_owned(),
@@ -2713,11 +3175,11 @@ fn cic_parsers_never_panic_on_a_mangled_page() {
             .to_owned(),
     ];
     assert_never_panics("cic", &pages, |page| {
-        let _ = cic::visible_html(page);
-        let _ = cic::has_balance(page);
-        let _ = cic::categories_read(page);
-        let _ = cic::parse_accounts_listing(page);
-        let _ = cic::parse_amount(page);
+        let _ = parser::visible_html(page);
+        let _ = parser::has_balance(page);
+        let _ = parser::categories_read(page);
+        let _ = parser::parse_accounts_listing(page);
+        let _ = parser::parse_amount(page);
         let _ = euro_info::parse_forms(page);
         let _ = euro_info::field_names(page);
         let _ = euro_info::find_form_by_name(page, "é");
@@ -2837,7 +3299,7 @@ async fn sofidy_wrong_otp_does_not_extend_pending_ttl() {
         .await;
 
     let clock = Arc::new(picsou::clock::FixedClock::new(picsou::testing::epoch()));
-    let sidecar = NativeSofidy::with_base_url_and_clock(&bank.uri(), clock.clone());
+    let sidecar = NativeSofidy::with_base_url_and_clock(bank.uri().parse().unwrap(), clock.clone());
     let init = sidecar
         .call(
             Method::POST,
@@ -2897,7 +3359,7 @@ async fn cmes_positions_with_dashboard(
         .respond_with(CmesResponder(fake))
         .mount(&bank)
         .await;
-    let cmes_sidecar = NativeCmes::with_site(cmes::default_site(&bank.uri()));
+    let cmes_sidecar = NativeCmes::with_site(cmes::default_site(bank.uri().parse().unwrap()));
     let init = cmes_sidecar
         .call(
             Method::POST,

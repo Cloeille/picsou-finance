@@ -1,6 +1,6 @@
 # Feature: Migration-safe release deployment
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -161,6 +161,26 @@ Also securely back up `picsou_data` and operator configuration/key files before 
 archive does not preserve the crypto key needed to decrypt stored credentials. The script records
 the previous app image ID in the backup directory; keep that image locally and do not prune it
 during the upgrade.
+
+**CIC and Crédit Mutuel account selection.** The previous release rejects the migration
+history as soon as PostgreSQL V185 commits in step 4, before Compose replaces the app
+or checks its health. The old process may still answer requests but cannot restart on
+that database. The same restriction applies to SQLite once V32 commits. It applies
+even if the new tables are empty and nobody has synced a bank account.
+
+If the upgrade stops there, block writes and check the migration history on a copy.
+Prefer fixing the new version to keep changes since the backup. If you need to go back,
+preserve the failed upgrade separately and reconcile later writes before reopening access.
+
+- **PostgreSQL** follows the database restore procedure below. Use the pre-upgrade
+  archive, earlier image and matching keys.
+- **Docker with SQLite** needs an offline copy of the complete `/data` volume taken
+  before the upgrade. Stop the app. Restore that copy into a clean volume, including
+  any SQLite WAL files, `.secrets/` and `keys/`. Use the matching external secrets
+  if configured. Check the restored volume with the earlier image in isolation.
+- **Desktop** keeps its own backup. For a failed migration, use the
+  [Desktop restore procedure](desktop-app.md#updates-and-failed-migrations-588)
+  before reinstalling the previous version.
 
 The cutover passes the database user and password to the new `app` container through a temporary
 Compose override, so they appear in its environment (`docker inspect`) the same way as values from

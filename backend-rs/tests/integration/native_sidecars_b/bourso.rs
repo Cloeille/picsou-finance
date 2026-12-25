@@ -2560,7 +2560,7 @@ async fn home_outages_keep_the_session_and_only_flag_repeatable_reads() {
     use picsou::connectors::sidecar::SidecarHttp;
 
     let server = MockServer::start().await;
-    let client = SidecarHttp::with_native(Arc::new(bourso_for_server(&server)), "BoursoBank");
+    let client = SidecarHttp::with_native(Arc::new(bourso_for_server(&server)));
     let body = json!({ "sessionState": valid_session_state("127.0.0.1") });
     for (response, retry) in [
         (ResponseTemplate::new(503), true),

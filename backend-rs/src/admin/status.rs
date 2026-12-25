@@ -32,7 +32,7 @@ enum Sessions {
     Table(&'static str),
 }
 
-/// The sidecar registry: name, expected base image, where its sessions live.
+/// Services built by Picsou, their expected base image and their session storage.
 const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("bourso-auth", BASE_PYTHON, Sessions::Bank("BOURSO")),
     (
@@ -41,7 +41,6 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
         Sessions::Bank("PREMIERE_BRIQUE"),
     ),
     ("cmes-auth", BASE_PYTHON, Sessions::Bank("CMES")),
-    ("cic-auth", BASE_PYTHON, Sessions::Bank("CIC")),
     ("natixis-auth", BASE_PYTHON, Sessions::Bank("NATIXIS")),
     (
         "degiro-auth",
@@ -278,16 +277,16 @@ fn health_issue(
     })
 }
 
-/// One in-use sidecar's health: unreachable, a non-2xx, or a base image other than expected.
+/// Probe every service in use. Only images we ship have an expected base.
 async fn probe(
     state: &AppState,
     name: &'static str,
-    expected: &'static str,
+    expected_base: Option<&'static str>,
 ) -> Option<SidecarIssue> {
     let issue = |code| SidecarIssue {
         code,
         sidecar: name,
-        expected_base: Some(expected),
+        expected_base,
     };
     let url = sidecar_url(state, name).await;
     if url.trim().is_empty() {
@@ -310,6 +309,7 @@ async fn probe(
     let health = format!("{}/health", url.trim().trim_end_matches('/'));
     match client.get(&health).send().await {
         Ok(response) if response.status().is_success() => {
+            let expected = expected_base?;
             let body = response.json::<Value>().await.ok();
             health_issue(body.as_ref(), name, expected)
         }
@@ -336,10 +336,15 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
         tracing::info!("instance-status.counts.busy");
         return Vec::new();
     };
+    // CIC can still use an external service. We no longer publish an image for it.
+    let services = SIDECARS
+        .iter()
+        .map(|&(name, base, sessions)| (name, Some(base), sessions))
+        .chain([("cic-auth", None, Sessions::Bank("CIC"))]);
     let mut in_use = Vec::new();
-    for (name, base, sessions) in SIDECARS {
-        if session_count(state, *sessions).await > 0 {
-            in_use.push((*name, *base));
+    for (name, base, sessions) in services {
+        if session_count(state, sessions).await > 0 {
+            in_use.push((name, base));
         }
     }
     drop(counting);

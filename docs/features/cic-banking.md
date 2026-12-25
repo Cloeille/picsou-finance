@@ -1,32 +1,65 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-25
 
 ## Context
 
-PSD2 (Enable Banking) only returns a CIC customer's current account; the savings accounts — Livret A,
-LDDS, PEL… — never reach Picsou. The `cic-auth` sidecar reads them from the customer site
-(`www.cic.fr`) the way a browser does, and Picsou imports each current and savings account with its
-balance.
+Enable Banking can return a CIC current account while missing savings accounts such as a
+Livret A, LDDS or PEL. Picsou reads current and savings balances directly from the CIC or
+Crédit Mutuel customer site. This connector imports balances only.
+
+## Deployment and upgrades
+
+`CIC_AUTH_URL` defaults to `native://cic-auth` in production and development. Docker,
+Helm and Desktop use the same Rust connector, even with `APP_NATIVE_SIDECARS=false`.
+No separate service, Compose profile or sidecar key is needed for either bank.
+Following the [native rollout in 1.3.16](../decisions/2026-12-23-native-banks-by-default.md),
+startup warns if `APP_NATIVE_SIDECARS=false` can no longer select Python for CIC
+and Crédit Mutuel. An explicit `CIC_AUTH_URL` still takes precedence.
+
+The shared sidecar client resolves the transport at construction. Native URLs accept
+mixed-case schemes. An unknown native target or the name of another bank fails locally
+without a network retry.
+Native responses retain their JSON values through decoding. The 16 MiB response limit
+still counts the encoded bytes, including escaped characters.
+
+Remove the `cic` profile and any URL pointing at the removed service. An explicit
+`CIC_AUTH_URL` still takes precedence if you run a compatible sidecar yourself. With a
+stored session, the [admin check](admin-instance-status.md) calls the external service's
+`/health` endpoint. A 2xx response suffices. The session format is unchanged. The native
+connector reads the existing encrypted cookie jar and uses the stored bank for
+unattended re-login. A bank may still require a new confirmation.
+
+Employee savings (`cmes-auth`) has a separate session and still uses
+`services/base/euro_information` when deployed as a Python container.
 
 ## How it works
 
-- **Sidecar** (`services/cic-auth`, browserless): same platform as Crédit Mutuel Épargne Salariale, so
-  their login, second-factor and session code lives in
-  `services/base/euro_information/client.py`. Each sidecar passes the shared client its own frozen
-  `Site`, while keeping its bank-specific routes and parsers. Login form `bloc_ident` on
-  `/fr/authentification.html`; second factor on
-  `/fr/banque/validation.aspx`, either a mobile confirmation (polled on
+- **Native connector** (`backend-rs/src/native_sidecars/cic/mod.rs`) shares the
+  Euro-Information login and session client (`euro_info.rs`) with native CMES.
+  CIC and Crédit Mutuel share an account parser and have separate `Site` configurations.
+  The connector submits `bloc_ident` on `/fr/authentification.html`. The second factor
+  on `/fr/banque/validation.aspx` is either a mobile confirmation (polled on
   `/fr/banque/async/otp/SOSD_OTP_GetTransactionState.htm`, woob's documented path, when the page
   script names none) or an SMS code posted with the form's `_FID_CheckOrDeliverBackup` button. On
-  re-login the previous session's whole cookie jar is replayed, as woob does. The "Gestion des pouvoirs"
-  notice is postponed with its `_FID_DoStopPaciAndRemind` button, as woob does.
+  re-login the connector reuses the cookie jar for the same site while it still has stored
+  credentials. The connector postpones the "Gestion des pouvoirs" notice with its
+  `_FID_DoStopPaciAndRemind` button, as woob does.
 - **Accounts**: `/fr/banque/comptes-et-contrats.html`, one `table.ei_comptescontrats` per category,
   captioned "Liste des comptes liés à la catégorie : …". "Comptes courants" rows are `CHECKING`;
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
-  names accept straight and typographic apostrophes. Tables
-  outside these categories are skipped only when their rows contain no account-number markers
+  names accept straight and typographic apostrophes, including `&rsquor;`. Grouped balances
+  accept named spaces such as `&numsp;`, `&NonBreakingSpace;` and `&hairsp;`.
+  Thousands must use consistent groups of three separated by spaces or dots. A comma
+  introduces one or two decimal places. An ambiguous balance such as `12.34 EUR`
+  rejects the entire listing before any account or history is changed.
+  The connector recognizes the exact normalized captions "Crédits" and "Épargne financière"
+  and skips those tables even when their rows carry balances. Loans and investments stay
+  outside the import. Neither caption counts as a current or savings table, so its presence
+  alone cannot close an existing account. A missing table boundary, a second caption or
+  account data outside rows still invalidates the page.
+  Other unknown tables are skipped only when their rows contain no account-number markers
   or balance data. A product title alone, such as "Vos contrats et nos offres", can be a
   contract or offer link without a balance, including when accompanied by an empty `ei_sdsf_solde` cell.
   An actual `doux` account-number
@@ -41,10 +74,9 @@ balance.
   or a new `td` or `th` implicitly closes it. Empty balance cells remain
   account markers in supported
   tables and unrecognized table or row blocks, preserving strict completeness checks.
-  An unnamed or unrecognized table with a balance fails the whole page. Its error names the
-  normalized category, truncated to 60 characters. Skipped-category log entries use the same
-  60-character limit. Product titles are omitted because they
-  can contain holder names and balances that must not reach sidecar logs. Balance
+  An unnamed or unrecognized table with a balance fails the whole page. Diagnostics report
+  a fixed reason for an unknown category and only a count for skipped categories. Captions
+  and product titles can contain holder names, account numbers or balances. Balance
   detection collects element class tokens, balance-element text, and text with and without
   titles in one HTML parse per fragment. Unknown rows also fail on visible French decimal
   amounts (a comma and two decimal digits) or a numeric amount followed by the whole currency
@@ -105,10 +137,14 @@ balance.
   after parsing succeeds. Both account endpoints collect categories during account validation,
   preprocessing the full page once instead of parsing it again for category discovery.
   `/accounts` keeps its existing bare-list response for older backends.
-  External id `cic_<account number digits>`.
-- **Backend**: `CicSyncService`, shaped like `CmesSyncService` (stored credentials, re-login with the
-  previous session, daily source `cic`), balance-only accounts with `upsertSnapshot`. Migration
-  V121 `cic_session`, folded into `sidecar_session` by V142. `/api/cic/*`, `/api/cic/auth/complete` given 180 s in nginx.
+  The wire id stays `cic_<account number digits>` for both transports.
+  The pure parser in `cic/parser.rs` returns the accounts, skipped categories and validated
+  categories together. Its typed errors map to `UPSTREAM_FORMAT_CHANGED` at the adapter.
+  Both sites share two parsing slots on the blocking pool. A parse holds its slot until
+  the CPU work ends, even if the request times out first.
+- **Backend** (`backend-rs/src/connectors/cic/mod.rs`) serves `/api/cic/*`, stores
+  encrypted credentials and imports balance snapshots under the daily source `cic`.
+  Migration V121 created `cic_session` and V142 folded it into `sidecar_session`.
   `/auth/initiate` and `/auth/reconnect` share 5 password checks per IP per 15 min; `/auth/complete`
   has its own 10, so retyped SMS codes do not use them up. An account a complete fetch no longer
   lists is closed at zero (balance 0, zero snapshot), not soft-deleted, so it can come back; only
@@ -142,37 +178,101 @@ login says which site it is for.
   before, and `{login, password, bank: "CREDIT_MUTUEL"}` for Crédit Mutuel. No schema change. A
   reconnection and the unattended re-login of a sync read the site there, so stored credentials
   only ever go back to the site they were typed for; credentials naming another site are
-  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`. A session
-  without stored credentials reads as CIC. A login at one site does not replay the session stored
-  for the other.
-- **Sidecar**: every body the backend sends for a Crédit Mutuel login carries
-  `bank: "CREDIT_MUTUEL"` (`/initiate`, `/complete`, `/accounts/listing`). A CIC body carries no
-  `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
-  client per site, each with its own pending second factors: a confirmation started at one site
-  cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
-- **Both connectors**: the in-process connector and the Python `cic-auth` container take the same
-  `bank` on every body and keep one set of pending second factors per site. `CREDIT_MUTUEL_BASE_URL`
-  overrides the Crédit Mutuel host in either, for tests.
+  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`.
+  A new login can reuse an expired session for the same site. When a sync or reconnect clears
+  rejected credentials, it also loses the site information. The next login starts without
+  those cookies, even when the member selects CIC.
+- **Site selection** applies to `/initiate`, `/complete` and `/accounts/listing`.
+  Requests for Crédit Mutuel include `bank: "CREDIT_MUTUEL"`. CIC requests omit `bank`.
+  Each site has a separate client and pending second factors. A confirmation started at one site
+  cannot be completed at the other. Tests override the hosts with `CIC_BASE_URL` and
+  `CREDIT_MUTUEL_BASE_URL`. Invalid bank origins stop backend startup even with an explicit
+  `CIC_AUTH_URL`. Leave these overrides unset outside tests or provide HTTPS origins.
+  Loopback HTTP is allowed for local tests. Errors name only the variable.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
-  `account.provider` is `Crédit Mutuel`, which also names the connection
-  (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
-  other site by an earlier connection are left as they were. The provider is the only record
-  of an account's site, so editing a synced `cic_` account keeps it, unless the edit converts the
-  account to an SCPI or a peer loan. The form shows the bank read-only when the server sends
-  `providerLocked`. A loan's separate lender field remains editable.
-  An unlisted account relabelled before that rule is closed once
-  its provider is set back to the site's name; one labelled with the other site's name cannot be set
-  back, and is deleted by hand. A manual account is never closed; one converted to an SCPI or a peer
-  loan is not synced either while the site still lists it. Of another type, a listed one is synced
-  again and stops being manual.
-- **Going back to an older version**: a version that predates this ignores the stored `bank` and
-  would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
-  connected to Crédit Mutuel disconnects before the downgrade.
+  `account.provider` is `Crédit Mutuel`, which also names the connection (`connectionLabel`).
+  Stored external ids use `cic_cic_<number>` and `cic_credit_mutuel_<number>`. Each site has
+  its own balances, closure rules and deletion history for the same member and number.
+  The form shows the bank read-only when the server sends `providerLocked`. A loan's
+  separate lender field remains editable. A manual account that was never synced, or
+  an account converted to an SCPI or a peer loan, keeps its balance. If the member
+  switches a previously synced account back to a bank type, the next matching listing
+  resumes the same account unless it is paused. An old manual flag alone never causes
+  a missing account to be closed at zero.
+  If the member entered a balance earlier that day, resuming sync updates both the EUR
+  and native amounts on the same statement. The same applies to a closure at zero.
+  A matching import clears a ticker left on a reclassified account so that its quote
+  cannot multiply the bank balance. Earlier snapshots and transactions stay in place.
+- **Existing history**. The first successful listing upgrades a matching legacy `cic_<number>`
+  in place using its stored provider. The internal account id, transactions, ownership,
+  preferences and historical snapshots stay attached. Other members, the other bank and
+  deleted rows keep their keys. A deletion under either key prevents reimport at that site.
+  Restore checks both key formats under the same lock as sync. A live duplicate at that
+  bank returns `ACCOUNT_RESTORE_DUPLICATE`. A number already in use at the other bank
+  does not prevent restoration.
+  Converting a legacy account to an SCPI or a peer loan can replace its bank label.
+  If the original bank is unknown, Picsou skips that number at both sites and
+  continues with the remaining accounts. It leaves the manual history untouched.
+  A matching bank-managed legacy account with an unknown bank or two live histories for the same bank
+  and number stop the whole import with `INVALID_DATA`. Check the original bank and restore
+  a custom provider label to `CIC` or `Crédit Mutuel` before retrying. Do not delete a row
+  to resolve a conflict. See the [account identity decision](../decisions/2026-12-19-cic-account-identity.md).
+- **Before upgrading**, back up the database and retain the matching image and encryption
+  keys. As soon as the account selection migration commits, the previous release rejects
+  the new history, even before any account is imported. It also cannot match upgraded
+  account keys. Follow the [recovery procedure](release-deployment.md#backup-rollback-and-api-verification)
+  if the upgrade fails.
+  **Never start a version that predates Crédit Mutuel support on a backup containing
+  a Crédit Mutuel session.** It ignores the stored `bank` and could send Crédit Mutuel
+  credentials to `www.cic.fr` on its next unattended login. Check the restored copy itself.
+  Disconnecting after taking the backup leaves that session in the backup.
 - **One connection per member**: a member is connected to CIC or to Crédit Mutuel, not both, as a
   Banque Populaire member is connected to one regional bank.
 - **Not covered**: the federations whose customer space lives under a sub-path of
   `www.creditmutuel.fr` instead of `/fr/banque/`, and Crédit Mutuel Arkéa (Bretagne, Sud-Ouest),
   which runs another platform.
+
+## Choosing accounts
+
+Open **Sync → CIC / Crédit Mutuel** to review a connection. A bank may show accounts
+for which the member has only a mandate. Picsou cannot infer ownership from a name.
+The bank supplies the whole page. The choice controls what Picsou imports.
+
+- New web logins request `selectAccounts: true`, including those with a second factor.
+  The first successful listing offers new accounts unchecked. Check the ones to add
+  and save. Their first snapshots use the listing date. No bank request is made on save.
+- Existing connections keep syncing as before until the first save or a new web login.
+  If the first listing failed and no accounts have been imported yet, enable account
+  selection on the bank tab before retrying. The next sync will offer accounts for review.
+  Accounts already tracked are checked, including manually hidden ones. Saving the
+  unchanged list also turns on approval for future additions. Reconnecting with stored
+  credentials preserves the setting. Older API clients cannot turn it off.
+- Unchecking an existing account pauses it and hides it using the ordinary
+  [visibility setting](./account-visibility.md). Its id, transactions and snapshots stay
+  in place. Listing updates, zero-on-closure and nightly balance copies skip it.
+  Checking it again restores the visibility recorded at pause time, even if the
+  member changed it while paused. Updates resume at the next sync. Changing visibility
+  alone does not resume a paused import. Before and after hiding an account, Picsou
+  checks recurring payments so copies in other visible accounts still count.
+- Unapproved balances stay in process memory for at most ten minutes of availability.
+  Expiry removes proposals and keeps unsaved edits to accounts still on the same list.
+  Sync again after expiry or a server restart to see proposals. An expired bank session
+  with stored credentials still allows changes to existing accounts. A failed refresh
+  invalidates the previous proposals. Changing sites, clearing a session or submitting
+  an obsolete list cannot approve a different balance.
+
+PostgreSQL V185 and SQLite V32 add two empty tables. The policy belongs to one member
+and bank. Pauses refer to existing account ids. No account is rewritten during migration.
+See the [selection decision](../decisions/2026-12-19-cic-account-selection.md)
+and [API contract](../../backend-rs/docs/API.md#16g-cic-and-crédit-mutuel-account-selection).
+
+**Testing an older draft.** If the database already recorded `cic_account_selection` at
+PostgreSQL V173, V174, V179, V182 or V184, or SQLite V20, V21, V26, V29 or V31, these versions now refer to
+different migrations on the main branch. A direct upgrade fails checksum validation.
+Keep the original database, encryption keys and matching build together. Before changing
+builds, back up the database offline. Validate any recovery on a separate copy, including
+account ids, transactions, balance history, approval revisions and paused accounts.
+Keep migration checks enabled. These steps concern draft installations only.
 
 ## Connection lifecycle
 
@@ -274,38 +374,22 @@ and the withdrawal, again once on a fresh connection (`euro_info::post_resending
 timed-out one. A login or SMS-code submission is never sent twice; after the long idle of typing a
 code the closed connection is already out of the pool, so only the 2 s poll cadence races it.
 
-The current account also comes from Enable Banking when that connection exists: hide one of the
-two in Settings → Accounts.
+If Enable Banking already provides the current account, leave it unchecked in the CIC
+selection to avoid tracking the same balance twice.
 
 ## Regression coverage
 
-- Admin instance-status monitoring includes `cic-auth` when its session table has a row,
-  including an expired session, using `CIC_AUTH_URL` and expecting the `sidecar-python` base.
-  The unauthenticated `/health` endpoint, served by the shared `picsou_sidecar` app, echoes
-  `PICSOU_SIDECAR_BASE` when set; without it, the response remains `{"status":"ok"}`.
-  `InstanceStatusServiceTest` covers CIC's registry entry, URL and session-count supplier;
-  `test_sidecar_auth.py` runs the shared `SidecarAuthContract`, which covers both health
-  responses, and CI checks the built CIC image inherits `PICSOU_SIDECAR_BASE=sidecar-python`.
-- `services/cic-auth/test_accounts_parser.py` retains the contract-link, currency, class-token,
-  and hidden-markup cases alongside the restored completeness checks. It rejects truncated
-  documents and tables, orphan or unparsed account rows, and merged account rows. Cuts
-  before and throughout the savings-table opening, after its caption, inside a title class,
-  after a balance, and after the last table cannot certify a snapshot. Totals,
-  promotional amounts, and legal text outside tables or rows preserve all parsed accounts.
-  Title-only contracts with empty balance cells or currency codes in their names are skipped,
-  while visible balances after nested or malformed titles still fail the whole page.
-  Non-cell balance elements, uppercase layout prose that overlaps ISO codes, comments and
-  attributes containing fake script or style openings, and privacy of unknown-category error
-  messages have explicit regression cases.
-- `services/cic-auth/test_main.py` checks that incomplete and renamed tables return HTTP 502
-  before a snapshot or category evidence is certified. Unknown-category warnings from the shared
-  `euro-information` logger omit product names and balances. Complete checking-only pages remain
-  valid, and listing responses distinguish missing savings tables from empty ones. Both account
-  endpoints preserve accounts behind fake script openings and reject whole-number balances in
-  malformed titles or grouped amounts nested in closed titles before certifying a snapshot.
-- `CicAdapterTest` preserves the format-change error across the sidecar boundary.
-  `CicSyncServiceTest` checks that a failed fetch leaves existing balances and snapshots untouched.
-  It also covers category-aware closure with explicit table reporting and legacy bare-list responses,
-  and rejects incomplete accounts before any account writes.
-- `CicControllerTest` exercises the shared initiate/reconnect quota and independent completion
-  quota through HTTP. `RateLimitConfigCicTest` checks both capacities and their 15-minute refill.
+- `backend-rs/tests/integration/native_sidecars_a.rs` exercises first login and account
+  imports through the default configuration, site isolation, second factors, remembered
+  devices, renewal of a Python-format session and scheduled reuse the next day.
+  It also checks incomplete pages, hidden markup, unknown balances and privacy of parser errors.
+- `backend-rs/tests/integration/connectors/cic.rs` uses an explicit HTTP override.
+  It covers legacy listing fallback, category-aware closure, failed imports, login
+  quotas, member isolation and session revocation.
+- `backend-rs/tests/integration/connectors/cic/selection.rs` checks approval, expiry, member
+  and site isolation, pause and resume, nightly snapshots and a pre-existing history.
+  `frontend/src/components/sync/CicPanel.test.tsx` checks the saved choices, privacy mode
+  and stale submissions.
+- `backend-rs/tests/integration/admin.rs` checks that an external `CIC_AUTH_URL` is
+  probed only with a stored session. It covers an outage and a working service with a
+  different image. Employee savings (`cmes-auth`) keeps its own image check.

@@ -77,6 +77,7 @@ pub struct Connectors {
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
+    cic_previews: cic::Previews,
     /// Natixis logins waiting for their code (no credentials are kept).
     pub natixis_logins: PendingLogins,
     /// Société Générale logins waiting for app approval (no credentials are kept).
@@ -113,6 +114,7 @@ impl Connectors {
             removals: Removals::default(),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
+            cic_previews: cic::Previews::default(),
             natixis_logins: PendingLogins::default(),
             sg_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),

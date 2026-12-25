@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::common::{
-    MAX_RESPONSE_BYTES, MemoryCookieJar, PendingStore, build_http_client, normalize_base_url,
-    read_capped_text, safe_log, same_origin_url, unescape_then_strip_html_text,
+    MAX_RESPONSE_BYTES, MemoryCookieJar, PendingStore, build_http_client, read_capped_text,
+    safe_log, same_origin_url, unescape_then_strip_html_text,
 };
 use super::{NativeSidecar, NativeSidecarError};
 
@@ -57,20 +57,18 @@ pub struct NativeSofidy {
 
 impl Default for NativeSofidy {
     fn default() -> Self {
-        Self::with_base_url(DEFAULT_BASE_URL)
+        Self::with_base_url(DEFAULT_BASE_URL.parse().expect("static bank URL"))
     }
 }
 
 impl NativeSofidy {
-    pub fn with_base_url(base_url: &str) -> Self {
+    pub fn with_base_url(base_url: Url) -> Self {
         Self::with_base_url_and_clock(base_url, Arc::new(crate::clock::SystemClock))
     }
 
-    pub fn with_base_url_and_clock(base_url: &str, clock: Arc<dyn crate::clock::Clock>) -> Self {
-        let normalized = normalize_base_url(base_url);
-        let url = Url::parse(&normalized).expect("valid Sofidy base URL");
+    pub fn with_base_url_and_clock(base_url: Url, clock: Arc<dyn crate::clock::Clock>) -> Self {
         Self {
-            base_url: url,
+            base_url,
             pending: PendingStore::with_clock(PENDING_TTL, Some(MAX_PENDING), clock),
         }
     }

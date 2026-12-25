@@ -65,6 +65,8 @@ import type {
   CicSessionStatus,
   CicAuthInitResponse,
   CicBank,
+  CicSelection,
+  CicSelectionInput,
   AmexSessionStatus,
   AmexWebviewStartResponse,
   AmexWebviewStatusResponse,
@@ -590,7 +592,13 @@ export const cicApi = {
 
   // `bank` is the site the login is for: the two banks share the connector.
   initiateAuth: (login: string, password: string, bank: CicBank = 'CIC') =>
-    api.post<CicAuthInitResponse>('/cic/auth/initiate', { login, password, bank }).then(r => r.data),
+    api.post<CicAuthInitResponse>('/cic/auth/initiate', { login, password, bank, selectAccounts: true }).then(r => r.data),
+
+  selection: (signal: AbortSignal) =>
+    api.get<CicSelection | null>('/cic/selection', { signal, skipGlobalErrorRedirect: true }).then(r => r.data),
+
+  saveSelection: (choices: CicSelectionInput) =>
+    api.put<void>('/cic/selection', choices, { skipGlobalErrorRedirect: true }).then(r => r.data),
 
   // Logs in again from the credentials stored at the last login.
   reconnect: () =>

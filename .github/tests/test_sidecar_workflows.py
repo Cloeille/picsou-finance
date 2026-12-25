@@ -218,22 +218,24 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                         self.assertEqual(services[name]["environment"]["APP_SIDECAR_API_KEY"], "${APP_SIDECAR_API_KEY:-}")
 
     def test_sqlite_compose_wires_every_non_native_browser_sidecar_behind_profiles(self):
-        # The app runs only the pure-HTTP connectors of NATIVE_SIDECAR_SERVICES by itself.
+        # These are the Compose services that also have a native implementation.
         # Every browser-based connector (Chromium and Camoufox, including tr-auth) must be defined
         # identically to docker-compose.yml behind its opt-in profile so SQLite installs can sync it.
         config_text = BACKEND_CONFIG.read_text(encoding="utf-8")
         match = re.search(
-            r"pub const NATIVE_SIDECAR_SERVICES: &\[&str\] = &\[(.*?)\];",
+            r"pub const NATIVE_SIDECAR_SERVICES: &\[&str\] =\s+&\[(.*?)\];",
             config_text,
             re.DOTALL,
         )
         self.assertIsNotNone(match, "NATIVE_SIDECAR_SERVICES not found in backend-rs/src/config.rs")
         native_services = set(re.findall(r'"([^"]+)"', match.group(1)))
+        self.assertNotIn("cic-auth", native_services)
 
         pg_doc = _load(DOCKER_COMPOSE)
         sqlite_doc = _load(SQLITE_COMPOSE)
         pg_services = pg_doc["services"]
         sqlite_services = sqlite_doc["services"]
+        self.assertTrue(native_services.issubset(pg_services), "each Python fallback needs a service")
 
         expected_browser_sidecars = sorted(
             name for name in pg_services if name.endswith("-auth") and name not in native_services
@@ -307,8 +309,28 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 self.assertEqual(variable, name.upper().replace("-", "_") + "_URL")
                 self.assertRegex(default, rf"^http://{name}:\d+$")
                 self.assertRegex(dev, r"^http://127\.0\.0\.1:\d+$")
-        dev_ports = [dev.rsplit(":", 1)[1] for _, _, dev in urls.values()]
+        # A retired container keeps its URL variable, but has no dev port.
+        self.assertIn("cic-auth", urls)
+        for name in sorted(urls.keys() - sidecars):
+            with self.subTest(native=name):
+                variable, default, dev = urls[name]
+                self.assertEqual(variable, name.upper().replace("-", "_") + "_URL")
+                self.assertEqual(default, f"native://{name}")
+                self.assertEqual(dev, default)
+        dev_ports = [urls[name][2].rsplit(":", 1)[1] for name in sidecars]
         self.assertEqual(len(dev_ports), len(set(dev_ports)), "dev ports must not collide")
+
+    def test_cic_has_no_container_profile_or_image_and_cmes_keeps_its_own(self):
+        for path in (DOCKER_COMPOSE, SQLITE_COMPOSE):
+            services = _load(path)["services"]
+            self.assertNotIn("cic-auth", services)
+            for service in services.values():
+                self.assertNotIn("cic", service.get("profiles", []))
+        published = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "Owner/repo"}))
+        for names in ({entry["name"] for entry in published},
+                      {leg["service"] for leg in _legs(_batches())}):
+            self.assertNotIn("cic-auth", names)
+            self.assertIn("cmes-auth", names)
 
     def test_amex_sidecar_uses_an_init_process(self):
         self.assertIs(_load(DOCKER_COMPOSE)["services"]["amex-auth"]["init"], True)
@@ -1219,8 +1241,8 @@ class CiJobSelectionTest(unittest.TestCase):
                 legs = {job for job in _selected(jobs, f"services/{service}/test_main.py") if job.startswith("sidecar:")}
                 arm = {f"sidecar:{service}:arm64"} if _sidecar_base(service) == "camoufox" else set()
                 self.assertEqual(legs, {f"sidecar:{service}"} | arm)
-        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/cic-auth/main.py"])["matrix"]))
-        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("cic-auth", "x86_64"), ("tr-auth", "x86_64")])
+        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/amex-auth/main.py"])["matrix"]))
+        self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("amex-auth", "x86_64"), ("tr-auth", "x86_64")])
         mixed = _select_sidecars(["services/tr-auth/main.py", "services/base/requirements.txt"])
         self.assertEqual(json.loads(mixed["matrix"]), _batches())
 

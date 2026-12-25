@@ -23,6 +23,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use url::Url;
 
 use super::common::html_text;
 use super::euro_info::{
@@ -61,10 +62,10 @@ const ACTION_NEEDED_MARKERS: &[&str] = &[
 ];
 const REPLAYED_COOKIES: &[&str] = &[TRUST_COOKIE];
 
-pub fn default_site(base_url: &str) -> Site {
+pub fn default_site(base_url: Url) -> Site {
     Site {
         name: "CMES",
-        base_url: base_url.to_owned(),
+        base_url,
         login_path: LOGIN_PATH,
         logged_in_marker: "ei_tpl_ident_logout",
         action_needed_path_markers: ACTION_NEEDED_MARKERS,
@@ -80,7 +81,7 @@ pub fn default_site(base_url: &str) -> Site {
 }
 
 /// CIC Épargne Salariale's site: the same login and pages under its own host.
-pub fn cic_site(base_url: &str) -> Site {
+pub fn cic_site(base_url: Url) -> Site {
     Site {
         name: "CIC Épargne Salariale",
         ..default_site(base_url)
@@ -117,21 +118,24 @@ pub struct NativeCmes {
 
 impl Default for NativeCmes {
     fn default() -> Self {
-        Self::with_base_url(DEFAULT_BASE_URL)
+        Self::with_base_url(DEFAULT_BASE_URL.parse().expect("static bank URL"))
     }
 }
 
 impl NativeCmes {
-    pub fn with_base_url(base_url: &str) -> Self {
+    pub fn with_base_url(base_url: Url) -> Self {
         Self::with_site(default_site(base_url))
     }
 
-    pub fn with_base_urls(credit_mutuel: &str, cic: &str) -> Self {
+    pub fn with_base_urls(credit_mutuel: Url, cic: Url) -> Self {
         Self::with_sites(default_site(credit_mutuel), cic_site(cic))
     }
 
     pub fn with_site(site: Site) -> Self {
-        Self::with_sites(site, cic_site(CIC_BASE_URL))
+        Self::with_sites(
+            site,
+            cic_site(CIC_BASE_URL.parse().expect("static bank URL")),
+        )
     }
 
     pub fn with_sites(credit_mutuel: Site, cic: Site) -> Self {

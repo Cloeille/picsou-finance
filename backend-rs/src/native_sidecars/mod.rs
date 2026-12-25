@@ -1,5 +1,5 @@
-//! Native in-process Rust implementations of Picsou's 5 pure-HTTP bank sidecars
-//! (DEGIRO, CMES, CIC, Natixis Interépargne, and BoursoBank).
+//! Native in-process Rust bank connectors. DEGIRO, CMES, Natixis Interépargne
+//! and BoursoBank still ship with a Python fallback.
 //!
 //! Each sidecar implements [`NativeSidecar`], matching the exact HTTP routes, JSON payloads,
 //! status codes, and `{"detail": "..."}` error contract of its Python FastAPI counterpart.
@@ -7,8 +7,8 @@
 //! [`crate::connectors::sidecar::SidecarHttp`] dispatches directly in-process with zero
 //! network hop.
 //!
-//! Sofidy (`sofidy-auth`) and Linxea (`linxea-auth`) are native only: they have no Python
-//! counterpart and are always registered.
+//! CIC and Crédit Mutuel (`cic-auth`), Sofidy (`sofidy-auth`) and Linxea (`linxea-auth`)
+//! run in-process by default even when the other connectors use Python.
 
 pub mod bourso;
 pub mod cic;
@@ -187,30 +187,27 @@ pub struct NativeSidecars {
 impl NativeSidecars {
     pub fn from_config(config: &Config) -> Self {
         let mut registry = Self::default();
+        let urls = &config.native_sidecar_urls;
         registry.register(
             "degiro-auth",
-            Arc::new(degiro::NativeDegiro::with_base_url(
-                config.native_sidecar_url("degiro"),
-            )),
+            Arc::new(degiro::NativeDegiro::with_base_url(urls.degiro.clone())),
         );
         registry.register(
             "cmes-auth",
             Arc::new(cmes::NativeCmes::with_base_urls(
-                config.native_sidecar_url("cmes"),
-                config.native_sidecar_url("cic-ere"),
+                urls.cmes.clone(),
+                urls.cic_ere.clone(),
             )),
         );
         registry.register(
             "sofidy-auth",
-            Arc::new(sofidy::NativeSofidy::with_base_url(
-                config.native_sidecar_url("sofidy"),
-            )),
+            Arc::new(sofidy::NativeSofidy::with_base_url(urls.sofidy.clone())),
         );
         registry.register(
             "cic-auth",
             Arc::new(cic::NativeCic::with_base_urls(
-                config.native_sidecar_url("cic"),
-                config.native_sidecar_url("credit-mutuel"),
+                urls.cic.clone(),
+                urls.credit_mutuel.clone(),
             )),
         );
         registry.register("natixis-auth", Arc::new(natixis::NativeNatixis::new()));
@@ -231,21 +228,36 @@ impl NativeSidecars {
     }
 
     pub fn get(&self, service: &str) -> Option<Arc<dyn NativeSidecar>> {
-        let canonical = canonical_service_name(service);
+        let service = service.to_ascii_lowercase();
+        let canonical = canonical_service_name(&service);
         self.handlers.get(canonical).cloned()
     }
 
     /// Resolves a `"native"` or `"native://<target>"` sidecar URL to its registered handler.
     pub fn resolve(&self, service: &str, configured_url: &str) -> Option<Arc<dyn NativeSidecar>> {
         let target = native_target(service, configured_url)?;
-        self.get(target)
+        self.resolve_target(service, target)
+    }
+
+    /// Two adapters may accept the same login payload. A typo must never dispatch it
+    /// to another bank, even when both handlers are installed and healthy.
+    pub(crate) fn resolve_target(
+        &self,
+        service: &str,
+        target: &str,
+    ) -> Option<Arc<dyn NativeSidecar>> {
+        let target = target.to_ascii_lowercase();
+        let requested = canonical_service_name(&target);
+        if requested != canonical_service_name(&service.to_ascii_lowercase()) {
+            return None;
+        }
+        self.handlers.get(requested).cloned()
     }
 }
 
 /// Returns `true` if `url` asks for in-process native dispatch (`"native"` or `"native://..."`).
 pub fn is_native_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    trimmed.eq_ignore_ascii_case("native") || trimmed.to_ascii_lowercase().starts_with("native://")
+    native_target("", url).is_some()
 }
 
 /// Extracts the target service name from `"native"` or `"native://<target>"`.
@@ -254,9 +266,10 @@ pub fn native_target<'a>(default_service: &'a str, url: &'a str) -> Option<&'a s
     if trimmed.eq_ignore_ascii_case("native") {
         return Some(default_service);
     }
-    let rest = trimmed
-        .strip_prefix("native://")
-        .or_else(|| trimmed.strip_prefix("NATIVE://"))?;
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("native") {
+        return None;
+    }
     let target = rest.trim_end_matches('/');
     if target.is_empty() {
         Some(default_service)

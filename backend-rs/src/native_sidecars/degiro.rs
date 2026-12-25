@@ -19,8 +19,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::common::{
-    MAX_RESPONSE_BYTES, MemoryCookieJar, PendingStore, build_http_client, normalize_base_url,
-    read_capped_bytes,
+    MAX_RESPONSE_BYTES, MemoryCookieJar, PendingStore, build_http_client, read_capped_bytes,
 };
 use super::{NativeSidecar, NativeSidecarError};
 
@@ -47,16 +46,14 @@ pub struct NativeDegiro {
 
 impl Default for NativeDegiro {
     fn default() -> Self {
-        Self::with_base_url(DEFAULT_BASE_URL)
+        Self::with_base_url(DEFAULT_BASE_URL.parse().expect("static bank URL"))
     }
 }
 
 impl NativeDegiro {
-    pub fn with_base_url(base_url: &str) -> Self {
-        let normalized = normalize_base_url(base_url);
-        let url = Url::parse(&normalized).expect("valid DEGIRO base URL");
+    pub fn with_base_url(base_url: Url) -> Self {
         Self {
-            base_url: url,
+            base_url,
             pending: PendingStore::new(PENDING_TTL, Some(MAX_PENDING)),
         }
     }

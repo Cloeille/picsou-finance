@@ -525,10 +525,6 @@ impl CookieStore for MemoryCookieJar {
 
 // ─── URL origin & redirect safety ───────────────────────────────────────────
 
-pub fn normalize_base_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_owned()
-}
-
 /// Resolves `target` relative to `current` and verifies it stays on the exact same
 /// scheme, host, and port as `base` with no embedded credentials.
 pub fn same_origin_url(base: &Url, current: &Url, target: &str) -> Option<Url> {
@@ -601,7 +597,9 @@ fn decode_entity(s: &str) -> Option<(String, usize)> {
         "gt" => ">",
         "quot" => "\"",
         "apos" => "'",
-        "nbsp" => "\u{00A0}",
+        "nbsp" | "NonBreakingSpace" => "\u{00A0}",
+        "numsp" => "\u{2007}",
+        "hairsp" => "\u{200A}",
         "thinsp" => "\u{2009}",
         "ensp" => "\u{2002}",
         "emsp" => "\u{2003}",
@@ -619,7 +617,7 @@ fn decode_entity(s: &str) -> Option<(String, usize)> {
         "ndash" => "–",
         "mdash" => "—",
         "lsquo" => "‘",
-        "rsquo" => "’",
+        "rsquo" | "rsquor" => "’",
         "ldquo" => "“",
         "rdquo" => "”",
         "laquo" => "«",
@@ -782,6 +780,15 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_run_of_ampersands_preserves_the_next_entity_and_utf8_boundaries() {
+        let run = "&".repeat(32_768);
+        assert_eq!(
+            unescape_html(&format!("{run}&NonBreakingSpace;&ééééééééé;&amp;")),
+            format!("{run}\u{a0}&ééééééééé;&")
+        );
+    }
 
     #[test]
     fn entities_are_decoded_in_linear_time() {

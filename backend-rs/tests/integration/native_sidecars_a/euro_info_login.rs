@@ -111,7 +111,7 @@ async fn cic_login_with(
     answer: ResponseTemplate,
 ) -> (StatusCode, String) {
     let bank = bank(cic::LOGIN_PATH, notice, answer).await;
-    let sidecar = NativeCic::with_site(cic::default_site(&bank.uri()));
+    let sidecar = NativeCic::with_site(cic::default_site(bank.uri().parse().unwrap()));
     let err = sidecar
         .call(
             Method::POST,
@@ -426,7 +426,7 @@ async fn a_standing_notice_on_the_login_page_is_not_the_refusal() {
 #[tokio::test]
 async fn the_epargne_salariale_login_shown_again_is_a_refusal_not_a_format_change() {
     let bank = bank(cmes::LOGIN_PATH, "", page(login_page(""))).await;
-    let sidecar = NativeCmes::with_site(cmes::default_site(&bank.uri()));
+    let sidecar = NativeCmes::with_site(cmes::default_site(bank.uri().parse().unwrap()));
 
     let err = sidecar
         .call(

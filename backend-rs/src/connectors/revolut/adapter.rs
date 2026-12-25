@@ -129,7 +129,7 @@ pub async fn sync(state: &AppState, member_id: i64) -> Result<Vec<RevolutAccount
     if !response.is_success() {
         return Err(map_status(response.status, member_id));
     }
-    if response.body.iter().all(u8::is_ascii_whitespace) {
+    if response.is_blank() {
         return Err(sync_error(NO_RESPONSE));
     }
     let node: Value = response

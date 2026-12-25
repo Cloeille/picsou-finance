@@ -1959,6 +1959,8 @@ const demoCicStatus: CicSessionStatus = {
   canReconnect: false,
 }
 handlers.set(key('GET', '/cic/status'), () => demoCicStatus)
+handlers.set(key('GET', '/cic/selection'), () => null)
+handlers.set(key('PUT', '/cic/selection'), () => null)
 handlers.set(key('POST', '/cic/auth/initiate'), () => ({
   processId: null, mfaRequired: false, mfaType: null,
 }))

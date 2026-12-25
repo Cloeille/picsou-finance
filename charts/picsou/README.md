@@ -405,13 +405,16 @@ sidecars:
 
 ### Native Rust connectors (`nativeSidecars`)
 
-Five pure-HTTP bank connectors (`bourso-auth`, `cic-auth`, `cmes-auth`,
-`degiro-auth`, and `natixis-auth`) are compiled natively into the Rust app
-binary and run there by default. Set `nativeSidecars: false` to deploy and use their
-Python sidecar pods instead, for example if one of these banks stops syncing; the next
-release removes these pods. Sofidy
-always runs in-process, with no sidecar pod (an
-explicit `app.env.SOFIDY_AUTH_URL=http://…` still routes it to a service you run yourself):
+CIC and Crédit Mutuel online banking use the backend default `native://cic-auth`
+regardless of `nativeSidecars`. The chart ignores old `sidecars.cic-auth` values on
+upgrade. Remove that block and any `CIC_AUTH_URL` pointing at the former Service.
+An explicit `app.env.CIC_AUTH_URL` or `app.extraEnv` entry still routes to a
+separately managed sidecar. Employee savings (`cmes-auth`) stays separate.
+
+Four connectors (`bourso-auth`, `cmes-auth`, `degiro-auth` and `natixis-auth`)
+run in the app by default. To use their Python sidecars for one more release,
+set the following value. Sofidy also runs in-process in either mode and respects
+an explicit `app.env.SOFIDY_AUTH_URL`.
 
 ```yaml
 nativeSidecars: false
@@ -421,7 +424,7 @@ With the default, `nativeSidecars: true`:
 
 - The app container receives `APP_NATIVE_SIDECARS="true"`.
 - No Deployment, Service, NetworkPolicy, or default `<BANK>_AUTH_URL` variable
-  is rendered for those five connectors.
+  is rendered for those four connectors.
 - Explicit `app.env.<BANK>_AUTH_URL` or `app.extraEnv` overrides still take
   precedence if you want to route one of them to an external sidecar.
 - Browser-based and remaining Python sidecars (`bnp-auth`, `amex-auth`,
@@ -582,7 +585,7 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `app.enableBanking.existingSecret` | `""` | Secret holding the Enable Banking private key, mounted `0440` root:`fsGroup`; rendering fails without `app.podSecurityContext.fsGroup` |
 | `app.persistence.size` | `1Gi` | `/data` volume (generated secrets, keys) |
 | `ingress.*` / `httpRoute.*` | disabled | Exposure, TLS on the controller |
-| `nativeSidecars` | `true` | Run the 5 pure-HTTP bank connectors in the app; `false` deploys their Python sidecar pods instead |
+| `nativeSidecars` | `true` | Set to `false` to deploy Python pods for BoursoBank, CMES, DEGIRO and Natixis. CIC and Crédit Mutuel stay in the app |
 | `sidecars.<name>.enabled` | `true` | Deploy this sidecar |
 | `postgresql.enabled` | `true` | Bundled single-instance PostgreSQL |
 | `postgresql.pgdata` | `/var/lib/postgresql/data/pgdata` | Data directory inside the volume; set `/var/lib/postgresql/data` for Compose root-layout imports |

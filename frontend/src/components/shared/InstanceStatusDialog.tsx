@@ -95,10 +95,14 @@ export function InstanceStatusDialog() {
                   </li>
                 ))}
               </ul>
-              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
-              <Commands lines={['docker compose pull', 'docker compose up -d']} />
-              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
-              <Commands lines={['docker compose up -d --build']} />
+              {status.issues.some((issue) => issue.expectedBase != null) && (
+                <>
+                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
+                  <Commands lines={['docker compose pull', 'docker compose up -d']} />
+                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
+                  <Commands lines={['docker compose up -d --build']} />
+                </>
+              )}
             </section>
           )}
 

@@ -1110,6 +1110,19 @@ async fn statement_invested(
     Ok(Some(kept.unwrap_or(balance_eur)))
 }
 
+/// A bank reporting a cash balance in EUR supplies both the native and EUR amounts.
+/// Do not reprice it using a ticker left on a reclassified account. A statement
+/// entered earlier today still needs its native amount brought up to date.
+pub(crate) async fn upsert_eur_cash_snapshot(
+    conn: &mut DbHandle<'_>,
+    ctx: &SnapshotContext<'_>,
+    account: &Account,
+) -> sqlx::Result<()> {
+    let eur = account.current_balance;
+    store_from_native(conn, ctx, account, eur, eur, ctx.today, None).await?;
+    Ok(())
+}
+
 /// [`upsert_snapshot_from_native`] for a balance a sync read, or one typed on an account that keeps
 /// no statement (a property, a securities account). Without a EUR rate no point is stored: the
 /// amount would stand unconverted on the curve, and no history rebuild would agree with it, so the

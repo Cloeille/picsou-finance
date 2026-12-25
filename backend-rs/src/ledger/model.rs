@@ -3,7 +3,7 @@
 //! Enums are stored as their Java names. Two are native PostgreSQL enums (account_type,
 //! category_kind): queries select them as `::text` and bind them with a cast.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -342,7 +342,8 @@ pub struct Account {
     pub provider_paid_in_eur: Option<Decimal>,
     pub scheduled_payment_eur: Option<Decimal>,
     pub scheduled_payment_cadence: Option<RecurringCadence>,
-    pub deleted_at: Option<DateTime<Utc>>,
+    /// V30 stores a local TIMESTAMP, as for DeletedAccountRow.
+    pub deleted_at: Option<NaiveDateTime>,
     /// Revolut pockets only: the parent wallet account.
     pub parent_account_id: Option<i64>,
     pub hidden: bool,
