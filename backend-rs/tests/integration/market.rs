@@ -12,3 +12,4 @@ mod openfigi;
 mod page_prices;
 mod prices;
 mod runners;
+mod splits;
