@@ -1,4 +1,4 @@
-"""Crédit Agricole sidecar: browserless CA-Connect login and the synthesis balances (#794).
+"""Crédit Agricole sidecar: browserless CA-Connect login, the synthesis balances and current-account operations (#794).
 
   GET  /banks                                -> [{identifier, structureId, name}] (public regional banks)
   POST /initiate {customerId, structureId}   -> {processId, keypad: {keys[10], columns}, expiresInSeconds}

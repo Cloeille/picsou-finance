@@ -6,7 +6,8 @@ one filled and the others `[]` or `null`, or an empty body. `solde` is a JSON nu
 `externalId` is a SHA-256 digest of `numero_compte`: an account number does not change between logins,
 while the stability of `id_element_contrat` was never verified (an unstable id would close and recreate every
 account on each login). The digest is unsalted: the number is not stored in clear, but it is no secret against a
-guess.
+guess. Rows keep `numero_compte`, `id_element_contrat` and `id_parcours` in memory for the detail-dav hop
+(transactions), never in a response or a log.
 """
 
 import hashlib
@@ -213,9 +214,21 @@ def _row(item: dict, kind: str, family: str, seen: set[str]) -> dict | None:
         or "Crédit Agricole",
         "balance": balance,
         "currency": currency,
+        # In memory only, for the detail-dav hop; `public` leaves them out.
+        "numero_compte": item.get("numero_compte"),
+        "id_element_contrat": item.get("id_element_contrat"),
+        "id_parcours": _text(item.get("id_parcours"), 100) or None,
     }
 
 
 def account_key(number: str) -> str:
     """Stable, opaque account id: the same account number always gives the same key."""
     return "n" + hashlib.sha256(f"credit-agricole:{number}".encode()).hexdigest()[:32]
+
+
+PUBLIC_KEYS = ("externalId", "kind", "family", "name", "balance", "currency", "cashBalance")
+
+
+def public(row: dict) -> dict:
+    """What the backend reads; dav.attach adds `transactions` and `transactionWarning` to current accounts."""
+    return {key: row[key] for key in PUBLIC_KEYS if key in row}

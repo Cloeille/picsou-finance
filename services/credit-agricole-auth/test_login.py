@@ -174,9 +174,11 @@ class NoSecondFactorTest(BankTestCase):
         cookies = {(c["name"], c["domain"]): c["value"] for c in json.loads(session)["cookies"]}
         self.assertEqual(cookies[("SESSION_ID", fixtures.EC)], "fake-session-live")
         self.assertEqual(cookies[("XSRF-TOKEN", fixtures.EC)], "ec-xsrf-0002")
-        # CA-Connect's session would open other journeys without the keypad: it never leaves the login.
-        self.assertEqual({c[1] for c in cookies}, {fixtures.EC, "." + fixtures.EC})
-        self.assertNotIn("fake-maui-0001", session)
+        # CA-Connect's session is kept by name, for the detail-dav hop's silent authorize. Nothing else of
+        # CA-Connect's leaves the login (its XSRF token and browserId stay behind), nor of the parent domain.
+        self.assertEqual({c for c in cookies if c[1].lstrip(".") != fixtures.EC},
+                         {("MAUI_J_SESSION_ID", ".credit-agricole.fr")})
+        self.assertEqual(cookies[("MAUI_J_SESSION_ID", ".credit-agricole.fr")], "fake-maui-0001")
         # Consumed.
         self.assert_error(self.post("/complete", {"processId": answer["processId"]}), 410, "AUTH_ATTEMPT_EXPIRED")
 
@@ -801,7 +803,8 @@ class ConcurrentRoutesTest(unittest.IsolatedAsyncioTestCase):
         again = await self.client.post("/accounts", json={"sessionState": returned})
         self.assertEqual(again.status_code, 200, again.text)
         self.assertEqual(self.bank.calls[calls][2], "/bff/api/security/user")
-        self.assertEqual({c[4]["x-xsrf-token"] for c in self.bank.calls[calls:]}, {"ec-xsrf-0001"})
+        self.assertEqual({c[4]["x-xsrf-token"] for c in self.bank.calls[calls:] if c[1] == fixtures.EC},
+                         {"ec-xsrf-0001"})
 
     async def test_the_session_one_sync_returns_opens_the_next(self):
         session = await self.session()
