@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-24
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -211,8 +211,11 @@ login says which site it is for.
   and number stop the whole import with `INVALID_DATA`. Check the original bank and restore
   a custom provider label to `CIC` or `Crédit Mutuel` before retrying. Do not delete a row
   to resolve a conflict. See the [account identity decision](../decisions/2026-12-19-cic-account-identity.md).
-- **Going back to an older version**: older versions cannot match the new account keys.
-  Keep a pre-upgrade backup and restore it with the matching version if rolling back.
+- **Before upgrading**, back up the database and retain the matching image and encryption
+  keys. As soon as the account selection migration commits, the previous release rejects
+  the new history, even before any account is imported. It also cannot match upgraded
+  account keys. Follow the [recovery procedure](release-deployment.md#backup-rollback-and-api-verification)
+  if the upgrade fails.
   A version that predates Crédit Mutuel support ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.
