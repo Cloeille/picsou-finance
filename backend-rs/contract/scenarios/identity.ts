@@ -32,7 +32,7 @@ const maskPrefix = (body: Json): Json => {
 
 const accessKeys: Scenario = {
   name: "identity.access-keys",
-  description: "MCP access keys: validation, creation, listing, revocation, member isolation",
+  description: "MCP access keys: validation, creation, listing, revocation, deletion, member isolation",
   steps: [
     ...bootstrap(),
     memberFixture("bob"),
@@ -51,9 +51,13 @@ const accessKeys: Scenario = {
     get("/api/access-keys", { expect: 200, keep: maskPrefix }),
     get("/api/access-keys", { as: "member", expect: 200 }),
     del("/api/access-keys/{key}", { as: "member", expect: 404 }),
+    del("/api/access-keys/revoked/{key}", { expect: 404, note: "a key still in use cannot be deleted" }),
     del("/api/access-keys/{key}", { expect: 204 }),
     del("/api/access-keys/{key}", { expect: 204, note: "revoking twice stays a success" }),
     get("/api/access-keys", { expect: 200, keep: maskPrefix }),
+    del("/api/access-keys/revoked/{key}", { as: "member", expect: 404 }),
+    del("/api/access-keys/revoked/{key}", { expect: 204 }),
+    get("/api/access-keys", { expect: 200, keep: maskPrefix, note: "the deleted key left the list" }),
     del("/api/access-keys/999999", { expect: 404 }),
     del("/api/access-keys/abc", { expect: 400 }),
     get("/api/access-keys", { as: "anon", expect: 401 }),

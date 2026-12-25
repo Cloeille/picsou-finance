@@ -66,6 +66,75 @@ async fn creates_lists_and_revokes_a_key_that_then_stops_working() {
 }
 
 #[tokio::test]
+async fn only_a_revoked_key_can_be_deleted_and_it_leaves_the_list() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let mut ids = Vec::new();
+    for name in ["Old laptop", "Claude"] {
+        let created = admin
+            .post("/api/access-keys")
+            .json(&json!({"name": name, "scopes": ["accounts:read"]}))
+            .send()
+            .await
+            .json();
+        ids.push(created["key"]["id"].as_i64().unwrap());
+    }
+    let (old, kept) = (ids[0], ids[1]);
+
+    // A key still in use is refused, and stays usable.
+    let refused = admin
+        .delete(&format!("/api/access-keys/revoked/{old}"))
+        .send()
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert_eq!(refused.json()["detail"], "Revoked access key not found");
+    let list = admin.get("/api/access-keys").send().await.json();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert!(list[0].get("revokedAt").is_none() && list[1].get("revokedAt").is_none());
+
+    admin
+        .delete(&format!("/api/access-keys/{old}"))
+        .send()
+        .await;
+    let deleted = admin
+        .delete(&format!("/api/access-keys/revoked/{old}"))
+        .send()
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let list = admin.get("/api/access-keys").send().await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], kept);
+}
+
+#[tokio::test]
+async fn a_deleted_key_still_does_not_authenticate() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let created = admin
+        .post("/api/access-keys")
+        .json(&json!({"name": "Claude", "scopes": ["accounts:read"]}))
+        .send()
+        .await
+        .json();
+    let secret = created["secret"].as_str().unwrap();
+    let id = created["key"]["id"].as_i64().unwrap();
+    for path in [
+        format!("/api/access-keys/{id}"),
+        format!("/api/access-keys/revoked/{id}"),
+    ] {
+        let done = admin.delete(&path).send().await;
+        assert_eq!(done.status, StatusCode::NO_CONTENT, "{path}");
+    }
+    let mcp = app
+        .client()
+        .get("/mcp/anything")
+        .bearer(secret)
+        .send()
+        .await;
+    assert_eq!(mcp.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn validates_the_request() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
@@ -105,6 +174,15 @@ async fn keys_are_scoped_to_their_member() {
     let stolen = bob.delete(&format!("/api/access-keys/{id}")).send().await;
     assert_eq!(stolen.status, StatusCode::NOT_FOUND);
     assert_eq!(stolen.json()["detail"], "Access key not found");
+
+    admin.delete(&format!("/api/access-keys/{id}")).send().await;
+    let erased = bob
+        .delete(&format!("/api/access-keys/revoked/{id}"))
+        .send()
+        .await;
+    assert_eq!(erased.status, StatusCode::NOT_FOUND);
+    let own = admin.get("/api/access-keys").send().await.json();
+    assert_eq!(own[0]["id"], id, "another member's revoked key stays");
 }
 
 #[tokio::test]

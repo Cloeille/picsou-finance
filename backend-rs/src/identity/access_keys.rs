@@ -165,7 +165,9 @@ pub async fn create(
         .into_response())
 }
 
-pub async fn delete(
+/// Stops a key for good but keeps its row, so the member still sees when it stopped working.
+/// Revoking twice stays a success: a client that retries must not get an error, nor lose the row.
+pub async fn revoke(
     State(state): State<AppState>,
     auth: Auth,
     Path(id): Path<i64>,
@@ -183,6 +185,30 @@ pub async fn delete(
         return Err(AppError::status(
             StatusCode::NOT_FOUND,
             "Access key not found",
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Removes a revoked key from the member's list. A key that is not revoked is not found here, so
+/// no client can lose a key still in use through this route.
+pub async fn delete_revoked(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
+    let deleted = crate::db::query(
+        "DELETE FROM access_key WHERE id = $1 AND member_id = $2 AND revoked_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(auth.user.member_id)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+    if deleted == 0 {
+        return Err(AppError::status(
+            StatusCode::NOT_FOUND,
+            "Revoked access key not found",
         ));
     }
     Ok(StatusCode::NO_CONTENT)

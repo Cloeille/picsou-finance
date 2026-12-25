@@ -82,6 +82,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/sg/sync"),
     ("GET", "/api/sg/status"),
     ("DELETE", "/api/sg/session"),
+    // Taking a revoked access key off the list: the Java backend only revoked.
+    ("DELETE", "/api/access-keys/revoked/{}"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

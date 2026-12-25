@@ -16,6 +16,7 @@ const hooks = vi.hoisted(() => ({
   useAccessKeys: vi.fn(),
   useCreateAccessKey: vi.fn(),
   useRevokeAccessKey: vi.fn(),
+  useDeleteRevokedAccessKey: vi.fn(),
 }))
 
 // Real-English lookup: a wrong key path fails the assertion instead of echoing the key.
@@ -36,6 +37,7 @@ vi.mock('@/features/accessKeys/hooks', () => ({
   useAccessKeys: hooks.useAccessKeys,
   useCreateAccessKey: hooks.useCreateAccessKey,
   useRevokeAccessKey: hooks.useRevokeAccessKey,
+  useDeleteRevokedAccessKey: hooks.useDeleteRevokedAccessKey,
 }))
 
 // zustand stores read localStorage at module evaluation (node 26 jsdom gap).
@@ -117,6 +119,7 @@ describe('AccessKeysSection', () => {
     hooks.useAccessKeys.mockReturnValue({ data: [], isLoading: false })
     hooks.useCreateAccessKey.mockReturnValue(mutation())
     hooks.useRevokeAccessKey.mockReturnValue(mutation())
+    hooks.useDeleteRevokedAccessKey.mockReturnValue(mutation())
   })
 
   afterEach(() => {
@@ -315,5 +318,32 @@ describe('AccessKeysSection', () => {
     const confirm = await screen.findByRole('alertdialog', { name: ak.revokeTitle })
     fireEvent.click(within(confirm).getByRole('button', { name: ak.revoke }))
     expect(revoke).toHaveBeenCalledWith(7, expect.anything())
+  })
+
+  it('offers to delete a revoked key only, and deletes the one the member confirmed', async () => {
+    const remove = vi.fn()
+    const revoke = vi.fn()
+    hooks.useAccessKeys.mockReturnValue({
+      data: [
+        key({ id: 7 }),
+        key({ id: 8, name: 'Old laptop', revokedAt: '2026-03-02T09:00:00Z' }),
+        key({ id: 9, name: 'Trial', expiresAt: '2026-02-01T09:00:00Z' }),
+      ],
+      isLoading: false,
+    })
+    hooks.useRevokeAccessKey.mockReturnValue(mutation(revoke))
+    hooks.useDeleteRevokedAccessKey.mockReturnValue(mutation(remove))
+    render(<AccessKeysSection />)
+
+    // The server refuses to delete a key that is not revoked: neither row may offer it.
+    expect(screen.queryByRole('button', { name: 'Delete the Claude Code key' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete the Trial key' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the Old laptop key' }))
+    const confirm = await screen.findByRole('alertdialog', { name: ak.deleteTitle })
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(within(confirm).getByRole('button', { name: en.common.delete }))
+    expect(remove).toHaveBeenCalledWith(8, expect.anything())
+    expect(revoke).not.toHaveBeenCalled()
   })
 })

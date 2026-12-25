@@ -13,12 +13,17 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { Key, Plus, Prohibit } from '@phosphor-icons/react'
+import { Key, Plus, Prohibit, Trash } from '@phosphor-icons/react'
 import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CopyValue } from '@/components/shared/CopyValue'
 import { DialogActions, DialogForm, DialogLayout } from '@/components/shared/DialogForm'
-import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey } from '@/features/accessKeys/hooks'
+import {
+  useAccessKeys,
+  useCreateAccessKey,
+  useDeleteRevokedAccessKey,
+  useRevokeAccessKey,
+} from '@/features/accessKeys/hooks'
 import { READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
 import { keyStatus, type KeyStatus } from '@/features/accessKeys/status'
 import { isPlainHttpRemote } from '@/features/accessKeys/transport'
@@ -48,8 +53,9 @@ function resolveExpiryIso(preset: ExpiryPreset, nowMs = Date.now()): string | nu
 }
 
 /**
- * Applications' keys: the list with a way to revoke each, the dialog that creates one and shows
- * its secret once, and the card that connects an assistant to Picsou with it.
+ * Applications' keys: the list with a way to revoke each, then to delete it once revoked, the
+ * dialog that creates one and shows its secret once, and the card that connects an assistant to
+ * Picsou with it.
  */
 export function AccessKeysSection() {
   const { t } = useTranslation()
@@ -57,16 +63,23 @@ export function AccessKeysSection() {
   const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
   const { data: keys, isLoading } = useAccessKeys()
   const revokeKey = useRevokeAccessKey()
+  const deleteKey = useDeleteRevokedAccessKey()
 
   const [createOpen, setCreateOpen] = useState(false)
   const [created, setCreated] = useState<AccessKeyCreated | null>(null)
   const [revokingId, setRevokingId] = useState<number | null>(null)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
 
   const endpoint = `${window.location.origin}/mcp`
 
   function handleRevoke() {
     if (revokingId == null) return
     revokeKey.mutate(revokingId, { onSuccess: () => setRevokingId(null) })
+  }
+
+  function handleDelete() {
+    if (deletingId == null) return
+    deleteKey.mutate(deletingId, { onSuccess: () => setDeletingId(null) })
   }
 
   return (
@@ -93,7 +106,12 @@ export function AccessKeysSection() {
         ) : (
           <div className="@container divide-y divide-border">
             {keys.map((k) => (
-              <KeyRow key={k.id} accessKey={k} onRevoke={() => setRevokingId(k.id)} />
+              <KeyRow
+                key={k.id}
+                accessKey={k}
+                onRevoke={() => setRevokingId(k.id)}
+                onDelete={() => setDeletingId(k.id)}
+              />
             ))}
           </div>
         )}
@@ -162,11 +180,31 @@ export function AccessKeysSection() {
         error={revokeKey.isError ? formatApiError(revokeKey.error, t) : undefined}
         variant="destructive"
       />
+
+      <ConfirmDialog
+        open={deletingId !== null}
+        onOpenChange={(o) => { if (!o) { setDeletingId(null); deleteKey.reset() } }}
+        title={t('accessKeys.deleteTitle')}
+        description={t('accessKeys.deleteDescription')}
+        confirmLabel={t('common.delete')}
+        onConfirm={handleDelete}
+        loading={deleteKey.isPending}
+        error={deleteKey.isError ? formatApiError(deleteKey.error, t) : undefined}
+        variant="destructive"
+      />
     </>
   )
 }
 
-function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () => void }) {
+function KeyRow({
+  accessKey,
+  onRevoke,
+  onDelete,
+}: {
+  accessKey: AccessKey
+  onRevoke: () => void
+  onDelete: () => void
+}) {
   const { t } = useTranslation()
   const status = keyStatus(accessKey)
   const badge = STATUS_BADGE[status]
@@ -206,7 +244,19 @@ function KeyRow({ accessKey, onRevoke }: { accessKey: AccessKey; onRevoke: () =>
         </>
       }
     >
-      {status !== 'revoked' && (
+      {/* Deleting comes after revoking, never instead of it: a key in use is first cut off, and
+          its row then says when, until the member no longer needs it. */}
+      {status === 'revoked' ? (
+        <Button
+          label={t('common.delete')}
+          icon={<Icon icon={Trash} />}
+          variant="secondary"
+          size="sm"
+          aria-label={t('accessKeys.deleteNamed', { name: accessKey.name })}
+          onClick={onDelete}
+          className="picsou-touch-hit"
+        />
+      ) : (
         <Button
           label={t('accessKeys.revoke')}
           icon={<Icon icon={Prohibit} />}
