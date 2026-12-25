@@ -391,6 +391,8 @@ pub async fn call(
             )
             .await?;
             crate::accounts::holdings::validate_fund_units(&account, &ticker, quantity)?;
+            let ticker =
+                crate::accounts::holdings::ticker_for_upsert(&mut tx, &account, ticker).await?;
             if let Some(existing) =
                 holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker).await?
             {

@@ -430,10 +430,30 @@ async fn list(
     Ok(axum::Json(lines))
 }
 
-fn is_manual_groupama_fund(account: &Account, ticker: &str) -> bool {
-    account.is_manual
-        && providers::is_groupama_plan(account)
-        && providers::is_groupama_fund_code(ticker)
+fn manual_groupama_key(account: &Account, ticker: &str) -> Option<String> {
+    if !account.is_manual || !providers::is_groupama_plan(account) {
+        return None;
+    }
+    let key = ticker.trim().to_ascii_uppercase();
+    providers::is_groupama_fund_code(&key).then_some(key)
+}
+
+/// An upsert must not create another line for a different spelling of an imported key.
+/// An earlier manually entered line keeps its own exact key.
+pub(crate) async fn ticker_for_upsert<'e>(
+    db: impl DbExec<'e>,
+    account: &Account,
+    ticker: String,
+) -> sqlx::Result<String> {
+    if let Some(key) = manual_groupama_key(account, &ticker)
+        && key != ticker
+        && holdings::find_by_account_and_ticker(db, account.id, &ticker)
+            .await?
+            .is_none()
+    {
+        return Ok(key);
+    }
+    Ok(ticker)
 }
 
 /// Zero is the import's marker for unknown units. A manual edit must not turn
@@ -443,7 +463,7 @@ pub(crate) fn validate_fund_units(
     ticker: &str,
     quantity: Decimal,
 ) -> AppResult<()> {
-    if is_manual_groupama_fund(account, ticker)
+    if manual_groupama_key(account, ticker).is_some()
         && quantity.round_dp_with_strategy(8, HALF_UP) <= Decimal::ZERO
     {
         return Err(AppError::BadRequest(
@@ -459,7 +479,7 @@ pub(crate) fn validate_fund_units(
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
     // A former Groupama plan has no public unit price. Entering the missing units
     // leaves its reported total and gain intact. A new buy-in replaces only the gain.
-    if is_manual_groupama_fund(account, &draft.ticker) && draft.provider_value_eur.is_some() {
+    if manual_groupama_key(account, &draft.ticker).is_some() && draft.provider_value_eur.is_some() {
         if draft.average_buy_in.is_some() {
             draft.provider_pnl_eur = None;
         }

@@ -98,15 +98,20 @@ async fn a_second_category_change_leaves_the_former_plan_under_manual_control() 
     );
 }
 
-async fn converted_fund_rejects_bad_units(via_tool: bool, keep_cost: bool) {
-    let server = MockServer::start().await;
-    let app = app_with_sidecar(URL, &server).await;
+async fn converted_fund(server: &MockServer) -> (TestApp, Client, i64) {
+    let app = app_with_sidecar(URL, server).await;
     let (client, _) = admin(&app).await;
-    direct_login(&app, &client, &server, "saver", "30").await;
+    direct_login(&app, &client, server, "saver", "30").await;
     let (id, external, _) = account_rows(&app).await.remove(0);
     for kind in ["PEER_LOAN", "BROKERAGE"] {
         edit_account(&app, &client, &external, kind, Some("Private")).await;
     }
+    (app, client, id)
+}
+
+async fn converted_fund_rejects_bad_units(via_tool: bool, keep_cost: bool) {
+    let server = MockServer::start().await;
+    let (app, client, id) = converted_fund(&server).await;
     let url = format!("/api/accounts/{id}/holdings");
     let ticker = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
     let line = format!("{url}/{ticker}");
@@ -157,6 +162,77 @@ async fn mcp_rejects_cost_with_unknown_units_on_a_converted_fund() {
 async fn neither_edit_can_reset_units_to_unknown_and_reuse_a_stored_cost() {
     converted_fund_rejects_bad_units(false, true).await;
     converted_fund_rejects_bad_units(true, true).await;
+}
+
+async fn check_fund_spelling(input: &str, units: i64) {
+    let server = MockServer::start().await;
+    let (app, client, id) = converted_fund(&server).await;
+    let url = format!("/api/accounts/{id}/holdings");
+    let before = client.get(&url).send().await.json();
+    let snapshots = history(&app, id).await;
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let mut request = unit_edit(id, input);
+    request["quantity"] = json!(units);
+    request["averageBuyIn"] = json!(7);
+    let (error, message) = mcp.call_tool(2, "upsert_holding", request).await;
+    let after = client.get(&url).send().await.json();
+    if units == 0 {
+        assert!(error && message.contains("Groupama"), "{message}");
+        assert_eq!(after, before);
+    } else {
+        assert!(!error, "{message}");
+        assert_eq!(after.as_array().unwrap().len(), 1);
+        assert_eq!(after[0]["ticker"], before[0]["ticker"]);
+        assert_eq!(d(&after[0]["quantity"].to_string()), d("3"));
+        assert_eq!(d(&after[0]["currentValueEur"].to_string()), d("30"));
+        assert_eq!(d(&after[0]["pnlEur"].to_string()), d("9"));
+    }
+    assert_eq!(history(&app, id).await, snapshots);
+}
+
+#[tokio::test]
+async fn mcp_rejects_unknown_units_with_a_lowercase_private_key() {
+    check_fund_spelling("ges-a1b2c3d4e5f6a1b2c3d4e5f6", 0).await;
+}
+
+#[tokio::test]
+async fn mcp_rejects_unknown_units_with_a_padded_private_key() {
+    check_fund_spelling(" GES-A1B2C3D4E5F6A1B2C3D4E5F6 ", 0).await;
+}
+
+#[tokio::test]
+async fn mcp_reuses_the_original_fund_when_the_private_key_differs_in_case_or_spacing() {
+    check_fund_spelling(" ges-a1b2c3d4e5f6a1b2c3d4e5f6 ", 3).await;
+}
+
+#[tokio::test]
+async fn mcp_preserves_the_exact_key_of_a_previously_entered_private_fund() {
+    let server = MockServer::start().await;
+    let (app, client, id) = converted_fund(&server).await;
+    let ticker = "ges-a1b2c3d4e5f6a1b2c3d4e5f6";
+    // Reproduce a line entered under its own spelling before key normalization.
+    picsou::db::query("UPDATE account_holding SET ticker = $1 WHERE account_id = $2")
+        .bind(ticker)
+        .bind(id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let before = history(&app, id).await;
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let (error, message) = mcp
+        .call_tool(2, "upsert_holding", unit_edit(id, ticker))
+        .await;
+    assert!(!error, "{message}");
+    let lines = client
+        .get(&format!("/api/accounts/{id}/holdings"))
+        .send()
+        .await
+        .json();
+    assert_eq!(lines.as_array().unwrap().len(), 1);
+    assert_eq!(lines[0]["ticker"], ticker);
+    assert_eq!(d(&lines[0]["currentValueEur"].to_string()), d("30"));
+    assert_eq!(d(&lines[0]["pnlEur"].to_string()), d("27"));
+    assert_eq!(history(&app, id).await, before);
 }
 
 async fn check_manual_fund_edit(request: Value, cost: &str, gain: &str) {
