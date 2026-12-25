@@ -5,7 +5,7 @@ FROM ${SIDECAR_BASE}
 
 RUN groupadd -r sg && useradd -r -g sg -m -d /home/sg sg
 
-COPY --chown=sg:sg main.py bank.py client.py snapshot.py accounts_parser.py virtual_pad.py ./
+COPY main.py bank.py client.py snapshot.py accounts_parser.py virtual_pad.py ./
 
 USER sg
 EXPOSE 8001
