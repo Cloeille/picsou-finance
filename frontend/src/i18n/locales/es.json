@@ -1390,7 +1390,8 @@
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
       "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
-      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
+      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!",
+      "linxea": "Contratos de seguro de vida y PER en Linxea"
     },
     "manualSource": "Entrada manual",
     "otherWays": "Otras formas de añadir",
@@ -2697,7 +2698,40 @@
       "incomplete": "Introduce todas las cifras antes de validar."
     },
     "fileMissing": "Elige primero un archivo.",
-    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco."
+    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco.",
+    "linxea": {
+      "title": "Linxea",
+      "login": "Identificador (correo electrónico o n.º de cliente)",
+      "password": "Contraseña",
+      "otpCode": "Código recibido por correo electrónico",
+      "otpPrompt": "Introduce el código que Linxea te acaba de enviar por correo electrónico. Picsou pide a Linxea recordar este dispositivo durante 30 días.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar el código",
+      "validating": "Validando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Contratos sincronizados.",
+      "clearSession": "Desconectar",
+      "noSession": "Ninguna sesión activa",
+      "sessionActive": "Sesión activa",
+      "remember": "Recordar mis credenciales (cifradas)",
+      "credentialsRemembered": "Credenciales recordadas (cifradas): Picsou vuelve a iniciar sesión solo cuando la sesión caduca, sin código mientras Linxea recuerde el dispositivo (30 días). Desconecta para olvidarlas.",
+      "scope": "Sincroniza tus contratos de seguro de vida y PER en Linxea (Linxea Vie, Linxea Spirit PER…): fondos, valoración, historial y operaciones. Se envía un código por correo electrónico en el primer inicio de sesión y luego Linxea recuerda el dispositivo durante 30 días.",
+      "errors": {
+        "tooManyAttempts": "Linxea ha bloqueado nuevos intentos. Inténtalo más tarde.",
+        "invalidCredentials": "Linxea ha rechazado el identificador o la contraseña.",
+        "mfaTypeUnsupported": "Linxea pide un segundo factor distinto del código por correo electrónico, que Picsou no puede gestionar.",
+        "authAttemptExpired": "El intento de autenticación ha caducado. Vuelve a empezar.",
+        "sessionExpired": "La sesión de Linxea ha caducado. Vuelve a conectarte para reanudar la sincronización.",
+        "portfolioIncomplete": "Linxea ha devuelto contratos incompletos. Se han conservado tus datos existentes.",
+        "formatChanged": "El formato del sitio web de Linxea ha cambiado. Se han conservado tus datos existentes.",
+        "invalidData": "Linxea ha devuelto datos de contrato no válidos. Se han conservado tus datos existentes.",
+        "serverError": "Linxea no está disponible temporalmente. Vuelve a intentarlo.",
+        "invalidCode": "Código incorrecto. Compruébalo e introdúcelo de nuevo."
+      }
+    }
   },
   "settings": {
     "install": {
