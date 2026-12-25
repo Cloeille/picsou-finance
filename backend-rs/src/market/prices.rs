@@ -354,6 +354,9 @@ impl PriceService {
             .filter(|t| !java_is_blank(t))
             .map(|t| t.trim().to_uppercase())
             .filter(|t| t != "EUR" && t.len() <= MAX_LEARNABLE_TICKER_LENGTH)
+            // Discovery probes bypass Yahoo's ordinary ticker checks. Keep internal
+            // fund codes out of both probes when the member reclassifies a plan.
+            .filter(|t| !crate::ledger::providers::is_fund_code(t))
             .collect();
         if raw_candidates.is_empty() {
             return;

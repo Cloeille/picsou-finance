@@ -80,7 +80,8 @@ Sign in again and check the choices. Do not link a plan by name alone.
 A renamed plan can still create an account. The connector cannot infer
 transfers or closures. Fund keys use the support link's id when present,
 otherwise the fund label. Internal `GES-` identifiers stay out of market price
-and security lookup requests.
+and security lookup requests. Even if a member reclassifies the plan as crypto,
+asset discovery excludes the fund codes before contacting Yahoo or CoinGecko.
 
 ## Running and testing
 

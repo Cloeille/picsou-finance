@@ -1043,3 +1043,48 @@ async fn a_malformed_support_code_never_becomes_a_public_ticker() {
         1
     );
 }
+
+#[tokio::test]
+async fn crypto_discovery_keeps_groupama_support_ids_out_of_both_market_requests() {
+    use crate::connectors::support::edit_account;
+    use picsou::ledger::{holdings, model::AccountType};
+    use std::collections::BTreeSet;
+
+    let server = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+    let market = MockServer::start().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env(URL, server.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("COINGECKO_BASE_URL", market.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin(&app).await;
+    direct_login(&app, &client, &server, "saver", "30").await;
+    let (_, external, _) = account_rows(&app).await.remove(0);
+    edit_account(&app, &client, &external, "CRYPTO", Some("Private")).await;
+    let held = holdings::distinct_tickers(&app.state.db, Some((AccountType::Crypto, false)))
+        .await
+        .unwrap();
+    let code = "GES-A1B2C3D4E5F6A1B2C3D4E5F6";
+    assert_eq!(held, [code]);
+    // The doubles return 404 by default. A public ticker still reaches the
+    // Yahoo probe and the fallback lookup, even with the same prefix.
+    let mut tickers: BTreeSet<_> = held.into_iter().collect();
+    tickers.insert("GES-ETF".to_owned());
+    app.state
+        .market
+        .prices()
+        .refresh_crypto_prices(&tickers)
+        .await;
+    for service in [&yahoo, &market] {
+        let requests = service.received_requests().await.unwrap();
+        let urls: Vec<_> = requests
+            .iter()
+            .map(|request| request.url.as_str().to_ascii_uppercase())
+            .collect();
+        assert!(urls.iter().any(|url| url.contains("GES-ETF")), "{urls:?}");
+        assert!(urls.iter().all(|url| !url.contains(code)), "{urls:?}");
+    }
+}
