@@ -12,10 +12,10 @@ use rust_decimal::Decimal;
 use super::CONTRACT_VERSION;
 use super::model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
-    SnapshotTransaction,
+    SnapshotTransaction, SnapshotWeight,
 };
 use crate::error::{AppError, FieldErrors};
-use crate::ledger::model::{AccountType, normalize_isin};
+use crate::ledger::model::{AccountType, WealthTier, normalize_isin};
 use crate::ledger::providers::UNLISTED_LINE_PREFIX;
 use crate::ledger::sidecar::SidecarErrorCode;
 use crate::sync::simplefin::currency;
@@ -78,6 +78,33 @@ pub const ACCOUNT_TYPES: [AccountType; 17] = [
     AccountType::Cel,
     AccountType::Other,
 ];
+
+/// The sectors the analysis files a line under: the eleven of the market data it reads, and
+/// the one the app offers for what sits outside the listed world (`HoldingClassificationModal`).
+pub const SECTOR_KEYS: [&str; 12] = [
+    "technology",
+    "communication_services",
+    "consumer_cyclical",
+    "consumer_defensive",
+    "healthcare",
+    "industrials",
+    "utilities",
+    "basic_materials",
+    "energy",
+    "financial_services",
+    "real_estate",
+    "private_equity",
+];
+/// What a breakdown leaves unnamed, a share the analysis reads as classified.
+const OTHER_KEY: &str = "other";
+pub const MAX_SECTOR_SHARES: usize = 20;
+pub const MAX_COUNTRY_SHARES: usize = 60;
+/// `security_composition_slice.percent` is a NUMERIC(6, 3).
+const MAX_WEIGHT_SCALE: u32 = 3;
+/// What the weights of a breakdown may add up to: 100, and the rounding a source leaves.
+const MAX_WEIGHTS: Decimal = Decimal::from_parts(101, 0, 0, false, 0);
+/// ISO 3166-1 alpha-2, as `security_profile.country_key` keeps it.
+static COUNTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Z]{2}$").expect("regex"));
 
 /// An id is part of a stored key and of the answers: a short, plain token.
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9._-]{1,64}$").expect("regex"));
@@ -511,6 +538,7 @@ fn check_holdings(
                 ),
             );
         }
+        check_classification(found, &path, holding);
         if !ids.insert(holding.id.as_str()) {
             found.add(format!("{path}.id"), "must be unique in the account");
         }
@@ -636,6 +664,110 @@ fn check_operations(
         if operation.amount.0.is_zero() {
             found.add(format!("{path}.amount"), "must not be zero");
         }
+    }
+}
+
+/// Where a position says it belongs: its tier, and each axis as one key or as a breakdown.
+fn check_classification(found: &mut Found, path: &str, holding: &SnapshotHolding) {
+    if holding
+        .wealth_tier
+        .as_deref()
+        .is_some_and(|tier| tier.parse::<WealthTier>().is_err())
+    {
+        found.add(
+            format!("{path}.wealthTier"),
+            "must be one of SAFETY_NET, REAL_ESTATE, EQUITY, CRYPTO, ALTERNATIVE",
+        );
+    }
+    let sector = |key: &str| SECTOR_KEYS.contains(&key);
+    let country = |key: &str| COUNTRY.is_match(key);
+    if holding.sector.as_deref().is_some_and(|key| !sector(key)) {
+        found.add(
+            format!("{path}.sector"),
+            format!("must be one of {}", SECTOR_KEYS.join(", ")),
+        );
+    }
+    if holding.country.as_deref().is_some_and(|key| !country(key)) {
+        found.add(
+            format!("{path}.country"),
+            "must be an ISO 3166-1 code in two capitals",
+        );
+    }
+    // An axis is stated once: nothing settles which is right when a key and a breakdown differ.
+    if holding.sector.is_some() && holding.sectors.is_some() {
+        found.add(
+            format!("{path}.sector"),
+            "must be left out when sectors is given: an axis is stated once",
+        );
+    }
+    if holding.country.is_some() && holding.countries.is_some() {
+        found.add(
+            format!("{path}.country"),
+            "must be left out when countries is given: an axis is stated once",
+        );
+    }
+    if let Some(shares) = &holding.sectors {
+        check_breakdown(
+            found,
+            &format!("{path}.sectors"),
+            shares,
+            MAX_SECTOR_SHARES,
+            sector,
+        );
+    }
+    if let Some(shares) = &holding.countries {
+        check_breakdown(
+            found,
+            &format!("{path}.countries"),
+            shares,
+            MAX_COUNTRY_SHARES,
+            country,
+        );
+    }
+}
+
+fn check_breakdown(
+    found: &mut Found,
+    path: &str,
+    shares: &[SnapshotWeight],
+    max: usize,
+    known: impl Fn(&str) -> bool,
+) {
+    if shares.is_empty() || shares.len() > max {
+        found.add(
+            path.to_owned(),
+            format!("must hold 1 to {max} shares: leave it out to say nothing"),
+        );
+    }
+    let mut keys = HashSet::new();
+    let mut total = Decimal::ZERO;
+    for (index, share) in shares.iter().enumerate() {
+        if share.key != OTHER_KEY && !known(&share.key) {
+            found.add(
+                format!("{path}[{index}].key"),
+                "is not a key this axis reads",
+            );
+        } else if !keys.insert(share.key.as_str()) {
+            found.add(
+                format!("{path}[{index}].key"),
+                "must appear once in the list",
+            );
+        }
+        let weight = share.weight.0;
+        if weight <= Decimal::ZERO
+            || weight > Decimal::ONE_HUNDRED
+            || weight.normalize().scale() > MAX_WEIGHT_SCALE
+        {
+            found.add(
+                format!("{path}[{index}].weight"),
+                "must be a share in percent, above 0 and at most 100, with at most 3 decimals",
+            );
+        } else {
+            total += weight;
+        }
+    }
+    if total > MAX_WEIGHTS {
+        found.add(path.to_owned(), "must add up to 101 at most");
     }
 }
 

@@ -82,6 +82,8 @@ own `currency`. A field the table does not list is refused.
 | holding `quantity`, `value` | required | `value` is the source's own valuation of the position |
 | holding `pnl` or `averageBuyIn` | optional | what the position cost, stated once: its gain (at most its `value`), or its average price per unit. Giving both is refused |
 | holding `unitPrice`, `quoteCurrency`, `priceDate` | optional | the price the source shows, its currency, its date (1900 to 2100) |
+| holding `wealthTier` | optional | where the line sits in the wealth pyramid: `SAFETY_NET`, `REAL_ESTATE`, `EQUITY`, `CRYPTO` or `ALTERNATIVE` (revision 4) |
+| holding `sector`, `sectors[]`, `country`, `countries[]` | optional | where the line belongs, see [Sector and country](#sector-and-country-revision-4) (revision 4) |
 
 `holdings` absent and `holdings: []` are two things. The list is required on the types that hold
 positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
@@ -89,6 +91,46 @@ positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`
 nothing any more and empties it. Absent says the snapshot carries no positions for the account:
 it is then written with its balance alone, and refused if positions are stored for it, since a
 new balance beside old positions would show a wrong total.
+
+### Sector and country (revision 4)
+
+A source that knows where a position belongs says it, in the codes the analysis already reads.
+Each axis is stated once: as one key, or as a breakdown for a fund.
+
+| Field | Notes |
+|---|---|
+| `sector` | `technology`, `communication_services`, `consumer_cyclical`, `consumer_defensive`, `healthcare`, `industrials`, `utilities`, `basic_materials`, `energy`, `financial_services`, `real_estate`, or `private_equity` for what sits outside the listed world |
+| `country` | an ISO 3166-1 code in two capitals (`FR`; only the form is checked: the United Kingdom is `GB`), or `XU` for what sits outside the listed world |
+| `sectors[]` | at most 20 of `{ "key": …, "weight": … }`: a key of `sector`, or `other`; each once |
+| `countries[]` | at most 60 of `{ "key": …, "weight": … }`: a key of `country`, or `other`; each once |
+
+A `weight` is a share in percent, above 0, at most 100, with at most 3 decimals. The weights of
+a list add up to 101 at most (rounding). What they leave below 100 is read as the analysis reads
+any fund: the named shares as they are, the rest as "other" above half, unplaced below.
+
+```json
+{ "id": "fund-12", "name": "Harbor Growth Fund II", "quantity": "10", "value": "5000.00",
+  "wealthTier": "EQUITY",
+  "sectors": [ { "key": "technology", "weight": "60" }, { "key": "healthcare", "weight": "40" } ],
+  "country": "FR" }
+```
+
+Who wins, for each line:
+
+1. the member's own classification, typed in the analysis: always, field by field;
+2. on a position no market quotes (no `isin`, no `ticker`): what the source says. An axis left
+   out is left as it is stored;
+3. on a listed position: Picsou's own sources. What a source says of its sector and country is
+   accepted and not written, and the answer counts it (`skippedListed`): that profile is one row
+   for the instrument, read by every member who holds it, and a source writes nothing another
+   member would see.
+
+`wealthTier` is the line's own and is written for every position, listed or not; left out, the
+line keeps the one it has, and the member's tier still wins. The sector and country breakdown counts the lines of the equity tier, on the
+account types of that tier.
+
+A write says what it did with the lines that came with a sector or a country, when there are
+some: `classified: { "stored": 2, "skippedListed": 1 }`.
 
 ### Operations
 
@@ -334,6 +376,8 @@ The mention is lifted by a release's changelog. From that release on the rules o
   a snapshot may write.
 - `backend-rs/src/connectors/snapshot/operations.rs`: the write of an account's operations.
 - `backend-rs/src/connectors/snapshot/history.rs`: the write of an account's past days.
+- `backend-rs/src/connectors/snapshot/classification.rs`: the sector and country of the lines
+  no market quotes, into `security_profile` and its slices.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 
@@ -436,6 +480,12 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
 - `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
 - `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, past
   days, and a code that is no currency.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_lines.rs`):
+- `a_line_no_market_quotes_takes_what_its_source_says_and_a_listed_one_does_not`: the sector, the
+  breakdown by country and the tier under the line's own code, nothing for the listed line, the
+  member's own classification first, and nothing erased by what is left out.
+- `what_a_line_says_outside_the_contract_names_its_field`.
 
 ## Links
 
