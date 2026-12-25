@@ -35,6 +35,15 @@ fn portfolio() -> Value {
     }])
 }
 
+fn two_plans() -> Value {
+    let mut plans = portfolio();
+    let mut second = plans[0].clone();
+    second["externalId"] = json!("p2");
+    second["name"] = json!("Another PEE");
+    plans.as_array_mut().unwrap().push(second);
+    plans
+}
+
 async fn initiate(client: &Client) -> Value {
     client
         .post(INIT)
@@ -771,12 +780,7 @@ async fn a_stale_choice_rolls_back_all_links_and_offers_a_new_login() {
     let server = MockServer::start().await;
     let app = app_with_sidecar(URL, &server).await;
     let (client, owner) = admin(&app).await;
-    let mut plans = portfolio();
-    let mut second = plans[0].clone();
-    second["externalId"] = json!("p2");
-    second["name"] = json!("Another PEE");
-    plans.as_array_mut().unwrap().push(second);
-    answer(&server, "/positions", plans).await;
+    answer(&server, "/positions", two_plans()).await;
     sync_stored(&app, &client, BANK, owner, BASE).await;
     let before = account_rows(&app).await;
     assert_eq!(before.len(), 2);

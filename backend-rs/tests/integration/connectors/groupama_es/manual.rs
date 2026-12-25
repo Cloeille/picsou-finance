@@ -97,3 +97,44 @@ async fn a_second_category_change_leaves_the_former_plan_under_manual_control() 
         0
     );
 }
+
+#[tokio::test]
+async fn a_manual_plan_cannot_keep_a_session_or_sms_alive_after_the_last_synced_plan_is_deleted() {
+    let server = MockServer::start().await;
+    let app = app_with_sidecar(URL, &server).await;
+    let (client, owner) = admin(&app).await;
+    answer(
+        &server,
+        "/initiate",
+        json!({"mfaRequired":false,"sessionState":"browser"}),
+    )
+    .await;
+    answer(&server, "/positions", two_plans()).await;
+    assert_eq!(initiate(&client).await["mfaRequired"], false);
+    settle(&app).await;
+    let rows = account_rows(&app).await;
+    assert_eq!(rows.len(), 2);
+    let manual = rows[0].0;
+    for kind in ["PEER_LOAN", "BROKERAGE"] {
+        edit_account(&app, &client, &rows[0].1, kind, Some("Private")).await;
+    }
+    let before = history(&app, manual).await;
+    server.reset().await;
+    challenge(&server, "challenge").await;
+    answer(&server, "/cancel", json!({})).await;
+    assert_eq!(initiate(&client).await["processId"], "challenge");
+    delete_with_impact(&client, rows[1].0, true).await;
+    assert!(session_of(&app, BANK, owner).await.is_none());
+    assert_eq!(
+        complete(&client, "012345").await["code"],
+        "AUTH_ATTEMPT_EXPIRED"
+    );
+    let remaining = accounts::find_by_id(&app.state.db, manual)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(remaining.is_manual);
+    assert_eq!(remaining.account_type, AccountType::Brokerage);
+    assert_eq!(history(&app, manual).await, before);
+    assert_eq!(history(&app, rows[1].0).await, [d("30")]);
+}

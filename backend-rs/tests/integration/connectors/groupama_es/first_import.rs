@@ -8,14 +8,7 @@ use std::sync::{
 use tokio::sync::Notify;
 
 fn plans(two: bool) -> Value {
-    let mut plans = portfolio();
-    if two {
-        let mut second = plans[0].clone();
-        second["name"] = json!("Second PEE");
-        second["externalId"] = json!("p2");
-        plans.as_array_mut().unwrap().push(second);
-    }
-    plans
+    if two { two_plans() } else { portfolio() }
 }
 
 #[derive(Default)]

@@ -255,7 +255,7 @@ pub(crate) async fn plan_removal(
     .await?;
     let remaining = accounts
         .into_iter()
-        .filter(|a| a.id != account_id)
+        .filter(|a| a.id != account_id && !a.is_kept_by_hand())
         .filter_map(|a| {
             let owner = groupama_login(a.external_account_id.as_deref()?)?;
             Some(Plan {
