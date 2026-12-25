@@ -225,13 +225,14 @@ pub trait ConnectionRemoval: Send + Sync {
         RemovalLock::none()
     }
 
-    /// Whether this account still belongs to the stored login. A connector that replaces
-    /// its login can retain accounts from an older one. Check again under the lock on delete.
-    async fn owns_session(
+    /// A connector with pending account links can only decide which plans
+    /// share a login from its own session. Check again under the lock on delete.
+    async fn would_remove_session(
         &self,
         _conn: &mut DbHandle<'_>,
         _connection: &ConnectionRef,
         _member_id: i64,
+        _account_id: i64,
     ) -> AppResult<bool> {
         Ok(true)
     }

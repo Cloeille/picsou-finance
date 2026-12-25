@@ -38,6 +38,9 @@ imported accounts remain visible. Deleting the current login's last account
 disconnects it, even when accounts from earlier logins remain. Deleting a
 login's last account cancels only that login's pending SMS. A challenge for
 another customer number can still finish, even if its code is already being checked.
+Before the first statement arrives, the preview and deletion count the older
+plans you confirmed for this login. Another customer's plan cannot keep a
+connection active.
 
 ## Valuation and identity
 

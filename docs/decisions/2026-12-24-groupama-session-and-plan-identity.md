@@ -50,10 +50,13 @@ removal. The shared savings writer can preserve an existing row and honour a
 prior deletion once it has the right external id. The same owner check in
 deletion preview and removal prevents an older account from keeping or
 removing a different login's session. A pending sign-in can target a different
-customer from the stored session. When the transaction commits, record the
-removed customer's reference or the confirmed legacy plan id under the same
-write lock. This lets a delayed reply detect a matching deletion, even while
-its browser is outside the pending store. Release matching browsers asynchronously.
+customer from the stored session. Until the first statement commits, a login
+owns plans carrying its customer reference and the older rows it confirmed.
+The stored session, each SMS challenge and each in-flight sign-in count
+their own remaining plans. The same removal can end one login and leave
+another running. Under the write lock, notify those sign-ins only after the
+deletion commits. A delayed reply checks the changes that occurred during
+its request. Release matching browsers asynchronously.
 An explicit disconnect still invalidates every attempt by the member.
 
 ## Trade-offs accepted

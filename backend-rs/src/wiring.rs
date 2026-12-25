@@ -607,11 +607,12 @@ impl ConnectionRemoval for SyncConnectionRemoval {
         }
     }
 
-    async fn owns_session(
+    async fn would_remove_session(
         &self,
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        account_id: i64,
     ) -> AppResult<bool> {
         if connection.kind != ConnectionKind::GroupamaEs {
             return Ok(true);
@@ -620,8 +621,15 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             .0
             .get()
             .ok_or_else(|| AppError::internal("AppState unavailable during connection lookup"))?;
-        connectors::groupama_es::owns_session(&state, conn, member_id, &connection.discriminator)
-            .await
+        let (_, disconnects) = connectors::groupama_es::plan_removal(
+            &state,
+            conn,
+            member_id,
+            &connection.discriminator,
+            account_id,
+        )
+        .await?;
+        Ok(disconnects)
     }
 
     async fn lock_connection(
@@ -728,18 +736,23 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::GroupamaEs => {
                 debug_assert!(lock.covers(K::GroupamaEs));
                 // The global sidecar removal marker is reserved for explicit disconnects.
-                // Here the Groupama write lock and per-login marker guard delayed replies.
-                let owner = connection.discriminator.clone();
-                let removed = self.owns_session(conn, connection, member_id).await?
+                // The Groupama lock protects both the session and pending sign-ins.
+                let (removal, disconnects) = connectors::groupama_es::plan_removal(
+                    &state,
+                    conn,
+                    member_id,
+                    &connection.discriminator,
+                    account_id,
+                )
+                .await?;
+                let removed = disconnects
                     && session::delete_of_member(&mut *conn, SidecarBank::GroupamaEs, member_id)
                         .await?;
                 let release = state.clone();
                 return Ok(RemovedConnection {
                     removed,
                     after_commit: Some(Box::new(move || {
-                        connectors::groupama_es::plan_removed(
-                            &release, member_id, owner, account_id,
-                        );
+                        connectors::groupama_es::plan_removed(&release, member_id, removal);
                     })),
                 });
             }

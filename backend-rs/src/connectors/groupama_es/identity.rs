@@ -1,8 +1,7 @@
 //! The portal identifies a plan by label only. Scope that label to the signed-in customer
 //! without retaining the customer number. Older imports require an explicit owner decision.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -213,60 +212,121 @@ impl BrowserSession {
     }
 }
 
-/// An SMS or a sign-in still in flight can refer to a different customer from
-/// the stored session. A full disconnect revokes all of them. A plan deletion
-/// only invalidates requests for the corresponding owner or confirmed legacy id.
-#[derive(Default)]
-pub(crate) struct PlanRemovals(Mutex<HashMap<i64, RemovedPlans>>);
-
-#[derive(Default)]
-struct RemovedPlans {
-    version: u64,
-    owners: HashMap<String, u64>,
-    legacy: HashMap<i64, u64>,
+/// A legacy row has no customer reference until the first import commits.
+/// Its id identifies the member's explicit choice in a given sign-in.
+struct Plan {
+    owner: String,
+    id: i64,
 }
 
-impl PlanRemovals {
-    fn by_member(&self) -> MutexGuard<'_, HashMap<i64, RemovedPlans>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn version(&self, member_id: i64) -> u64 {
-        self.by_member().get(&member_id).map_or(0, |p| p.version)
-    }
-
-    pub(super) fn removed_since(&self, member_id: i64, version: u64, binding: &Binding) -> bool {
-        self.by_member().get(&member_id).is_some_and(|p| {
-            p.owners.get(&binding.owner).is_some_and(|v| *v > version)
-                || binding
-                    .claims
-                    .iter()
-                    .any(|c| p.legacy.get(&c.id).is_some_and(|v| *v > version))
-        })
-    }
-
-    pub(super) fn record(&self, member_id: i64, owner: String, account_id: i64) {
-        let mut members = self.by_member();
-        let plans = members.entry(member_id).or_default();
-        plans.version += 1;
-        if owner.is_empty() {
-            plans.legacy.insert(account_id, plans.version);
-        } else {
-            plans.owners.insert(owner, plans.version);
-        }
+impl Binding {
+    fn owns(&self, plan: &Plan) -> bool {
+        self.owner == plan.owner
+            || (plan.owner.is_empty() && self.claims.iter().any(|claim| claim.id == plan.id))
     }
 }
 
-/// A member can keep the history of several logins, but only one has a live session.
-pub(crate) async fn owns_session(
+/// Each stored, parked or in-flight login can have a different set of claims.
+/// Keep the other live plans as they were when this deletion committed.
+pub(crate) struct PlanRemoval {
+    removed: Plan,
+    remaining: Vec<Plan>,
+}
+
+impl PlanRemoval {
+    pub(super) fn ends(&self, binding: &Binding) -> bool {
+        binding.owns(&self.removed) && !self.remaining.iter().any(|plan| binding.owns(plan))
+    }
+}
+
+/// Preview and deletion use the same test. On deletion the caller holds the session lock.
+pub(crate) async fn plan_removal(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     member_id: i64,
     owner: &str,
-) -> AppResult<bool> {
+    account_id: i64,
+) -> AppResult<(PlanRemoval, bool)> {
+    let accounts = crate::ledger::accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        GROUPAMA_ES_ID_PREFIX,
+    )
+    .await?;
+    let remaining = accounts
+        .into_iter()
+        .filter(|a| a.id != account_id)
+        .filter_map(|a| {
+            let owner = groupama_login(a.external_account_id.as_deref()?)?;
+            Some(Plan {
+                owner: owner.to_owned(),
+                id: a.id,
+            })
+        })
+        .collect();
+    let removal = PlanRemoval {
+        removed: Plan {
+            owner: owner.to_owned(),
+            id: account_id,
+        },
+        remaining,
+    };
     let Some(stored) = session::find(conn, BANK, member_id).await? else {
-        return Ok(false);
+        return Ok((removal, false));
     };
     let raw = state.crypto.decrypt(&stored.session_state)?;
-    Ok(BrowserSession::read(&raw)?.binding.owner == owner)
+    let disconnects = removal.ends(&BrowserSession::read(&raw)?.binding);
+    Ok((removal, disconnects))
+}
+
+/// An attempt can be awaiting the legacy lookup or a remote browser response when
+/// a plan disappears. Retain committed changes only as long as that request runs.
+/// A parked SMS has its own binding and can be checked directly after commit.
+#[derive(Default)]
+pub(crate) struct PlanRemovals(Mutex<Vec<Weak<RemovalWatch>>>);
+
+pub(super) struct RemovalWatch {
+    member_id: i64,
+    changes: Mutex<Vec<Arc<PlanRemoval>>>,
+}
+
+impl RemovalWatch {
+    pub(super) fn ended(&self, binding: &Binding) -> bool {
+        self.changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|change| change.ends(binding))
+    }
+}
+
+impl PlanRemovals {
+    pub(super) fn watch(&self, member_id: i64) -> Arc<RemovalWatch> {
+        let watch = Arc::new(RemovalWatch {
+            member_id,
+            changes: Mutex::default(),
+        });
+        let mut active = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        active.retain(|entry| entry.strong_count() > 0);
+        active.push(Arc::downgrade(&watch));
+        watch
+    }
+
+    pub(super) fn record(&self, member_id: i64, removal: PlanRemoval) {
+        let change = Arc::new(removal);
+        let mut active = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        active.retain(|entry| {
+            let Some(watch) = entry.upgrade() else {
+                return false;
+            };
+            if watch.member_id == member_id {
+                watch
+                    .changes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Arc::clone(&change));
+            }
+            true
+        });
+    }
 }

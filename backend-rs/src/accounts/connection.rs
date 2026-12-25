@@ -176,14 +176,19 @@ pub(super) fn provider_names_the_bank(account: &Account) -> bool {
             .is_some_and(|id| id.starts_with("bnp_") || id.starts_with("cic_"))
 }
 
-async fn has_other_live_account(
+async fn needs_removal_check(
     conn: &mut DbHandle<'_>,
     connection: &ConnectionRef,
     deleted_id: i64,
     member_id: i64,
     links: &ScpiLinks,
 ) -> sqlx::Result<bool> {
-    Ok(accounts::find_all_by_member(conn, member_id)
+    // Older Groupama plans share an empty discriminator. Only the login's
+    // confirmed links tell us which of them are siblings until the first import.
+    if connection.kind == ConnectionKind::GroupamaEs {
+        return Ok(true);
+    }
+    Ok(!accounts::find_all_by_member(conn, member_id)
         .await?
         .iter()
         .filter(|other| other.id != deleted_id)
@@ -273,11 +278,11 @@ pub async fn deletion_impact(
     let Some(connection) = resolve(&account, &links) else {
         return Ok(axum::Json(DeletionImpact::none()));
     };
-    if has_other_live_account(&mut conn, &connection, id, auth.member_id, &links).await?
+    if !needs_removal_check(&mut conn, &connection, id, auth.member_id, &links).await?
         || !state
             .accounts
             .connections
-            .owns_session(&mut conn, &connection, auth.member_id)
+            .would_remove_session(&mut conn, &connection, auth.member_id, id)
             .await?
     {
         return Ok(axum::Json(DeletionImpact::none()));
@@ -392,7 +397,7 @@ pub async fn delete_account_with_impact(
     let mut impact = DeletionImpact::none();
     let mut after_commit: Option<Box<dyn FnOnce() + Send>> = None;
     if let Some(connection) = connection
-        && !has_other_live_account(&mut tx.as_handle(), &connection, id, member_id, &links).await?
+        && needs_removal_check(&mut tx.as_handle(), &connection, id, member_id, &links).await?
     {
         // The stored session and the pending sign-in may have different owners.
         // Let the connector check both while the write and session locks are held.

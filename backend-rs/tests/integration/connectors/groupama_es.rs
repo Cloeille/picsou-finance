@@ -1,5 +1,6 @@
 //! Synthetic Groupama browser sessions and PEE snapshots, through the real routes.
 
+mod first_import;
 mod removal;
 mod transport;
 

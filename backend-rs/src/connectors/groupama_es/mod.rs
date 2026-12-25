@@ -6,7 +6,7 @@ mod sync;
 pub(super) mod transport;
 
 use identity::{Binding, Choice, LegacyAccount, legacy_accounts};
-pub(crate) use identity::{PlanRemovals, owns_session};
+pub(crate) use identity::{PlanRemoval, PlanRemovals, plan_removal};
 use sync::GroupamaImport;
 
 use std::sync::LazyLock;
@@ -128,22 +128,22 @@ fn forget_attempts(state: &AppState, member_id: i64) -> Vec<String> {
 }
 
 /// Called after commit, still under the Groupama write lock. Invalidate only the
-/// removed login. A response on its way back will check the same revision.
-pub(crate) fn plan_removed(state: &AppState, member_id: i64, owner: String, account_id: i64) {
+/// removed login. Check responses still in flight against the same set of plans.
+pub(crate) fn plan_removed(state: &AppState, member_id: i64, removal: PlanRemoval) {
     let attempts = &state.connectors.groupama_es_logins;
-    let plans = &state.connectors.groupama_es_removals;
-    let before = plans.version(member_id);
-    plans.record(member_id, owner, account_id);
     let mut dropped = Vec::new();
     for id in attempts.member_process_ids(member_id) {
         if let Some(p) = attempts.get(&id)
-            && Binding::resume(&p.login)
-                .is_ok_and(|binding| plans.removed_since(member_id, before, &binding))
+            && Binding::resume(&p.login).is_ok_and(|binding| removal.ends(&binding))
         {
             attempts.remove(&id);
             dropped.push(id);
         }
     }
+    state
+        .connectors
+        .groupama_es_removals
+        .record(member_id, removal);
     if !dropped.is_empty() {
         let state = state.clone();
         tokio::spawn(async move { cancel_attempts(&state, dropped).await });
@@ -180,8 +180,7 @@ async fn initiate(
     // The account lookup can wait behind a write. A disconnect during that read must
     // invalidate this request before it opens a browser or replaces a newer challenge.
     let started = attempts.generation(member_id);
-    let plans = &state.connectors.groupama_es_removals;
-    let version = plans.version(member_id);
+    let removals = state.connectors.groupama_es_removals.watch(member_id);
     let sign_in = template().sign_in(&state, member_id);
     login.login = login.login.map(|raw| raw.trim().to_owned());
     let binding = Binding::for_login(
@@ -191,7 +190,7 @@ async fn initiate(
         &login.choices,
     )
     .await?;
-    let removed = || plans.removed_since(member_id, version, &binding);
+    let removed = || removals.ended(&binding);
     // Free this member's slot first. Another member may be using the second one.
     let (generation, replaced) = {
         let _write = attempts.write_lock().await;
@@ -278,8 +277,7 @@ async fn complete(
     let member_id = auth.member_id;
     let attempts = &state.connectors.groupama_es_logins;
     let id = request.process_id.as_deref().unwrap_or_default();
-    let plans = &state.connectors.groupama_es_removals;
-    let (pending, version) = {
+    let (pending, removals) = {
         let _write = attempts.write_lock().await;
         let pending = attempts
             .get(id)
@@ -291,7 +289,10 @@ async fn complete(
             cancel_attempts(&state, vec![id.to_owned()]).await;
             return Err(expired().into());
         }
-        (pending, plans.version(member_id))
+        (
+            pending,
+            state.connectors.groupama_es_removals.watch(member_id),
+        )
     };
     let binding = Binding::resume(&pending.login)?;
     let sign_in = template().resume_sign_in(&state, member_id, id);
@@ -307,7 +308,7 @@ async fn complete(
             .await;
     let _write = attempts.write_lock().await;
     if attempts.generation(member_id) != pending.generation
-        || plans.removed_since(member_id, version, &binding)
+        || removals.ended(&binding)
         || pending.expires_at <= state.clock.now()
     {
         // An invalid code may have parked the browser again while disconnect ran.
