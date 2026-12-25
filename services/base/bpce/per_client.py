@@ -57,15 +57,18 @@ JWT_HEADER = "iw4-jwt-token"
 _ENTITY_CODE_RE = re.compile(r"[0-9]{5}\Z")
 # The insurer products this reader knows, each pinned to its exact codes (never a
 # `[A-Z]{3}` wildcard): a PER (`PERIC` at Caisse d'Epargne, `PERIB` at Banque Populaire)
-# and an assurance vie (`ESSEN`, Millevie Essentielle). The bank contract id is
+# and an assurance vie (`ESSEN` or `ESSE`, both Millevie Essentielle). The bank contract id is
 # `<entity> <PRODUCT><number>` (or compact `<PRODUCT><number>` for PERIB, observed live
 # on Banque Populaire); the insurer's own id is `<product 3><company 2><number>`
-# and starts with the same five letters. The `IB` code is Banque Populaire's (issue #524);
+# and starts with the same letters. The insurer's app cuts it by position (3, 2, the rest), so an
+# `ESSE` id, whose letters stop at four, has a digit in its company code (`ESSE1234567` is `ESS`,
+# `E1`, `234567`; issue #1202). The `IB` code is Banque Populaire's (issue #524);
 # its number part is kept digits-only like `IC`'s because no live shape says otherwise yet,
 # and an id that differs is refused with a masked log (`reason=producer-id-format`).
-_CONTRACT_ID_RE = re.compile(r"(?:[0-9]{5} {1,16}|(?:ASV)?(?=PERIB))(?P<product>PERIC|PERIB|ESSEN)(?P<number>[0-9]{1,64})\Z")
-_PRODUCER_ID_RE = re.compile(r"(?P<product>PER|ESS)(?P<company>IC|IB|EN)(?P<number>[0-9]{1,32})\Z")
-_PRODUCER_PAIRS = frozenset({("PER", "IC"), ("PER", "IB"), ("ESS", "EN")})
+_CONTRACT_ID_RE = re.compile(r"(?:[0-9]{5} {1,16}|(?:ASV)?(?=PERIB))(?P<product>PERIC|PERIB|ESSEN|ESSE)(?P<number>[0-9]{1,64})\Z")
+_PRODUCER_ID_RE = re.compile(
+    r"(?P<product>PER|ESS)(?P<company>(?<=PER)I[BC]|(?<=ESS)E[N0-9])(?P<number>[0-9]{1,32})\Z"
+)
 ROUTING_PATH = "/bapi/contract/v1/contracts"
 _ROUTING_BODY = {
     "characteristics": {
@@ -224,7 +227,7 @@ def _check_status(status: int, *, stage: str) -> None:
 def _producer_id(body: bytes, *, entity_code: str, insurer_host: str, product: str | None = None) -> str:
     """The insurer contract id from a prepareRouting answer, bound to this contract.
 
-    `product` is the five-letter product code of the bank contract id asked for; the
+    `product` is the product code (the letters) of the bank contract id asked for; the
     answer must be for the same product.
     """
     root = _json_object(body)
@@ -248,11 +251,7 @@ def _producer_id(body: bytes, *, entity_code: str, insurer_host: str, product: s
         log.warning("insurer detail refused: stage=routing reason=other-host")
         raise replay.HostNotAllowed("Refused a PER URL outside the exact HTTPS host")
     producer_id = query.get("producerContractId") or query.get("producerContratId")
-    if (
-        not isinstance(producer_id, str)
-        or (match := _PRODUCER_ID_RE.fullmatch(producer_id)) is None
-        or (match.group("product"), match.group("company")) not in _PRODUCER_PAIRS
-    ):
+    if not isinstance(producer_id, str) or _PRODUCER_ID_RE.fullmatch(producer_id) is None:
         # Masked shape only (capped, digits never, letters only with
         # `CE_LOG_PRODUCT_DETAILS=1`): what a live run needs to pin a new insurer's id format.
         log.warning(
@@ -260,7 +259,8 @@ def _producer_id(body: bytes, *, entity_code: str, insurer_host: str, product: s
             shape.mask(producer_id, cap=32, letters=shape.log_details()),
         )
         raise replay.UpstreamError("insurer routing returned an unusable contract id")
-    if product is not None and not producer_id.startswith(product):
+    # The letters must be the same up to the first digit: `ESSE` is not `ESSEN`.
+    if product is not None and producer_id.rstrip("0123456789") != product:
         log.warning("insurer detail refused: stage=routing reason=other-product")
         raise replay.UpstreamError("insurer routing answered for another product")
     query_entity = query.get("cdEtab") or query.get("cdetab")

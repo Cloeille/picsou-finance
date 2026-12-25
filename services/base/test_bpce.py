@@ -376,6 +376,7 @@ class PerContractIdParsingTest(unittest.TestCase):
             ("ASVPERIB123456", "PERIB", "123456"),
             ("00000     PERIC12345678", "PERIC", "12345678"),
             ("00000     ESSEN12345678", "ESSEN", "12345678"),
+            ("00000     ESSE123456789", "ESSE", "123456789"),
             ("00000     PERIB12345678", "PERIB", "12345678"),
         ]
         for raw, expected_product, expected_number in cases:
@@ -387,6 +388,7 @@ class PerContractIdParsingTest(unittest.TestCase):
     def test_parse_contract_id_refuses_invalid_shapes(self):
         for raw in (
             "PERIC12345678", "ESSEN12345678", "PERIB", "PERIB12AB", "00000 PERIC123/../x", 123,
+            "ESSE123456789", "00000     ESSEX12345678", "00000     ESS123456789",
             "PERIA12345678", "ASVPERIC12345678", "ASVESSEN12345678", "", "00000     PERIB",
         ):
             with self.subTest(contract_id=raw):
@@ -399,6 +401,8 @@ class PerContractIdParsingTest(unittest.TestCase):
             ("ASVPERIB123456", "PER"),
             ("00000     PERIC12345678", "PER"),
             ("00000     ESSEN12345678", "ASSURANCE_VIE"),
+            ("00000     ESSE123456789", "ASSURANCE_VIE"),
+            ("00000     ESSX123456789", "PER"),
             ("00000     PERIB12345678", "PER"),
             ("00000     OTHER12345678", "PER"),
         ]
