@@ -33,9 +33,9 @@ describe('useDeleteMember', () => {
     useProfileStore.getState().reset()
   })
 
-  it('resets activeMemberId and invalidates queries when deleting the active impersonated member', async () => {
+  it('resets activeMemberId and drops the figures when deleting the active impersonated member', async () => {
     const queryClient = new QueryClient()
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    queryClient.setQueryData(['accounts'], [{ name: 'Account of member 9' }])
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
@@ -45,7 +45,7 @@ describe('useDeleteMember', () => {
     await result.current.mutateAsync(9)
 
     expect(useProfileStore.getState().activeMemberId).toBeNull()
-    expect(invalidateSpy).toHaveBeenCalledWith()
+    expect(queryClient.getQueryData(['accounts'])).toBeUndefined()
   })
 
   it('preserves activeMemberId when deleting a different member', async () => {

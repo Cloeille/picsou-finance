@@ -1,5 +1,5 @@
 import { api } from '@/lib/api-client'
-import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
+import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HistoryGap, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
 /** The line a price chart draws: its account and ticker. */
 export type PriceLine = { accountId: number; ticker: string | null }
@@ -49,9 +49,10 @@ export const accountsApi = {
     api.get<Array<{ timestamp: string; priceEur: number; followed?: string }>>(`/prices/${ticker}/intraday`, {
       params: line ? lineParams(line) : undefined,
     }).then(r => r.data),
-  securityInsight: (ticker: string, name?: string | null) =>
+  // With `line`, the instrument the line's price follows stands in when its own insight is empty.
+  securityInsight: (ticker: string, name?: string | null, line?: PriceLine | null) =>
     api.get<SecurityInsight>(`/securities/${encodeURIComponent(ticker)}/insight`, {
-      params: name ? { name } : undefined,
+      params: name || line ? { ...(name ? { name } : {}), ...lineParams(line) } : undefined,
     }).then(r => r.data),
   addSnapshot: (id: number, balance: number, date: string) =>
     api.post<BalanceSnapshot>(`/accounts/${id}/history`, { balance, date }).then(r => r.data),
@@ -94,6 +95,9 @@ export const accountsApi = {
   },
   importExecute: (id: number, data: TransactionImportRequest) =>
     api.post<TransactionImportResultResponse>(`/accounts/${id}/transactions/import`, data).then(r => r.data),
+  /** The lines whose missing prices keep the account's past days undrawn (#1513). */
+  historyGaps: (id: number) =>
+    api.get<HistoryGap[]>(`/accounts/${id}/history-gaps`).then(r => r.data),
   realizedPnl: (id: number) =>
     api.get<RealizedPnlResponse>(`/accounts/${id}/realized-pnl`).then(r => r.data),
   crowdfundingLoans: (id: number) =>

@@ -1094,6 +1094,7 @@ handlers.set(key('GET', '/accounts/2/realized-pnl'), () => ({
     { ticker: 'TSLA', name: 'Tesla Inc.', date: '2024-09-02', quantity: 3, avgCost: 250.5, proceeds: 660, realized: -91.5 },
   ],
 }))
+handlers.set(key('GET', '/accounts/:id/history-gaps'), () => [])
 handlers.set(key('GET', '/accounts/:id/realized-pnl'), () => ({
   currency: 'EUR', realizedTotal: 0, byTicker: [], lots: [],
 }))
@@ -2074,6 +2075,25 @@ handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
   return null
 })
+let demoSgStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoSg = () => {
+  const now = new Date().toISOString()
+  demoSgStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoSgStatus
+}
+handlers.set(key('GET', '/sg/status'), () => demoSgStatus)
+handlers.set(key('POST', '/sg/auth/initiate'), () => {
+  activateDemoSg()
+  return { processId: null, mfaRequired: false, mfaType: null }
+})
+handlers.set(key('POST', '/sg/auth/complete'), activateDemoSg)
+handlers.set(key('POST', '/sg/sync'), () => (demoSgStatus.isActive ? activateDemoSg() : demoSgStatus))
+handlers.set(key('DELETE', '/sg/session'), () => {
+  demoSgStatus = demoIdleSidecar
+  return null
+})
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({
@@ -2092,7 +2112,7 @@ const demoIdleSyncProgress = {
   errorCode: null,
   discovered: [],
 }
-handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, remembered: false, lastSyncedAt: null }))
+handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, lastSyncedAt: null }))
 handlers.set(key('GET', '/revolut/sync/progress'), () => demoIdleSyncProgress)
 handlers.set(key('POST', '/revolut/webview/start'), () => ({
   processId: 'demo',
@@ -2100,7 +2120,7 @@ handlers.set(key('POST', '/revolut/webview/start'), () => ({
 }))
 handlers.set(key('GET', '/revolut/webview/status/:processId'), () => ({
   status: 'SYNCING',
-  session: { connected: true, remembered: false, lastSyncedAt: null },
+  session: { connected: true, lastSyncedAt: null },
 }))
 handlers.set(key('POST', '/revolut/webview/cancel/:processId'), () => ({
   cancelled: true,
@@ -2114,17 +2134,18 @@ const demoTrStatus = {
   lastSyncCompletedAt: null,
   lastSyncError: null,
   maskedPhone: '+33 * ** ** ** 78',
+  connectedAt: null,
 }
 handlers.set(key('GET', '/tr/status'), () => demoTrStatus)
 
 // Trade Republic - initiate auth
 handlers.set(key('POST', '/tr/auth/initiate'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - reconnect with the stored phone (PIN or password only)
 handlers.set(key('POST', '/tr/auth/reconnect'), () => ({
-  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120,
+  processId: 'demo-tr-process', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-01-01T08:00:00Z',
 }))
 
 // Trade Republic - complete auth
@@ -2252,7 +2273,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
       ? JSON.parse(config.data || '{}')
       : ((config.data as { provider?: string } | undefined) ?? {})
   const modelsByProvider: Record<string, string[]> = {
-    anthropic: ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
+    anthropic: ['claude-haiku-5-5', 'claude-sonnet-4-5', 'claude-opus-4-5'],
     openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
     gemini: ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-pro'],
     mistral: ['mistral-small-latest', 'mistral-medium-latest', 'ministral-8b-latest'],
@@ -2261,7 +2282,7 @@ handlers.set(key('POST', '/admin/settings/ai/models'), (config) => {
   }
   return {
     ok: true,
-    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-4-5', 'mistral-small-latest'],
+    models: modelsByProvider[body.provider ?? ''] ?? ['gpt-4o-mini', 'claude-haiku-5-5', 'mistral-small-latest'],
   }
 })
 
@@ -2290,7 +2311,7 @@ const demoAiCalls = Array.from({ length: 64 }, (_, i) => {
     merchantLabel: merchant,
     batchId: `batch-${String(Math.floor(i / 16) + 1).padStart(3, '0')}`,
     provider: 'anthropic',
-    model: 'claude-haiku-4-5',
+    model: 'claude-haiku-5-5',
     prompt: `Categorize this bank transaction.\nMerchant: ${merchant}\nAmount: -${amount}\nCategories: groceries, health, fuel, entertainment, shopping, housing, transport`,
     response: failed ? null : JSON.stringify({ slug: slug ?? 'unknown', confidence: confidence ?? 0.2 }),
     promptTokens: 182 + (i % 5) * 3,

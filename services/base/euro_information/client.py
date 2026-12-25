@@ -14,11 +14,13 @@ never logged; neither are cookies or field values.
 """
 
 import asyncio
+import html
 import json
 import logging
 import re
 import time
 import uuid
+from bisect import bisect_right
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterator
@@ -29,7 +31,7 @@ from fastapi import APIRouter, HTTPException
 from picsou_sidecar import PendingStore, safe, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .forms import Form, field_names, find_form, html_text, parse_forms
+from .forms import Form, elements, field_names, find_form, html_text, parse_forms
 
 log = logging.getLogger("euro-information")
 
@@ -65,13 +67,29 @@ _BAD_CREDENTIALS_MARKERS = (
     "devez renseigner votre identifiant",
 )
 _LOCKED_MARKERS = ("bloqué", "pas autorisé à accéder à ce service")
-_ERROR_BLOCK_RE = re.compile(r'<div\b[^>]*class="[^"]*\bblocmsg\s+(?:err|alerte)\b[^"]*"[^>]*>(?P<text>.*?)</div>', re.DOTALL)
-_OTP_ERROR_RE = re.compile(r'<div\b[^>]*class="[^"]*\bbloctxt\s+err\b[^"]*"[^>]*>(?P<text>.*?)</div>', re.DOTALL)
+# Outside an error banner a page can say "bloqué" of anything (a card, a help
+# panel): only the access itself being locked counts there.
+_ACCESS_LOCKED_MARKERS = (
+    "accès est bloqué",
+    "accès a été bloqué",
+    "accès bloqué",
+    "pas autorisé à accéder à ce service",
+)
+# Two links of a menu the login page shows ("Demande d'accès", "Bloqué ?") read
+# as this one at every login: its pieces count only when new.
+_BARE_LOCK_MARKER = "accès bloqué"
+# Below another banner, "bloqué" counts only when the banner speaks of signing in:
+# "Votre carte est bloquée" there says nothing of the password.
+_LOGIN_WORDS = ("accès", "compte", "identifiant", "mot de passe", "code", "connexion", "espace")
+# The attributes of the <div> that holds an error message.
+# The closing quote is not looked for: from each match in an unclosed value, the
+# search for it would run to the end of the page.
+_ERROR_BLOCK_RE = re.compile(r'class="[^"]*\bblocmsg\s+(?:err|alerte)\b')
+_OTP_ERROR_RE = re.compile(r'class="[^"]*\bbloctxt\s+err\b')
 _TRANSACTION_ID_RE = re.compile(r"transactionId\s*:\s*'(?P<id>[^']+)'")
 _STATE_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_GetTransactionState[^'"\s]*)['"]""")
 _CANCEL_URL_RE = re.compile(r"""['"](?P<url>[^'"\s]*SOSD_OTP_CancelTransaction[^'"\s]*)['"]""")
 _TRANSACTION_STATE_RE = re.compile(r"<transactionState>\s*(?P<state>\w+)\s*</transactionState>", re.IGNORECASE)
-_LINK_RE = re.compile(r"<a\b(?P<attrs>[^>]*)>(?P<text>.*?)</a>", re.DOTALL | re.IGNORECASE)
 _HREF_RE = re.compile(r'href="(?P<href>[^"]+)"')
 
 
@@ -285,10 +303,10 @@ async def follow(site: Site, client: httpx.AsyncClient, response: httpx.Response
 
 def link_with(page: str, *phrases: str) -> str | None:
     """The href of the first link whose text holds one of `phrases`."""
-    for match in _LINK_RE.finditer(page):
-        text = html_text(match.group("text")).lower()
+    for attrs, content in elements(page, "a"):
+        text = html_text(content).lower()
         if any(phrase in text for phrase in phrases):
-            href = _HREF_RE.search(match.group("attrs"))
+            href = _HREF_RE.search(attrs)
             if href and not href.group("href").startswith(("#", "javascript:")):
                 return href.group("href").replace("&amp;", "&")
     return None
@@ -324,6 +342,11 @@ def require_logged_in(site: Site, stage: str, response: httpx.Response) -> None:
 
 async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: str) -> str:
     """A page of the customer space, or why the session cannot read it."""
+    return (await fetch_response(site, client, path, label)).text
+
+
+async def fetch_response(site: Site, client: httpx.AsyncClient, path: str, label: str) -> httpx.Response:
+    """`fetch_page`, with the address the site's redirects ended on."""
     response = await client.get(path)
     if response.is_redirect:
         target = urljoin(str(response.url), response.headers.get("location", ""))
@@ -340,23 +363,190 @@ async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: st
         # Parked on the strong-authentication page: the session needs a new
         # second factor, which only the customer can give.
         raise UpstreamError("SESSION_EXPIRED", "Session expired")
-    return response.text
+    return response
 
 
 # ─── Login ──────────────────────────────────────────────────────────────────
 
 
-def _login_error(page: str) -> str | None:
-    block = _ERROR_BLOCK_RE.search(page)
-    if block is None:
+def _banners(page: str) -> list[str]:
+    return [html_text(content) for _, content in elements(page, "div", _ERROR_BLOCK_RE)]
+
+
+def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str]) -> str | None:
+    """The code the error banners of a refused login read as, their words logged.
+
+    Every banner of the refused page is read, a notice above the refusal
+    included, except those the login page already showed: a standing notice is
+    not why this login was refused, unless it names a wrong password or a
+    locked access itself. A wrong login or password, or a locked
+    access, reads as INVALID_CREDENTIALS: the stored password is forgotten,
+    never replayed against an access CIC locks. Any other banner is the bank
+    refusing for a reason only its site explains: ACTION_REQUIRED. So is a
+    lock past the first banner that names nothing of the login: a card said
+    blocked below the refusal says nothing of the password."""
+    standing = set(_banners(login_page))
+    messages = [message for message in _banners(page) if message not in standing or _names_a_refusal(message)]
+    if not messages:
         return None
-    message = html_text(block.group("text")).lower()
-    if any(marker in message for marker in _BAD_CREDENTIALS_MARKERS):
+    # An empty banner, such as an icon alone, is not the first word on the refusal.
+    messages = [message for message in messages if message] or messages[:1]
+    message = " | ".join(messages)
+    on_login = [text for text in messages[1:] if any(word in text.lower() for word in _LOGIN_WORDS)]
+    code = _refusal_code(" | ".join([messages[0], *on_login]), _LOCKED_MARKERS)
+    log.warning("%s: login refused (%s): %s", site.name, code, safe(_mask_personal(message, typed), 200))
+    return code
+
+
+def _names_a_refusal(text: str) -> bool:
+    """Whether text says, in so many words, that the login or password is wrong
+    or the access locked: such text is the refusal even when the login page
+    already showed it."""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _BAD_CREDENTIALS_MARKERS + _ACCESS_LOCKED_MARKERS)
+
+
+def _refusal_code(text: str, locked: tuple[str, ...]) -> str:
+    """What the words of a refusal read as: a wrong login or password, or a
+    locked access, is INVALID_CREDENTIALS; anything else, no words included,
+    ACTION_REQUIRED."""
+    lowered = text.lower()
+    if any(marker in lowered for marker in _BAD_CREDENTIALS_MARKERS + locked):
         return "INVALID_CREDENTIALS"
-    if any(marker in message for marker in _LOCKED_MARKERS):
-        # A locked access must not be retried with the stored password either.
-        return "INVALID_CREDENTIALS"
-    return "UPSTREAM_FORMAT_CHANGED"
+    return "ACTION_REQUIRED"
+
+
+# Starts only where an address can, after a space, an "@" or the start: tried
+# at every character of a long word, the search would run quadratic.
+_EMAIL_RE = re.compile(r"(?<![^\s@])[^\s@]+@[^\s@]+")
+# Script and style bodies and comments, an unclosed one running to the end of
+# the page.
+_HIDDEN_RE = re.compile(
+    r"<script\b.*?(?:</script\s*>|\Z)|<style\b.*?(?:</style\s*>|\Z)|<!--.*?(?:-->|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _text_segments(page: str) -> list[str]:
+    """The visible text segments of a page, in order: script and style bodies
+    and comments left out."""
+    visible = _HIDDEN_RE.sub(" ", page)
+    # Past the last ">" no tag can close: that text is split apart from the
+    # rest, so a "<" there is not scanned to the end of the page again and
+    # again.
+    end = visible.rfind(">") + 1
+    pieces = [*_split_tags(visible, end), visible[end:]]
+    segments = (" ".join(html.unescape(segment).split()) for segment in pieces)
+    return [segment for segment in segments if segment]
+
+
+def _split_tags(text: str, end: int) -> list[str]:
+    """text[:end], text[end - 1] being ">", split around its tags."""
+    # Scanned by hand, as a regex for it backtracks exponentially. It splits
+    # like the Rust TAG_RE, <[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>:
+    # a ">" in a quoted attribute value does not close the tag; a quote opens a
+    # value only right after "=" and only if it closes before the last ">",
+    # elsewhere (alt=l'aide) it is a plain character, as is a "<" in a tag.
+    pieces = []
+    start = 0
+    while (lt := text.find("<", start, end)) >= 0:
+        at = lt + 1
+        while text[at] != ">":
+            if text[at] == "=":
+                quote = at + 1
+                while text[quote].isspace():
+                    quote += 1
+                if text[quote] in "\"'" and (close := text.find(text[quote], quote + 1, end - 1)) >= 0:
+                    at = close
+            at += 1
+        pieces.append(text[start:lt])
+        start = at + 1
+    return [*pieces, text[start:end]]
+
+
+def _new_text(login_page: str, refused: str) -> list[str]:
+    """The text a refused login page shows that the login page did not: where
+    the bank says why when it gives no error banner. Text naming a wrong
+    password or a locked access counts even if the login page carried it,
+    hidden until the refusal, and so does each piece of it when tags split it."""
+    known = set(_text_segments(login_page))
+    segments = _text_segments(refused)
+    split = _split_refusals(segments)
+    seen: set[str] = set()
+    new: list[str] = []
+    for index, segment in enumerate(segments):
+        if index in split or ((segment not in known or _names_a_refusal(segment)) and segment not in seen):
+            seen.add(segment)
+            new.append(segment)
+    return new
+
+
+def _split_refusals(segments: list[str]) -> set[int]:
+    """The segments that make up a refusal only together, such as
+    "<b>Mot de passe</b> est faux": each piece alone names none, and the login
+    page may show one of them on its own."""
+    lowered = [segment.lower() for segment in segments]
+    text = " ".join(lowered)
+    starts = [0]
+    for segment in lowered:
+        starts.append(starts[-1] + len(segment) + 1)
+    split: set[int] = set()
+    for marker in _BAD_CREDENTIALS_MARKERS + _ACCESS_LOCKED_MARKERS:
+        if marker == _BARE_LOCK_MARKER:
+            continue
+        at = text.find(marker)
+        while at >= 0:
+            first = bisect_right(starts, at) - 1
+            last = bisect_right(starts, at + len(marker) - 1) - 1
+            if first != last:
+                split.update(range(first, last + 1))
+            at = text.find(marker, at + 1)
+    return split
+
+
+def _loggable(refused: str, segments: list[str], typed: tuple[str, str]) -> str:
+    """The new text segments of a refused page fit for the log, personal details
+    masked. The whole page is checked first: filtering and deduplication can drop
+    a piece of an echoed value ("Secret | Secret"), which the check on the
+    remaining segments would then miss."""
+    if not segments:
+        return "none"
+    if _mask_personal(" | ".join(_text_segments(refused)), typed) == _WITHHELD:
+        return _WITHHELD
+    return safe(_mask_personal(" | ".join(segments), typed), 300)
+
+
+_WITHHELD = "[withheld]"
+
+
+# Below this many characters, masking each place a typed value occurs would show
+# the value itself ("[password]ntactez"): a message holding one is withheld whole.
+_SHORTEST_MASKABLE = 4
+
+
+def _mask_personal(text: str, typed: tuple[str, str]) -> str:
+    """A bank message fit for the log: the login and password the customer
+    typed, e-mail addresses and every ASCII digit (a customer number) masked."""
+    # Spaced the way page text is, so a typed value echoed in it is found.
+    login, password = (" ".join(value.split()) for value in typed)
+    # The longer first, so one typed value inside the other is masked whole.
+    for value, label in sorted(((password, "[password]"), (login, "[login]")), key=lambda t: -len(t[0])):
+        if not value:
+            continue
+        pattern = re.compile(re.escape(value), re.IGNORECASE)
+        if len(value) < _SHORTEST_MASKABLE and pattern.search(text):
+            return "[withheld]"
+        text = pattern.sub(lambda _: label, text)
+    # Markup can split an echoed value ("sec<b>ret</b>" reads "sec ret"), which the search above
+    # misses: with spaces and segment separators removed, any rest of a typed value withholds all.
+    compact = _compact(text)
+    if any(value and _compact(value) and _compact(value) in compact for value in (login, password)):
+        return "[withheld]"
+    return re.sub(r"[0-9]", "#", _EMAIL_RE.sub("[e-mail]", text))
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s|]+", "", text).lower()
 
 
 async def _login(site: Site, client: httpx.AsyncClient, login: str, password: str) -> httpx.Response:
@@ -374,8 +564,22 @@ async def _login(site: Site, client: httpx.AsyncClient, login: str, password: st
         data=fields,
         headers={"Origin": site.base_url, "Referer": str(login_page.url)},
     )
+    # What reaches the log never carries what the customer typed, echoed in the page.
+    typed = (login, password)
     if not response.is_redirect:
-        code = _login_error(response.text)
+        code = _login_refusal(site, login_page.text, response.text, typed)
+        if code is None and find_form(response.text, name=LOGIN_FORM) is not None:
+            # The login form came back without an error banner of its own: the
+            # bank's message, if it gives one, is the text the login page did
+            # not show.
+            new = _new_text(login_page.text, response.text)
+            code = _refusal_code(" ".join(new), _ACCESS_LOCKED_MARKERS)
+            log.warning(
+                "%s: login refused (%s) without an error banner (the login form came back); new text: %s",
+                site.name,
+                code,
+                _loggable(response.text, new, typed),
+            )
         if code is None:
             diagnose(site, "login", response)
             code = "UPSTREAM_FORMAT_CHANGED"
@@ -384,7 +588,14 @@ async def _login(site: Site, client: httpx.AsyncClient, login: str, password: st
     if path_of(landing.url) == site.login_path:
         # Sent back to the login form: the site answers a wrong password this
         # way once the form itself was accepted.
-        code = _login_error(landing.text) or "INVALID_CREDENTIALS"
+        code = _login_refusal(site, login_page.text, landing.text, typed)
+        if code is None:
+            log.info(
+                "%s: login refused without an error banner (sent back to the login form); new text: %s",
+                site.name,
+                _loggable(landing.text, _new_text(login_page.text, landing.text), typed),
+            )
+            code = "INVALID_CREDENTIALS"
         raise UpstreamError(code, "Login refused")
     return landing
 
@@ -426,8 +637,8 @@ async def _bypass_second_factor(site: Site, client: httpx.AsyncClient, page: htt
         link = next(
             (
                 href.group("href").replace("&amp;", "&")
-                for match in _LINK_RE.finditer(page.text)
-                if (href := _HREF_RE.search(match.group("attrs"))) and "bypass" in href.group("href").lower()
+                for attrs, _ in elements(page.text, "a")
+                if (href := _HREF_RE.search(attrs)) and "bypass" in href.group("href").lower()
             ),
             None,
         )
@@ -484,8 +695,8 @@ async def _submit_sms_code(site: Site, client: httpx.AsyncClient, state: dict[st
         raise UpstreamError("AUTH_ATTEMPT_EXPIRED", "The SMS code is no longer valid")
     retry = _otp_form(landing.text)
     if retry is not None:
-        error = _OTP_ERROR_RE.search(landing.text)
-        message = html_text(error.group("text")).lower() if error else ""
+        _, error = next(elements(landing.text, "div", _OTP_ERROR_RE), ("", ""))
+        message = html_text(error).lower()
         if "bloqué" in message or "erreurs de saisie" in message:
             raise UpstreamError("ACTION_REQUIRED", "Too many wrong codes, access locked")
         # Same page again: the code was wrong. The customer may try once more on
@@ -598,7 +809,7 @@ async def _await_confirmation(site: Site, client: httpx.AsyncClient, state: dict
             raise UpstreamError("APP_VALIDATION_CANCELLED", "Confirmation refused on the phone")
         if current != "PENDING":
             await _withdraw_confirmation(site, client, state)
-            log.warning("%s confirmation polling returned an unknown state", site.name)
+            log.warning("%s confirmation polling returned an unknown state (state=%s)", site.name, safe(current, 40))
             raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "Unknown confirmation state")
         await asyncio.sleep(APP_VALIDATION_POLL_SECONDS)
     # Withdraw the request from the phone rather than leave it pending.

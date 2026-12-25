@@ -185,3 +185,17 @@ class NsisToolsetTest(unittest.TestCase):
             self.assertEqual((nsis / "makensis.exe").read_bytes(), b"x")
             self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"old")
             self.assertEqual((nsis / "Include/MUI2.nsh").read_bytes(), b"x")
+
+
+class SidecarFilesTest(unittest.TestCase):
+    """Pull requests that only touch a sidecar skip the Windows and macOS builds, so a Dockerfile
+    the runtime script cannot read would only fail once merged."""
+
+    def test_every_chromium_sidecar_names_the_files_the_desktop_ships(self):
+        services = [s["service"] for s in fetch_runtime.pins()["sidecars"] if s["desktop"] and s["base"] == "chromium"]
+        self.assertTrue(services)
+        for service in services:
+            with self.subTest(service=service):
+                folder = ROOT / "services" / service
+                for name in fetch_runtime.image_files(folder / "Dockerfile"):
+                    self.assertTrue((folder / name).is_file(), name)

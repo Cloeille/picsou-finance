@@ -216,6 +216,10 @@ pub enum SidecarBank {
     Cmes,
     Corum,
     Fortuneo,
+    /// Linxea (assurance vie and PER) asks for an e-mail code on a device it does not know; the
+    /// session remembers the device for 30 days, so stored credentials can log in again unattended
+    /// while it lasts. Served in-process only (no Python sidecar).
+    Linxea,
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
@@ -223,6 +227,9 @@ pub enum SidecarBank {
     /// session is the browser's cookies, rewritten on every read; nothing re-signs in on its own,
     /// so an expired session waits for the member and a refused reCAPTCHA is never retried.
     PremiereBrique,
+    /// Société Générale retail. The code is typed once on the bank's keypad and the sign-in is
+    /// approved in the SG app; nothing typed is stored.
+    SocieteGenerale,
     Sofidy,
     /// The sidecar logs in with the phone number and PIN, then waits for an in-app confirmation (or
     /// a 4-digit code when TR falls back to the v1 login). It stores no password: the session state
@@ -247,8 +254,10 @@ impl SidecarBank {
         SidecarBank::Cmes,
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
+        SidecarBank::Linxea,
         SidecarBank::Natixis,
         SidecarBank::PremiereBrique,
+        SidecarBank::SocieteGenerale,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
     ];
@@ -269,8 +278,10 @@ impl SidecarBank {
             Self::Cmes => "cmes",
             Self::Corum => "corum",
             Self::Fortuneo => "fortuneo",
+            Self::Linxea => "linxea",
             Self::Natixis => "natixis",
             Self::PremiereBrique => "premiere-brique",
+            Self::SocieteGenerale => "sg",
             Self::Sofidy => "sofidy",
             Self::TradeRepublic => "trade-republic",
         }
@@ -285,7 +296,9 @@ impl SidecarBank {
 
     /// Whether a failure leaves the session unusable, so only a fresh login can replace it.
     pub fn ends_session(self, error: SidecarErrorCode) -> bool {
-        use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
+        use SidecarErrorCode::{
+            ActionRequired, InvalidCredentials, InvalidSessionState, SessionExpired,
+        };
         match self {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
@@ -293,9 +306,16 @@ impl SidecarBank {
             | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
+            | SidecarBank::SocieteGenerale
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
-            SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
+            SidecarBank::Natixis | SidecarBank::Corum | SidecarBank::Linxea => {
                 matches!(error, SessionExpired | InvalidCredentials)
+            }
+            // A sync only meets ActionRequired when it logs in again with the stored password.
+            // It is also what a refusal in unknown words reads as, a wrong password included:
+            // replayed by every scheduled sync, that password would lock the member's access.
+            SidecarBank::Cic | SidecarBank::Cmes => {
+                matches!(error, SessionExpired | InvalidCredentials | ActionRequired)
             }
             SidecarBank::Amex
             | SidecarBank::Amundi
@@ -310,7 +330,10 @@ impl SidecarBank {
     pub fn needs_reauth(self, error: SidecarErrorCode) -> bool {
         self.ends_session(error)
             || (error == SidecarErrorCode::InvalidCredentials
-                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks))
+                && matches!(
+                    self,
+                    Self::Bourso | Self::Lbp | Self::Bnp | Self::Bricks | Self::SocieteGenerale
+                ))
     }
 
     /// The Java constant name.
@@ -329,8 +352,10 @@ impl SidecarBank {
             SidecarBank::Cmes => "CMES",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
+            SidecarBank::Linxea => "LINXEA",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
+            SidecarBank::SocieteGenerale => "SOCIETE_GENERALE",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
         }
@@ -353,8 +378,10 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes_",
             SidecarBank::Corum => "corum",
             SidecarBank::Fortuneo => "ft_",
+            SidecarBank::Linxea => "linxea_",
             SidecarBank::Natixis => "natixis_",
             SidecarBank::PremiereBrique => "premiere_brique_",
+            SidecarBank::SocieteGenerale => "sg_",
             SidecarBank::Sofidy => "sofidy_",
             SidecarBank::TradeRepublic => "tr_",
         }
@@ -376,8 +403,10 @@ impl SidecarBank {
             SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
+            SidecarBank::Linxea => "Linxea",
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::PremiereBrique => "La Première Brique",
+            SidecarBank::SocieteGenerale => "Société Générale",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
         }
@@ -399,8 +428,10 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes-auth",
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
+            SidecarBank::Linxea => "linxea-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::PremiereBrique => "premiere-brique-auth",
+            SidecarBank::SocieteGenerale => "sg-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
         }
@@ -626,6 +657,65 @@ impl SidecarBank {
                 (UpstreamUnavailable, "Bricks is temporarily unavailable"),
                 (InternalError, "Bricks is temporarily unavailable"),
             ],
+            SidecarBank::SocieteGenerale => &[
+                (
+                    SessionExpired,
+                    "The Société Générale session expired, reconnect to resume syncing",
+                ),
+                (
+                    InvalidSessionState,
+                    "The stored Société Générale session is unusable",
+                ),
+                (
+                    InvalidCredentials,
+                    "Société Générale refused the client number or the code",
+                ),
+                (
+                    KeypadChanged,
+                    "Société Générale changed its keypad. Nothing was sent.",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Société Générale did not offer the validation in its app",
+                ),
+                (
+                    AppValidationTimeout,
+                    "The sign-in was not approved in the SG app in time",
+                ),
+                (
+                    AppValidationCancelled,
+                    "The sign-in was not approved in the SG app",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "This Société Générale sign-in attempt expired. Start again.",
+                ),
+                (
+                    RateLimited,
+                    "Société Générale blocked further attempts, try again tomorrow",
+                ),
+                (
+                    ActionRequired,
+                    "Société Générale asks for an action on its website before Picsou can sign in",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "Société Générale returned an incomplete portfolio",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The Société Générale data format changed",
+                ),
+                (
+                    InvalidData,
+                    "Société Générale returned invalid account data",
+                ),
+                (
+                    UpstreamUnavailable,
+                    "Société Générale is temporarily unavailable",
+                ),
+                (InternalError, "Société Générale is temporarily unavailable"),
+            ],
             SidecarBank::BourseDirect => &[
                 (InvalidCredentials, "Bourse Direct rejected the credentials"),
                 (InvalidOtp, "Bourse Direct rejected the verification code"),
@@ -773,11 +863,11 @@ impl SidecarBank {
             SidecarBank::Cic => &[
                 (
                     InvalidCredentials,
-                    "CIC rejected the customer number or password",
+                    "CIC rejected the customer number or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "CIC needs you to log in on their website once and complete the pending step, then retry",
+                    "CIC refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
@@ -806,11 +896,11 @@ impl SidecarBank {
             SidecarBank::Cmes => &[
                 (
                     InvalidCredentials,
-                    "Crédit Mutuel Épargne Salariale rejected the login or password",
+                    "Crédit Mutuel Épargne Salariale rejected the login or password, or locked the access",
                 ),
                 (
                     ActionRequired,
-                    "Crédit Mutuel Épargne Salariale needs you to log in on their website once and complete the pending step, then retry",
+                    "Crédit Mutuel Épargne Salariale refused the login without a reason Picsou can read, or needs a step on their website (terms to accept, contact details). Log in there once to see why, then retry",
                 ),
                 (
                     MfaTypeUnsupported,
@@ -893,6 +983,34 @@ impl SidecarBank {
                 (InvalidData, "Fortuneo returned invalid portfolio data"),
                 (UpstreamUnavailable, "Fortuneo is temporarily unavailable"),
                 (InternalError, "Fortuneo is temporarily unavailable"),
+            ],
+            SidecarBank::Linxea => &[
+                (
+                    InvalidCredentials,
+                    "Linxea rejected the identifier or password",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Linxea asked for a second factor other than the e-mail code",
+                ),
+                (InvalidOtp, "Linxea rejected the e-mail code"),
+                (
+                    RateLimited,
+                    "Linxea blocked further attempts, try again later",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "The Linxea authentication attempt expired",
+                ),
+                (
+                    SessionExpired,
+                    "The Linxea session expired, reconnect to resume syncing",
+                ),
+                (PortfolioIncomplete, "Linxea returned incomplete contracts"),
+                (UpstreamFormatChanged, "The Linxea website format changed"),
+                (InvalidData, "Linxea returned invalid contract data"),
+                (UpstreamUnavailable, "Linxea is temporarily unavailable"),
+                (InternalError, "Linxea is temporarily unavailable"),
             ],
             SidecarBank::Natixis => &[
                 (

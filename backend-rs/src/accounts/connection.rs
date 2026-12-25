@@ -80,11 +80,12 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 18] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
     ("natixis_", ConnectionKind::Natixis),
+    ("linxea_", ConnectionKind::Linxea),
     ("tr_", ConnectionKind::TradeRepublic),
     ("bd_", ConnectionKind::BourseDirect),
     ("bourso_", ConnectionKind::Bourso),
@@ -97,6 +98,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
     ("bnp_", ConnectionKind::Bnp),
     ("bricks_", ConnectionKind::Bricks),
     ("premiere_brique_", ConnectionKind::PremiereBrique),
+    ("sg_", ConnectionKind::SocieteGenerale),
 ];
 
 fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
@@ -180,7 +182,15 @@ async fn has_other_live_account(
         .await?
         .iter()
         .filter(|other| other.id != deleted_id)
-        .any(|other| resolve(other, links).as_ref() == Some(connection)))
+        .any(|other| {
+            resolve(other, links).as_ref() == Some(connection)
+                || (connection.kind == ConnectionKind::SocieteGenerale
+                    && !other.is_manual
+                    && other
+                        .external_account_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("sg_")))
+        }))
 }
 
 async fn label(
@@ -218,6 +228,7 @@ async fn label(
         }
         K::Cic => providers::CIC.to_owned(),
         K::Natixis => "Natixis Interépargne".to_owned(),
+        K::Linxea => "Linxea".to_owned(),
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
         K::Bourso => "BoursoBank".to_owned(),
@@ -229,6 +240,7 @@ async fn label(
         K::Bnp => "BNP Paribas".to_owned(),
         K::Bricks => "Bricks".to_owned(),
         K::PremiereBrique => "La Première Brique".to_owned(),
+        K::SocieteGenerale => "Société Générale".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
@@ -295,6 +307,7 @@ pub async fn delete_account_with_impact(
     member_id: i64,
     id: i64,
 ) -> AppResult<DeletionImpact> {
+    crate::budget::detection::refresh(state, member_id).await;
     // Inspect the account's connection kind BEFORE opening a DB write transaction so any
     // in-process connector write lock is acquired before SQLite's `writer_gate`, matching the
     // lock order of connector login/disconnect handlers (connector write lock -> DB transaction).
@@ -331,18 +344,28 @@ pub async fn delete_account_with_impact(
         };
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
+        Some(ConnectionKind::Fortuneo) => Some(LockedConnection::Fortuneo),
+        Some(ConnectionKind::Ibkr) => Some(LockedConnection::Ibkr),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::PremiereBrique) => Some(LockedConnection::PremiereBrique),
         Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
-        // Serialize with a running CORUM or Louve sync, then read its links again.
+        // Serialize with a running sync that locks the member first, then read its links again.
         state
             .ledger
             .connection_locks
             .lock_member_for_account_deletion(&mut tx.as_handle(), locked, member_id)
             .await?;
         links = scpi_links(&mut tx, member_id).await?;
+    }
+    if let Some(connection) = &connection {
+        state
+            .accounts
+            .connections
+            .lock_connection(&mut tx.as_handle(), connection, member_id)
+            .await?;
     }
     soft_delete(
         &mut tx.as_handle(),
@@ -396,6 +419,7 @@ pub async fn delete_account_with_impact(
     if let Some(run) = after_commit {
         run();
     }
+    crate::budget::detection::refresh(state, member_id).await;
     Ok(impact)
 }
 

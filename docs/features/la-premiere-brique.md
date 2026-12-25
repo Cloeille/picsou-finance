@@ -76,15 +76,16 @@ provider label. One the member turned manual, or retyped (no longer
 `CROWDFUNDING`), is theirs: it is neither migrated nor deleted, with what its type carries (loan
 terms, a loan to a relative's settlement account, a liability); its loan may then count next to the
 loans account's line, as the member made it. The next import migrates them into the loans account, in the same transaction as
-the rest of the import (`migrate_accounts_per_loan`):
+the rest of the import (`migrate_accounts_per_loan`). They are read without a row lock: one the
+member makes manual meanwhile is caught by the guarded `DELETE` (step 5), which rolls the import
+back.
 
 1. their history, by the import that creates the loans account only, and only that of the old
    accounts hidden as the loans account is (a hidden one counts in no net worth; one restored
    after the migration is only deleted): one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
    their first point to yesterday, each the sum of every old account's latest value on or before
-   that day (as `/history` carries values forward), the amount invested equal to the value. One
-   point a day because `/history` reads an account only from its first point inside the window it
-   shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
+   that day (as `/history` carries values forward), the amount invested equal to the value. The
+   net-worth curve is the same on every past day, and no day counts LPB twice;
 2. all of it runs in the import's transaction: an error leaves the old accounts as they were;
 3. on the import that creates the loans account, a goal that counted every old account holding
    money (one at 0, a repaid loan, adds nothing) counts the loans account instead (one statement, so a goal the member took LPB out of meanwhile stays
@@ -235,13 +236,12 @@ amount and execution instant (in UTC, so the offset the sidecar writes does not 
 when several operations share both, in an order that does not depend on the export's (the
 successful ones first, then kind, project, instalment rank and the sidecar's id): an operation
 already stored is not written again, and a pending or failed one, appearing or changing, moves
-no stored key. When a pending one later succeeds, it may take the number of a stored twin of
-another kind or project (same amount and second). A number written under any of its forms (the
-key, `:capital`, `:interest`) is never written again, whatever operation holds it now, so the
-gross amounts are always right; but the labels, categories and a split repayment's capital and
-interest (so capital income) may then follow the other operation. LPB has shown no pending
-operation so far; hashing the kind, project and rank into the key would settle it, at the price of
-importing a project's whole history again if LPB renames it. A repayment written as
+no stored key. An operation takes back the number its label is stored under, so a pending one that
+later succeeds leaves the number of a stored twin of another kind or project (same amount and
+second) alone, and with it the twin's label, category and split (#1341). A number written under any
+of its forms (the key, `:capital`, `:interest`) is never written again, whatever operation holds it
+now, so the gross amounts are always right, also when LPB reworded a stored twin's label and nothing
+tells the two apart. A repayment written as
 interest only is keyed `<key>:interest`, so a later read tells it from one stored whole. The key
 leaves out the label, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
 an emoji added) does not make the whole history new again (at most it could reorder operations
@@ -289,7 +289,11 @@ withholdings are still written as taxes, so its interest is missing from capital
 account, no repayment was left without a line). Gift codes and unknown operations are left to the
 member's rules. Each line
 serves one repayment, a repayment already stored whole is never split later, nor one stored split
-written whole, so none is counted twice.
+written whole, so none is counted twice. A split rounded from a line within 5 cents also stays as
+stored when LPB later corrects the schedule and gives the exact line (#1342). That repayment keeps its
+right gross amount, the capital of the earlier line and the rest as interest: off by what LPB corrected,
+usually a few cents. The import only adds rows, and nothing on a stored row says that it was rounded:
+correcting it would take a column to mark it, too much for that gap.
 
 Subscriptions, their cancellations, top-ups and withdrawals are moves between the member's own
 accounts and get the internal-transfer category; the wallet's own interest is capital income.
@@ -323,11 +327,7 @@ in that import:
 
 Both accounts then get a point on every day from their first movement to yesterday that has none,
 the value at the end of that day (the loans' curve; the wallet's transactions walked back from its
-balance), as DERIVED: the net-worth history reads an account only
-from its first point inside the window it shows, so a sparse history would count as nothing at the
-start of a window falling between two of its points. That is a general limit of `/history`
-([#1300](https://github.com/Cloeille/picsou-finance/issues/1300)), worked around here. Nothing is
-filled when the rebuild was refused, nor any of the wallet's days (its reconstruction included) when
+balance), as DERIVED. Nothing is filled when the rebuild was refused, nor any of the wallet's days (its reconstruction included) when
 its walk-back does not start from an empty wallet or goes below zero (a stored transaction edited or deleted by hand would shift every
 day before it). A point already stored must fit the rebuilt values: its
 day's closing value, or, for a point read live on a day that moved, anything between that day's
@@ -335,15 +335,20 @@ opening and closing values. One that does not is replaced by the closing value w
 written after its day (a reconstruction, an earlier fill, the per-loan accounts' history copied at
 the migration to one account); when it was read live (typed by hand, or written on its own day by a
 sync or the daily snapshot, which are DERIVED too), nothing is written and a warning is logged. A
-loss LPB states later is dated on the loan's last payment: the filled days after it are rewritten
-lower, and a live point there stops the rebuild.
+loss LPB states later is dated on the loan's last payment: the days after it are rewritten lower.
+A point a sync or the daily snapshot read live there still counts the lost capital, so it is
+replaced too when it falls back in its day's range once the sum of some of the losses dated before
+that day is taken off (a cent of tolerance); each such replacement is logged with its day and both
+values. A point typed by hand (`MANUAL`) is never replaced, nor deleted (the delete only takes a
+point still `DERIVED`): one that does not fit stops the rebuild, as does any other live point no
+loss explains.
 
 ### Sidecar
 
 `app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
 Its sign-in form posts a reCAPTCHA v3 token (action `login`); with a low score LPB answers "La
 vérification ReCaptcha a échoué" and shows a v2 checkbox. Headless Chromium was refused, so the sidecar
-runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypoint, on the
+runs a headful Camoufox (Firefox, `humanize` on) under the shared Xvfb entrypoint, on the
 `sidecar-camoufox` base, like `amex-auth` and `bnp-auth`. Nothing else is done about the reCAPTCHA.
 
 1. `POST /initiate` (e-mail, password) opens `/fr/users/sign_in`, types both fields at human speed,

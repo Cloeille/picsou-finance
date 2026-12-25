@@ -29,6 +29,7 @@ class RevolutStorageTest(unittest.TestCase):
         self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
         self.assertEqual(pod["containers"][0]["volumeMounts"], [
             {"name": "data", "mountPath": "/data/revolut-profiles"},
+            {"name": "dev-shm", "mountPath": "/dev/shm"},
         ])
         self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
                          "picsou-revolut-auth-data")

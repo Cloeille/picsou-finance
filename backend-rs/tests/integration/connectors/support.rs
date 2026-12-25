@@ -147,13 +147,19 @@ pub async fn store_session(
     plain_state: &str,
 ) -> i64 {
     let encrypted = app.state.crypto.encrypt(plain_state).expect("encrypt");
+    // A CMES session always has its credentials: one without them had its password rejected.
+    let credentials = (bank == SidecarBank::Cmes).then(|| {
+        let login = r#"{"login":"saver","password":"secret"}"#;
+        app.state.crypto.encrypt(login).expect("encrypt")
+    });
     picsou::db::query_scalar(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, region) \
-         VALUES ($1, $2, $3, now(), true, 'IDLE', $4) RETURNING id",
+        "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, last_validated_at, \
+         is_active, sync_status, region) VALUES ($1, $2, $3, $4, now(), true, 'IDLE', $5) RETURNING id",
     )
     .bind(bank.as_str())
     .bind(member_id)
     .bind(encrypted)
+    .bind(credentials)
     .bind((bank == SidecarBank::BanquePopulaire).then_some("NORD"))
     .fetch_one(&app.state.db)
     .await
@@ -317,4 +323,76 @@ pub async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
     .fetch_all(&app.state.db)
     .await
     .expect("balances")
+}
+
+/// After a sync wrote `external_id`, the member converts it to an account they keep by hand: a
+/// peer loan worth 7 EUR. What that sync wrote on it is cleared, so anything a later one writes shows.
+pub async fn keep_by_hand(app: &TestApp, client: &Client, external_id: &str) {
+    edit_account(app, client, external_id, "PEER_LOAN", Some("Jane Doe")).await;
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        picsou::db::query(&format!(
+            "DELETE FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("cleared");
+    }
+    picsou::db::query("UPDATE account SET current_balance = 7 WHERE external_account_id = $1")
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .expect("valued by hand");
+}
+
+/// A sync wrote nothing on the account `keep_by_hand` converted, though its bank still lists it.
+pub async fn assert_left_alone(app: &TestApp, external_id: &str) {
+    let account: (String, bool, Decimal) = picsou::db::query_as(
+        "SELECT type::text, is_manual, current_balance FROM account WHERE external_account_id = $1",
+    )
+    .bind(external_id)
+    .fetch_one(&app.state.db)
+    .await
+    .expect("the one account of this external id");
+    assert_eq!(
+        account,
+        ("PEER_LOAN".to_owned(), true, d("7")),
+        "{external_id}"
+    );
+    for table in ["\"transaction\"", "account_holding", "balance_snapshot"] {
+        let written: i64 = picsou::db::query_scalar(&format!(
+            "SELECT count(*) FROM {table} WHERE account_id = \
+             (SELECT id FROM account WHERE external_account_id = $1)"
+        ))
+        .bind(external_id)
+        .fetch_one(&app.state.db)
+        .await
+        .expect("rows");
+        assert_eq!(written, 0, "{table} of {external_id}");
+    }
+}
+
+/// Two imports of the same answer around a conversion: the second succeeds and leaves the
+/// converted account alone.
+pub async fn check_kept_by_hand(
+    bank: SidecarBank,
+    url: &str,
+    base: &str,
+    sidecar: &MockServer,
+    external_id: &str,
+) {
+    let app = app_with_sidecar(url, sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let first = sync_stored(&app, &client, bank, member_id, base).await;
+    assert_eq!(first["syncStatus"], "SUCCESS", "{first}");
+    keep_by_hand(&app, &client, external_id).await;
+
+    let queued = client.post(&format!("{base}/sync")).send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+
+    let second = client.get(&format!("{base}/status")).send().await.json();
+    assert_eq!(second["syncStatus"], "SUCCESS", "{second}");
+    assert_left_alone(&app, external_id).await;
 }

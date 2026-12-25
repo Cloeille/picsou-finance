@@ -212,10 +212,10 @@ describe('CategorizeTab — one gesture', () => {
       if (!pattern) return { data: undefined, isPending: true, isFetching: false, isError: false }
       const transactions = matchType === 'KEYWORDS_ANY'
         ? [
-            { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: 'Transport' },
-            { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, currentCategoryName: null },
+            { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, nativeCurrency: 'EUR', currentCategoryName: 'Transport' },
+            { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, nativeCurrency: 'EUR', currentCategoryName: null },
           ]
-        : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: 'Transport' }]
+        : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, nativeCurrency: 'EUR', currentCategoryName: 'Transport' }]
       return { data: { matchCount: transactions.length, transactions }, isPending: false, isFetching: false, isError: false }
     })
     renderTab()

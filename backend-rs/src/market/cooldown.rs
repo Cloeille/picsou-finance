@@ -1,7 +1,8 @@
 //! YahooCooldown: the pause a Yahoo 429 buys, shared by every Yahoo call site that yields to it.
 //!
 //! Asymmetric on purpose: the price path arms it but never reads it (prices must not wait on a
-//! pause a logo lookup armed); the dividend pass, the logo path and the crypto probe read it.
+//! pause a logo lookup armed); the dividend pass, the logo path and the crypto probe read it, and so
+//! does a page read for a ticker it has a recorded price for (`page_prices`).
 
 use std::sync::Mutex;
 use std::time::Duration;

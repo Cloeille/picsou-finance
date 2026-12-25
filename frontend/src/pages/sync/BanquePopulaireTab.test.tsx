@@ -61,7 +61,6 @@ function problem(status: number, code: string) {
 
 /** The regional banks the tests pick, by the name the member reads in the list. */
 const REGION_LABELS: Record<string, string> = {
-  BRED: 'BRED',
   GRAND_OUEST: 'Grand Ouest',
   NORD: 'Nord',
   RIVES_DE_PARIS: 'Rives de Paris',
@@ -114,13 +113,14 @@ describe('BanquePopulaireTab', () => {
       const select = await regionSelect()
       const identifier = screen.getByLabelText('sync.banquePopulaire.customerId')
 
-      // Nothing chosen: the trigger shows the placeholder, and the list offers the twelve banks only.
+      // Nothing chosen: the trigger shows the placeholder, and the list offers the banks that sign in on
+      // the shared page only: BRED leaves for its own site.
       expect(select).toHaveTextContent('sync.banquePopulaire.regionPlaceholder')
       expect(select.compareDocumentPosition(identifier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       const list = await openSelector(regionTrigger)
       expect(within(list).getAllByRole('option').map(o => o.textContent)).toEqual([
         'Alsace Lorraine Champagne', 'Aquitaine Centre Atlantique', 'Auvergne Rhône-Alpes',
-        'Bourgogne Franche-Comté', 'BRED', 'Grand Ouest', 'Méditerranée', 'Nord', 'Occitane',
+        'Bourgogne Franche-Comté', 'Grand Ouest', 'Méditerranée', 'Nord', 'Occitane',
         'Rives de Paris', 'Sud', 'Val de France',
       ])
       expect(document.querySelector('input[type="password"]')).toBeNull()
@@ -141,7 +141,7 @@ describe('BanquePopulaireTab', () => {
       fireEvent.click(connectButton())
       expect(apiPost).not.toHaveBeenCalled()
 
-      await chooseSelectorOption(regionTrigger, 'BRED')
+      await chooseSelectorOption(regionTrigger, 'Nord')
 
       fireEvent.change(screen.getByLabelText('sync.banquePopulaire.customerId'), {
         target: { value: '' },

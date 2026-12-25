@@ -86,7 +86,7 @@ does not add.
   `TZ`, `DISPLAY`, `MOZ_*`, `XDG_*`), not the sidecar's: `APP_SIDECAR_API_KEY` would otherwise sit
   in `/proc/<pid>/environ`, readable by every process of that UID.
   uvicorn itself also clears its dumpable flag at startup (`prctl(PR_SET_DUMPABLE, 0)` through
-  `ctypes`, `services/amex-auth/hardening.py`, Linux only, a no-op elsewhere): `/proc/<pid>/environ`
+  `ctypes`, `services/base/picsou_sidecar/remote_browser/hardening.py`, Linux only, a no-op elsewhere): `/proc/<pid>/environ`
   of the sidecar is then root-owned, so a Firefox of the same UID cannot read the key. It needs no
   capability, so it holds with `cap_drop: ALL` and `no-new-privileges`. `execve` resets the flag,
   which is why Firefox and Xvnc stay dumpable but carry no secret.

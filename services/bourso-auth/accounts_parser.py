@@ -862,6 +862,12 @@ def parse_trading_summary(payload: Any, account_id: str) -> dict[str, Any]:
         raise AccountsFormatError(
             INCOMPLETE, f"Trading positions do not reconcile with the valuation ({shape})"
         )
+    # The backend makes this check again and refuses every account when it fails. The two above can
+    # pass and this one not: their tolerance follows the total, this one's what the positions are worth.
+    if not money_close(lines_total, total - cash):
+        raise AccountsFormatError(
+            INCOMPLETE, f"Trading positions do not reconcile with the total less cash ({shape})"
+        )
 
     return {"cashEur": cash, "totalEur": total, "positions": positions}
 

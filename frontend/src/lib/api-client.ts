@@ -6,6 +6,7 @@ import { useProfileStore } from '@/stores/profile-store'
 import { managedMemberId } from '@/lib/managed-member'
 import { getErrorCode } from '@/lib/errors'
 import { markSsoRevalidate } from '@/lib/sso-revalidate'
+import { PRICES_PENDING_HEADER } from '@/lib/pending-prices'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -44,6 +45,15 @@ export function registerImpersonationResetHandler(handler: () => void): () => vo
   }
 }
 
+let onPricesPending: (() => void) | undefined
+
+export function registerPricesPendingHandler(handler: () => void): () => void {
+  onPricesPending = handler
+  return () => {
+    if (onPricesPending === handler) onPricesPending = undefined
+  }
+}
+
 // Admin-level instance endpoints operate on the instance itself, never inside an impersonated
 // managed profile. Sending `?memberId=` to them would break member listing/recovery or admin
 // actions if the impersonated profile was just deleted or activated.
@@ -54,6 +64,9 @@ const ADMIN_INSTANCE_PATH = /^\/?(?:family\/members|admin)(?:$|[/?#])/
 // rejects it for activated members), so gating on role here keeps a stale persisted
 // activeMemberId from ever affecting a regular member's requests.
 api.interceptors.request.use((config) => {
+  // Sent again after a token refresh: it stays with the member it was first sent for, whatever
+  // profile is shown by now.
+  if ((config as { _retry?: boolean })._retry) return config
   const memberId = managedMemberId()
   if (memberId !== null && !ADMIN_INSTANCE_PATH.test(config.url ?? '')) {
     config.params = { ...config.params, memberId }
@@ -122,6 +135,7 @@ api.interceptors.response.use(
     if (!useAppStore.getState().demoMode) {
       useConnectivityStore.getState().setConnected(true)
     }
+    if (res.headers?.[PRICES_PENDING_HEADER]) onPricesPending?.()
     return res
   },
   async error => {

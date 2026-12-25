@@ -1,11 +1,13 @@
 //! IbkrControllerTest, IbkrSyncServiceTest and IbkrStatusWriterTest over HTTP, with the Flex Web
 //! Service stubbed by wiremock. Synthetic account ids and tokens only.
 
+use crate::connectors::support::{assert_left_alone, keep_by_hand};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::StatusCode;
+use picsou::db::AsDbHandle;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::ibkr;
 use picsou::testing::{ADMIN_USERNAME, Client, TestApp};
@@ -1859,6 +1861,20 @@ async fn an_account_whose_positions_pass_the_fetched_day_is_not_drawn() {
         None,
         "a sale on 2026-01-13 would be missing from them"
     );
+
+    // Its cash is stored from the opening: the next import does not ask from it again, and draws
+    // the days.
+    f.server.reset().await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(TRADES).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260105".to_owned())
+    );
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
 }
 
 #[tokio::test]
@@ -2178,4 +2194,635 @@ async fn the_cash_of_each_day_counts_in_the_reconstructed_history() {
     assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
     // No row on Thursday: the last known cash carries on. 8 x 86 + 50.
     assert_eq!(f.balance_on(id, "2025-03-06").await, Some(dec("738")));
+}
+
+#[tokio::test]
+async fn a_day_with_everything_sold_is_worth_its_cash() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    // The last sale takes the 8 shares and leaves 770 EUR; nothing is held since.
+    let cash = |day: &str| {
+        format!(
+            "<CashReport><CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+             fromDate=\"{day}\" toDate=\"{day}\" endingCash=\"770\"/></CashReport>"
+        )
+    };
+    let sold = TRADES
+        .replace("quantity=\"-3\"", "quantity=\"-8\"")
+        .replace("<Trades>", &format!("{}<Trades>", cash("20250602")));
+    let statement = statement_with_trades("").replace(
+        "<OpenPositions>",
+        &format!("{}<OpenPositions>", cash("20260113")),
+    );
+    f.flex(&[&statement]).await;
+    f.flex_history(&sold).await;
+
+    let (status, body) = f.sync().await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(f.balance_on(id, "2025-06-03").await, Some(dec("770")));
+    // A day a held share has no price stays undrawn, cash or not.
+    assert_eq!(f.balance_on(id, "2025-05-30").await, None);
+}
+
+impl Fixture {
+    /// The last sync asked from the opening when `expected` is 20241201, else from `expected`
+    /// only.
+    async fn assert_asked(&self, expected: &str) {
+        if expected == "20241201" {
+            assert!(
+                self.asked_from_opening().await,
+                "{:?}",
+                self.history_ranges().await
+            );
+        } else {
+            assert_eq!(
+                self.history_ranges()
+                    .await
+                    .first()
+                    .map(|(fd, _)| fd.clone()),
+                Some(expected.to_owned())
+            );
+            assert!(!self.asked_from_opening().await);
+        }
+    }
+
+    /// Whether the last sync asked the history from the opening (2024-12-01).
+    async fn asked_from_opening(&self) -> bool {
+        self.history_ranges()
+            .await
+            .iter()
+            .any(|(fd, _)| fd == "20241201")
+    }
+
+    /// The progress a history imported before the day-by-day cash was stored carries.
+    async fn forget_cash_from_opening(&self) {
+        picsou::db::query(
+            "UPDATE ibkr_trade_history SET cash_from_opening = $1, cash_drawn = $1, \
+             cash_asked_through = NULL",
+        )
+        .bind(false)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    async fn cash_drawn(&self) -> bool {
+        picsou::db::query_scalar("SELECT cash_drawn FROM ibkr_trade_history")
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
+    /// Turns the row of `day` into one the reconstruction did not write.
+    async fn mark_snapshot(&self, account_id: i64, day: &str, source: &str, balance: &str) {
+        let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap();
+        // Written at noon on its own day, as a sync writes its point.
+        let written = date.and_hms_opt(12, 0, 0).unwrap().and_utc();
+        let updated = picsou::db::query(
+            "UPDATE balance_snapshot SET source = $1, balance = $2, created_at = $3 \
+             WHERE account_id = $4 AND date = $5",
+        )
+        .bind(source)
+        .bind(dec(balance))
+        .bind(written)
+        .bind(account_id)
+        .bind(date)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(updated.rows_affected(), 1, "no row on {day}");
+    }
+
+    /// Changes a row the reconstruction wrote, as a price that moved since would.
+    async fn set_balance(&self, account_id: i64, day: &str, balance: &str) {
+        picsou::db::query(
+            "UPDATE balance_snapshot SET balance = $1 WHERE account_id = $2 AND date = $3",
+        )
+        .bind(dec(balance))
+        .bind(account_id)
+        .bind(chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap())
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    /// Moves to the next day, signed in again.
+    async fn next_day(&mut self) {
+        self.app
+            .clock
+            .advance(std::time::Duration::from_secs(24 * 3600));
+        self.admin = self.app.login_admin().await;
+    }
+
+    /// Syncs again with the positions of `positions_day` and the history `trades`.
+    async fn sync_again(&self, positions_day: &str, trades: &str) {
+        self.server.reset().await;
+        self.flex(&[&statement_with_trades_on(IWDA_5, positions_day)])
+            .await;
+        self.flex_history(trades).await;
+        let (status, body) = self.sync().await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        self.wait_for_history(self.connection_id().await).await;
+    }
+}
+
+/// [`statement_with_trades`] as of `day`: on Wednesday 2026-01-14, the day before the sync, the
+/// positions are as recent as the sync, so the replay carries today's lines back.
+fn statement_with_trades_on(positions: &str, day: &str) -> String {
+    statement_with_trades(positions).replace(
+        "fromDate=\"20260113\" toDate=\"20260113\"",
+        &format!("fromDate=\"{day}\" toDate=\"{day}\""),
+    )
+}
+
+/// TRADES with the Cash Report broken out by day: 50 EUR at the end of Wednesday 2025-03-05 and
+/// of Thursday 2025-03-06, 60 EUR on Friday 2025-03-07, and the last days the history reaches.
+fn trades_with_daily_cash() -> String {
+    let day = |date: &str, cash: &str| {
+        format!(
+            "<CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+             fromDate=\"{date}\" toDate=\"{date}\" endingCash=\"{cash}\"/>"
+        )
+    };
+    TRADES.replace(
+        "<Trades>",
+        &format!(
+            "<CashReport>{}{}{}{}{}{}</CashReport><Trades>",
+            day("20250305", "50"),
+            day("20250306", "50"),
+            day("20250307", "60"),
+            day("20260113", "60"),
+            day("20260114", "60"),
+            day("20260115", "60")
+        ),
+    )
+}
+
+/// The prices of IWDA on the days the cash tests look at, and the first sync, without cash.
+async fn synced_without_cash(f: &Fixture) -> i64 {
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.price_on("IWDA", "2025-03-06", "86").await;
+    f.price_on("IWDA", "2025-03-07", "87").await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    f.flex_history(TRADES).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
+    id
+}
+
+/// A history imported before the day-by-day cash was stored, whose query breaks the Cash Report
+/// out by day since: a sync of the last week stored some days, the past was drawn without them.
+async fn imported_before_the_cash(f: &Fixture) -> i64 {
+    let id = synced_without_cash(f).await;
+    f.forget_cash_from_opening().await;
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    // Until a day is stored, nothing proves the query breaks the cash out: not asked again.
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
+    id
+}
+
+#[tokio::test]
+async fn a_history_drawn_before_its_cash_is_asked_again_and_drawn_with_it() {
+    let f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+    // Rows the reconstruction did not write: a sync's point of its day and a MANUAL row.
+    f.mark_snapshot(id, "2025-03-06", "DERIVED", "2").await;
+    f.mark_snapshot(id, "2025-03-07", "MANUAL", "1").await;
+
+    // The cash is stored by day now: the history is asked from the opening again, once.
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    assert!(f.asked_from_opening().await);
+    // The day drawn without its cash is drawn again: 8 IWDA x 85 + 50.
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    // The sync's point and the MANUAL row stay as they were.
+    assert_eq!(f.balance_on(id, "2025-03-06").await, Some(dec("2")));
+    assert_eq!(f.balance_on(id, "2025-03-07").await, Some(dec("1")));
+    assert!(f.cash_drawn().await);
+
+    // Drawn once: a later change of a drawn row stays, the next import only fills holes.
+    f.set_balance(id, "2025-03-05", "700").await;
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("700")));
+}
+
+#[tokio::test]
+async fn positions_older_than_the_sync_still_draw_the_cash_in() {
+    let f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+
+    // Positions of Tuesday synced on Thursday (a Monday sync of Friday's statement): drawn from
+    // the sync's holdings all the same.
+    f.sync_again("20260113", &trades_with_daily_cash()).await;
+    assert!(f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_day_the_redraw_cannot_draw_keeps_its_row() {
+    let f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+    // A day drawn once that the replay no longer draws (IWDA has no price that day any more).
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, \
+         source) VALUES ($1, $2, $3, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(chrono::NaiveDate::from_ymd_opt(2025, 3, 4).unwrap())
+    .bind(dec("5"))
+    .bind(f.app.state.clock.now())
+    .bind("DERIVED")
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert_eq!(f.balance_on(id, "2025-03-04").await, Some(dec("5")));
+    // Drawn once all the same: the next imports do not replay it again.
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_reconnection_before_the_cash_is_drawn_still_draws_it() {
+    let f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+    // A new token: the progress is forgotten, the days drawn without cash stay.
+    f.connect().await;
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    assert!(f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_query_without_daily_cash_is_not_asked_from_the_opening_until_it_has_some() {
+    let mut f = Fixture::new().await;
+    // A first import whose query does not break the cash out by day: nothing proves the past
+    // has its cash yet.
+    let id = synced_without_cash(&f).await;
+    assert!(!f.cash_drawn().await);
+
+    // No day of cash: never asked from the opening for nothing.
+    for _ in 0..2 {
+        f.sync_again("20260114", TRADES).await;
+        assert_eq!(
+            f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+            Some("20260107".to_owned())
+        );
+        assert!(!f.asked_from_opening().await);
+    }
+    // "Breakout by Day" enabled: the next day's sync stores a day later than the first
+    // import asked, then the past is asked once and drawn with its cash.
+    f.next_day().await;
+    for expected in ["20260107", "20241201", "20260108"] {
+        f.sync_again("20260115", &trades_with_daily_cash()).await;
+        f.assert_asked(expected).await;
+    }
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_first_import_draws_its_days_with_the_cash_without_drawing_them_again() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    f.flex_history(&trades_with_daily_cash()).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn years_of_cash_days_are_stored_once_each() {
+    let f = Fixture::new().await;
+    let id = synced_without_cash(&f).await;
+    let first = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let mut days: Vec<(chrono::NaiveDate, Decimal)> = (0..450u64)
+        .map(|i| (first + chrono::Days::new(i), Decimal::from(i)))
+        .collect();
+    // The same day twice in one import: the later figure wins.
+    days.push((first, dec("7")));
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    ibkr::connection::record_cash_days(&mut tx.as_handle(), id, &days)
+        .await
+        .unwrap();
+    // Again, as the overlapping week of the next import.
+    ibkr::connection::record_cash_days(&mut tx.as_handle(), id, &days[440..])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let stored = ibkr::connection::cash_history(&f.app.state.db, id)
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 450);
+    assert_eq!(stored.get(&first), Some(&dec("7")));
+    assert_eq!(
+        stored.get(&(first + chrono::Days::new(449))),
+        Some(&Decimal::from(449))
+    );
+}
+
+#[tokio::test]
+async fn an_opening_fetch_without_cash_marks_nothing_and_a_later_one_draws_it() {
+    let mut f = Fixture::new().await;
+    let id = imported_before_the_cash(&f).await;
+    // Asked from the opening, but the answer brings no cash: nothing is drawn or marked.
+    f.sync_again("20260114", TRADES).await;
+    assert!(f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
+    assert!(!f.cash_drawn().await);
+
+    // A later day of cash is stored: the past is asked again and drawn with it.
+    f.next_day().await;
+    for expected in ["20260107", "20241201"] {
+        f.sync_again("20260115", &trades_with_daily_cash()).await;
+        f.assert_asked(expected).await;
+    }
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_query_that_loses_its_daily_cash_is_not_asked_from_the_opening_again_and_again() {
+    let mut f = Fixture::new().await;
+    imported_before_the_cash(&f).await;
+    // "Breakout by Day" turned off again: asked from the opening once, then from a week before,
+    // whether the same statement day is synced again or a later one.
+    for (positions_day, expected) in [
+        ("20260114", "20241201"),
+        ("20260114", "20260107"),
+        ("20260115", "20260107"),
+    ] {
+        if positions_day == "20260115" {
+            f.next_day().await;
+        }
+        f.sync_again(positions_day, TRADES).await;
+        f.assert_asked(expected).await;
+    }
+}
+
+#[tokio::test]
+async fn an_opening_fetch_ending_before_the_last_day_of_cash_is_not_asked_again() {
+    let f = Fixture::new().await;
+    imported_before_the_cash(&f).await;
+    // Positions of the day before the last day of cash stored, and no cash in the answer: asked
+    // from the opening once, then not again for that same stored day.
+    for expected in ["20241201", "20260106"] {
+        f.sync_again("20260113", TRADES).await;
+        f.assert_asked(expected).await;
+    }
+}
+
+#[tokio::test]
+async fn a_single_day_of_cash_from_the_opening_is_no_proof() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    // A query without "Breakout by Day" answering a single day's summary row (as its last window
+    // does when it spans one day): read as one day of cash, the same in both windows here.
+    f.flex_history(&TRADES.replace(
+        "<Trades>",
+        "<CashReport><CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+         fromDate=\"20260114\" toDate=\"20260114\" endingCash=\"60\"/></CashReport><Trades>",
+    ))
+    .await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    let covered: bool =
+        picsou::db::query_scalar("SELECT cash_from_opening FROM ibkr_trade_history")
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert!(!covered);
+    // Nor is that lone day stored proof enough to ask the opening again.
+    f.sync_again("20260114", TRADES).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+}
+
+#[tokio::test]
+async fn a_lone_stored_day_of_cash_does_not_ask_the_opening_again() {
+    let f = Fixture::new().await;
+    let id = synced_without_cash(&f).await;
+    // Imported before the cash was stored, with a single day of cash since: a one-day summary
+    // row, which a query without "Breakout by Day" gives too.
+    f.forget_cash_from_opening().await;
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    ibkr::connection::record_cash_days(
+        &mut tx.as_handle(),
+        id,
+        &[(
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 14).unwrap(),
+            dec("60"),
+        )],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    f.sync_again("20260114", TRADES).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+}
+
+/// `trades` with an IWDA share bought and sold back on Wednesday 2026-01-14.
+fn with_a_round_trip_on_the_14th(trades: &str) -> String {
+    trades.replace(
+        "</Trades>",
+        r#"<Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK"
+            symbol="IWDA" isin="IE00B4L5Y983" tradeID="2001" tradeDate="20260114" buySell="BUY"
+            quantity="1" tradePrice="90" ibCommission="0" netCash="-90" levelOfDetail="EXECUTION" />
+        <Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK"
+            symbol="IWDA" isin="IE00B4L5Y983" tradeID="2002" tradeDate="20260114" buySell="SELL"
+            quantity="-1" tradePrice="90" ibCommission="0" netCash="90" levelOfDetail="EXECUTION" />
+        </Trades>"#,
+    )
+}
+
+#[tokio::test]
+async fn positions_older_than_a_stored_trade_put_the_redraw_off_until_they_catch_up() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    f.flex_history(&with_a_round_trip_on_the_14th(TRADES)).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    let id = body[0]["id"].as_i64().unwrap();
+    f.forget_cash_from_opening().await;
+    let cash = with_a_round_trip_on_the_14th(&trades_with_daily_cash());
+    f.sync_again("20260114", &cash).await;
+
+    // A hole the next import would fill.
+    picsou::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND date = $2")
+        .bind(id)
+        .bind(chrono::NaiveDate::from_ymd_opt(2025, 3, 6).unwrap())
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+
+    // Positions of the 13th, older than the purchase stored for the 14th: the replay would read
+    // it as shares gone. The cash is fetched from the opening, nothing is drawn.
+    f.sync_again("20260113", &cash).await;
+    assert!(f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
+    assert_eq!(
+        f.balance_on(id, "2025-03-06").await,
+        None,
+        "not filled either"
+    );
+    assert!(!f.cash_drawn().await);
+
+    // The positions catch up: drawn with the cash, without asking the opening again.
+    f.sync_again("20260114", &cash).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260106".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    assert!(f.cash_drawn().await);
+}
+
+#[tokio::test]
+async fn a_refused_fetch_from_the_opening_still_fetches_the_last_days() {
+    let f = Fixture::new().await;
+    imported_before_the_cash(&f).await;
+    // IBKR refuses the oldest window, every time.
+    f.server.reset().await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    f.flex_history(&trades_with_daily_cash()).await;
+    f.dated_answer("20241201", FAIL_1003, None).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    // The last days first, then the days before them, refused.
+    let ranges = f.history_ranges().await;
+    assert_eq!(
+        ranges.first(),
+        Some(&("20260107".to_owned(), "20260114".to_owned()))
+    );
+    assert!(f.asked_from_opening().await, "{ranges:?}");
+    assert_eq!(
+        f.trades_fetched_through().await,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 14)
+    );
+    assert!(!f.cash_drawn().await);
+
+    // The attempt is recorded: not asked again before later days of cash are stored.
+    f.sync_again("20260114", &trades_with_daily_cash()).await;
+    assert_eq!(
+        f.history_ranges().await.first().map(|(fd, _)| fd.clone()),
+        Some("20260107".to_owned())
+    );
+    assert!(!f.asked_from_opening().await);
+}
+
+impl Fixture {
+    /// The dated SendRequest for `fd` answers its own statement, `body`.
+    async fn dated_statement(&self, fd: &str, reference: &str, body: &str) {
+        Mock::given(method("GET"))
+            .and(path("/SendRequest"))
+            .and(query_param("fd", fd))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                "<FlexStatementResponse><Status>Success</Status>\
+                 <ReferenceCode>{reference}</ReferenceCode></FlexStatementResponse>"
+            )))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/GetStatement"))
+            .and(query_param("q", reference))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body.to_owned()))
+            .mount(&self.server)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn the_cash_from_the_opening_is_proved_by_the_request_that_reached_it() {
+    let f = Fixture::new().await;
+    imported_before_the_cash(&f).await;
+    // The last days come by day, the days before them as one-day summary rows only (a query
+    // without the option, on one-day windows): no proof that the past has its cash.
+    let one_day = TRADES.replace(
+        "<Trades>",
+        "<CashReport><CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+         fromDate=\"20250305\" toDate=\"20250305\" endingCash=\"50\"/></CashReport><Trades>",
+    );
+    f.server.reset().await;
+    f.flex(&[&statement_with_trades_on(IWDA_5, "20260114")])
+        .await;
+    f.flex_history(&trades_with_daily_cash()).await;
+    f.dated_statement("20241201", "5550003", &one_day).await;
+    f.dated_statement("20251201", "5550003", &one_day).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.wait_for_history(f.connection_id().await).await;
+    assert!(f.asked_from_opening().await);
+    let covered: bool =
+        picsou::db::query_scalar("SELECT cash_from_opening FROM ibkr_trade_history")
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert!(!covered);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("AAPL", "180").await;
+    f.flex(&[&statement("", MIXED)]).await;
+    assert_eq!(f.sync().await.0, StatusCode::OK);
+    keep_by_hand(&f.app, &f.admin, "ibkr_U1234567").await;
+    let numberless = f.numberless_account().await;
+
+    let (status, body) = f.sync().await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_left_alone(&f.app, "ibkr_U1234567").await;
+    // Kept by hand is not deleted: the numberless account still hands over its positions.
+    assert!(f.holdings(numberless).await.is_empty());
 }

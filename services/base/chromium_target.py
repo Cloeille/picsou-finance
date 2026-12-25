@@ -18,8 +18,8 @@ def platform_for(arch):
 def verify(arch, directory):
     machine = TARGETS[arch][1]
     # A future driver could ignore the override and silently package host executables.
-    # Check the three payloads without trying to run a foreign binary under QEMU.
-    for pattern in ("chromium-*/**/chrome", "chromium_headless_shell-*/**/chrome-headless-shell", "ffmpeg-*/ffmpeg-linux"):
+    # Check both payloads without trying to run a foreign binary under QEMU.
+    for pattern in ("chromium_headless_shell-*/**/chrome-headless-shell", "ffmpeg-*/ffmpeg-linux"):
         matches = list(directory.glob(pattern))
         if len(matches) != 1:
             raise ValueError(f"Expected one {pattern} for {arch}, found {len(matches)}")
@@ -27,6 +27,9 @@ def verify(arch, directory):
             header = binary.read(20)
         if not header.startswith(b"\x7fELF\x02\x01") or header[18:20] != machine.to_bytes(2, "little"):
             raise ValueError(f"{matches[0]} is not a Linux {arch} executable")
+    # No sidecar runs the full browser, and it more than doubles the browser layer.
+    if any(directory.glob("chromium-*")):
+        raise ValueError("The full Chromium is installed next to its headless shell")
 
 
 if __name__ == "__main__":

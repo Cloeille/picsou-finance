@@ -200,6 +200,8 @@ interface ConnectorStatusProps {
   attention?: { label: string, severity: 'warning' | 'error' }
   /** What the connector imports, and what it leaves out. */
   scope?: ReactNode
+  /** Nobody has run this connector on a real account yet (CONTRIBUTING.md, rule 9). */
+  unverified?: boolean
   /** The state of the latest sync, and any note about the session. */
   children?: ReactNode
 }
@@ -208,13 +210,16 @@ interface ConnectorStatusProps {
  * The head of a connector panel. No "no session" badge: the sign-in form below already says
  * there is none, and an open session is the one state worth naming.
  */
-export function ConnectorStatus({ connected, activeLabel, attention, scope, children }: ConnectorStatusProps) {
+export function ConnectorStatus({
+  connected, activeLabel, attention, scope, unverified = false, children,
+}: ConnectorStatusProps) {
+  const { t } = useTranslation()
   const state = attention
     ? { variant: attention.severity, label: attention.label }
     : connected ? { variant: 'success' as const, label: activeLabel } : null
   // Nothing to say (no session, no scope, no sync line): no empty block, whose gap in the
   // panel would open a blank band above the sign-in form.
-  if (!state && !scope && Children.toArray(children).length === 0) return null
+  if (!state && !scope && !unverified && Children.toArray(children).length === 0) return null
   return (
     <div className="flex flex-col gap-1.5">
       {state && (
@@ -226,6 +231,7 @@ export function ConnectorStatus({ connected, activeLabel, attention, scope, chil
         </span>
       )}
       {scope && <Text type="supporting" color="secondary">{scope}</Text>}
+      {unverified && <ConnectorNote>{t('sync.unverifiedConnector')}</ConnectorNote>}
       {children}
     </div>
   )

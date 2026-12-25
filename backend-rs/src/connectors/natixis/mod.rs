@@ -665,6 +665,10 @@ async fn reconcile_operations(
     )
     .await?
     {
+        // The operations of a plan the member keeps by hand are theirs too: neither added nor removed.
+        if account.is_kept_by_hand() {
+            continue;
+        }
         if let Some(id) = account.external_account_id {
             by_account.insert(id, (account.id, Vec::new()));
         }
@@ -715,7 +719,7 @@ async fn reconcile_operations(
                     row.amount = operation.amount;
                     row.native_currency = "EUR".to_owned();
                     row.budget_neutral = true;
-                    transactions::update(&mut *conn, &row).await?;
+                    transactions::update_synced(&mut *conn, &row, row.category_id).await?;
                 }
                 None => {
                     let mut row = NewTransaction::new(

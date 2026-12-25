@@ -55,7 +55,7 @@ use crate::ledger::model::{
     Account, AccountType, AssetClass, CategoryKind, TRANSACTION_COLUMNS, Transaction,
     TransactionType, WealthTier,
 };
-use crate::ledger::prices::PriceRead;
+use crate::ledger::prices::{PriceRead, prefetch_rates};
 use crate::ledger::sync_values::java_is_blank;
 
 const WINDOW_MONTHS: usize = 6;
@@ -306,12 +306,22 @@ fn is_broker_cash_trading_debit(tx: &Transaction) -> bool {
 }
 
 /// Whether `tx` represents a securities purchase or internal investment leg targeting an
-/// investment account (used only to rank which investment account to prefill).
-fn is_investment_buy_activity(tx: &Transaction) -> bool {
-    if tx.budget_neutral || tx.amount.is_zero() {
+/// investment account (used only to rank which investment account to prefill). A purchase in a
+/// PEA or CTO counts although the broker's import leaves it out of the budget; a budget-neutral
+/// row elsewhere (an employee savings payment, a fund switch) is not the member investing cash.
+fn is_investment_buy_activity(tx: &Transaction, account_type: Option<AccountType>) -> bool {
+    if tx.amount.is_zero() {
         return false;
     }
-    tx.tx_type == Some(TransactionType::Buy)
+    let is_buy = tx.tx_type == Some(TransactionType::Buy);
+    if tx.budget_neutral {
+        return is_buy
+            && matches!(
+                account_type,
+                Some(AccountType::Pea | AccountType::CompteTitres)
+            );
+    }
+    is_buy
         || (tx
             .category
             .as_deref()
@@ -753,6 +763,8 @@ pub async fn detect(
         peer_loan_tx_ids: &peer_loan_tx_ids,
     };
     let by_id: HashMap<i64, &Account> = readable.iter().map(|a| (a.id, a)).collect();
+    let currencies = rows.iter().map(|r| r.native_currency.as_str());
+    prefetch_rates(prices, today, currencies).await;
     let mut fx = FxCache::new(prices);
 
     let member_debits = if candidate_broker_cash.is_empty() {
@@ -856,7 +868,7 @@ pub async fn detect(
         }
         let share = shares.get(&tx.account_id).copied().unwrap_or_default();
         if investment_ids.contains(&tx.account_id)
-            && is_investment_buy_activity(tx)
+            && is_investment_buy_activity(tx, by_id.get(&tx.account_id).map(|a| a.account_type))
             && let Some(eur) = fx
                 .convert_to_eur(tx.amount.abs(), &tx.native_currency)
                 .await

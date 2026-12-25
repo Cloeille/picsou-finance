@@ -99,6 +99,26 @@ describe('startBootPrefetch', () => {
     expect(preloadDashboard).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['/', '/accounts'])('requests the sign-in page in parallel with the session probe, from %s', (pathname) => {
+    getStatus.mockReturnValue(new Promise(() => {}))
+    refresh.mockReturnValue(new Promise(() => {}))
+    const prefetchRoutePath = vi.fn()
+
+    startBootPrefetch(queryClient, { pathname, search: '' }, vi.fn().mockResolvedValue({}), prefetchRoutePath)
+
+    expect(prefetchRoutePath).toHaveBeenCalledWith('/login')
+  })
+
+  it('leaves the sign-in page alone when this tab is already signed in', () => {
+    getStatus.mockReturnValue(new Promise(() => {}))
+    useAuthStore.setState({ isAuthenticated: true })
+    const prefetchRoutePath = vi.fn()
+
+    startBootPrefetch(queryClient, { pathname: '/', search: '' }, vi.fn().mockResolvedValue({}), prefetchRoutePath)
+
+    expect(prefetchRoutePath).not.toHaveBeenCalled()
+  })
+
   it('does nothing in demo mode', () => {
     useAppStore.setState({ demoMode: true })
     const preloadDashboard = vi.fn().mockResolvedValue({})

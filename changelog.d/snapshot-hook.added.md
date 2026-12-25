@@ -1,0 +1,1 @@
+- **A script can push the accounts of a source Picsou has no connector for (#1264).** `POST /mcp/hooks/snapshots` takes one snapshot (accounts and their positions) from an access key with `accounts:write` and writes them as synced accounts of the key's owner, all or nothing. A position no market quotes keeps the value it was given.

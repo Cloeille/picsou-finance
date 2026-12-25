@@ -166,7 +166,9 @@
    "invested_amount": 321.09,
    "source": "DERIVED",
    "native_balance": null,
-   "statement_entered_at": null
+   "statement_entered_at": null,
+   "carried_back": false,
+   "opening": null
   }
  ],
  "debt": [

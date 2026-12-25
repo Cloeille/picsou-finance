@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, d, fail, n, seed_relabelled, session_of, settle,
-    store_session,
+    admin, answer, app_with_sidecar, balances, check_kept_by_hand, d, fail, n, seed_relabelled,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
@@ -1799,6 +1799,40 @@ async fn the_wallets_own_interest_is_capital_income_typed_interest() {
     );
 }
 
+/// The gross amount is right either way, and nothing on a stored row says that it was rounded (#1342).
+#[tokio::test]
+async fn a_split_rounded_from_a_near_line_stays_once_the_schedule_states_the_exact_one() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let mut repayment = operation("rep", "REPAYMENT", "60.00", "2026-12-04T05:47:00+01:00");
+    repayment["project"] = json!("Projet Alpha");
+    repayment["instalmentNumber"] = json!(2);
+    let read = |gross: &str, parts: [&str; 4]| {
+        let mut body = snapshot(
+            vec![loan("L1", "Projet Alpha", "500", "460")],
+            "60",
+            Some(vec![]),
+        );
+        body["walletOperations"] = json!([repayment]);
+        body["instalments"] = json!([instalment("Projet Alpha", 2, true, "2026-12-04", parts)]);
+        body["instalments"][0]["amountEur"] = n(gross);
+        body
+    };
+
+    // 3 cents from the only line of its rank: its capital, the rest as interest.
+    let rounded = read("60.03", ["40", "20.03", "0", "0"]);
+    let exact = read("60.00", ["40.02", "19.98", "0", "0"]);
+    two_syncs(&app, &sidecar, rounded, exact).await;
+
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("REPAYMENT rep (capital)".to_owned(), d("40")),
+            ("REPAYMENT rep".to_owned(), d("20")),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_twice() {
     let sidecar = MockServer::start().await;
@@ -1986,9 +2020,16 @@ async fn a_pending_repayment_of_another_project_at_the_same_second_is_not_counte
     ];
     answer(&sidecar, "/portfolio", read(done, "20")).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    let rows = wallet_transactions(&app).await;
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(total(rows), d("20.00"));
+    // Each under its own name: the one stored first keeps its number.
+    let mut rows = wallet_transactions(&app).await;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("REPAYMENT a".to_owned(), d("10.00")),
+            ("REPAYMENT b".to_owned(), d("10.00")),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -3503,6 +3544,74 @@ async fn a_point_a_sync_read_that_misses_the_rebuilt_day_stops_the_rebuild() {
     assert_eq!(balance_on(&app, LOANS, "2026-08-01").await, None);
 }
 
+/// The import of 1 November: Beta, 300 back of its 500, still running for LPB, so its 200 left
+/// still counts; Gamma not subscribed yet.
+fn before_beta_is_lost() -> Value {
+    let mut body = before_gamma();
+    body["loans"][1]["valueEur"] = n("200");
+    body["loans"][1]["repaid"] = json!(false);
+    body["loansTotalEur"] = n("800");
+    body
+}
+
+/// Syncs [`before_beta_is_lost`] on 1 November, runs `between`, then syncs the year on
+/// 10 December, when LPB calls Beta finished: its 200 is lost on its last payment, 1 September.
+async fn a_loss_stated_after_a_sync<F: AsyncFnOnce(&TestApp)>(between: F) -> TestApp {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-11-01T10:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", before_beta_is_lost()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(balance_on(&app, LOANS, "2026-11-01").await, Some(d("800")));
+    between(&app).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let client = app.login_admin().await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", a_year_of_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    app
+}
+
+#[tokio::test]
+async fn a_point_a_sync_read_before_a_loss_lpb_states_later_is_rewritten_lower() {
+    let app = a_loss_stated_after_a_sync(async |_: &TestApp| {}).await;
+
+    // Read live on 1 November with Beta's 200 still owed: the loss explains it, it gives way.
+    assert_eq!(balance_on(&app, LOANS, "2026-11-01").await, Some(d("600")));
+    for day in ["2026-09-01", "2026-11-02", "2026-12-04"] {
+        assert_eq!(balance_on(&app, LOANS, day).await, Some(d("600")), "{day}");
+    }
+    let loans = history(&app, LOANS).await;
+    assert!(every_day(&loans, "2026-12-10"), "{loans:?}");
+}
+
+#[tokio::test]
+async fn a_point_typed_by_hand_is_never_rewritten_by_a_loss_lpb_states_later() {
+    let app = a_loss_stated_after_a_sync(async |app: &TestApp| {
+        let id = account(app, LOANS).await.unwrap().0;
+        picsou::db::query(
+            "UPDATE balance_snapshot SET source = 'MANUAL' WHERE account_id = $1 AND date = $2",
+        )
+        .bind(id)
+        .bind(date("2026-11-01"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    })
+    .await;
+
+    // The member's own value stays, and the rebuild stops rather than contradict it.
+    let on_november = history(&app, LOANS)
+        .await
+        .into_iter()
+        .find(|p| p.0 == date("2026-11-01").unwrap())
+        .map(|p| (p.1, p.3));
+    assert_eq!(on_november, Some((d("800"), "MANUAL".to_owned())));
+    assert_eq!(balance_on(&app, LOANS, "2026-11-02").await, None);
+}
+
 #[tokio::test]
 async fn the_history_carried_over_from_the_accounts_per_loan_gives_way_to_the_rebuilt_curve() {
     let sidecar = MockServer::start().await;
@@ -3657,4 +3766,11 @@ async fn the_repayments_add_up_by_month_of_payment_for_the_owner_only() {
     );
     let (other, _) = super::support::member(&app, "other-member").await;
     assert_eq!(other.get(&path).send().await.status, 404);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "20", Some(vec![]))).await;
+    check_kept_by_hand(BANK, URL, BASE, &sidecar, "premiere_brique_wallet").await;
 }

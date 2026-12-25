@@ -10,7 +10,7 @@ import logging
 import os
 from typing import Any
 
-from display import child_env
+from picsou_sidecar.remote_browser.display import child_env
 
 log = logging.getLogger("amex-auth")
 

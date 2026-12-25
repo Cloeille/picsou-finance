@@ -1,12 +1,14 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-25
 
 ## Context
 
-Crédit Mutuel Épargne Salariale runs the saver's space for Crédit Mutuel and CIC employee
-savings (`www.creditmutuel-ere.fr`; CIC savers are sent there too). It has no public API and is
-not covered by PSD2. The `cmes-auth` sidecar reads it the way a saver's browser does, and Picsou
+Crédit Mutuel Épargne Salariale runs the saver's spaces for Crédit Mutuel and CIC employee
+savings, one platform on two hosts: `www.creditmutuel-ere.fr` for Crédit Mutuel savers and
+`www.cic-ere.fr` for CIC savers. Their accounts are separate (a cic-ere.fr access code is
+"inconnu" on creditmutuel-ere.fr), so the login says which site it is for. Neither has a public API
+or is covered by PSD2. The `cmes-auth` sidecar reads it the way a saver's browser does, and Picsou
 imports one `EMPLOYEE_SAVINGS` account per plan (PEE, PEG, PERCOL…), with each fund as a holding.
 
 Since November 2026 the site is "Crédit Mutuel Épargne et Retraite Entreprises": the login is
@@ -16,6 +18,18 @@ and retirement savings (`/fr/epargnants/espace-client/tableau-de-bord/`); the lo
 tells a logged-in page is the one with class `ei_tpl_ident_logout`. The page header no longer
 shows the employer and the saver number.
 
+Some Crédit Mutuel savers are still served the former space: the site redirects the new situation
+address to `/epargne-salariale/fr/epargnants/tableau-de-bord/`. The connector then reads
+`mon-epargne/situation-financiere-detaillee/index.html` under that former space, whose plan tables
+are the same. The former dashboard may not name the employer: these accounts then carry none.
+
+`www.cic-ere.fr` has the same login (`/fr/identification/authentification.html`, the same
+`bloc_ident` form, the same logout class), but as of December 2026 its saver's space is still the
+former one, so the connector asks for its situation page and its dashboard there directly, and
+reads them with the same parsers. The new prefix there answers with the dashboard, which has no
+plan table. A live login and read of one plan confirmed this; whether its dashboard title carries
+the employer was not checked, and the plans are imported without one if it does not.
+
 ## How it works
 
 ### Sidecar (`services/cmes-auth`, browserless)
@@ -23,9 +37,21 @@ shows the employer and the saver number.
 The pages are server-rendered and the login is a plain form with no captcha, so the sidecar
 speaks HTTPS with `httpx`, on the shared `sidecar-python` base.
 
+Every body (`/initiate`, `/complete`, `/positions`) takes an optional `bank`: `CREDIT_MUTUEL`, the
+default, or `CIC`. Each site has its own host, saver-space prefix and store of pending second
+factors, so a confirmation started at one cannot be completed at the other; any other value is
+refused before the site is called. The in-process connector (`backend-rs/src/native_sidecars/cmes.rs`)
+takes the same field. `CMES_BASE_URL` and `CIC_ERE_BASE_URL` override the hosts, for tests.
+
 1. **Login**: `POST /fr/identification/authentification.html`, form `bloc_ident` (`_cm_user`,
    `_cm_pwd`, `flag`, `_charset_`). The landing page tells a wrong password, a notice that only
-   the saver can clear (`ACTION_REQUIRED`) and a second factor apart.
+   the saver can clear (`ACTION_REQUIRED`) and a second factor apart. A locked access reads as a
+   wrong password (`INVALID_CREDENTIALS`), and so does "Votre code d'accès est inconnu ou votre
+   mot de passe est faux.", which the site shows outside any error banner. A refusal the
+   connector cannot name -- an unknown banner, the login form shown again with no text it knows
+   -- is `ACTION_REQUIRED` too; it no longer reads as `UPSTREAM_FORMAT_CHANGED`. The banner or
+   the new text is logged, personal details masked. The rules are shared with CIC: see "Refused
+   logins" in [cic-banking.md](cic-banking.md).
 2. **Mobile confirmation**: on `premiers-pas/authentification-forte` (or `validation.aspx`), the
    page script carries a `transactionId` and the URL of `SOSD_OTP_GetTransactionState.htm`.
    `/complete` polls it until `VALIDATED`, then submits the page form. This is the choreography the
@@ -89,12 +115,33 @@ never values.
 
 ### Backend
 
+The site is stored with the credentials: a Crédit Mutuel login stores and sends `{login, password}`
+as before (so a session stored by an earlier version reads as Crédit Mutuel), a CIC login stores
+`{"cic": {login, password}}`, where a version without CIC support, which reads the top-level pair
+only, finds no credentials. A re-login and every read go to the site of the stored credentials;
+credentials naming a site this version does not know are never sent anywhere, and the sync ends as
+`SESSION_EXPIRED`. A login does not replay the stored session of the other site: its cookies mean
+nothing there. No schema change. Both sites' plans keep the `cmes_` ids and the
+`Crédit Mutuel Épargne Salariale` provider: the platform and its operator are the same, and a member
+still has one CMES login. A member who moves that login to the other site keeps the account of a
+plan whose label is the same on both (the id comes from the label alone); the first site's other
+plans close at zero on the next sync, as unlisted plans. A plan deleted by hand stays deleted for
+both sites: the other site's plan with the same label has the same id and is skipped too, until the
+deleted account is restored from **Deleted accounts** in the settings. A rejected stored password
+clears the credentials, and with them the stored site: the saved session is then replayed by no
+later login, at either site, and the next login asks for the second factor again.
+
+A version without CIC support finds no credentials in a CIC session, so it never sends them to
+Crédit Mutuel; it reads the session at Crédit Mutuel, though, where it expires. Disconnect CIC
+Épargne Salariale savers before downgrading to such a version.
+
 `CmesSyncService` follows `AmundiSyncService` for the import and `BoursoSyncService` for the
 session: credentials are stored encrypted (`sidecar_session.encrypted_credentials`, added to `cmes_session` by V117 and moved by V142), and a
 sync whose session expired logs in again with them, passing the previous session for its
 remembered-device cookie. The site's sessions last minutes, so this is the normal path of the
-daily 08:00 sync (`MemberSyncService`, source `cmes`). Only when the site asks for a new
-confirmation does the session turn inactive and the UI ask the saver to reconnect; the credentials
+daily 08:00 sync (`MemberSyncService`, source `cmes`). The session turns inactive and the UI asks the saver to reconnect when the site asks for a new
+confirmation, or refuses the stored login for a reason the connector cannot name (`ACTION_REQUIRED`,
+#1378): replaying the password every day could lock the access. The credentials
 are kept for that reconnection. A rejected password clears them, so it is not replayed daily, and
 turns the session inactive too.
 
@@ -144,11 +191,12 @@ The session table allows one CMES login per member, so this only happens on a ch
 Imported accounts are found by their `cmes_` external id, since the member can edit the provider.
 A plan that a complete fetch no longer lists (closed or transferred) is closed at zero, unless the
 member converted its account to a manual one: balance 0, holdings removed, a zero snapshot for the
-day. That exception holds only while CMES no longer lists the plan: a listed plan is synced again and
-its account stops being manual. It is not soft-deleted, since a soft-deleted
-account reads as removed by the user and is never imported again; a plan that reappears is
-updated normally. Only complete fetches get there: an empty list or a plan flagged incomplete
-fails the sync first.
+day. One converted to an SCPI or a peer loan is left alone while CMES still lists its plan too (of
+another type, it is synced again and stops being manual), and a plan listed under a new identifier
+does not inherit it: it gets an account of its own. A closed account is not soft-deleted,
+since a soft-deleted account reads as removed by the user and is never imported again; a plan that
+reappears is updated normally. Only complete fetches get there: an empty list or a plan flagged
+incomplete fails the sync first.
 
 Fund tickers are the ISIN when there is one, else `CMES-<fund code>`, else the label slug. They are
 never priced from market quotes: the provider is in `providers::NEVER_MARKET_PRICED` (as Natixis),
@@ -167,7 +215,8 @@ nor a code keeps its label slug as ticker and can still be asked.
 
 ### Frontend
 
-`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form, then either a waiting state
+`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form with a site choice (Crédit
+Mutuel by default, or CIC; brand names and hosts, not translated), then either a waiting state
 while the saver confirms on the phone or a field for the SMS code, depending on `mfaType`. Tab `cmes` on `/sync`.
 With `otpRetryable`, a wrong SMS code keeps the attempt and the panel stays on the code form.
 
@@ -209,8 +258,9 @@ modal lists no CMES row there.
 ## Deployment
 
 The `cmes-auth` image is built on `services/base` (target `python`) like the other browserless
-sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. Compose starts it with no
-published port; the backend reaches it at `CMES_AUTH_URL` (default `http://cmes-auth:8001`) with
+sidecars and published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. It serves only with
+`APP_NATIVE_SIDECARS=false`: by default the app runs the connector itself. Compose starts it with no
+published port; the backend then reaches it at `http://cmes-auth:8001` with
 the shared `APP_SIDECAR_API_KEY`. See `docs/features/docker-deployment.md`.
 
 ## Not covered yet

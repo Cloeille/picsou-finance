@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from "@astryxdesign/core/Button"
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput"
 import { Field } from "@astryxdesign/core/Field"
 import { Icon } from "@astryxdesign/core/Icon"
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
 import { Text } from "@astryxdesign/core/Text"
-import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
-import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
+import { RemoteLoginDialog } from '@/components/sync/RemoteLoginDialog'
 import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -28,7 +26,6 @@ import type { Credentials, PanelProviderId, SecondFactor } from "@/features/sync
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
 import { useSidecarErrors, isLostRequest } from "@/features/sync/sidecar-errors"
 import { getErrorStatus } from "@/lib/errors"
-import { usePortalContainer } from "@/lib/portal-container"
 import type { SidecarAuthInitResponse, SidecarSessionStatus } from "@/types/api"
 
 /**
@@ -109,6 +106,8 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
+  /** Says that nobody has run this connector on a real account yet (CONTRIBUTING.md, rule 9). */
+  unverified?: boolean
   /** An extra login-form choice merged into the initiate payload. */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
@@ -119,6 +118,11 @@ export interface SidecarSessionPanelProps {
    * Unticked by default: nothing is stored unless the user asks.
    */
   rememberCredentials?: boolean
+  /**
+   * Shows a bank terms-of-use warning above the submit action and requires the member to tick a
+   * confirmation checkbox before the sign-in request can be sent.
+   */
+  termsConfirmation?: boolean
   /**
    * A provider whose table entry has a `reconnect` logs in again from the
    * credentials stored at the last login. It is offered while the status reports
@@ -162,9 +166,11 @@ export function SidecarSessionPanel({
   loginIcon: LoginIcon,
   appPush = false,
   otpRetryable = false,
+  unverified = false,
   extraField,
   extraInput,
   rememberCredentials = false,
+  termsConfirmation = false,
   autoReconnect = false,
   onAutoReconnectStarted,
   onConnected,
@@ -174,7 +180,6 @@ export function SidecarSessionPanel({
   remoteViewPath,
 }: SidecarSessionPanelProps) {
   const { t } = useTranslation()
-  const portalContainer = usePortalContainer()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
   const [login, setLogin] = useState("")
   const [password, setPassword] = useState("")
@@ -182,6 +187,7 @@ export function SidecarSessionPanel({
   const [extraValue, setExtraValue] = useState(extraField?.defaultValue ?? "")
   const [extraInputValue, setExtraInputValue] = useState("")
   const [remember, setRemember] = useState(false)
+  const [termsConfirmed, setTermsConfirmed] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
   const [webviewRemoteView, setWebviewRemoteView] = useState(false)
@@ -452,7 +458,12 @@ export function SidecarSessionPanel({
 
   return (
     <div className="flex flex-col gap-6">
-      <ConnectorStatus connected={connected} activeLabel={t(key("sessionActive"))} scope={t(key("scope"))}>
+      <ConnectorStatus
+        connected={connected}
+        activeLabel={t(key("sessionActive"))}
+        scope={t(key("scope"))}
+        unverified={unverified}
+      >
         {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
           <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>
         )}
@@ -556,32 +567,12 @@ export function SidecarSessionPanel({
       )}
 
       {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
-        // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
-        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap; drawn
-        // inside that dialog, as the page behind it is inert.
-        <DialogPrimitive.Root open>
-          <DialogPrimitive.Portal container={portalContainer}>
-            <DialogPrimitive.Content
-              aria-describedby={undefined}
-              onEscapeKeyDown={(event) => event.preventDefault()}
-              className="fixed inset-0 z-50 flex flex-col bg-background"
-            >
-              <div
-                className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
-                style={{ height: HEADER_PX }}
-              >
-                {/* Two lines fit the bar: the instruction is read whole, and Cancel keeps its size. */}
-                <DialogPrimitive.Title className="line-clamp-2 min-w-0 font-heading text-sm font-medium">
-                  {t(key("webview.remoteWaiting"))}
-                </DialogPrimitive.Title>
-                <span className="shrink-0">
-                  <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
-                </span>
-              </div>
-              <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
-            </DialogPrimitive.Content>
-          </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
+        <RemoteLoginDialog
+          processId={webviewProcessId}
+          wsPath={remoteViewPath}
+          title={t(key("webview.remoteWaiting"))}
+          onCancel={cancelWebviewLogin}
+        />
       )}
 
       {!connected && webviewInProgress && !showRemoteView && (
@@ -619,6 +610,10 @@ export function SidecarSessionPanel({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
+            if (termsConfirmation && !termsConfirmed) {
+              setError(t(key("termsRequired")))
+              return
+            }
             setError(null)
             initiate.mutate(
               {
@@ -680,6 +675,21 @@ export function SidecarSessionPanel({
               onChange={setRemember}
               isDisabled={initiate.isPending}
             />
+          )}
+          {termsConfirmation && (
+            <div className="flex flex-col gap-3">
+              <ConnectorNote>{t(key("termsWarning"))}</ConnectorNote>
+              <CheckboxInput
+                id={`${fieldIdPrefix}-terms`}
+                label={t(key("termsConfirm"))}
+                value={termsConfirmed}
+                onChange={(checked) => {
+                  setTermsConfirmed(checked)
+                  if (checked) setError(null)
+                }}
+                isDisabled={initiate.isPending}
+              />
+            </div>
           )}
           <ConnectorSubmit
             busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}

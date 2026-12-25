@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "BOURSO_AUTH_URL";
@@ -231,7 +232,7 @@ async fn completing_another_members_login_is_an_expired_attempt() {
 }
 
 #[tokio::test]
-async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
+async fn a_disconnect_drops_the_pending_login_and_its_credentials() {
     let sidecar = MockServer::start().await;
     answer(
         &sidecar,
@@ -255,7 +256,7 @@ async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
         .await;
 
     let cleared = client.delete("/api/bourso/session").send().await;
-    client
+    let completed = client
         .post("/api/bourso/auth/complete")
         .json(&json!({ "processId": "bourso-p-3" }))
         .send()
@@ -263,7 +264,9 @@ async fn a_disconnect_drops_the_pending_login_so_no_credentials_are_kept() {
     settle(&app).await;
 
     assert_eq!(cleared.status, 204);
-    assert!(session_of(&app, BANK, member_id).await.is_some());
+    // The removal comes last: the login it interrupted does not bring the connection back (#1350).
+    assert_eq!(completed.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(session_of(&app, BANK, member_id).await.is_none());
     assert!(stored_credentials(&app, member_id).await.is_none());
 }
 
@@ -782,6 +785,10 @@ async fn every_invalid_snapshot_is_refused_whole() {
             json!({ "accounts": [checking("1")], "skipped": [{ "kind": "PER_UNREADABLE", "reason": "INVALID_DATA" }] }),
             "INVALID_DATA",
         ),
+        (
+            json!({ "accounts": [checking("1")], "skipped": [{ "kind": "ACCOUNT_UNREADABLE", "reason": "INVALID_DATA" }] }),
+            "INVALID_DATA",
+        ),
     ];
     for (body, code) in cases {
         let (app, _, _, after, _sidecar) = synced(body.clone()).await;
@@ -879,15 +886,78 @@ async fn a_skipped_per_keeps_its_values_and_is_named_in_the_status() {
 }
 
 #[tokio::test]
-async fn a_sync_whose_only_account_is_an_unreadable_per_succeeds() {
-    let (app, _, _, after, _sidecar) = synced(json!({
-        "accounts": [],
-        "skipped": [{ "kind": "PER_UNREADABLE", "reason": "PORTFOLIO_INCOMPLETE", "externalId": "bourso_per-1" }]
-    }))
+async fn a_sync_whose_only_account_is_unreadable_succeeds() {
+    for kind in ["PER_UNREADABLE", "ACCOUNT_UNREADABLE"] {
+        let (app, _, _, after, _sidecar) = synced(json!({
+            "accounts": [],
+            "skipped": [{ "kind": kind, "reason": "PORTFOLIO_INCOMPLETE", "externalId": "bourso_per-1" }]
+        }))
+        .await;
+        assert_eq!(after["syncStatus"], "SUCCESS", "{kind}");
+        assert_eq!(after["skipped"].as_array().unwrap().len(), 1, "{kind}");
+        assert_eq!(
+            count(&app, "SELECT count(*) FROM account").await,
+            0,
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_life_contract_keeps_its_values_while_the_other_accounts_sync() {
+    let contract = life(
+        vec![position(Some("IE00BYX2JD69"), "1rASUSW", "10", "1000")],
+        "1000",
+        "0",
+        Some(1),
+    );
+    let contract_id = format!("bourso_{}", contract["externalId"].as_str().unwrap());
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([checking("1000"), contract])))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "accounts": [checking("1100")],
+            "skipped": [
+                { "kind": "ACCOUNT_UNREADABLE", "reason": "UPSTREAM_FORMAT_CHANGED", "externalId": contract_id }
+            ]
+        }),
+    )
     .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+
+    let after = status(&client).await;
     assert_eq!(after["syncStatus"], "SUCCESS");
-    assert_eq!(after["skipped"].as_array().unwrap().len(), 1);
-    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+    let skipped = &after["skipped"][0];
+    assert_eq!(skipped["kind"], "ACCOUNT_UNREADABLE");
+    assert_eq!(skipped["reason"], "UPSTREAM_FORMAT_CHANGED");
+    let (name, balance): (String, Decimal) = picsou::db::query_as(
+        "SELECT name, current_balance FROM account WHERE type = 'ASSURANCE_VIE'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(skipped["accountName"], json!(name));
+    assert_eq!(balance, d("1000"));
+    assert_eq!(count(&app, "SELECT count(*) FROM account_holding").await, 1);
+    let checking_balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE type = 'CHECKING'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(checking_balance, d("1100"));
 }
 
 #[tokio::test]
@@ -1226,4 +1296,122 @@ async fn interrupted_syncs_become_retryable_failures() {
     let after = status(&client).await;
     assert_eq!(after["syncStatus"], "FAILED");
     assert_eq!(after["lastSyncError"], "INTERNAL_ERROR");
+}
+
+#[tokio::test]
+async fn a_first_sync_draws_the_expected_history_curve() {
+    // No older snapshot exists: completeness rests on the sidecar's own 90-day window
+    // (bourso-bank.md:34,59-60). The frozen clock is 2026-01-15; the walk must pin the exact
+    // curve, because a wrong day is permanent (ON CONFLICT DO NOTHING).
+    let mut account = checking("100");
+    account["transactions"] = json!([
+        { "externalId": "op-1", "date": "2026-01-10", "description": "VIR SALAIRE", "amount": n("50.00") },
+        { "externalId": "op-2", "date": "2026-01-13", "description": "CB BOULANGERIE", "amount": n("-10.00") }
+    ]);
+    let (app, _client, member_id, after, _sidecar) = synced(json!([account])).await;
+    assert_eq!(after["syncStatus"], "SUCCESS");
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![
+            ("2026-01-10".to_string(), d("110")), // 100 - (-10 booked after the 10th)
+            ("2026-01-13".to_string(), d("100")), // nothing booked after the 13th
+            ("2026-01-15".to_string(), d("100")), // the sync-written anchor
+        ],
+        "the first sync back-propagates the ledger into the exact balance curve"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_history_sweep_never_fails_the_sidecar_sync() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/accounts", json!([checking("100")])).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "plain-state").await;
+
+    // Break the ledger read the post-commit sweep performs; the import itself never touches the
+    // transaction table when the account lists no rows.
+    picsou::db::query("ALTER TABLE \"transaction\" RENAME COLUMN tx_type TO tx_type_gone")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let (logs, _capture) = super::amex_remote::capture_logs().await;
+    let queued = client.post("/api/bourso/sync").send().await;
+    assert_eq!(queued.status, 202, "{}", queued.text());
+    settle(&app).await;
+    assert_eq!(
+        status(&client).await["syncStatus"],
+        "SUCCESS",
+        "a failed history sweep is logged and never changes the sync result"
+    );
+    assert!(
+        picsou::ledger::reconstruct::reconstruct_provider_accounts(
+            &app.state, member_id, "bourso_"
+        )
+        .await
+        .is_err(),
+        "the sweep itself can fail"
+    );
+
+    // The queued job itself reached the post-commit sweep and logged its failure (not just the
+    // independent call above), then carried on to `after_import`: dividend classification also
+    // reads the renamed column, so its error log can only appear after the sweep warning.
+    let text = logs.text();
+    let sweep_at = text.find("post-commit history reconstruction failed");
+    let after_import_at = text.find(&format!(
+        "Dividend classification failed for member {member_id}"
+    ));
+    assert!(
+        sweep_at.is_some_and(|at| text[at..].contains(&format!("member={member_id}"))),
+        "the queued job encountered the sweep failure:\n{text}"
+    );
+    assert!(
+        after_import_at.is_some_and(|at| sweep_at.is_some_and(|s| s < at)),
+        "execution continued past the failed sweep into after_import:\n{text}"
+    );
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'bourso_chk-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    // Only the sync-written anchor exists: the sweep failed, so no history was reconstructed.
+    let snapshots: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(snapshots, vec![("2026-01-15".to_string(), d("100"))]);
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([pea(vec![position(None, "ACME", "10", "1000")], "1000", "0")]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/bourso", &sidecar, "bourso_pea-1").await;
 }

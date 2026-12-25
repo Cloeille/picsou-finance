@@ -36,6 +36,22 @@ pub async fn session_of_member<'e>(
     .await
 }
 
+/// `session_of_member`, locked: a sync and a removal take the session first, then its account.
+pub async fn lock_session<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> sqlx::Result<Option<SessionRow>> {
+    db::query_as(&format!(
+        "SELECT {SESSION_COLUMNS} FROM crypto_exchange_session WHERE id = $1 AND member_id = $2 \
+         FOR UPDATE"
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// findByExchangeTypeAndMemberId.
 pub async fn session_by_type<'e>(
     db: impl DbExec<'e>,
@@ -135,6 +151,22 @@ pub async fn delete_session<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Whether the member had a session on the exchange to delete.
+pub async fn delete_by_type<'e>(
+    db: impl DbExec<'e>,
+    exchange_type: &str,
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    let deleted = db::query(
+        "DELETE FROM crypto_exchange_session WHERE exchange_type = $1 AND member_id = $2",
+    )
+    .bind(exchange_type)
+    .bind(member_id)
+    .execute(db)
+    .await?;
+    Ok(deleted.rows_affected() > 0)
 }
 
 /// findByAccountIdOrderByProductAscTickerAsc.

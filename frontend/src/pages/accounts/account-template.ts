@@ -32,25 +32,39 @@ export function drawsBalanceCurve(type: AccountType): boolean {
   return type !== 'CHECKING' && type !== 'CREDIT_CARD'
 }
 
-export interface MonthFlows {
-  /** First day of the month, `yyyy-MM-01`. */
-  month: string
+export interface CurrencyFlows {
+  currency: string
   incoming: number
   outgoing: number
 }
 
+export interface MonthFlows {
+  /** First day of the month, `yyyy-MM-01`. */
+  month: string
+  /** The account's own currency first, even without a movement; then the others of its rows. */
+  totals: CurrencyFlows[]
+}
+
 /**
  * What came in and went out of the account in the calendar month of `today`. Amounts are signed:
- * money leaving the account is negative, and `outgoing` is returned as a positive sum.
+ * money leaving the account is negative, and `outgoing` is returned as a positive sum. A bank can
+ * send a row in another currency than the account's: it is never added to the others.
  */
-export function monthFlows(transactions: readonly Pick<Transaction, 'date' | 'amount'>[], today: string): MonthFlows {
+export function monthFlows(
+  transactions: readonly (Pick<Transaction, 'date' | 'amount'> & Partial<Pick<Transaction, 'nativeCurrency'>>)[],
+  today: string,
+  accountCurrency: string,
+): MonthFlows {
   const prefix = today.slice(0, 7)
-  let incoming = 0
-  let outgoing = 0
+  const own: CurrencyFlows = { currency: accountCurrency, incoming: 0, outgoing: 0 }
+  const byCurrency = new Map([[accountCurrency, own]])
   for (const tx of transactions) {
-    if (!tx.date.startsWith(prefix)) continue
-    if (tx.amount > 0) incoming += tx.amount
-    else outgoing -= tx.amount
+    if (!tx.date.startsWith(prefix) || tx.amount === 0) continue
+    const currency = tx.nativeCurrency || accountCurrency
+    const flows = byCurrency.get(currency) ?? { currency, incoming: 0, outgoing: 0 }
+    if (tx.amount > 0) flows.incoming += tx.amount
+    else flows.outgoing -= tx.amount
+    byCurrency.set(currency, flows)
   }
-  return { month: `${prefix}-01`, incoming, outgoing }
+  return { month: `${prefix}-01`, totals: [...byCurrency.values()] }
 }

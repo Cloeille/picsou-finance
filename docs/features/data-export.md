@@ -131,7 +131,7 @@ RFC 4180: UTF-8 (no BOM), comma-separated, CRLF line endings, fields containing 
 | `profile.csv`                  | `AppUser` (single row)                 | id, username, displayName, role, createdAt             |
 | `family_members.csv`           | `FamilyMember`                         | id, displayName, role, sharingLevel, ...               |
 | `accounts.csv`                 | `Account` (+ flattened RE / loan)      | id, name, type, balance, currency, ownerMemberId, ...  |
-| `account_holdings.csv`         | `AccountHolding`                       | id, **accountId**, ticker, isin, quantity, costBasis, currency |
+| `holdings.csv`                 | `AccountHolding`                       | id, **accountId**, ticker, quantity, averageBuyIn, quoteCurrency |
 | `transactions.csv`             | `Transaction`                          | id, **accountId**, date, amount, currency, type, description, category |
 | `goals.csv`                    | `Goal`                                 | id, name, targetAmount, deadlineDate, ...              |
 | `goal_contributors.csv`        | `GoalContributor`                      | **goalId**, **memberId**, weight                       |
@@ -146,6 +146,12 @@ RFC 4180: UTF-8 (no BOM), comma-separated, CRLF line endings, fields containing 
 | `shared_resources.csv`         | `SharedResource`                       | id, resourceType, resourceId, sharedWithMemberId       |
 | `bank_connections.csv`         | aggregator (Bourso / TR / Finary / EB) | provider, connectedAt, lastSyncAt, status              |
 | `balance_snapshots.csv`        | `BalanceSnapshot` (only if toggle on)  | date, **accountId**, balance, currency                 |
+
+`ticker` is the key a holding is stored under in its account, the one `transactions.csv` names it
+by: rows are joined on `account_id` (the header in the file of **accountId** above) and `ticker`,
+as long as the holding is still stored under that ticker. For an unlisted line it is Picsou's own code (`UNLISTED-…`, see
+[snapshot-contract.md](snapshot-contract.md)): the screens never print it, the export keeps it,
+or its rows could no longer be joined.
 
 ### Bonus: `README.txt` at ZIP root
 
@@ -239,7 +245,6 @@ Frontend:
 ## Documentation
 
 - This file (`docs/features/data-export.md`).
-- Update `docs/INDEX.md` to add the entry under "Feature notes".
 - No ADR — synchronous streaming + per-entity exporter is a routine pattern, no new architectural decision worth recording.
 
 ## Links

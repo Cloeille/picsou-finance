@@ -42,7 +42,7 @@ from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore
+from picsou_sidecar import CURSOR_MAX_SECONDS, PendingStore
 from picsou_sidecar.renewal import renewal_or_raise, renewed_cookies
 
 import parsers
@@ -430,7 +430,7 @@ async def launch(brand: Brand) -> dict[str, Any]:
         # Headful under the container's Xvfb: the edge (Akamai, ThreatMetrix) profiles the browser.
         # WebRTC stays off so the ThreatMetrix TURN beacon (aa.online-metrix.net) cannot go around
         # the host policy. UNVERIFIED: whether the bank accepts a login without that beacon.
-        camoufox = AsyncCamoufox(headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True)
+        camoufox = AsyncCamoufox(headless=False, humanize=CURSOR_MAX_SECONDS, os="linux", locale="fr-FR", block_webrtc=True)
         state["camoufox"] = camoufox
         state["browser"] = await camoufox.__aenter__()
         context = await state["browser"].new_context(timezone_id="Europe/Paris", service_workers="block")

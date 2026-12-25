@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -56,11 +56,52 @@ sync day.
   count the cash the securities replay cannot see, so they stay, like MANUAL rows. Over the
   replay's window (first trade to the day before the anchor), a reconstructed row on a replayed
   day takes the new figures, one on a day the replay no longer draws is removed (the next sync's
-  reconstruction fills it again once it can), and an empty day is filled. Rows before the first
+  reconstruction fills it again once it can) unless the day is left out for another reason than a
+  missing price (a day worth its cash alone that is not proven, orders that contradict the stored
+  prices: it keeps its figure, even one drawn with the instrument followed before), and an empty day is filled. Rows before the first
   trade are outside the window. A replay that cannot run (no trade it accepts, no price at all)
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
 
+- **Lines that keep the history undrawn (#1513).** `GET /api/accounts/{id}/history-gaps` (owner
+  or co-owner, who both see the curve; 404 otherwise) answers `[{ticker, name?, from, to}]`: the
+  lines whose missing prices keep a synced PEA's or securities account's past days undrawn, oldest
+  period first. A pushed account (`ext_` prefix) has none: its past is what its source states. Computed on each read by `reconstruct::unpriced_lines`, which replays the trades
+  against the stored prices up to the latest stored day, as the rebuild after an alias does, with
+  every rate at one (amounts are thrown away): it asks no provider and writes nothing. With its
+  `gaps` flag set, the replay records each day's held lines without a price. Each line's last
+  price is read under the exact tickers the replay reads, the line's spellings in the trades and
+  holdings and the instrument it follows, so the `(ticker, date)` index serves it. A long gap is at
+  least 45 days and three times the line's usual gap between prices, the median one. A run of
+  such days blocks when the line, or the instrument it follows, never had a price, when its prices
+  stopped before the run's end a long gap before the latest stored day (a delisted share), or when
+  the run itself lasts a long gap (a source that starts late, a long suspension). A weekend, a
+  holiday, a missed quote, a short outage, a fund still priced once a month or a quarter, or the
+  weekend before a latest stored day whose prices are not in yet, are never named. The days they leave
+  undrawn are cut from the periods, as are the days a row is stored on and those left out because
+  the orders of a line contradict its stored prices ([Fortuneo](./fortuneo.md), balance history):
+  the prices are there, and following another one would not draw them. A line without
+  any price of its own whose orders contradict the instrument it follows is listed as one without a
+  price, however short the holding: that choice can be corrected. Both kinds of days still count in a
+  run's length but do not break it.
+  A fund priced less than once in five days hides no other line: the days it shares with a blocking
+  line are listed for that line, though the fund alone leaves most of them undrawn.
+  Known limits: a line whose prices stopped is only named 45 days later, or three of its usual gaps
+  if longer, and a daily one hides until then the days it shares with a blocking line; a line sold
+  on a Monday and not priced since the Friday can be named for that weekend if no other line was
+  held; the days a rarely priced fund leaves undrawn stay empty once the other lines are settled,
+  and the fund is not named (nor is a line made to follow such a fund, unless it once had daily
+  prices of its own and the fund's are more than 45 days apart). The message shown to the owner
+  then says that no long period without a price is left to report, and that a day on which a
+  held line has no price stays empty; after a reload, or for a co-owner, nothing is shown.
+  Every blocking line of a day is named, so following one price never leaves the curve empty for
+  another blocking line without a word. The account page shows them under the summary with why the curve starts
+  late, in the four locales, and for the owner a "Follows the price of" field per line: saving it
+  rebuilds the history (above) and refreshes the list. A line settled that way keeps its field for
+  the rest of the visit, since a sold line has no holding panel to correct it from. Nothing is
+  estimated. Not reflected: the days left out for contradicting orders, which only the server log
+  of a rebuild (or at debug level) explains; a rebuild that fails for want of an FX rate (logged) leaves the days
+  undrawn while the line is no longer listed.
 - **Charts.** The panel sends the account ID and line ticker as optional `accountId` and
   `line` parameters on `GET /api/prices/{ticker}/history` and `/intraday`. It requests the
   ISIN when available. Daily prices for an aliased line use the requested instrument first,
@@ -77,6 +118,25 @@ sync day.
   provider skips that request. A daily quote under either key keeps the markets-closed
   view when the ticker has no hourly prices. An unpriced ticker can cost one more
   provider request to fetch the target's hourly prices.
+- **Classification.** Axis by axis, a sector or a country the line's own profile does not give
+  is taken from the followed instrument's profile when a provider placed that one there: key and
+  look-through in the [diversification](./portfolio-diversification.md), and the inferred values
+  of the classification editor, which names the instrument on the axis it gave
+  (`inferredSectorFrom`, `inferredCountryFrom`; for a co-owner, only on a line the account holds). It stays automatic:
+  nothing is written to `holding_classification`, and a manual classification wins. The wealth
+  pyramid reads no profile, so the line's tier is unchanged. The weekly and on-demand profile
+  refreshes include every alias target.
+- **Security insight.** The position panel's "Kind" and composition: a line whose own insight
+  is `UNKNOWN` without a composition shows the followed instrument's, named after the kind
+  ([security insight](./security-insight.md)).
+- **Dividends.** A line without a dividend history of its own is forecast with the followed
+  instrument's dividend per share times its quantity, one to one; the weekly history pass
+  includes every alias target, an ISIN asked under its symbol
+  ([dividend forecast](./dividend-forecast.md)). The +10 % loyalty bonus is not modelled.
+- **Logo.** A line without a stored mark shows the followed instrument's
+  ([holding logos](./holding-logos.md)), one hop, its own mark winning. The logo pass includes
+  the priced alias targets; an ISIN target is resolved to the symbol that quotes it (OpenFIGI,
+  then Yahoo) and its mark stored under the ISIN.
 - **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
   section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
   one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
@@ -85,6 +145,16 @@ sync day.
   in memory.
 
 ## Out of scope
+
+- **Which accounts borrow.** The diversification and the classification editor read aliases on
+  equity-tier accounts only (the breakdown covers no other). The dividend forecast reads them on
+  the investment and employee-savings accounts it forecasts. The logo, the kind and the chart
+  follow the alias wherever the line is, like the price itself.
+- **Aliases of lines sold since.** An alias outlives its line on purpose (resyncs replace the
+  holdings), so its target stays in the profile, logo and dividend passes until it is removed.
+- **Delay after saving.** Saving an alias fetches the target's prices at once. Its profile,
+  logo and dividend history come with the next passes (logos hourly, profiles and dividends
+  weekly); the analysis page's manual profile refresh brings the profile sooner.
 
 - **Live valuation**: unchanged; so is the unit price above the chart and the positions table,
   which come from the line's value (for a synced line, the bank's). A synced line keeps the bank's own value (#690); a line with no
@@ -106,12 +176,31 @@ sync day.
   overwritten, a reconstructed row on a day without a price goes, rows before the first trade
   stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
   draws nothing changes nothing; a trade without a quantity changes nothing.
+- `tests/integration/accounts/history_gaps.rs`: each unpriced line named with its period, weekends,
+  a holiday and an overlap included; a co-owner reads them, a stranger gets a 404; a checking,
+  manual or pushed account has none; following a price clears the line and draws its days, the other line
+  still named; no price at all still names the line; prices that start late are named, a later two-week outage
+  is not; a daily line whose prices stopped is named from 45 days on, a monthly or quarterly fund
+  with an older last price is not, and does not hide a line without a source, nor does a monthly
+  fund still priced; 40 lines over four years in one read.
+  `ledger::reconstruct::gaps` unit tests: a weekend, a missed quote or a monthly price is no gap,
+  a long run is named though priced later, a run within the usual gap or a short outage is not,
+  the usual gap is the median, a holiday is cut from a period, a delisting blocks from then, even
+  sold soon after, while the weekend before a latest stored day not priced yet does not, every
+  line of an overlap is named however brief, stored days are not listed and do not break a gap.
 - `tests/integration/accounts/price_alias_chart.rs`: a followed line charts the target's daily
   prices, its own price winning, and a request without `accountId` keeps the own prices; asked by
   ISIN, the alias of the line's ticker applies, and two tickers sharing an ISIN each draw their
   own by `line`, a line the account does not hold none; a co-owner charts the owner's alias only for a line the account holds,
   a stranger gets a 404, a malformed `accountId` a 400; the hourly series of a line without one
   is the target's.
+- `tests/integration/accounts/price_alias_profile.rs`: classification and logo through the
+  alias (see the diversification note); `tests/integration/market/instrument_logos.rs`: alias
+  targets among the logo candidates, an ISIN target's mark stored under the ISIN.
+- `HoldingClassificationModal.test.tsx`: the hints name the followed instrument.
+- `tests/integration/wealth/dividends.rs`: a line without a history forecast with the followed
+  dividend, its own history winning; the history pass covers alias targets and asks Yahoo for an
+  ISIN's symbol.
 - `frontend/src/features/accounts/api.test.ts` (the chart requests name the line),
   `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`
   (the panel sends its account, names the followed instrument under the curve in both modes,

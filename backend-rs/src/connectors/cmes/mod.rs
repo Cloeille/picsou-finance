@@ -1,6 +1,10 @@
 //! CmesController and CmesSyncService (track T6): Crédit Mutuel Épargne Salariale login with an
 //! optional second factor; the typed login is stored encrypted so an expired session can be
 //! renewed unattended during a sync.
+//!
+//! CIC Épargne Salariale runs the same platform on its own host, with its own accounts, so the
+//! login also says which of the two sites it is for ([`Site`]). The site is stored with the
+//! credentials, CIC's in a shape versions before CIC cannot read ([`Credentials::to_json`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -17,7 +21,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::sidecar::flow::non_blank;
 use super::sidecar::pending::{Pending, PendingLogins};
@@ -74,10 +78,69 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/cmes/session", clear);
 }
 
+/// The site a login is for. Crédit Mutuel is the default, and is never written out: the stored
+/// credentials and the sidecar bodies of a Crédit Mutuel login stay what they were before CIC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Site {
+    CreditMutuel,
+    Cic,
+}
+
+impl Site {
+    const CIC: &'static str = "CIC";
+
+    /// By its exact name: no case folding, no guessing. None for a name that is neither site.
+    fn parse(bank: Option<&str>) -> Option<Self> {
+        match bank {
+            None | Some("CREDIT_MUTUEL") => Some(Self::CreditMutuel),
+            Some(Self::CIC) => Some(Self::Cic),
+            Some(_) => None,
+        }
+    }
+
+    /// The `bank` of a sidecar body; None for Crédit Mutuel.
+    fn code(self) -> Option<&'static str> {
+        match self {
+            Self::CreditMutuel => None,
+            Self::Cic => Some(Self::CIC),
+        }
+    }
+
+    /// The site of a stored session, read from its credentials: Crédit Mutuel without any, as
+    /// before CIC. None when they cannot be read or name a site this version does not know: a
+    /// session's state is never used before its site is known.
+    fn of_session(state: &AppState, session: &SidecarSession) -> Option<Self> {
+        let Some(encrypted) = session.encrypted_credentials.as_deref() else {
+            return Some(Self::CreditMutuel);
+        };
+        let plain = state.crypto.decrypt(encrypted).ok()?;
+        Self::of_stored(&serde_json::from_str::<Value>(&plain).ok()?)
+    }
+
+    /// The site of stored credentials: CIC's sit under `cic`, Crédit Mutuel's at the top. A
+    /// `bank` names a site this version does not know (it never writes one).
+    fn of_stored(credentials: &Value) -> Option<Self> {
+        if credentials.get("bank").is_some_and(|bank| !bank.is_null()) {
+            None
+        } else if credentials.get(CIC_KEY).is_some() {
+            Some(Self::Cic)
+        } else {
+            Some(Self::CreditMutuel)
+        }
+    }
+
+    fn tag(self, body: &mut Map<String, Value>) {
+        if let Some(code) = self.code() {
+            body.insert("bank".into(), code.into());
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct InitiateRequest {
     login: Option<String>,
     password: Option<String>,
+    bank: Option<String>,
 }
 
 impl Validate for InitiateRequest {
@@ -86,8 +149,65 @@ impl Validate for InitiateRequest {
         e.not_blank("login", login).size("login", login, 0, 100);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
+        if Site::parse(self.bank.as_deref()).is_none() {
+            let message = e.default_message(
+                "must be CREDIT_MUTUEL or CIC",
+                "doit être CREDIT_MUTUEL ou CIC",
+            );
+            e.add("bank", message);
+        }
     }
 }
+
+/// A login as typed or as stored: the identifier, the password and the site they belong to.
+struct Credentials {
+    login: String,
+    password: String,
+    site: Site,
+}
+
+impl Credentials {
+    /// What `sidecar_session.encrypted_credentials` holds, before encryption: `{login, password}`
+    /// for Crédit Mutuel, as before CIC; `{"cic": {login, password}}` for CIC, so that an earlier
+    /// version, which reads the top-level pair only, finds none and never sends them to Crédit
+    /// Mutuel.
+    fn to_json(&self) -> String {
+        let mut stored = Map::new();
+        stored.insert("login".into(), self.login.as_str().into());
+        stored.insert("password".into(), self.password.as_str().into());
+        let stored = match self.site {
+            Site::CreditMutuel => stored,
+            Site::Cic => Map::from_iter([(CIC_KEY.to_owned(), Value::Object(stored))]),
+        };
+        Value::Object(stored).to_string()
+    }
+
+    /// None when the identifier or the password is missing, or the site is not one of the two:
+    /// credentials are never sent to a site they were not typed for.
+    fn parse(plain: &str) -> Option<Self> {
+        let node: Value = serde_json::from_str(plain).ok()?;
+        let site = Site::of_stored(&node)?;
+        let pair = match site {
+            Site::CreditMutuel => &node,
+            Site::Cic => node.get(CIC_KEY)?,
+        };
+        let text = |key: &str| {
+            pair.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let (login, password) = (text("login"), text("password"));
+        (!login.trim().is_empty() && !password.trim().is_empty()).then_some(Self {
+            login,
+            password,
+            site,
+        })
+    }
+}
+
+/// The key CIC credentials are stored under.
+const CIC_KEY: &str = "cic";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,13 +244,12 @@ async fn initiate(
     Json(req): Json<InitiateRequest>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::CMES_AUTH, &ip, AUTH_RATE_LIMITED)?;
-    let response = initiate_auth(
-        &state,
-        &req.login.unwrap_or_default(),
-        &req.password.unwrap_or_default(),
-        auth.member_id,
-    )
-    .await?;
+    let credentials = Credentials {
+        login: req.login.unwrap_or_default(),
+        password: req.password.unwrap_or_default(),
+        site: Site::parse(req.bank.as_deref()).unwrap_or(Site::CreditMutuel),
+    };
+    let response = initiate_auth(&state, &credentials, auth.member_id).await?;
     Ok(AxumJson(response))
 }
 
@@ -167,21 +286,17 @@ async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn login_body(
-    login: &str,
-    password: &str,
-    previous_state: Option<&str>,
-    unattended: bool,
-) -> Value {
+fn login_body(credentials: &Credentials, previous_state: Option<&str>, unattended: bool) -> Value {
     let mut body = Map::new();
     if unattended {
         body.insert("unattended".into(), Value::Bool(true));
     }
-    body.insert("login".into(), login.into());
-    body.insert("password".into(), password.into());
+    body.insert("login".into(), credentials.login.as_str().into());
+    body.insert("password".into(), credentials.password.as_str().into());
     if let Some(previous) = previous_state.filter(|s| !s.trim().is_empty()) {
         body.insert("sessionState".into(), previous.into());
     }
+    credentials.site.tag(&mut body);
     Value::Object(body)
 }
 
@@ -197,23 +312,17 @@ async fn post_initiate(state: &AppState, body: &Value) -> Result<SidecarInitiate
         .await
 }
 
-pub async fn initiate_auth(
+async fn initiate_auth(
     state: &AppState,
-    login: &str,
-    password: &str,
+    credentials: &Credentials,
     member_id: i64,
 ) -> AppResult<AuthInitResponse> {
     let generation = logins(state).generation(member_id);
-    let previous = previous_plain_state(state, member_id).await;
-    let result = post_initiate(
-        state,
-        &login_body(login, password, previous.as_deref(), false),
-    )
-    .await?;
+    let previous = previous_plain_state(state, member_id, credentials.site).await;
+    let result = post_initiate(state, &login_body(credentials, previous.as_deref(), false)).await?;
     if !result.mfa_required {
         let session_state = non_blank(result.session_state, "CMES did not return a session")?;
-        store_session_and_queue(state, session_state, member_id, login, password, generation)
-            .await?;
+        store_session_and_queue(state, session_state, member_id, credentials, generation).await?;
     } else if let Some(process_id) = &result.process_id {
         let now = state.clock.now();
         logins(state).evict_expired(now);
@@ -222,9 +331,9 @@ pub async fn initiate_auth(
         logins(state).put(
             process_id.clone(),
             Pending {
-                login: login.to_owned(),
-                password: password.to_owned(),
-                site: None,
+                login: credentials.login.clone(),
+                password: credentials.password.clone(),
+                site: credentials.site.code(),
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,
@@ -244,19 +353,25 @@ pub async fn complete_auth(
     code: Option<String>,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
-    let credentials = logins(state)
+    let attempt_expired = || {
+        error(
+            SidecarErrorCode::AuthAttemptExpired,
+            "CMES authentication attempt expired",
+        )
+    };
+    let attempt = logins(state)
         .get(process_id)
         .filter(|p| p.member_id == member_id && p.expires_at > state.clock.now())
-        .ok_or_else(|| {
-            error(
-                SidecarErrorCode::AuthAttemptExpired,
-                "CMES authentication attempt expired",
-            )
-        })?;
+        .ok_or_else(attempt_expired)?;
+    let site = Site::parse(attempt.site).ok_or_else(attempt_expired)?;
+    let mut body = Map::new();
+    body.insert("processId".into(), process_id.into());
+    body.insert("code".into(), code.into());
+    site.tag(&mut body);
     let response: SidecarSessionState = client(state)
         .post(
             "/complete",
-            &json!({ "processId": process_id, "code": code }),
+            &Value::Object(body),
             VALIDATION_TIMEOUT,
             "Could not complete Crédit Mutuel Épargne Salariale authentication",
             Some(SidecarErrorCode::AppValidationTimeout),
@@ -264,13 +379,17 @@ pub async fn complete_auth(
         .await?;
     logins(state).remove(process_id);
     let plain_state = non_blank(response.session_state, "CMES did not return a session")?;
+    let credentials = Credentials {
+        login: attempt.login.clone(),
+        password: attempt.password.clone(),
+        site,
+    };
     store_session_and_queue(
         state,
         plain_state,
         member_id,
-        &credentials.login,
-        &credentials.password,
-        credentials.generation,
+        &credentials,
+        attempt.generation,
     )
     .await
 }
@@ -285,11 +404,16 @@ fn require_generation(state: &AppState, member_id: i64, generation: u64) -> Resu
     Ok(())
 }
 
-async fn previous_plain_state(state: &AppState, member_id: i64) -> Option<String> {
+/// The stored session, even an expired one: only its remembered-device cookie is reused. A
+/// session of the other site is not replayed: its cookies mean nothing there. Nor is one whose
+/// rejected password was cleared, since its site went with it.
+async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> Option<String> {
     let stored = session::find(&state.db, BANK, member_id)
         .await
         .ok()
-        .flatten()?;
+        .flatten()
+        .filter(|stored| stored.encrypted_credentials.is_some())
+        .filter(|stored| Site::of_session(state, stored) == Some(site))?;
     match state.crypto.decrypt(&stored.session_state) {
         Ok(plain) => Some(plain),
         Err(_) => {
@@ -303,16 +427,13 @@ async fn store_session_and_queue(
     state: &AppState,
     plain_state: String,
     member_id: i64,
-    login: &str,
-    password: &str,
+    credentials: &Credentials,
     generation: u64,
 ) -> AppResult<SessionStatusResponse> {
     let job = {
         let _write = logins(state).write_lock().await;
         require_generation(state, member_id, generation)?;
-        let credentials = state
-            .crypto
-            .encrypt(&json!({ "login": login, "password": password }).to_string())?;
+        let credentials = state.crypto.encrypt(&credentials.to_json())?;
         let mut tx = state.db.begin().await?;
         let job = template()
             .insert_queued(
@@ -362,11 +483,15 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
 async fn fetch_plans(
     state: &AppState,
     plain_state: &str,
+    site: Site,
 ) -> Result<Vec<Option<PlanData>>, SyncError> {
+    let mut body = Map::new();
+    body.insert("sessionState".into(), plain_state.into());
+    site.tag(&mut body);
     client(state)
         .post_for_list(
             "/positions",
-            &json!({ "sessionState": plain_state }),
+            &Value::Object(body),
             POSITIONS_TIMEOUT,
             "Could not fetch Crédit Mutuel Épargne Salariale plans",
             SidecarErrorCode::PortfolioIncomplete,
@@ -379,7 +504,8 @@ fn expired(message: &str) -> SyncError {
     error(SidecarErrorCode::SessionExpired, message)
 }
 
-/// The stored login replayed unattended, the renewed session written over the running one.
+/// The stored login replayed unattended, the renewed session written over the running one. The
+/// credentials are read again here: a disconnect during the first read must not send them.
 async fn reauthenticate_and_fetch(
     state: &AppState,
     job: &SyncJob,
@@ -390,21 +516,21 @@ async fn reauthenticate_and_fetch(
         tx.commit().await?;
         found
     };
-    let Some(credentials) = current
+    let Some(encrypted) = current
         .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
         .and_then(|s| s.encrypted_credentials)
     else {
         return Err(expired("CMES session expired").into());
     };
-    let (login, password) = state
+    let credentials = state
         .crypto
-        .decrypt(&credentials)
+        .decrypt(&encrypted)
         .ok()
-        .and_then(|plain| parse_credentials(&plain))
+        .and_then(|plain| Credentials::parse(&plain))
         .ok_or_else(|| expired("CMES session expired"))?;
     let result = post_initiate(
         state,
-        &login_body(&login, &password, Some(&job.plain_state), true),
+        &login_body(&credentials, Some(&job.plain_state), true),
     )
     .await?;
     if result.mfa_required {
@@ -424,19 +550,23 @@ async fn reauthenticate_and_fetch(
         "CMES re-logged in with stored credentials (member={})",
         job.member_id
     );
-    Ok(fetch_plans(state, &new_state).await?)
+    Ok(fetch_plans(state, &new_state, credentials.site).await?)
 }
 
-fn parse_credentials(plain: &str) -> Option<(String, String)> {
-    let node: Value = serde_json::from_str(plain).ok()?;
-    let text = |key: &str| {
-        node.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    let (login, password) = (text("login"), text("password"));
-    (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
+/// The site the running sync's plans are read from, said by its session's credentials. A session
+/// that is gone, replaced, whose credentials name an unknown site or were cleared after a rejected
+/// password (the site went with them) is read from no site at all.
+async fn site_of(state: &AppState, job: &SyncJob) -> JobResult<Site> {
+    let current = session::find(&state.db, BANK, job.member_id)
+        .await?
+        .filter(|s| s.id == job.session_id)
+        .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
+        .ok_or_else(|| expired("CMES session changed"))?;
+    if current.encrypted_credentials.is_none() {
+        return Err(expired("CMES session has no stored credentials").into());
+    }
+    Ok(Site::of_session(state, &current)
+        .ok_or_else(|| expired("Stored CMES credentials are unreadable"))?)
 }
 
 pub struct Strategy;
@@ -446,8 +576,9 @@ impl SyncStrategy for Strategy {
     type Prepared = Vec<PreparedPlan>;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedPlan>> {
+        let site = site_of(state, job).await?;
         let fetched = match job
-            .read_snapshot(state, || fetch_plans(state, &job.plain_state))
+            .read_snapshot(state, || fetch_plans(state, &job.plain_state, site))
             .await
         {
             Ok(fetched) => fetched,
@@ -556,7 +687,8 @@ impl SyncStrategy for Strategy {
 }
 
 /// Accounts a plan inherits from an earlier identifier: its own id with the saver number,
-/// or one of its legacy ids matched by label too.
+/// or one of its legacy ids matched by label too. One the member keeps by hand is theirs, whatever
+/// id the plan has now: the plan gets an account of its own.
 fn inherited_accounts(
     prepared: &[PreparedPlan],
     imported: &[Account],
@@ -567,7 +699,7 @@ fn inherited_accounts(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if current.contains(external_id) {
+        if account.is_kept_by_hand() || current.contains(external_id) {
             continue;
         }
         let Ok(found) = claimant(prepared, external_id, &account.name) else {
@@ -720,6 +852,12 @@ async fn upsert(
             .await?)
     {
         tracing::info!("CMES skipped a soft-deleted account (member={member_id})");
+        return Ok(false);
+    }
+    if existing
+        .as_ref()
+        .is_some_and(|account| accounts::kept_by_hand(account, PROVIDER))
+    {
         return Ok(false);
     }
     let used_inherited = existing.is_none() && inherited.is_some();

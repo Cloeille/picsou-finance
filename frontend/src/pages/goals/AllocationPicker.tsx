@@ -12,6 +12,7 @@ import {
   splitEqually,
   type AllocationDraft,
 } from './plan-math'
+import { lineCodeOrName, shownTicker } from '@/lib/line-code'
 
 interface AllocationPickerProps {
   /** The funded account, or null while none is picked. */
@@ -100,15 +101,15 @@ export function AllocationPicker({
                 // The amount sits beside its position from 640 px, under it below.
                 <li key={h.ticker} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                   <CheckboxInput
-                    label={h.ticker}
-                    description={h.name && h.name !== h.ticker ? h.name : undefined}
+                    label={lineCodeOrName(h.ticker, h.name)}
+                    description={h.name && h.name !== h.ticker && shownTicker(h.ticker) ? h.name : undefined}
                     value={line != null}
                     onChange={() => toggle(h.ticker)}
                     className="min-w-0"
                   />
                   {line && (
                     <PrivateAmountField
-                      label={t('goals.allocation.amountFor', { ticker: h.ticker })}
+                      label={t('goals.allocation.amountFor', { ticker: lineCodeOrName(h.ticker, h.name) })}
                       isLabelHidden
                       value={line.amount}
                       onChange={(value) => setAmount(h.ticker, value)}

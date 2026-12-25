@@ -9,6 +9,7 @@ import {
   shouldUseDesktopEnableBankingWindow,
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
+import { isLostConfirmation } from '@/features/sync/use-lost-confirmation'
 import { useNoAccountsMessageKey } from '@/features/sync/use-no-accounts-message'
 import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -53,6 +54,7 @@ import {
   useInitiateTrAuth,
   useReconnectTrAuth,
   useCompleteTrAuth,
+  useLostTrConfirmation,
   useDegiroSessionStatus,
   useSyncDegiro,
   useIbkrStatus,
@@ -171,6 +173,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   'banque-populaire': Bank,
   lbp: Bank,
   bnp: Bank,
+  sg: Bank,
   cmes: PiggyBank,
   natixis: PiggyBank,
   cic: PiggyBank,
@@ -307,7 +310,7 @@ interface SyncAllModalProps {
 
 /**
  * Every provider connection with its status, synced in place from one dialog. A row that needs its
- * own form (Finary, an expired session, Revolut without remembered credentials) opens its Sync
+ * own form (Finary, an expired session, Revolut without an active Desktop session) opens its Sync
  * tab instead, and a row spins while its server-side job is queued or running.
  */
 export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAllModalProps) {
@@ -342,9 +345,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     || trStatus?.lastSyncCompletedAt != null
   const hasTrAccount = (accounts?.some(a => a.provider === 'Trade Republic') ?? false) || hasTrSession
   // Same "keep visible across soft-delete" rule as TR — see comment above.
-  // Remembered credentials play the role expiresAt played for TR: they mean
-  // a Revolut connection exists even if every synced account was soft-deleted.
-  const hasRevolutSession = revolutStatus?.connected === true || revolutStatus?.remembered === true
+  // The session row plays the role expiresAt played for TR: it means a Revolut connection
+  // exists even if every synced account was soft-deleted.
+  const hasRevolutSession = revolutStatus?.connected === true
   const hasRevolutAccount = (accounts?.some(a => a.provider === 'Revolut') ?? false) || hasRevolutSession
   const revolutReady = isRevolutReady(revolutStatus)
 
@@ -361,6 +364,14 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     banquePopulaireApi.listSessions),
     useSidecarRow('lbp', 'La Banque Postale'),
     useSidecarRow('bnp', 'BNP Paribas / Hello bank!', 'BNP Paribas'),
+    // Only session state or a synced `sg_` account establishes an SG sidecar connection; an
+    // Enable Banking or manual account labelled "Société Générale" never does.
+    useSidecarRow(
+      'sg',
+      'Société Générale',
+      null,
+      a => !a.isManual && a.externalAccountId?.startsWith('sg_') === true,
+    ),
     useSidecarRow('bourseDirect', 'Bourse Direct'),
     {
       type: 'degiro' as const, name: 'DEGIRO', provider: 'DEGIRO',
@@ -699,11 +710,11 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         syncLouveMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
       case 'revolut':
-        // Remembered credentials: a blank body makes the backend fall back to them. The spinner
+        // Desktop: the WebView session is still open, so the backend harvests again. The spinner
         // stays on until the discover → confirm effect below finishes or fails.
         clearRowError()
         prevRevolutRunningRef.current = undefined
-        startRevolutMutation.mutate({}, {
+        startRevolutMutation.mutate(undefined, {
           onSuccess: () => {
             // The hook caches the start response before this callback. Arm the transition
             // explicitly so a discovery that already finished is handled on the next effect.
@@ -742,9 +753,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   ])
 
   // Revolut discovery job finished: surface its error, or confirm everything
-  // it found. Keep `remember` true only when credentials are already remembered (server mode),
-  // so a desktop WebView session stays `remember_credentials = FALSE` just like RevolutTab's
-  // quick sync. voluntary=false keeps accounts the user deleted from coming back.
+  // it found. voluntary=false keeps accounts the user deleted from coming back.
   useEffect(() => {
     const running = revolutProgress.data?.running
     if (revolutPolling && prevRevolutRunningRef.current === true && running === false) {
@@ -764,7 +773,6 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         confirmRevolutMutation.mutate(
           {
             selectedExternalIds: data.discovered.map(d => d.externalId),
-            remember: revolutStatus?.remembered === true,
             voluntary: false,
           },
           {
@@ -845,7 +853,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // failure has no valid processId, so stay on the phone/PIN step and clear
   // pending state; a complete failure keeps the processId so the user can
   // retry the code without re-entering phone/PIN.
-  function completeTrLogin(processId: string, tan?: string) {
+  const watchLostTrConfirmation = useLostTrConfirmation(trAuthStep === 'app')
+
+  /** With `startedAt`, there is no code: the request stays open until the member confirms in the app. */
+  function completeTrLogin(processId: string, { tan, startedAt }: { tan?: string; startedAt?: string }) {
     completeTrMutation.mutate(
       { processId, tan },
       {
@@ -856,6 +867,17 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           // the existing refetch intervals.
         },
         onError: (err: unknown) => {
+          if (startedAt !== undefined && isLostConfirmation(err)) {
+            watchLostTrConfirmation(startedAt, {
+              onConnected: resetTrAuth,
+              onTimeout: () => {
+                setTrAuthError(t('sync.tr.errors.appValidationTimeout'))
+                setTrProcessId(null)
+                setTrAuthStep('phone')
+              },
+            })
+            return
+          }
           setTrAuthError(formatTrAuthError(err, t))
           setTrTan('')
           setTrTanAttempted(false)
@@ -878,7 +900,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         if (data.flow === 'confirmInApp') {
           setTrCountdown(data.countdownInSeconds)
           setTrAuthStep('app')
-          completeTrLogin(data.processId)
+          completeTrLogin(data.processId, { startedAt: data.startedAt })
           return
         }
         setTrAuthenticator(data.flow === 'authenticator')
@@ -910,7 +932,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       setTrTanAttempted(true)
       return
     }
-    completeTrLogin(trProcessId, trTan)
+    completeTrLogin(trProcessId, { tan: trTan })
   }
 
   function resetTrAuth() {

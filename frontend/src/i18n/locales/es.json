@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Introduce uno de los códigos de recuperación que guardaste al activar la verificación en dos pasos.",
     "mfaBackToLogin": "Volver al inicio de sesión"
   },
+  "christmas": {
+    "snowfall": "Nieve",
+    "stopSnow": "Detener la nieve",
+    "startSnow": "Hacer que nieve",
+    "mode": "Modo Navidad",
+    "modeHint": "Nieve y regalos en la página de inicio y un árbol en el menú.",
+    "bigGift": "Regalo grande",
+    "smallGift": "Regalo pequeño"
+  },
   "dashboard": {
     "title": "Inicio",
     "netWorth": "Patrimonio neto",
@@ -435,6 +444,13 @@
       "amountInvalid": "Introduce un importe igual o mayor que cero.",
       "rateInvalid": "Introduce un tipo entre 0 y 100.",
       "scpiInEuros": "Una SCPI se sigue en euros."
+    },
+    "historyGaps": {
+      "title": "Curva incompleta: líneas sin cotización",
+      "description": "Un día en el que una línea en cartera no tiene cotización no se dibuja, para no mostrar nunca un total erróneo: la curva solo empieza, o se reanuda, después. No se estima ningún importe.",
+      "line": "{{name}}: sin cotización del {{from}} al {{to}}",
+      "help": "Si un valor cotizado tiene la misma cotización (otra línea de la misma acción), indíquelo: el historial se recalcula al instante.",
+      "settled": "Ya no queda ningún periodo largo sin cotización que señalar. Un día en el que una línea en cartera no tiene cotización queda vacío. Aún puede cambiar o quitar la cotización seguida abajo."
     }
   },
   "analysis": {
@@ -585,6 +601,7 @@
       "tier": "Nivel patrimonial",
       "inherit": "Dejar que Picsou decida",
       "inferred": "Detectado automáticamente: {{value}}",
+      "inferredFrom": "Detectado automáticamente a partir de {{source}}: {{value}}",
       "tierHint": "Indíquelo solo si el valor no pertenece al nivel de su cuenta — por ejemplo un ETC de oro o un ETP de bitcoin en una cuenta de valores.",
       "listTitle": "Líneas por clasificar",
       "missing": "Falta: {{fields}}",
@@ -1090,6 +1107,7 @@
     "assetPrice": "Cotización",
     "myPosition": "Mi posición",
     "followedPrice": "Cotización de {{target}}",
+    "kindFollowed": "{{kind}} (a partir de {{target}})",
     "evolution": "Evolución",
     "capitalInvested": "Capital invertido",
     "avgBuyIn": "Precio medio de compra",
@@ -1101,6 +1119,7 @@
     "editTitle": "Editar {{ticker}}",
     "perShare": "/ participación",
     "insight": {
+      "followed": "Composición de {{target}}",
       "title": "Composición",
       "companies": "Empresas",
       "countries": "Países",
@@ -1243,6 +1262,7 @@
       "pickAccountFirst": "Elige primero la cuenta que se alimenta.",
       "noHoldings": "Esta cuenta aún no tiene ninguna posición.",
       "amountFor": "Importe mensual en {{ticker}}",
+      "unlistedLine": "Posición no cotizada",
       "unallocated": "Sin asignar",
       "splitEqually": "Repartir a partes iguales",
       "summaryLeft": "{{allocated}} repartidos, quedan {{left}}.",
@@ -1366,12 +1386,13 @@
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
       "property": "Casa, piso, terreno…",
-      "revolut": "Phone + passcode, on-demand sync",
+      "revolut": "Inicio de sesión en Revolut en una ventana del navegador",
       "fortuneo": "Sincronizar tus cuentas Fortuneo",
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
       "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
-      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
+      "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!",
+      "sg": "Cuentas corrientes, Livret A y LDDS en Société Générale"
     },
     "manualSource": "Entrada manual",
     "otherWays": "Otras formas de añadir",
@@ -1464,6 +1485,7 @@
       "wiseJarsFailed": "Falló la última sincronización de tus Jars de Wise.",
       "wiseJarsOpen": "Abrir Wise Jars",
       "proDescription": "Cuentas de empresa",
+      "n26SpacesDescription": "Solo la cuenta principal. Para tener también tus Espacios, elige el país {{country}}.",
       "add": "Añadir un banco",
       "noAccountsShort": "El banco no compartió ninguna cuenta con Picsou. Vuelva a conectarse y marque las cuentas que compartir en la pantalla de su banco."
     },
@@ -1886,7 +1908,7 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut pide una aprobación en tu teléfono: «Iniciar sesión» abre su página para introducir tus credenciales.",
+      "revolutManualInfo": "El inicio de sesión en Revolut no está disponible en esta instalación: «Iniciar sesión» abre la página que explica cómo activarlo.",
       "syncOne": "Sincronizar {{name}}",
       "actions": {
         "sync": "Sincronizar",
@@ -1913,8 +1935,9 @@
         "count_one": "{{count}} cuenta omitida, detalle abajo.",
         "count_other": "{{count}} cuentas omitidas, detalle abajo.",
         "title": "Omitidas en la última sincronización",
-        "per": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
+        "account": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
         "perNew": "No se pudo leer un PER; aún no está en Picsou.",
+        "accountNew": "No se pudo leer una cuenta de inversión; aún no está en Picsou.",
         "thirdParty_one": "{{count}} cuenta de otro banco agregada por BoursoBank no se importa; conecte ese banco directamente.",
         "thirdParty_other": "{{count}} cuentas de otros bancos agregadas por BoursoBank no se importan; conecte esos bancos directamente."
       },
@@ -2248,6 +2271,7 @@
       "title": "Crédit Mutuel / CIC Ahorro salarial",
       "login": "Usuario",
       "password": "Contraseña",
+      "site": "Sitio de ahorro salarial",
       "otpCode": "Código recibido por SMS",
       "otpPrompt": "Introduce el código de confirmación que recibiste por SMS.",
       "appValidationPrompt": "Abre la app de tu banco y confirma el inicio de sesión (confirmación móvil).",
@@ -2266,8 +2290,8 @@
       "scope": "Sincroniza tus planes de ahorro salarial de Crédit Mutuel o CIC (PEE, PEG, PERCOL) y los fondos que contienen: participaciones, valor liquidativo y plusvalía.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Usuario o contraseña incorrectos.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Usuario o contraseña incorrectos. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
@@ -2305,8 +2329,8 @@
       "scope": "Sincroniza tus cuentas corrientes y de ahorro de CIC o Crédit Mutuel (Livret A, LDDS, PEL…), que la conexión bancaria PSD2 no devuelve. Solo saldos.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
@@ -2323,11 +2347,12 @@
       "screen": "Navegador remoto",
       "input": "Entrada de teclado",
       "placeholder": "Escribe aquí",
-      "scrollUp": "Desplazar hacia arriba",
-      "scrollDown": "Desplazar hacia abajo",
       "backspace": "Retroceso",
       "tab": "Tabulador",
       "enter": "Intro",
+      "keyboardOpen": "Mostrar el teclado",
+      "keyboardClose": "Ocultar el teclado",
+      "hintDismiss": "Cerrar la sugerencia",
       "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
       "connecting": "Conectando con la pantalla remota…",
       "reconnecting": "Conexión perdida. Nuevo intento en breve…"
@@ -2384,13 +2409,11 @@
     },
     "revolut": {
       "title": "Revolut",
-      "phone": "Phone number",
-      "passcode": "Passcode",
-      "remember": "Remember my credentials (encrypted)",
+      "unavailable": "El inicio de sesión en Revolut no está disponible en esta instalación. En Docker, activa el perfil de Compose «revolut» (el servicio revolut-auth) y reinicia.",
       "sync": "Sync Revolut",
       "syncing": "Syncing…",
       "connected": "Connected",
-      "forget": "Forget credentials",
+      "forget": "Olvidar la conexión con Revolut",
       "lastSync": "Last sync",
       "notConnected": "Not connected",
       "syncSuccess": "Your accounts are up to date.",
@@ -2402,7 +2425,7 @@
       },
       "errors": {
         "humanVerificationRequired": "Revolut te pide demostrar que eres humano (captcha) y Picsou no puede hacerlo por ti. El inicio de sesión no puede continuar. Inténtalo de nuevo más tarde.",
-        "upstreamFormatChanged": "El inicio de sesión no se completó. Comprueba tu número de teléfono e inténtalo de nuevo.",
+        "upstreamFormatChanged": "El inicio de sesión no se completó. Inténtalo de nuevo.",
         "authAttemptExpired": "El intento de inicio de sesión ha caducado. Vuelve a intentarlo.",
         "sessionExpired": "Tu sesión de Revolut ha caducado. Vuelve a conectarte.",
         "serverError": "No se pudo conectar con Revolut. Inténtalo de nuevo."
@@ -2419,6 +2442,7 @@
         "noneSelected": "Marca al menos una cuenta para importar."
       },
       "webview": {
+        "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de Revolut en una ventana dedicada. Picsou nunca ve tus credenciales.",
         "connect": "Conectar con Revolut",
         "reconnect": "Reconectar Revolut",
@@ -2622,12 +2646,6 @@
       "noSession": "Sin sesión",
       "sessionActive": "Sesión activa",
       "scope": "Importa cuentas corrientes, ahorro, cuentas de valores (PEA, cuenta de valores) con sus posiciones, seguro de vida (solo saldo) y préstamos, en la medida en que el sitio del banco los muestre. Los productos que Picsou no reconoce se listan, nunca se adivinan.",
-      "notice": {
-        "neverStored": "Tu contraseña nunca se guarda: la pulsas en el teclado del propio banco, mostrado abajo.",
-        "noRetry": "Solo se hace un intento. Una contraseña errónea cuenta para el límite del banco y no se reintenta nada automáticamente.",
-        "lockRisk": "Demasiados intentos fallidos pueden bloquear tu acceso en el banco.",
-        "unverified": "Aún no verificado con una cuenta real: se revisó la página de inicio de sesión, pero el segundo factor y la importación siguen el módulo de código abierto woob."
-      },
       "approvalPrompt": "Aprueba el inicio de sesión en la aplicación móvil de tu banco.",
       "approvalHint": "Esta página espera tu aprobación y luego importa tus cuentas. Si no aparece ninguna notificación, comprueba qué dispositivo está vinculado a Clé Digitale o abre la aplicación en Vous, Clé Digitale, Opérations en attente.",
       "countdownLabel": "Tiempo restante:",
@@ -2697,7 +2715,49 @@
     "keypad": {
       "incomplete": "Introduce todas las cifras antes de validar."
     },
-    "fileMissing": "Elige primero un archivo."
+    "fileMissing": "Elige primero un archivo.",
+    "unverifiedConnector": "Este conector aún no se ha verificado con una cuenta real. Compara tus saldos con los del sitio del banco.",
+    "sg": {
+      "title": "Société Générale",
+      "login": "Identificador de cliente (8 cifras)",
+      "password": "Código secreto (6 cifras)",
+      "otpCode": "Código de seguridad",
+      "otpPrompt": "Aprueba el acceso en la aplicación SG.",
+      "appValidationPrompt": "Abre la aplicación SG y aprueba el acceso.",
+      "appValidationHint": "La página se actualiza cuando lo apruebes.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Enviar",
+      "validating": "Enviando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Cuentas de Société Générale sincronizadas.",
+      "clearSession": "Desconectar",
+      "noSession": "Sin sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus cuentas corrientes, Livret A y LDDS de Société Générale (solo lectura). Su número de cliente y código secreto se usan una sola vez y nunca se guardan.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espera antes de reintentar.",
+        "invalidSessionState": "La sesión guardada de Société Générale no se puede usar. Vuelve a conectar.",
+        "invalidCredentials": "Société Générale rechazó el identificador o el código. Compruébalos antes de reintentar.",
+        "keypadChanged": "El teclado cambió, empieza de nuevo. No se envió nada.",
+        "invalidCode": "Código no válido. Vuelve a empezar.",
+        "appValidationTimeout": "El acceso no se aprobó a tiempo. Vuelve a empezar.",
+        "appValidationCancelled": "El acceso no se aprobó en la aplicación SG.",
+        "actionRequired": "Société Générale pide antes una acción en su web.",
+        "mfaTypeUnsupported": "Picsou necesita la validación en la aplicación SG, que el banco no ofreció.",
+        "authAttemptExpired": "El intento de acceso caducó. Vuelve a empezar.",
+        "sessionExpired": "La sesión caducó. Vuelve a conectar.",
+        "portfolioIncomplete": "Société Générale devolvió una cartera incompleta. Se conservaron tus datos.",
+        "formatChanged": "La web ha cambiado. Se conservaron tus datos.",
+        "invalidData": "Datos incoherentes. Se conservaron tus datos.",
+        "serverError": "No se pudo contactar con Société Générale. Inténtalo de nuevo."
+      },
+      "termsWarning": "Las condiciones de uso de Société Générale restringen el acceso automatizado a la banca en línea. Usted decide conectar esta cuenta; el banco puede bloquear su acceso en línea.",
+      "termsConfirm": "Entiendo estas condiciones y decido conectar mi cuenta de Société Générale",
+      "termsRequired": "Confirme que entiende las condiciones antes de conectarse."
+    }
   },
   "settings": {
     "install": {
@@ -3377,6 +3437,7 @@
     "serverError": "Se ha producido un error en el servidor. Inténtalo de nuevo en un momento.",
     "crashTitle": "Algo ha salido mal",
     "crashDesc": "Picsou ha encontrado un error inesperado. Recarga la página para continuar.",
+    "chunkDesc": "No se ha podido cargar una parte de Picsou. Recarga la página. Si este mensaje vuelve a aparecer, borra la caché del sitio en tu navegador o desactiva sus extensiones.",
     "reload": "Recargar página",
     "degradedModeHint": "Las cifras mostradas pueden no estar al día y algunas acciones fallarán hasta que se restablezca la conexión.",
     "notFoundTitle": "Página no encontrada",
@@ -3385,6 +3446,7 @@
     "serverErrorCode": "Código del error: {{code}}."
   },
   "family": {
+    "actionLostOnSwitch": "Una acción iniciada antes del cambio de perfil no se ha completado.",
     "dashboard": {
       "title": "Familia",
       "sharedNetWorth": "Patrimonio compartido",
@@ -3534,7 +3596,7 @@
         },
         "revolut": {
           "title": "Revolut",
-          "description": "Sync all your Revolut assets (accounts, pockets, vaults) with your phone number + passcode and an approval on your mobile."
+          "description": "Sincroniza todos tus activos de Revolut (cuentas, pockets, vaults) iniciando sesión tú mismo en Revolut y aprobándolo en el móvil."
         },
         "fortuneo": {
           "title": "Fortuneo",
@@ -3697,7 +3759,7 @@
     },
     "revolut": {
       "title": "Revolut",
-      "body": "Aquí no hay nada que configurar: conectarás Revolut con tu número, tu código de acceso y la aprobación en tu app móvil al añadir la cuenta.",
+      "body": "Aquí no hay nada que configurar: al añadir la cuenta, iniciarás sesión tú mismo en Revolut en una ventana del navegador y lo aprobarás en tu app móvil.",
       "tip": "Cuando termines la configuración, ve a Cuentas, haz clic en Añadir cuenta y elige Revolut.",
       "cta": "Got it",
       "skip": "Don't enable Revolut"
@@ -4854,7 +4916,10 @@
       "install": "Instalar",
       "installing": "Instalando…",
       "checking": "Comprobando…",
-      "checkFailed": "No se pudieron buscar actualizaciones."
+      "checkFailed": "No se pudieron buscar actualizaciones.",
+      "nightly": "Versiones nightly",
+      "nightlyHint": "Recibe las novedades antes que la versión estable, con más riesgo de errores. Si lo desactivas, Picsou conserva su versión actual hasta la próxima versión estable.",
+      "nightlyNotSaved": "No se pudo guardar tu elección."
     }
   }
 }

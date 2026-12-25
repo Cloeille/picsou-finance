@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-22
 
 ## Context
 
@@ -48,6 +48,27 @@ Estimate (manual button, or monthly job)
 
 Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 ```
+
+**The day's point follows the balance.** Creating the account records the day at the cost basis,
+and the estimate comes right after: the point would stay on the curve as a one-day spike. So
+whatever changes the balance (an applied estimate, the cost-basis floor of the form or of a failed
+estimate) also calls `valuation::refresh_today_point` in the same transaction: it writes what the
+daily job would record (value and invested amount) over today's DERIVED point, in the application's
+time zone. It never touches a MANUAL point or another day, and creates none: a day without a point,
+as when the monthly job runs before the daily one, is left to the daily job. Without a EUR rate for
+the account's currency the point is kept as it was. An estimate that ends after the member locked
+the value (`MANUAL`) is stored but not applied. Correcting the price or the fees of a property that
+has a value changes neither its balance nor the point.
+
+**Before the property was added (#1490).** Saving the property (`PUT /real-estate`, at creation or
+later) carries it back to its purchase: one DERIVED point at `purchase_date` with
+`purchase_price` (fees left out), held until the account's first point. Its value in between is
+not estimated (no index, no DVF): the curve is flat at the price paid, then follows the points
+written since. The rules are the loan's ([loans.md](./loans.md)): only before the account's own
+history (its first other point, a typed statement included), savings goals unaffected, the
+last point before a displayed window seeding it, the point marked `carried_back` and redrawn by `purchase_history::refresh` at each save and after a Finary import,
+every other row (typed, synced, imported) kept, none without a purchase date or price. Changing
+the account's type or currency deletes and redraws it (none for another type, or without a rate).
 
 ### Key files
 

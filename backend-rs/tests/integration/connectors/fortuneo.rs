@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
+    settle, store_session,
 };
 
 const URL: &str = "FORTUNEO_AUTH_URL";
@@ -46,6 +47,13 @@ fn checking(balance: &str, transactions: Vec<Value>) -> Value {
         "externalId": "chk-1", "name": "Compte courant", "type": "CHECKING", "balanceEur": n(balance),
         "cashBalance": n(balance), "positions": [], "transactions": transactions,
         "snapshotComplete": true
+    })
+}
+
+fn balance_only(kind: &str, balance: &str, positions: Option<Vec<Value>>) -> Value {
+    json!({
+        "externalId": format!("{kind}-1"), "name": kind, "type": kind, "balanceEur": n(balance),
+        "cashBalance": null, "positions": positions, "transactions": [], "snapshotComplete": true
     })
 }
 
@@ -342,6 +350,145 @@ async fn a_mixed_portfolio_commits_every_account_with_its_snapshot() {
 }
 
 #[tokio::test]
+async fn a_life_insurance_and_a_per_are_stored_with_their_balance_only() {
+    let s = Synced::new().await;
+
+    let after = s
+        .sync(json!([
+            balance_only("ASSURANCE_VIE", "2500.50", None),
+            balance_only("PER", "800", None),
+        ]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    let accounts: Vec<(String, Option<Decimal>, String)> =
+        picsou::db::query_as("SELECT type::text, cash_balance, color FROM account ORDER BY id")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    // No cash leg is invented for a product that reports a single balance.
+    assert_eq!(
+        accounts,
+        vec![
+            ("ASSURANCE_VIE".into(), None, "#8b5cf6".into()),
+            ("PER".into(), None, "#8b5cf6".into()),
+        ]
+    );
+    let balances: Vec<Decimal> =
+        picsou::db::query_scalar("SELECT balance FROM balance_snapshot ORDER BY account_id")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, vec![d("2500.50"), d("800")]);
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_life_insurance_with_funds_keeps_them_and_derives_its_invested_amount() {
+    let s = Synced::new().await;
+    let mut euro = position(None, "EURO-FUND", "1000", "1000");
+    euro["buyingPriceEur"] = json!(1);
+    euro["currentPrice"] = json!(1);
+    euro["pnlEur"] = Value::Null;
+    let mut unit = position(None, "UNIT-FUND", "10", "1100");
+    unit["buyingPriceEur"] = json!(100);
+    unit["currentPrice"] = json!(110);
+    unit["pnlEur"] = json!(100);
+
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "2100",
+            Some(vec![euro, unit])
+        )]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        2
+    );
+    let snapshot: (Decimal, Decimal) =
+        picsou::db::query_as("SELECT balance, invested_amount FROM balance_snapshot")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(snapshot, (d("2100"), d("2000")));
+
+    // A later balance-only fallback (positions: null) keeps the stored holdings and cost basis.
+    let fallback = s
+        .sync(json!([balance_only("ASSURANCE_VIE", "2150", None)]))
+        .await;
+    assert_eq!(fallback["syncStatus"], "SUCCESS");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        2
+    );
+    let after_fallback: (Decimal, Decimal) =
+        picsou::db::query_as("SELECT balance, invested_amount FROM balance_snapshot")
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(after_fallback, (d("2150"), d("2000")));
+}
+
+#[tokio::test]
+async fn funds_that_do_not_add_up_to_the_balance_refuse_the_whole_snapshot() {
+    let s = Synced::new().await;
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "500",
+            Some(vec![position(None, "A", "1", "100")])
+        )]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn funds_off_by_fifty_euros_on_a_large_contract_refuse_the_snapshot() {
+    let s = Synced::new().await;
+    let after = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "100000",
+            Some(vec![position(None, "A", "1", "99950")])
+        )]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&s.app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn an_empty_fund_list_for_a_non_zero_contract_refuses_the_snapshot() {
+    let s = Synced::new().await;
+    let ok = s
+        .sync(json!([balance_only(
+            "ASSURANCE_VIE",
+            "2100",
+            Some(vec![position(None, "A", "1", "2100")])
+        )]))
+        .await;
+    assert_eq!(ok["syncStatus"], "SUCCESS");
+
+    let after = s
+        .sync(json!([balance_only("ASSURANCE_VIE", "2100", Some(vec![]))]))
+        .await;
+
+    assert_eq!(after["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(
+        count(&s.app, "SELECT count(*) FROM account_holding").await,
+        1
+    );
+}
+
+#[tokio::test]
 async fn every_invalid_snapshot_is_refused_before_anything_is_replaced() {
     let mut cash_with_positions = checking("1000", vec![]);
     cash_with_positions["positions"] = json!([position(None, "A", "1", "1000")]);
@@ -449,6 +596,32 @@ async fn rows_without_ids_replace_only_the_trailing_ninety_day_window() {
         vec!["MANUAL", "NEWER"],
         "the old row is outside the window both times"
     );
+}
+
+#[tokio::test]
+async fn a_replaced_row_keeps_its_recurring_series() {
+    let s = Synced::new().await;
+    let sync = async |id: Option<&str>| {
+        let rent = tx(id, &day(s.today(), 10), "RENT", "-700");
+        let after = s.sync(json!([checking("100", vec![rent])])).await;
+        assert_eq!(after["syncStatus"], "SUCCESS");
+    };
+    sync(None).await;
+    for sql in [
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) SELECT member_id, 'Rent', -700, 'MONTHLY' FROM account",
+        "UPDATE \"transaction\" SET recurring_series_id = (SELECT id FROM recurring_series)",
+    ] {
+        picsou::db::query(sql)
+            .execute(&s.app.state.db)
+            .await
+            .unwrap();
+    }
+    let linked = "SELECT count(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL";
+    // Replaced in the window, then replaced once more when the provider starts to send ids.
+    for id in [None, Some("op-1")] {
+        sync(id).await;
+        assert_eq!(count(&s.app, linked).await, 1, "{id:?}");
+    }
 }
 
 #[tokio::test]
@@ -595,6 +768,260 @@ async fn securities_ledger_fields_are_stored_on_the_holdings_ticker() {
             (None, None, None, None, None, None, None),
         ]
     );
+}
+
+fn operation(
+    id: Option<&str>,
+    date: &str,
+    label: &str,
+    amount: &str,
+    tx_type: Option<&str>,
+) -> Value {
+    let mut row = tx(id, date, label, amount);
+    row["type"] = json!(label);
+    row["txType"] = json!(tx_type);
+    row
+}
+
+fn on_instrument(mut row: Value, quantity: &str) -> Value {
+    row["isin"] = json!("FR0000120271");
+    row["quantity"] = n(quantity);
+    row
+}
+
+/// One row per kind of securities operation, and whether it stays inside the account.
+fn securities_ledger(today: chrono::NaiveDate, with_ids: bool) -> Vec<(Value, bool)> {
+    let row = |i: u64, label: &str, amount: &str, tx_type: Option<&str>| {
+        let id = format!("op-{i}");
+        operation(
+            with_ids.then_some(id.as_str()),
+            &day(today, i),
+            label,
+            amount,
+            tx_type,
+        )
+    };
+    vec![
+        (
+            on_instrument(row(1, "ACHAT", "-1000", Some("BUY")), "10"),
+            true,
+        ),
+        (
+            on_instrument(row(2, "VENTE", "500", Some("SELL")), "5"),
+            true,
+        ),
+        (on_instrument(row(3, "TAXE", "-3", Some("FEE")), "10"), true),
+        (row(4, "TAXE SANS TITRE", "-4", Some("FEE")), true),
+        (on_instrument(row(5, "ECHANGE", "0", None), "10"), true),
+        (on_instrument(row(6, "INDEMNISATION", "2", None), "0"), true),
+        (row(7, "OST SANS TITRE", "0", None), true),
+        (
+            on_instrument(row(8, "COUPON", "12", Some("DIVIDEND")), "10"),
+            false,
+        ),
+        (
+            on_instrument(row(9, "ANNUL. COUPON", "-12", Some("DIVIDEND")), "10"),
+            false,
+        ),
+        (row(10, "VERSEMENT", "300", Some("DEPOSIT")), false),
+        (row(11, "RETRAIT", "-40", Some("WITHDRAWAL")), false),
+        (row(12, "MOUVEMENT INCONNU", "-7", None), false),
+    ]
+}
+
+fn expected_flags(ledger: &[(Value, bool)]) -> Vec<(String, bool)> {
+    let mut flags: Vec<(String, bool)> = ledger
+        .iter()
+        .map(|(row, internal)| (row["label"].as_str().unwrap().to_owned(), *internal))
+        .collect();
+    flags.sort();
+    flags
+}
+
+async fn neutral_flags(s: &Synced) -> Vec<(String, bool)> {
+    let mut flags: Vec<(String, bool)> =
+        picsou::db::query_as("SELECT description, budget_neutral FROM \"transaction\"")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    flags.sort();
+    flags
+}
+
+async fn labels_at(s: &Synced, url: &str) -> Vec<String> {
+    let answer = s.client.get(url).send().await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let mut labels: Vec<String> = answer
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["description"].as_str().unwrap().to_owned())
+        .collect();
+    labels.sort();
+    labels
+}
+
+#[tokio::test]
+async fn operations_inside_a_securities_account_stay_out_of_the_budget() {
+    for with_ids in [true, false] {
+        let s = Synced::new().await;
+        let ledger = securities_ledger(s.today(), with_ids);
+        let rows: Vec<Value> = ledger.iter().map(|(row, _)| row.clone()).collect();
+
+        let after = s.sync(json!([pea(vec![], "250", "250", rows)])).await;
+
+        assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+        assert_eq!(
+            neutral_flags(&s).await,
+            expected_flags(&ledger),
+            "ids: {with_ids}"
+        );
+        assert_eq!(
+            labels_at(&s, "/api/transactions/uncategorized").await,
+            [
+                "ANNUL. COUPON",
+                "COUPON",
+                "MOUVEMENT INCONNU",
+                "RETRAIT",
+                "VERSEMENT"
+            ],
+            "the queue to file lists only what counts"
+        );
+        let received = s.client.get("/api/dividends/received").send().await;
+        assert_eq!(received.status, 200, "{}", received.text());
+        assert!(
+            received.text().contains("\"amount\":12"),
+            "the dividend views keep the dividend: {}",
+            received.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cash_account_keeps_every_row_in_the_budget() {
+    let s = Synced::new().await;
+    let ledger = securities_ledger(s.today(), true);
+    let rows: Vec<Value> = ledger.iter().map(|(row, _)| row.clone()).collect();
+
+    let after = s.sync(json!([checking("250", rows)])).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let flags = neutral_flags(&s).await;
+    assert_eq!(flags.len(), ledger.len());
+    assert!(flags.iter().all(|(_, neutral)| !neutral));
+}
+
+#[tokio::test]
+async fn the_next_sync_takes_stored_internal_operations_out_of_the_budget() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let buy = |i: u64, label: &str| {
+        let id = format!("buy-{i}");
+        on_instrument(
+            operation(Some(&id), &day(today, i), label, "-100", Some("BUY")),
+            "1",
+        )
+    };
+    let dividend = |i: u64, label: &str| {
+        let id = format!("div-{i}");
+        operation(Some(&id), &day(today, i), label, "5", Some("DIVIDEND"))
+    };
+    let rows = vec![
+        buy(1, "STORED BUY"),
+        buy(2, "FILED BY HAND"),
+        dividend(3, "LEFT OUT BEFORE"),
+        dividend(4, "COUNTED"),
+        operation(Some("fixed"), &day(today, 5), "RETYPED", "8", Some("SELL")),
+        operation(
+            Some("filed"),
+            &day(today, 6),
+            "FILED THEN RETYPED",
+            "9",
+            Some("SELL"),
+        ),
+    ];
+    let body = |rows: Vec<Value>| json!([pea(vec![], "250", "250", rows)]);
+    s.sync(body(rows.clone())).await;
+    let account = s.account_id().await;
+    let db = &s.app.state.db;
+    // What the versions before the flag stored, and a flag set outside the sync.
+    picsou::db::query("UPDATE \"transaction\" SET budget_neutral = false WHERE tx_type = 'BUY'")
+        .execute(db)
+        .await
+        .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_manual = true \
+         WHERE description IN ('FILED BY HAND', 'FILED THEN RETYPED')",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET budget_neutral = true WHERE description = 'LEFT OUT BEFORE'",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, created_at, is_manual, tx_type) \
+         VALUES ($1, $2, 'MANUAL BUY', -10, 'EUR', $3, true, 'BUY')",
+    )
+    .bind(account)
+    .bind(today - chrono::Days::new(1))
+    .bind(s.app.state.clock.now())
+    .execute(db)
+    .await
+    .unwrap();
+
+    let mut rows = rows;
+    rows[4]["txType"] = json!("DIVIDEND");
+    rows[5]["txType"] = json!("DIVIDEND");
+    let after = s.sync(body(rows)).await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let flags: Vec<(String, bool)> = [
+        ("COUNTED", false),
+        ("FILED BY HAND", false),
+        ("FILED THEN RETYPED", false),
+        ("LEFT OUT BEFORE", true),
+        ("MANUAL BUY", false),
+        ("RETYPED", false),
+        ("STORED BUY", true),
+    ]
+    .map(|(label, neutral)| (label.to_owned(), neutral))
+    .into();
+    assert_eq!(neutral_flags(&s).await, flags);
+}
+
+#[tokio::test]
+async fn a_deposit_still_pairs_with_the_current_account() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit = operation(Some("in"), &day(today, 2), "VERSEMENT", "300", None);
+    // The same amount, sold the same day: left out, it no longer makes the pair ambiguous.
+    let sale = on_instrument(
+        operation(Some("sale"), &day(today, 2), "VENTE", "300", Some("SELL")),
+        "3",
+    );
+
+    s.sync(json!([
+        checking(
+            "100",
+            vec![tx(Some("out"), &day(today, 3), "VIREMENT PEA", "-300")]
+        ),
+        pea(vec![], "250", "250", vec![deposit, sale])
+    ]))
+    .await;
+
+    let paired: Vec<String> = picsou::db::query_scalar(
+        "SELECT t.description FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE c.kind = 'TRANSFER' ORDER BY t.description",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(paired, ["VERSEMENT", "VIREMENT PEA"]);
 }
 
 #[tokio::test]
@@ -1791,4 +2218,477 @@ async fn a_followed_instrument_is_asked_from_the_following_lines_first_operation
         history_starts(&justetf, TARGET).await,
         vec!["2022-01-01".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([checking(
+            "100",
+            vec![tx(Some("op-1"), "2026-01-10", "COFFEE", "-3.50")]
+        )]),
+    )
+    .await;
+    check_kept_by_hand(BANK, URL, "/api/fortuneo", &sidecar, "ft_chk-1").await;
+}
+
+fn cash_move(id: &str, date: &str, label: &str, amount: &str, kind: Option<&str>) -> Value {
+    json!({
+        "externalId": format!("ft_c_{id}"), "date": date, "operationDate": date, "label": label,
+        "amount": n(amount), "txType": kind
+    })
+}
+
+/// A PEA holding 5 ACME of the 10 it bought at 90 four days ago, sold two days ago at 100 (its
+/// price every day), with the cash movements given, or a cash page that was not read.
+async fn sync_pea_with_cash(s: &Synced, cash: &str, movements: Option<Vec<Value>>) {
+    let today = s.today();
+    let trade = |days_ago: u64, amount: &str, quantity: &str, kind: &str| {
+        json!({
+            "externalId": format!("op-{days_ago}"), "date": day(today, days_ago), "label": "ACME",
+            "amount": n(amount), "txType": kind, "quantity": n(quantity), "unitPrice": n("90"),
+            "isin": "FR0000120271"
+        })
+    };
+    let total = (d("500") + d(cash)).to_string();
+    let mut account = pea(
+        vec![position(Some("FR0000120271"), "ACME", "5", "500")],
+        &total,
+        cash,
+        vec![trade(4, "-900", "10", "BUY"), trade(2, "500", "5", "SELL")],
+    );
+    account["cashMovements"] = json!(movements);
+    let status = s.sync(json!([account])).await;
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+}
+
+async fn price_acme(s: &Synced) {
+    for days_ago in 1..=4 {
+        picsou::db::query(
+            "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('FR0000120271', $1, 100, now())",
+        )
+        .bind(s.today() - chrono::Days::new(days_ago))
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+}
+
+/// The PEA's.
+async fn balances_before_today(s: &Synced) -> Vec<(Decimal, Decimal)> {
+    picsou::db::query_as(
+        "SELECT balance, invested_amount FROM balance_snapshot WHERE date < $1 \
+         AND account_id IN (SELECT id FROM account WHERE type::text = 'PEA') ORDER BY date",
+    )
+    .bind(s.today())
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Description, type, transfer category, budget-neutral.
+async fn transfers(s: &Synced) -> Vec<(String, String, bool, bool)> {
+    picsou::db::query_as(
+        "SELECT t.description, t.tx_type::text, COALESCE(c.slug = 'investissement', false), t.budget_neutral \
+         FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.external_id LIKE 'ft\\_c\\_%' ESCAPE '\\' ORDER BY t.date, t.id",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_cash_page_fills_the_history_and_brings_the_transfers() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let movements = vec![
+        cash_move("sale", &day(today, 2), "vente 5 acme", "500", None),
+        cash_move("out", &day(today, 3), "retrait", "-20", Some("WITHDRAWAL")),
+        cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None),
+        cash_move("in", &day(today, 4), "versement", "1000", Some("DEPOSIT")),
+    ];
+
+    sync_pea_with_cash(&s, "580", Some(movements.clone())).await;
+
+    let drawn = vec![
+        // The deposit and the purchase of the same day leave its closing cash, 100.
+        (d("1100"), d("1000")),
+        (d("1080"), d("980")),
+        // The sale's proceeds stay in the account.
+        (d("1080"), d("1030")),
+        (d("1080"), d("1030")),
+    ];
+    assert_eq!(balances_before_today(&s).await, drawn);
+    let expected = vec![
+        ("versement".to_owned(), "DEPOSIT".to_owned(), true, false),
+        ("retrait".to_owned(), "WITHDRAWAL".to_owned(), true, false),
+    ];
+    assert_eq!(transfers(&s).await, expected);
+
+    // A sync that could not read the page keeps the transfers, the cash and the days.
+    sync_pea_with_cash(&s, "580", None).await;
+    assert_eq!(transfers(&s).await, expected);
+    assert_eq!(balances_before_today(&s).await, drawn);
+
+    // The category a member chose survives the next read. A transfer the page dropped goes once
+    // the page covers more than a week before it.
+    picsou::db::query(
+        "UPDATE \"transaction\" SET category_id = NULL, category_manual = true WHERE external_id = 'ft_c_in'",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    let mut kept: Vec<Value> = movements
+        .into_iter()
+        .filter(|m| m["externalId"] != "ft_c_out")
+        .collect();
+    let chosen = ("versement".to_owned(), "DEPOSIT".to_owned(), false, false);
+    sync_pea_with_cash(&s, "600", Some(kept.clone())).await;
+    assert_eq!(transfers(&s).await, [chosen.clone(), expected[1].clone()]);
+    kept.push(cash_move("old", &day(today, 11), "frais", "-1", None));
+    sync_pea_with_cash(&s, "600", Some(kept)).await;
+    assert_eq!(transfers(&s).await, [chosen]);
+}
+
+#[tokio::test]
+async fn a_page_window_that_slides_keeps_the_older_cash_and_transfers() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let sale = cash_move("sale", &day(today, 2), "vente 5 acme", "500", None);
+    let older = vec![
+        sale.clone(),
+        cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None),
+        cash_move("in", &day(today, 4), "versement", "1000", Some("DEPOSIT")),
+    ];
+    sync_pea_with_cash(&s, "600", Some(older)).await;
+    let drawn = balances_before_today(&s).await;
+
+    sync_pea_with_cash(&s, "600", Some(vec![sale])).await;
+
+    assert_eq!(balances_before_today(&s).await, drawn);
+    assert_eq!(transfers(&s).await.len(), 1);
+    let days: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, cash_eur FROM account_cash_history ORDER BY date")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        days,
+        [(5, "0"), (4, "100"), (3, "100"), (2, "600")]
+            .map(|(ago, cash)| (day(today, ago), d(cash)))
+    );
+}
+
+#[tokio::test]
+async fn the_days_before_the_first_movement_read_count_the_securities_only() {
+    let s = Synced::new().await;
+    price_acme(&s).await;
+    // Drawn before the cash was ever read.
+    sync_pea_with_cash(&s, "600", None).await;
+    let securities = [d("1000"), d("1000"), d("500"), d("500")];
+    let balances =
+        |rows: Vec<(Decimal, Decimal)>| rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+    assert_eq!(balances(balances_before_today(&s).await), securities);
+
+    let sale = cash_move("sale", &day(s.today(), 2), "vente 5 acme", "500", None);
+    sync_pea_with_cash(&s, "600", Some(vec![sale])).await;
+
+    // Known from the eve of that movement: 100 before the sale.
+    assert_eq!(
+        balances(balances_before_today(&s).await),
+        [d("1000"), d("1100"), d("1100"), d("1100")]
+    );
+}
+
+#[tokio::test]
+async fn a_transfer_the_page_window_may_have_cut_is_kept() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let deposit = cash_move("in", &day(today, 3), "versement", "1000", Some("DEPOSIT"));
+    let mut buy = cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None);
+    let sale = cash_move("sale", &day(today, 2), "vente 5 acme", "500", None);
+    sync_pea_with_cash(&s, "600", Some(vec![sale.clone(), deposit, buy.clone()])).await;
+
+    // The window now starts at an operation of two days ago whose value date is older than the
+    // deposit it no longer shows.
+    buy["operationDate"] = json!(day(today, 2));
+    sync_pea_with_cash(&s, "600", Some(vec![sale, buy])).await;
+
+    assert_eq!(transfers(&s).await.len(), 1);
+}
+
+#[tokio::test]
+async fn transfers_stay_out_of_income_without_the_investment_category() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit =
+        |id: &str, ago| cash_move(id, &day(today, ago), "versement", "600", Some("DEPOSIT"));
+    sync_pea_with_cash(&s, "600", Some(vec![deposit("first", 4)])).await;
+    picsou::db::query("UPDATE category SET archived = true WHERE slug = 'investissement'")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+
+    sync_pea_with_cash(
+        &s,
+        "600",
+        Some(vec![deposit("second", 3), deposit("first", 4)]),
+    )
+    .await;
+
+    let slugs: Vec<Option<String>> = picsou::db::query_scalar(
+        "SELECT c.slug FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.tx_type = 'DEPOSIT' ORDER BY t.date",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        slugs,
+        [
+            Some("investissement".to_owned()),
+            Some("virement-interne".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_window_fallback_leaves_the_transfers_alone() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let deposit = cash_move("in", &day(today, 4), "versement", "600", Some("DEPOSIT"));
+    sync_pea_with_cash(&s, "600", Some(vec![deposit])).await;
+
+    let after = s
+        .sync(json!([pea(
+            vec![],
+            "600",
+            "600",
+            vec![tx(None, &day(today, 1), "FRAIS", "-1")]
+        )]))
+        .await;
+
+    assert_eq!(after["syncStatus"], "SUCCESS", "{after}");
+    let labels: Vec<String> = s.rows().await.into_iter().map(|row| row.2).collect();
+    assert_eq!(labels, ["versement", "FRAIS"]);
+    assert_eq!(transfers(&s).await.len(), 1);
+}
+
+/// The cash page goes back two years, further than the pairing's usual 90 days: the current
+/// account's side, stored long before by an earlier sync, is paired when the deposit arrives.
+#[tokio::test]
+async fn an_old_deposit_of_the_cash_page_pairs_once_with_the_debit_stored_before() {
+    let s = Synced::new().await;
+    let today = s.today();
+    price_acme(&s).await;
+    let debit = |id: &str, ago| tx(Some(id), &day(today, ago), "VIREMENT PEA", "-1000");
+    let legs = async || -> Vec<(Decimal, Option<String>, bool)> {
+        picsou::db::query_as(
+            "SELECT t.amount, c.slug, t.budget_neutral FROM \"transaction\" t \
+             LEFT JOIN category c ON c.id = t.category_id \
+             WHERE t.description = 'VIREMENT PEA' OR t.tx_type = 'DEPOSIT' \
+             ORDER BY t.account_id, t.date",
+        )
+        .fetch_all(&s.app.state.db)
+        .await
+        .unwrap()
+    };
+    let leg = |amount: &str, slug: Option<&str>| (d(amount), slug.map(str::to_owned), false);
+    let later = || s.app.clock.advance(std::time::Duration::from_secs(60));
+    let first = s
+        .sync(json!([checking("100", vec![debit("first", 201)])]))
+        .await;
+    assert_eq!(first["syncStatus"], "SUCCESS", "{first}");
+    assert_eq!(legs().await, [leg("-1000", None)]);
+
+    let page = |label: &str| {
+        Some(vec![
+            cash_move("sale", &day(today, 2), "vente 5 acme", "500", None),
+            cash_move("buy", &day(today, 4), "achat 10 acme", "-900", None),
+            cash_move(label, &day(today, 200), label, "1000", Some("DEPOSIT")),
+            cash_move("old", &day(today, 220), "frais", "-1", None),
+        ])
+    };
+    later();
+    sync_pea_with_cash(&s, "600", page("versement")).await;
+
+    let paired = [
+        leg("-1000", Some("virement-interne")),
+        leg("1000", Some("investissement")),
+    ];
+    assert_eq!(legs().await, paired);
+    let drawn = [
+        (d("1100"), d("1000")),
+        (d("1100"), d("1000")),
+        (d("1100"), d("1050")),
+        (d("1100"), d("1050")),
+    ];
+    assert_eq!(balances_before_today(&s).await, drawn);
+
+    // The window import, then the same page, then the deposit stored anew under another id.
+    later();
+    let fallback = s
+        .sync(json!([pea(
+            vec![position(Some("FR0000120271"), "ACME", "5", "500")],
+            "1100",
+            "600",
+            vec![tx(None, &day(today, 1), "FRAIS", "-1")]
+        )]))
+        .await;
+    assert_eq!(fallback["syncStatus"], "SUCCESS", "{fallback}");
+    assert_eq!(legs().await, paired);
+    for label in ["versement", "versement especes"] {
+        later();
+        sync_pea_with_cash(&s, "600", page(label)).await;
+        assert_eq!(legs().await, paired, "{label}");
+        assert_eq!(balances_before_today(&s).await, drawn, "{label}");
+    }
+
+    // Another debit of the same amount next to it is no second side of that deposit.
+    later();
+    let last = s
+        .sync(json!([checking(
+            "100",
+            vec![debit("first", 201), debit("second", 199)]
+        )]))
+        .await;
+    assert_eq!(last["syncStatus"], "SUCCESS", "{last}");
+    assert_eq!(
+        legs().await,
+        [paired[0].clone(), leg("-1000", None), paired[1].clone()]
+    );
+}
+
+/// Another bank's import ends, and pairs the transfers, while Fortuneo is being written. The
+/// transfer was paired long ago, so the pairing has nothing to change.
+#[tokio::test]
+async fn a_pairing_run_during_a_sync_does_not_deadlock_with_it() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let body = json!([
+        checking(
+            "100",
+            vec![
+                tx(Some("first"), &day(today, 1), "ACHAT", "-20"),
+                tx(Some("out"), &day(today, 3), "VIREMENT PEA", "-300"),
+            ]
+        ),
+        pea(
+            vec![],
+            "250",
+            "250",
+            vec![operation(
+                Some("in"),
+                &day(today, 2),
+                "VERSEMENT",
+                "300",
+                None
+            )]
+        )
+    ]);
+    assert_eq!(s.sync(body.clone()).await["syncStatus"], "SUCCESS");
+    let paired = count(
+        &s.app,
+        "SELECT COUNT(*) FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE c.kind = 'TRANSFER'",
+    )
+    .await;
+    assert_eq!(paired, 2, "the first import paired the transfer");
+
+    // Holds the sync, which has taken the member row, before it reaches the transfer.
+    let mut busy = s.app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET description = description WHERE description = 'ACHAT'",
+    )
+    .execute(&mut busy)
+    .await
+    .unwrap();
+    let (synced, pairing, ()) = tokio::join!(
+        s.sync(body),
+        async {
+            s.app.wait_for_blocked(1).await;
+            picsou::ledger::transfers::pair_all(
+                &s.app.state.db,
+                s.member_id,
+                today,
+                s.app.state.clock.now(),
+            )
+            .await
+        },
+        async {
+            s.app.wait_for_blocked(2).await;
+            // Past PostgreSQL's deadlock_timeout (1 s): the pairing has then done its only check,
+            // so the sync is the one PostgreSQL cancels.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            busy.commit().await.unwrap();
+        },
+    );
+
+    assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
+    assert_eq!(pairing.unwrap(), 0);
+}
+
+/// Files the only stored row by hand, and answers the category chosen.
+async fn file_by_hand(s: &Synced) -> i64 {
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM \"transaction\"")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    let categories = s.client.get("/api/categories").send().await.json();
+    let chosen = categories[3]["id"].as_i64().unwrap();
+    let r = s
+        .client
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": chosen}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    chosen
+}
+
+async fn filed(s: &Synced) -> Vec<(Option<i64>, bool)> {
+    picsou::db::query_as("SELECT category_id, category_manual FROM \"transaction\"")
+        .fetch_all(&s.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_window_import_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let rows = vec![tx(None, &day(today, 3), "BAKERY", "-12.30")];
+    s.sync(json!([checking("100", rows.clone())])).await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking("100", rows)])).await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
+}
+
+#[tokio::test]
+async fn an_operation_sent_again_with_an_id_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    s.sync(json!([checking(
+        "100",
+        vec![tx(None, &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking(
+        "100",
+        vec![tx(Some("op-1"), &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
 }

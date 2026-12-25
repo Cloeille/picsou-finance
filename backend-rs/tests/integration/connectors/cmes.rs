@@ -8,7 +8,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, member, n, seed_relabelled, session_of, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, check_kept_by_hand, count, d, keep_by_hand,
+    member, n, seed_relabelled, session_of, settle,
 };
 
 const URL: &str = "CMES_AUTH_URL";
@@ -990,6 +991,530 @@ async fn a_relabelled_account_is_inherited_or_closed_like_any_other() {
         vec![
             ("cmes_gone".into(), d("0")),
             ("cmes_kept_by_hand".into(), d("50")),
+            ("cmes_pee-new".into(), d("100")),
+        ]
+    );
+}
+
+const CIC: &str = "CIC";
+
+/// A sidecar route that only answers a body naming CIC Épargne Salariale, and must be called once.
+async fn answer_cic(sidecar: &MockServer, route: &str, also: Value, body: Value) {
+    Mock::given(method("POST"))
+        .and(path(route))
+        .and(body_partial_json(json!({ "bank": CIC })))
+        .and(body_partial_json(also))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .expect(1)
+        .mount(sidecar)
+        .await;
+}
+
+async fn stored_credentials(app: &picsou::testing::TestApp, member_id: i64) -> Value {
+    let session = session_of(app, BANK, member_id).await.expect("session");
+    let plain = app
+        .state
+        .crypto
+        .decrypt(&session.encrypted_credentials.expect("credentials"))
+        .unwrap();
+    serde_json::from_str(&plain).unwrap()
+}
+
+/// An active, idle session with stored credentials, as a completed login leaves it.
+async fn store_credentials(
+    app: &picsou::testing::TestApp,
+    member_id: i64,
+    plain_state: &str,
+    credentials: Value,
+) {
+    let state = app.state.crypto.encrypt(plain_state).unwrap();
+    let credentials = app.state.crypto.encrypt(&credentials.to_string()).unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, last_validated_at, \
+         is_active, sync_status) VALUES ('CMES', $1, $2, $3, now(), true, 'IDLE')",
+    )
+    .bind(member_id)
+    .bind(state)
+    .bind(credentials)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_cic_saver_login_names_its_site_to_the_sidecar_and_stores_it() {
+    let sidecar = MockServer::start().await;
+    answer_cic(
+        &sidecar,
+        "/initiate",
+        json!({ "login": "jdoe", "password": "secret" }),
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    answer_cic(
+        &sidecar,
+        "/complete",
+        json!({ "processId": "p-1" }),
+        json!({ "sessionState": "state-1" }),
+    )
+    .await;
+    answer_cic(
+        &sidecar,
+        "/positions",
+        json!({ "sessionState": "state-1" }),
+        json!([plan("pee-1", &[], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let initiated = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": CIC }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let completed = client
+        .post("/api/cmes/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+    assert_eq!(
+        stored_credentials(&app, member_id).await,
+        json!({ "cic": { "login": "jdoe", "password": "secret" } })
+    );
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 1);
+}
+
+/// The Python sidecar refuses a field it does not know before this version, and a session stored
+/// before CIC has no site: a Crédit Mutuel login stays exactly what it was.
+#[tokio::test]
+async fn a_credit_mutuel_login_neither_sends_nor_stores_a_site() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/positions", json!([plan("pee-1", &[], "100")])).await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    answer(&sidecar, "/complete", json!({ "sessionState": "state-1" })).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let initiated = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": "CREDIT_MUTUEL" }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    client
+        .post("/api/cmes/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+    for request in sidecar.received_requests().await.expect("recorded") {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert!(body.get("bank").is_none(), "{}", request.url.path());
+    }
+    let stored = stored_credentials(&app, member_id).await;
+    assert_eq!(stored, json!({ "login": "jdoe", "password": "secret" }));
+    assert!(parse_before_cic(&stored.to_string()).is_some());
+}
+
+#[tokio::test]
+async fn an_expired_cic_session_logs_in_again_at_cic() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_partial_json(
+            json!({ "sessionState": "state-1", "bank": CIC }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    answer_cic(
+        &sidecar,
+        "/initiate",
+        json!({ "unattended": true, "login": "jdoe", "password": "secret", "sessionState": "state-1" }),
+        json!({ "mfaRequired": false, "sessionState": "state-2" }),
+    )
+    .await;
+    answer_cic(
+        &sidecar,
+        "/positions",
+        json!({ "sessionState": "state-2" }),
+        json!([plan("pee-1", &[], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "cic": { "login": "jdoe", "password": "secret" } }),
+    )
+    .await;
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+/// Its cookies mean nothing at the other site, and they are not the other site's to see.
+#[tokio::test]
+async fn a_login_at_the_other_site_does_not_replay_the_stored_session() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": "jdoe", "password": "secret" }),
+    )
+    .await;
+
+    for (bank, replayed) in [(CIC, false), ("CREDIT_MUTUEL", true)] {
+        let initiated = client
+            .post("/api/cmes/auth/initiate")
+            .json(&json!({ "login": "jdoe", "password": "secret", "bank": bank }))
+            .send()
+            .await;
+        assert_eq!(initiated.status, 200, "{}", initiated.text());
+        let requests = sidecar.received_requests().await.expect("recorded");
+        let body: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+        assert_eq!(body.get("sessionState").is_some(), replayed, "{bank}");
+    }
+}
+
+/// Including `bank: "CIC"` beside the pair, which no release wrote: only builds of this change
+/// before CIC credentials moved under `cic`.
+#[tokio::test]
+async fn credentials_stored_for_an_unknown_site_are_never_sent_to_a_bank() {
+    for bank in ["ELSEWHERE", CIC] {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_credentials(
+            &app,
+            member_id,
+            "state-1",
+            json!({ "login": "jdoe", "password": "secret", "bank": bank }),
+        )
+        .await;
+
+        assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+        settle(&app).await;
+
+        assert_eq!(
+            client.get("/api/cmes/status").send().await.json()["lastSyncError"],
+            "SESSION_EXPIRED",
+            "{bank}"
+        );
+        assert!(
+            sidecar.received_requests().await.unwrap().is_empty(),
+            "{bank}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_site_is_refused_before_the_login_budget_and_the_sidecar() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    // Six refusals: one more than the login budget (5 per 15 minutes) would allow.
+    for bank in ["cic", "Crédit Mutuel", "", "credit_mutuel", "CIC ", "BNP"] {
+        let refused = client
+            .post("/api/cmes/auth/initiate")
+            .json(&json!({ "login": "jdoe", "password": "secret", "bank": bank }))
+            .send()
+            .await;
+        assert_eq!(refused.status, 422, "{bank}");
+        assert_eq!(
+            refused.json()["errors"]["bank"],
+            "must be CREDIT_MUTUEL or CIC",
+            "{bank}"
+        );
+    }
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+    let valid = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": CIC }))
+        .send()
+        .await;
+    assert_ne!(valid.status, 429, "{}", valid.text());
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+}
+
+/// What a Crédit Mutuel login sends as `sessionState` after the unattended renewal of a session
+/// stored with `credentials` was refused for a wrong password.
+async fn replayed_after_rejected_renewal(credentials: Value) -> Option<Value> {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_partial_json(json!({ "unattended": true })))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "INVALID_CREDENTIALS" })),
+        )
+        .with_priority(1)
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(&app, member_id, "state-1", credentials).await;
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+    let status = client.get("/api/cmes/status").send().await.json();
+    assert_eq!(status["lastSyncError"], "INVALID_CREDENTIALS");
+
+    let initiated = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": "CREDIT_MUTUEL" }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let requests = sidecar.received_requests().await.expect("recorded");
+    let body: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert!(body.get("unattended").is_none());
+    body.get("sessionState").cloned()
+}
+
+/// A rejected password takes the stored site with it, so the session left behind belongs to no
+/// site any more and is never replayed, neither at Crédit Mutuel nor after a CIC login.
+#[tokio::test]
+async fn a_session_whose_stored_password_was_rejected_is_not_replayed() {
+    let cic = json!({ "cic": { "login": "jdoe", "password": "secret" } });
+    assert_eq!(replayed_after_rejected_renewal(cic).await, None, "CIC");
+    let credit_mutuel = json!({ "login": "jdoe", "password": "secret" });
+    assert_eq!(
+        replayed_after_rejected_renewal(credit_mutuel).await,
+        None,
+        "Crédit Mutuel"
+    );
+}
+
+/// `parse_credentials` of the CMES connector before CIC, as released: the top-level pair, any
+/// other key ignored. What an earlier version still running on the same database would read.
+fn parse_before_cic(plain: &str) -> Option<(String, String)> {
+    let node: Value = serde_json::from_str(plain).ok()?;
+    let text = |key: &str| {
+        node.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let (login, password) = (text("login"), text("password"));
+    (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
+}
+
+/// An earlier version renewing the session would send what it reads to Crédit Mutuel: it reads
+/// nothing, and this version still logs in again at CIC with them.
+#[tokio::test]
+async fn cic_credentials_are_out_of_reach_of_earlier_versions_and_renewed_at_cic() {
+    let sidecar = MockServer::start().await;
+    answer_cic(
+        &sidecar,
+        "/initiate",
+        json!({ "login": "jdoe", "password": "secret" }),
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    answer_cic(
+        &sidecar,
+        "/complete",
+        json!({ "processId": "p-1" }),
+        json!({ "sessionState": "state-1" }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_partial_json(
+            json!({ "sessionState": "state-1", "bank": CIC }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_partial_json(json!({
+            "unattended": true, "login": "jdoe", "password": "secret",
+            "sessionState": "state-1", "bank": CIC
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "mfaRequired": false, "sessionState": "state-2" })),
+        )
+        .with_priority(1)
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    answer_cic(
+        &sidecar,
+        "/positions",
+        json!({ "sessionState": "state-2" }),
+        json!([plan("pee-1", &[], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let initiated = client
+        .post("/api/cmes/auth/initiate")
+        .json(&json!({ "login": "jdoe", "password": "secret", "bank": CIC }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let completed = client
+        .post("/api/cmes/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+    let stored = stored_credentials(&app, member_id).await;
+    assert_eq!(parse_before_cic(&stored.to_string()), None);
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 1);
+}
+
+/// A session without credentials is one whose stored password was rejected: its site went with
+/// them, so it is read from no site at all, not taken for Crédit Mutuel's.
+#[tokio::test]
+async fn a_session_without_credentials_is_read_from_no_site() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let state = app.state.crypto.encrypt("state-1").unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, \
+         sync_status) VALUES ('CMES', $1, $2, now(), true, 'IDLE')",
+    )
+    .bind(member_id)
+    .bind(state)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["lastSyncError"],
+        "SESSION_EXPIRED"
+    );
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+/// Credentials that do not decrypt to JSON tell neither CIC nor Crédit Mutuel: the session's
+/// state is sent to no site.
+#[tokio::test]
+async fn unreadable_credentials_are_read_from_no_site() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let state = app.state.crypto.encrypt("state-1").unwrap();
+    let credentials = app.state.crypto.encrypt("not json").unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, \
+         last_validated_at, is_active, sync_status) VALUES ('CMES', $1, $2, $3, now(), true, 'IDLE')",
+    )
+    .bind(member_id)
+    .bind(state)
+    .bind(credentials)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(client.post("/api/cmes/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        client.get("/api/cmes/status").send().await.json()["lastSyncError"],
+        "SESSION_EXPIRED"
+    );
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/positions", json!([plan("pee", &[], "100")])).await;
+    check_kept_by_hand(BANK, URL, "/api/cmes", &sidecar, "cmes_pee").await;
+}
+
+#[tokio::test]
+async fn a_plan_does_not_inherit_the_account_the_member_keeps_by_hand() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!([plan("pee-new", &["pee-old"], "100")]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_account(&app, member_id, "cmes_pee-old", "PEE — ACME", false).await;
+    keep_by_hand(&app, &client, "cmes_pee-old").await;
+
+    login(&sidecar, &app, &client).await;
+
+    assert_left_alone(&app, "cmes_pee-old").await;
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("cmes_pee-old".into(), d("7")),
             ("cmes_pee-new".into(), d("100")),
         ]
     );

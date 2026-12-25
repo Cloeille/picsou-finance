@@ -14,7 +14,8 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::writer::{self, Recognition, Recognitions, Upsert};
+use super::cash::{self, CashMovement};
+use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
@@ -24,12 +25,18 @@ use crate::connectors::sidecar::{
     SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
-use crate::ledger::model::{Account, AccountType, HoldingDraft, NewTransaction, TransactionType};
+use crate::ledger::cash_history::CashByDay;
+use crate::ledger::model::{
+    Account, AccountType, HoldingDraft, NewTransaction, Transaction as StoredTransaction,
+    TransactionType,
+};
 use crate::ledger::providers::FORTUNEO as PROVIDER;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{
     clean, java_trim, limit, money_close, sum_complete, weighted_average,
 };
+use crate::ledger::transactions::StoredByContent;
+use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{holdings, members, reconstruct, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
@@ -91,6 +98,8 @@ struct AccountData {
     cash_balance: Option<Decimal>,
     positions: Option<Vec<Option<Position>>>,
     transactions: Option<Vec<Option<Transaction>>>,
+    /// None when the sidecar did not read the cash page, which never fails the import.
+    cash_movements: Option<Vec<CashMovement>>,
     #[serde(default)]
     snapshot_complete: bool,
 }
@@ -100,10 +109,14 @@ pub struct PreparedAccount {
     name: String,
     account_type: AccountType,
     balance_eur: Decimal,
-    cash_balance: Decimal,
-    invested_amount_eur: Decimal,
-    positions: Vec<PreparedPosition>,
+    /// None for a life insurance or a PER: Fortuneo gives them no cash leg.
+    cash_balance: Option<Decimal>,
+    /// None when the account has no cost basis of its own (a balance with no funds).
+    invested_amount_eur: Option<Decimal>,
+    /// None when holdings were not observed (PER, or life-insurance fallback): keeps stored lines.
+    positions: Option<Vec<PreparedPosition>>,
     transactions: Vec<PreparedTransaction>,
+    cash_movements: Option<Vec<CashMovement>>,
 }
 
 #[derive(Debug, Clone)]
@@ -212,8 +225,8 @@ impl SyncStrategy for Strategy {
         if complete_external_ids.is_empty() {
             return;
         }
-        let account_ids: Vec<i64> = match crate::db::query_scalar(
-            "SELECT id FROM account \
+        let accounts: Vec<(i64, String)> = match crate::db::query_as(
+            "SELECT id, external_account_id FROM account \
              WHERE member_id = $1 AND deleted_at IS NULL AND is_manual = false \
                AND requisition_id IS NULL AND external_account_id = ANY($2) \
              ORDER BY id",
@@ -223,7 +236,7 @@ impl SyncStrategy for Strategy {
         .fetch_all(&state.db)
         .await
         {
-            Ok(ids) => ids,
+            Ok(accounts) => accounts,
             Err(e) => {
                 tracing::warn!(
                     "Fortuneo history reconstruction could not resolve synced accounts (member={}): {e}",
@@ -232,7 +245,24 @@ impl SyncStrategy for Strategy {
                 return;
             }
         };
-        if let Err(e) = reconstruct::reconstruct_accounts(state, job.member_id, &account_ids).await
+        // The cash of each past day, for the accounts that have a cash page.
+        let mut cash: HashMap<i64, Option<CashByDay>> = HashMap::new();
+        for (id, external_id) in &accounts {
+            if let Some(data) = prepared
+                .iter()
+                .find(|data| data.external_id == *external_id && data.account_type.is_investment())
+            {
+                let read = data.cash_movements.as_deref();
+                cash.insert(
+                    *id,
+                    data.cash_balance.zip(read).map(|(c, m)| cash::by_day(c, m)),
+                );
+            }
+        }
+        let account_ids: Vec<i64> = accounts.iter().map(|(id, _)| *id).collect();
+        if let Err(e) =
+            reconstruct::reconstruct_accounts_with_cash(state, job.member_id, &account_ids, &cash)
+                .await
         {
             tracing::warn!(
                 "Fortuneo history reconstruction failed (member={}): {e}",
@@ -345,17 +375,47 @@ async fn prepare_accounts(
                     | AccountType::CompteTitres
                     | AccountType::Checking
                     | AccountType::Savings
+                    | AccountType::AssuranceVie
+                    | AccountType::Per
             )
         }) else {
             return Err(invalid("Fortuneo returned an unsupported account type"));
         };
-        let (Some(balance_eur), Some(cash_balance), Some(raw_positions)) =
-            (account.balance_eur, account.cash_balance, account.positions)
-        else {
+        let balance_only = matches!(account_type, AccountType::AssuranceVie | AccountType::Per);
+        let Some(balance_eur) = account.balance_eur else {
             return Err(invalid("Fortuneo returned incomplete account values"));
         };
-        let positions = prepare_positions(state, raw_positions).await?;
-        let invested_amount_eur =
+        let cash_balance = match (account.cash_balance, balance_only) {
+            (Some(cash), _) => Some(cash),
+            (None, true) => None,
+            (None, false) => return Err(invalid("Fortuneo returned incomplete account values")),
+        };
+        let (positions, cash_balance, invested_amount_eur) = if balance_only {
+            // A life insurance or a PER has one number: no cash is invented for it. Funds are
+            // optional; None means they were not read, so stored holdings stay untouched.
+            match account.positions {
+                None => (None, None, None),
+                Some(raw) => {
+                    let positions = prepare_positions(state, raw).await?;
+                    let position_value: Decimal =
+                        positions.iter().map(|p| p.current_value_eur).sum();
+                    if (position_value - balance_eur).abs() > Decimal::new(5, 2) {
+                        return Err(incomplete("Fortuneo returned an incomplete portfolio"));
+                    }
+                    let invested = if positions.is_empty() {
+                        None
+                    } else {
+                        Some(invested_amount(balance_eur, Decimal::ZERO, &positions))
+                    };
+                    (Some(positions), None, invested)
+                }
+            }
+        } else {
+            let Some(raw_positions) = account.positions else {
+                return Err(invalid("Fortuneo returned incomplete account values"));
+            };
+            let positions = prepare_positions(state, raw_positions).await?;
+            let cash_balance = cash_balance.unwrap_or_default();
             if matches!(account_type, AccountType::Checking | AccountType::Savings) {
                 // The whole balance is cash: nothing to reconcile against positions.
                 if !positions.is_empty() {
@@ -366,14 +426,16 @@ async fn prepare_accounts(
                         "Fortuneo returned a cash account whose balance does not match its cash",
                     ));
                 }
-                balance_eur
+                (Some(positions), Some(cash_balance), Some(balance_eur))
             } else {
                 let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
                 if !money_close(position_value, balance_eur - cash_balance) {
                     return Err(incomplete("Fortuneo returned an incomplete portfolio"));
                 }
-                invested_amount(balance_eur, cash_balance, &positions)
-            };
+                let invested = invested_amount(balance_eur, cash_balance, &positions);
+                (Some(positions), Some(cash_balance), Some(invested))
+            }
+        };
         let transactions = prepare_transactions(state, account.transactions).await?;
         prepared.push(PreparedAccount {
             external_id,
@@ -384,6 +446,7 @@ async fn prepare_accounts(
             invested_amount_eur,
             positions,
             transactions,
+            cash_movements: account.cash_movements,
         });
     }
     Ok(prepared)
@@ -641,7 +704,7 @@ async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_
             }
         }
         let opened = own.values().min().copied().unwrap_or(year_ago);
-        for position in &account.positions {
+        for position in account.positions.iter().flatten() {
             // A position and its trades resolve their ISIN through the same resolver, so they
             // share their ticker.
             let day = own
@@ -734,7 +797,7 @@ fn color_for(account_type: AccountType) -> &'static str {
         AccountType::Pea => "#10b981",
         AccountType::CompteTitres => "#3b82f6",
         AccountType::Checking => "#f59e0b",
-        AccountType::Savings => "#8b5cf6",
+        AccountType::Savings | AccountType::AssuranceVie | AccountType::Per => "#8b5cf6",
         _ => "#6b7280",
     }
 }
@@ -753,8 +816,8 @@ async fn upsert_account(
         provider: PROVIDER,
         color: color_for(data.account_type),
         balance_eur: data.balance_eur,
-        cash_balance: Some(data.cash_balance),
-        invested_eur: data.invested_amount_eur,
+        cash_balance: data.cash_balance,
+        invested_eur: data.invested_amount_eur.unwrap_or(data.balance_eur),
     };
     let Some(saved) =
         portfolio::upsert_account(state, conn, member_id, &account, synced_at).await?
@@ -763,34 +826,58 @@ async fn upsert_account(
     };
     let now = state.clock.now();
     let today = state.clock.today();
-    let drafts: Vec<HoldingDraft> = data
-        .positions
-        .iter()
-        .map(|p| HoldingDraft {
-            ticker: p.ticker.clone(),
-            isin: p.isin.clone(),
-            name: Some(p.name.clone()),
-            quantity: p.quantity,
-            average_buy_in: p.average_buy_in_eur,
-            current_price: p.current_price,
-            quote_currency: p.quote_currency.clone(),
-            provider_value_eur: Some(p.current_value_eur),
-            provider_pnl_eur: p.pnl_eur,
-            last_synced_at: Some(synced_at),
-            ..HoldingDraft::default()
-        })
-        .collect();
-    holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
+    if let Some(positions) = &data.positions {
+        let drafts: Vec<HoldingDraft> = positions
+            .iter()
+            .map(|p| HoldingDraft {
+                ticker: p.ticker.clone(),
+                isin: p.isin.clone(),
+                name: Some(p.name.clone()),
+                quantity: p.quantity,
+                average_buy_in: p.average_buy_in_eur,
+                current_price: p.current_price,
+                quote_currency: p.quote_currency.clone(),
+                provider_value_eur: Some(p.current_value_eur),
+                provider_pnl_eur: p.pnl_eur,
+                last_synced_at: Some(synced_at),
+                ..HoldingDraft::default()
+            })
+            .collect();
+        holdings::replace_all(&mut *conn, saved.id, &drafts, now).await?;
+    }
     sync_transactions(conn, &saved, &data.transactions, today, now).await?;
-    snapshots::upsert(
-        &mut *conn,
-        saved.id,
-        data.balance_eur,
-        data.invested_amount_eur,
-        today,
-        now,
-    )
-    .await?;
+    if let Some(movements) = &data.cash_movements {
+        cash::sync_transfers(conn, &saved, movements, now).await?;
+    }
+    let invested = if let Some(invested) = data.invested_amount_eur {
+        Some(invested)
+    } else if data.positions.is_none()
+        && !holdings::find_by_account(&mut *conn, saved.id)
+            .await?
+            .is_empty()
+    {
+        snapshots::find_by_account(&mut *conn, saved.id)
+            .await?
+            .last()
+            .map(|s| s.invested_amount)
+    } else {
+        None
+    };
+    match invested {
+        Some(invested) => {
+            snapshots::upsert(&mut *conn, saved.id, data.balance_eur, invested, today, now).await?;
+        }
+        None => {
+            // No cost basis from the provider: let the ledger derive it, as the other
+            // balance-only connectors do (the snapshot column is NOT NULL).
+            let ctx = SnapshotContext {
+                prices: &*state.ledger.prices,
+                today,
+                now,
+            };
+            valuation::upsert_snapshot(&mut *conn, &ctx, &saved, data.balance_eur, today).await?;
+        }
+    }
     // A sync writes one point dated today; `Strategy::after_commit` rebuilds the days before from
     // the synced ledger in its own transaction so a reconstruction failure never rolls back the
     // import.
@@ -871,6 +958,10 @@ async fn reconcile_full_history(
     let mut stored_by_id = HashMap::new();
     let mut obsolete = Vec::new();
     for row in stored {
+        // A transfer comes from the cash page, which reconciles its own rows (`cash`).
+        if cash::is_transfer_id(row.external_id.as_deref()) {
+            continue;
+        }
         if let Some(id) = row.external_id.clone()
             && reported.contains_key(id.as_str())
         {
@@ -881,43 +972,68 @@ async fn reconcile_full_history(
             obsolete.push(row);
         }
     }
-    // An obsolete row is often the same payment re-sent with an id it lacked before.
-    let mut recognised = Recognitions::of(&obsolete);
+    // An obsolete row is often the same payment sent again with an id it lacked before: it takes
+    // the id, and keeps what it carries.
+    let mut obsolete = StoredByContent::of(obsolete);
     let mut upserts = Vec::with_capacity(order.len());
     for id in order {
         let tx = reported[id];
-        match stored_by_id.remove(id) {
-            None => {
-                let mut row = new_row(account, tx);
-                recognised.restore_on(&mut row, dividend_categories);
-                upserts.push(Upsert::Insert(Box::new(row)));
-            }
-            Some(mut row) => {
-                let recognition = Recognition::of(&row);
-                row.date = tx.date;
-                row.description = description_of(tx);
-                row.amount = tx.amount;
-                row.category.clone_from(&tx.category);
-                row.kind.clone_from(&tx.kind);
-                row.tx_type = tx.tx_type;
-                row.ticker.clone_from(&tx.ticker);
-                row.name = instrument_name_of(tx);
-                row.quantity = tx.quantity;
-                row.price_per_unit = tx.unit_price;
-                row.fees = tx.fees;
-                if let Some(recognition) = recognition {
-                    recognition.restore_on(&mut row, dividend_categories);
-                }
-                upserts.push(Upsert::Update(Box::new(row)));
-            }
-        }
+        let stored = stored_by_id
+            .remove(id)
+            .or_else(|| obsolete.take(tx.date, tx.amount, &description_of(tx)));
+        upserts.push(upsert_of(account, stored, tx, dividend_categories));
     }
-    writer::reconcile_history(conn, &obsolete, &upserts, now).await?;
+    writer::reconcile_history(conn, &obsolete.left(), &upserts, now).await?;
     Ok(())
 }
 
+/// The write of a reported operation: the stored row brought up to date where it stands, or a new
+/// one.
+fn upsert_of(
+    account: &Account,
+    stored: Option<StoredTransaction>,
+    tx: &PreparedTransaction,
+    dividend_categories: &HashSet<i64>,
+) -> Upsert {
+    let Some(mut row) = stored else {
+        let mut row = new_row(account, tx);
+        row.budget_neutral = writer::is_internal(account.account_type, &row);
+        return Upsert::Insert(Box::new(row));
+    };
+    let read_category = row.category_id;
+    let recognition = Recognition::of(&row);
+    let was_internal = writer::is_internal(account.account_type, &row);
+    row.external_id.clone_from(&tx.external_id);
+    row.date = tx.date;
+    row.description = description_of(tx);
+    row.amount = tx.amount;
+    row.category.clone_from(&tx.category);
+    row.kind.clone_from(&tx.kind);
+    row.tx_type = tx.tx_type;
+    row.ticker.clone_from(&tx.ticker);
+    row.name = instrument_name_of(tx);
+    row.quantity = tx.quantity;
+    row.price_per_unit = tx.unit_price;
+    row.fees = tx.fees;
+    if let Some(recognition) = recognition {
+        recognition.restore_on(&mut row, dividend_categories);
+    }
+    // Rows stored before the flag was written get it here. A row filed by hand keeps
+    // its place, and a flag this rule did not set is never cleared.
+    if writer::is_internal(account.account_type, &row) {
+        row.budget_neutral |= !row.category_manual;
+    } else if was_internal {
+        row.budget_neutral = false;
+    }
+    Upsert::Update {
+        row: Box::new(row),
+        read_category,
+    }
+}
+
 /// Replaces the trailing window of synced rows, keeping older history and manual rows; only what
-/// falls inside the window is inserted, or every older row would be appended again each sync.
+/// falls inside the window is inserted, or every older row would be appended again each sync. An
+/// operation sent again is the stored row, told by its day, amount and label.
 async fn replace_recent_transactions(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -927,17 +1043,23 @@ async fn replace_recent_transactions(
     dividend_categories: &HashSet<i64>,
 ) -> JobResult<()> {
     let cutoff = today - Days::new(TRANSACTION_WINDOW_DAYS);
-    let replaced =
-        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?;
-    let mut recognised = Recognitions::of(&replaced);
-    let mut to_insert = Vec::new();
+    let stored = transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff))
+        .await?
+        .into_iter()
+        .filter(|row| !cash::is_transfer_id(row.external_id.as_deref()))
+        .collect();
+    let mut stored = StoredByContent::of(stored);
+    let mut upserts = Vec::new();
     for tx in rows.iter().filter(|tx| tx.date >= cutoff) {
-        let mut row = new_row(account, tx);
-        row.external_id = None;
-        recognised.restore_on(&mut row, dividend_categories);
-        to_insert.push(row);
+        // Some of these rows carry an id and others none: none is stored.
+        let tx = PreparedTransaction {
+            external_id: None,
+            ..tx.clone()
+        };
+        let row = stored.take(tx.date, tx.amount, &description_of(&tx));
+        upserts.push(upsert_of(account, row, &tx, dividend_categories));
     }
-    writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;
+    writer::reconcile_history(conn, &stored.left(), &upserts, now).await?;
     Ok(())
 }
 

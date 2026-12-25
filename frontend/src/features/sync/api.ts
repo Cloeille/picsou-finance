@@ -56,8 +56,11 @@ import type {
   AmundiAuthInitResponse,
   CmesSessionStatus,
   CmesAuthInitResponse,
+  CmesBank,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
+  SidecarAuthInitResponse,
+  SidecarSessionStatus,
   NatixisAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
@@ -158,6 +161,12 @@ export const trApi = {
 
   getSessionStatus: () =>
     api.get<TrSessionStatus>('/tr/status').then(r => r.data),
+
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getSessionStatusWithin: (timeoutMs: number) =>
+    api
+      .get<TrSessionStatus>('/tr/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
 
   importCsv: (file: File) => {
     const form = new FormData()
@@ -436,21 +445,24 @@ export const revolutApi = {
   getSessionStatus: () =>
     api.get<RevolutSessionStatus>('/revolut/status').then(r => r.data),
 
-  startSync: (body: { phoneNumber?: string; passcode?: string }) =>
-    api.post<SyncProgress>('/revolut/sync', body).then(r => r.data),
+  startSync: () =>
+    api.post<SyncProgress>('/revolut/sync').then(r => r.data),
 
   getSyncProgress: () =>
     api.get<SyncProgress>('/revolut/sync/progress').then(r => r.data),
 
-  confirmSync: (selectedExternalIds: string[], remember: boolean, voluntary: boolean) =>
-    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, remember, voluntary }).then(r => r.data),
+  confirmSync: (selectedExternalIds: string[], voluntary: boolean) =>
+    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, voluntary }).then(r => r.data),
 
   clearSession: () =>
     api.delete('/revolut/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on app.revolut.com. */
-  startWebview: () =>
-    api.post<RevolutWebviewStartResponse>('/revolut/webview/start').then(r => r.data),
+  /**
+   * Opens the interactive login: the native OS WebView on Picsou Desktop, the sidecar's remote
+   * browser elsewhere (the viewport sizes its screen).
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<RevolutWebviewStartResponse>('/revolut/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api
@@ -523,9 +535,15 @@ export const bourseDirectApi = sidecarApi<BourseDirectSessionStatus, BourseDirec
 
 export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi')
 
-// --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
+// --- Crédit Mutuel and CIC Épargne Salariale ---
 
-export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes')
+export const cmesApi = {
+  ...sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes'),
+
+  // `bank` is the saver's site the login is for: each has its own accounts.
+  initiateAuth: (login: string, password: string, bank: CmesBank = 'CREDIT_MUTUEL') =>
+    api.post<CmesAuthInitResponse>('/cmes/auth/initiate', { login, password, bank }).then(r => r.data),
+}
 
 // --- Natixis Interépargne (the login is an e-mail, sent as `email`; the code arrives by SMS, e-mail or voice call) ---
 
@@ -552,6 +570,25 @@ export const premiereBriqueApi = {
       .then(r => r.data),
 
   clearSession: () => api.delete('/premiere-brique/session'),
+}
+
+// --- Société Générale (client number + secret code on the bank's keypad, then app approval) ---
+
+export const sgApi = {
+  initiate: (identifier: string, code: string) =>
+    api.post<SidecarAuthInitResponse>('/sg/auth/initiate', { identifier, code }).then(r => r.data),
+
+  complete: (processId: string) =>
+    api.post<SidecarSessionStatus>('/sg/auth/complete', { processId }).then(r => r.data),
+
+  sync: () => api.post<SidecarSessionStatus>('/sg/sync').then(r => r.data),
+
+  getStatus: () =>
+    api
+      .get<SidecarSessionStatus>('/sg/status', { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
+  clearSession: () => api.delete('/sg/session'),
 }
 
 // --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---

@@ -85,6 +85,7 @@ class FakeNatixis:
         self.expected_company_number = None
         self.mode_searches = []
         self.redirect_uris = []
+        self.verification_cookies = []
         self.requests = []
 
     def transport(self) -> httpx.MockTransport:
@@ -104,7 +105,9 @@ class FakeNatixis:
                 return httpx.Response(400)
             return httpx.Response(200, html=self.authorize_html, headers={"set-cookie": "oauth-attempt=1"})
         if route == ("POST", "auth-nie.natixis.com", "/auth/nie-gateway/saml2/idp/sso"):
-            return httpx.Response(200, html=SSO_HTML)
+            # One session per login started, so a test can tell which client made a call.
+            return httpx.Response(200, html=SSO_HTML, headers={
+                "set-cookie": f"SSO_SESSION=sess-{len(self.redirect_uris)}; Path=/"})
         if url.hostname == "auth-nie.natixis.com" and url.path.startswith("/auth/v1/"):
             return self.idp(request, url.path)
         if route == ("POST", "nie-auth.api.natixis.com", "/api/oauth/authorize"):
@@ -166,6 +169,7 @@ class FakeNatixis:
                 "_links": {"verification": {"href": "/auth/v1/strongAuthentications/attempt-1/verifications"}},
             })
         if path == "/auth/v1/strongAuthentications/attempt-1/verifications":
+            self.verification_cookies.append(request.headers.get("cookie"))
             if self.code_status != 201:
                 return httpx.Response(self.code_status, json={"errors": [{"code": "invalid_code"}]})
             return httpx.Response(201, json={"id": VERIFICATION_ID})
@@ -266,8 +270,38 @@ class PartnerPortalTest(SidecarTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.fake.redirect_uris, [main.REDIRECT_URI, main.CAISSE_EPARGNE_REDIRECT_URI])
         self.assertEqual(sum(path == "/auth/v1/authenticate" for _, _, path in self.fake.requests), 1)
+        self.assertEqual(self.fake.verification_cookies, ["SSO_SESSION=sess-2"])
         state = self.main.parse_session(response.json()["sessionState"])
         self.assertEqual(state["refreshToken"], REFRESH_TOKEN)
+
+    def test_an_attempt_gone_during_the_redirect_closes_the_new_client_and_offers_no_code(self):
+        self.redirect_login_modes(main.CAISSE_EPARGNE_REDIRECT_URI)
+        clients = []
+        new_client, send_code = self.main._new_client, self.main._send_code
+
+        def recorded():
+            clients.append(new_client())
+            return clients[-1]
+
+        async def evicted(client, state):
+            mode = await send_code(client, state)
+            await self.main._pending.close_all()
+            return mode
+
+        # The store closes the client it knows; here it loses the attempt before the redirect.
+        async def lose_attempt(client, *args):
+            if client is clients[0]:
+                self.main._pending._states.clear()
+            return await password_login(client, *args)
+
+        password_login = self.main._password_login
+        with mock.patch.object(self.main, "_new_client", recorded), \
+                mock.patch.object(self.main, "_send_code", evicted), \
+                mock.patch.object(self.main, "_password_login", lose_attempt):
+            response = self.initiate()
+        self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.json(), {"detail": "AUTH_ATTEMPT_EXPIRED"})
+        self.assertEqual([client.is_closed for client in clients], [True, True])
 
     def test_repeated_redirect_stops_before_password(self):
         self.redirect_login_modes(main.CAISSE_EPARGNE_REDIRECT_URI, always=True)
@@ -506,6 +540,23 @@ class HappyPathTest(SidecarTestCase):
         self.assertEqual(self.post("/cancel", {"processId": process_id}).status_code, 204)
         response = self.post("/complete", {"processId": process_id, "code": CODE})
         self.assertEqual(response.json(), {"detail": "AUTH_ATTEMPT_EXPIRED"})
+
+    def test_a_cancel_during_the_code_check_ends_the_login_whatever_the_code(self):
+        process_id = self.initiate().json()["processId"]
+        verify_code = self.main._verify_code
+
+        async def cancelled_meanwhile(client, state, code):
+            await self.main.cancel(self.main.CancelRequest(processId=process_id))
+            await verify_code(client, state, code)
+
+        self.fake.code_status = 400
+        with mock.patch.object(self.main, "_verify_code", cancelled_meanwhile):
+            wrong = self.post("/complete", {"processId": process_id, "code": "111111"})
+        self.fake.code_status = 201
+        right = self.post("/complete", {"processId": process_id, "code": CODE})
+        for response in (wrong, right):
+            self.assertEqual(response.status_code, 410)
+            self.assertEqual(response.json(), {"detail": "AUTH_ATTEMPT_EXPIRED"})
 
     def test_full_store_refuses_before_a_code_is_sent(self):
         with mock.patch.object(self.main._pending, "max_size", 0):

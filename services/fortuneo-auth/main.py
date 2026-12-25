@@ -8,6 +8,7 @@ financial responses are never logged.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import tempfile
@@ -18,7 +19,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from typing import Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, upstream_unavailable
@@ -35,8 +36,13 @@ from playwright.async_api import (
 
 from fortuneo_parser import (
     PortfolioFormatError,
+    BALANCE_ONLY_TYPES,
     PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT,
     decimal_value,
+    fingerprint_cash_history,
+    parse_cash_history,
+    parse_announced_cash,
+    parse_cash_history_total,
     extract_accounts_from_equipment,
     fold_cash_pockets_into_securities_accounts,
     parse_equipment_multipart,
@@ -47,6 +53,7 @@ from fortuneo_parser import (
     parse_securities_history,
     parse_securities_referential,
     parse_legacy_account_ids,
+    parse_life_insurance_positions,
     parse_portfolio_positions,
     parse_portfolio_summary,
 )
@@ -107,12 +114,20 @@ PORTFOLIO_URL_TEMPLATE = f"{BASE_URL}/fr/prive/mes-comptes/{{segment}}/situation
 SECURITIES_HISTORY_URL_TEMPLATE = (
     f"{BASE_URL}/fr/prive/mes-comptes/{{segment}}/historique/historique-titres.jsp?ca={{ca}}"
 )
+# The cash movements of the same account, transfers in and out included, which
+# the securities history never reports.
+CASH_HISTORY_URL_TEMPLATE = (
+    f"{BASE_URL}/fr/prive/mes-comptes/{{segment}}/historique/historique-especes.jsp?ca={{ca}}"
+)
 # The legacy page accepts an arbitrary range. Starting before Fortuneo existed
 # avoids imposing a client-side cutoff. The declared row count bounds normal
 # pagination; an implausibly large value fails closed instead of causing an
 # effectively unbounded request loop.
 SECURITIES_HISTORY_START_DATE = date(1990, 1, 1)
 HISTORY_PAGE_SIZE = 100
+# The cash pages are optional: they are read last, and no later than this after the
+# request came in, well within the backend's own limit (PORTFOLIO_TIMEOUT, 120 s).
+CASH_HISTORY_DEADLINE_SECONDS = 90
 HISTORY_MAX_DECLARED_ROWS = 100_000
 
 # Provider login form attributes are more stable than build-hashed CSS-module
@@ -409,16 +424,32 @@ class TransactionPayload(BaseModel):
         return value
 
 
+class CashMovementPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    externalId: str = Field(min_length=1, max_length=100)
+    date: date
+    operationDate: date
+    label: str = Field(min_length=1, max_length=255)
+    amount: Decimal
+    txType: Literal["DEPOSIT", "WITHDRAWAL"] | None = None
+
+
 class AccountPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     externalId: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
-    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS"]
+    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS", "ASSURANCE_VIE", "PER"]
     balanceEur: Decimal
-    cashBalance: Decimal
-    positions: list[PositionPayload]
+    # None only for the balance-only products (life insurance, PER): they have no cash leg.
+    cashBalance: Decimal | None
+    # None when holdings were not read (PER, or life-insurance fallback): preserves stored lines.
+    positions: list[PositionPayload] | None
     transactions: list[TransactionPayload] = Field(default_factory=list)
+    # Every movement of a securities account's cash, trades included. None means
+    # it was not read, which is not an account without movements.
+    cashMovements: list[CashMovementPayload] | None = None
     snapshotComplete: Literal[True]
 
 
@@ -1596,6 +1627,100 @@ def _securities_history_transactions(
     return transactions
 
 
+class CashHistoryUnread(Exception):
+    """The cash page did not prove itself complete. The message carries no account data."""
+
+
+async def _read_cash_history(
+    page: Page,
+    segment: str,
+    legacy_ca: str,
+    cash_eur: Decimal,
+) -> list[dict[str, Any]]:
+    """Every movement of the page; `CashHistoryUnread` when it cannot be proven complete.
+
+    The past cash is walked back from `cash_eur`, the portfolio page's. The
+    cash page must announce the same figure: when it lags behind a movement of
+    the day, every past day would be off by it, so it waits for the next sync.
+    """
+    url = CASH_HISTORY_URL_TEMPLATE.format(segment=segment, ca=legacy_ca)
+    period = {
+        "triColonne": "0",
+        "sensTriColonne": "DESC",
+        "dateDebut": SECURITIES_HISTORY_START_DATE.strftime("%d/%m/%Y"),
+        "dateFin": date.today().strftime("%d/%m/%Y"),
+        "nbResultats": str(HISTORY_PAGE_SIZE),
+    }
+    form = {"content-type": "application/x-www-form-urlencoded"}
+    movements: list[dict[str, Any]] = []
+    declared_total: int | None = None
+    previous: list[dict[str, Any]] = []
+    while declared_total is None or len(movements) < declared_total:
+        if not movements:
+            result = await _page_fetch(page, url, "POST", form, urlencode(period))
+        else:
+            # The page's own pagination links carry the search in the query string.
+            query = urlencode({**period, "offset": str(len(movements))})
+            result = await _page_fetch(page, f"{url}&{query}", "POST", form, "")
+        status, html = result["status"], result["text"]
+        if status != 200 or _is_login_page(html):
+            raise CashHistoryUnread(f"request failed (status={status})")
+        total = parse_cash_history_total(html)
+        if total is None or total > HISTORY_MAX_DECLARED_ROWS or total != (
+            total if declared_total is None else declared_total
+        ):
+            raise CashHistoryUnread("missing or changing total")
+        declared_total = total
+        if parse_announced_cash(html) != cash_eur:
+            raise CashHistoryUnread("its cash is not the portfolio page's")
+        rows = parse_cash_history(html)
+        # A full page equal to the one before means the offset was not followed.
+        if (not rows and len(movements) < total) or (rows and rows == previous):
+            raise CashHistoryUnread("pagination stopped early")
+        movements.extend(rows)
+        previous = rows
+    if len(movements) != declared_total:
+        raise CashHistoryUnread("row count did not match the declared total")
+    return fingerprint_cash_history(movements)
+
+
+async def _fetch_cash_history(
+    page: Page,
+    segment: str,
+    legacy_ca: str,
+    cash_eur: Decimal,
+    timeout_seconds: float,
+    *,
+    has_operations: bool,
+) -> list[CashMovementPayload] | None:
+    """Read every cash movement of a securities account, or None.
+
+    It only completes the history drawn from the securities ledger, so nothing
+    it meets fails or holds up the import: a page that is missing, refused,
+    unreadable, short or slow reads as None, "not known this time". The pages the
+    import needs, read with the same session, are the ones that report it expired.
+    Without any securities operation there is no history to complete, and the page
+    may come without its usual total: not worth a warning at every sync.
+    """
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            movements = await _read_cash_history(page, segment, legacy_ca, cash_eur)
+        payloads = [CashMovementPayload.model_validate(movement) for movement in movements]
+    except (CashHistoryUnread, PortfolioFormatError) as exc:
+        reason = str(exc)
+    except (PlaywrightError, TimeoutError, ValidationError) as exc:
+        reason = type(exc).__name__  # A validation message quotes the row.
+    else:
+        log.info("Fortuneo cash history imported")
+        return payloads
+    log.log(
+        logging.WARNING if has_operations else logging.INFO,
+        "Fortuneo cash history not read: %s",
+        reason,
+    )
+    return None
+
+
 async def _transactions_for_account(
     page: Page,
     api_key: str,
@@ -1603,6 +1728,10 @@ async def _transactions_for_account(
     securities_ledger: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Select the only transaction source that can answer for this product."""
+    if account["type"] in BALANCE_ONLY_TYPES:
+        # No ledger source is established for a life insurance or a PER, and an
+        # empty list leaves existing rows alone on the backend side.
+        return []
     if account["type"] in ("PEA", "COMPTE_TITRES"):
         return securities_ledger
     return await _fetch_transactions(page, api_key, account["webId"], account["type"])
@@ -1646,6 +1775,64 @@ def _portfolio_snapshot(html: str) -> dict[str, Any] | None:
         "securitiesEur": securities,
         "totalEur": account_total,
     }
+
+
+# Matches the backend's own check, so positions it would reject are never sent.
+LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR = Decimal("0.05")
+LIFE_INSURANCE_CLOSE_TIMEOUT_S = 5.0
+LIFE_INSURANCE_URL_TEMPLATE = (
+    f"{BASE_URL}/mon-espace/patrimoine/assurance-vie/{{web_id}}/valorisation"
+)
+
+
+async def _fetch_life_insurance_positions(
+    context: BrowserContext, web_id: str, balance: Decimal
+) -> list[dict[str, Any]] | None:
+    """Read a life insurance's funds from its valuation page on mabanque.fortuneo.fr.
+
+    Returns None when funds cannot be read or reconciled, so the backend keeps
+    any previously imported holdings intact instead of clearing them.
+    """
+    if not web_id or any(ch in web_id for ch in "/\\?#") or ".." in web_id:
+        return None
+    url = LIFE_INSURANCE_URL_TEMPLATE.format(web_id=quote(web_id, safe=""))
+    av_page: Page | None = None
+    try:
+        av_page = await context.new_page()
+        await av_page.goto(url, wait_until="domcontentloaded", timeout=LEGACY_PAGE_TIMEOUT_MS)
+        try:
+            await av_page.locator("table").first.wait_for(
+                state="attached", timeout=PORTFOLIO_RENDER_TIMEOUT_MS
+            )
+        except PlaywrightError:
+            pass
+        try:
+            await av_page.wait_for_load_state("networkidle", timeout=10_000)
+        except PlaywrightError:
+            pass
+        html = await av_page.content()
+        if _is_login_page(html):
+            log.warning("Fortuneo life insurance page was bounced to the login form")
+            return None
+        positions = parse_life_insurance_positions(html)
+    except (PlaywrightError, PortfolioFormatError, HTTPException):
+        log.warning("Fortuneo life insurance positions unavailable", exc_info=True)
+        return None
+    finally:
+        if av_page is not None:
+            try:
+                await asyncio.wait_for(av_page.close(), timeout=LIFE_INSURANCE_CLOSE_TIMEOUT_S)
+            except (PlaywrightError, TimeoutError):
+                log.warning("Fortuneo life insurance page close failed", exc_info=True)
+    total = sum((p["currentValueEur"] for p in positions), start=Decimal("0"))
+    if not positions or abs(total - balance) > LIFE_INSURANCE_RECONCILE_TOLERANCE_EUR:
+        log.warning(
+            "Fortuneo life insurance funds do not match the contract balance "
+            "(positions=%s); keeping a balance-only account",
+            len(positions),
+        )
+        return None
+    return positions
 
 
 async def _fetch_positions(page: Page, segment: str, legacy_ca: str) -> dict[str, Any]:
@@ -1717,6 +1904,7 @@ def _account_name(account: dict[str, Any]) -> str:
 
 @app.post("/accounts", response_model=list[AccountPayload])
 async def accounts(req: AccountsRequest) -> list[AccountPayload]:
+    started_at = time.monotonic()
     storage_state, api_key, session_storage = _parse_session_state(req.sessionState)
 
     pw: Playwright | None = None
@@ -1757,14 +1945,16 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
         # customer never needs the legacy frontend at all.
         legacy_page: Page | None = None
         legacy_ids: dict[str, str] = {}
+        cash_pages: list[tuple[AccountPayload, str, str]] = []
         for account in folded_accounts:
             if account["balanceEur"] is None:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
             if not account["webId"]:
                 raise HTTPException(status_code=502, detail="INVALID_DATA")
 
-            positions: list[dict[str, Any]] = []
+            positions: list[dict[str, Any]] | None = []
             securities_ledger: list[dict[str, Any]] = []
+            cash_page: tuple[str, str] | None = None
             if account["type"] in ("PEA", "COMPTE_TITRES"):
                 segment = PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT.get(account["productType"])
                 if segment is None:
@@ -1779,6 +1969,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                 securities_ledger = await _fetch_securities_history(
                     legacy_page, segment, legacy_ca
                 )
+                cash_page = (segment, legacy_ca)
                 positions = snapshot["positions"]
                 # The portfolio page reports its own cash ("Solde espèces
                 # EUR"), from the same snapshot as the holdings -- so it is
@@ -1807,7 +1998,14 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                         "portfolio page; using the portfolio page"
                     )
 
-            if account["cashBalance"] is None:
+            if account["type"] == "ASSURANCE_VIE":
+                positions = await _fetch_life_insurance_positions(
+                    context, account["webId"], account["balanceEur"]
+                )
+            elif account["type"] in BALANCE_ONLY_TYPES:
+                positions = None
+
+            if account["cashBalance"] is None and account["type"] not in BALANCE_ONLY_TYPES:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
 
             # Securities accounts use the legacy ledger because the transaction
@@ -1850,6 +2048,15 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                 dividend_like,
             )
             payloads.append(payload)
+            if cash_page is not None:
+                cash_pages.append((payload, *cash_page))
+
+        for payload, segment, legacy_ca in cash_pages:
+            left = CASH_HISTORY_DEADLINE_SECONDS - (time.monotonic() - started_at)
+            payload.cashMovements = await _fetch_cash_history(
+                legacy_page, segment, legacy_ca, payload.cashBalance, max(left, 0),
+                has_operations=bool(payload.transactions),
+            )
 
         return payloads
     except HTTPException as exc:
