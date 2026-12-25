@@ -5,12 +5,16 @@ import unittest
 from playwright.async_api import async_playwright
 
 from main import (
+    LOGIN_URL,
     ModernPortfolioCollector,
     _click_portfolio_link,
+    _hide_promotions,
     _mark_portfolio_onboarding_complete,
     _open_portfolio_from_account_menu,
+    _portfolio_link,
     _safe_observed_path,
     _socketio_events,
+    _submit_login,
 )
 from portfolio_parser import PortfolioFormatError
 
@@ -333,6 +337,132 @@ class PortfolioNavigationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(opened)
                 self.assertIs(selected_page, page)
                 self.assertEqual(await page.title(), "trusted")
+            finally:
+                await browser.close()
+
+    async def test_a_promotional_dialog_does_not_take_the_clicks_on_the_account_menu(self):
+        html = """
+            <a id="accounts" href="#accounts">Mes comptes</a>
+            <a id="realtime" href="#portfolio" style="display: none">Portefeuille temps réel</a>
+            <div id="other" class="modal" role="dialog">Conditions générales</div>
+            <div id="promo" class="modal modal-promo fade in" role="dialog" data-backdrop="static"
+                 style="display: none; position: fixed; inset: 0; z-index: 1050">Nouveau logo</div>
+            <script>
+              document.addEventListener('click', event => {
+                event.preventDefault();
+                if (event.target.id === 'accounts') {
+                  document.querySelector('#realtime').style.display = 'block';
+                  document.querySelector('#promo').style.display = 'block';
+                  document.body.insertAdjacentHTML('beforeend',
+                    '<div class="modal-backdrop" style="position: fixed; inset: 0"></div>');
+                }
+                if (event.target.id === 'realtime') document.title = 'opened';
+              });
+            </script>
+            """
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            context = await browser.new_context()
+            try:
+                await context.route("**/*", lambda route: route.fulfill(
+                    content_type="text/html; charset=utf-8", body=html,
+                ))
+                await _hide_promotions(context)
+                page = await context.new_page()
+                await page.goto("https://www.boursedirect.fr/fr/actualites")
+
+                _, opened = await _open_portfolio_from_account_menu(page)
+
+                self.assertTrue(opened)
+                self.assertEqual(await page.title(), "opened")
+                self.assertTrue(await page.locator("#other").is_visible())
+            finally:
+                await browser.close()
+
+    async def test_an_article_about_portfolios_is_not_the_members_portfolio(self):
+        article = (
+            '<a href="https://www.boursedirect.fr/fr/actualites/categorie/'
+            'strategies-de-gestion/diversification-des-portefeuilles-1234">Article</a>'
+        )
+        portfolio = '<a href="https://www.boursedirect.fr/fr/page/portefeuille">Portefeuille</a>'
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            page = await browser.new_page()
+            try:
+                await page.set_content(article)
+                self.assertEqual(await _portfolio_link(page), (None, []))
+
+                await page.set_content(article + portfolio)
+                link, _ = await _portfolio_link(page)
+                self.assertEqual(link, "https://www.boursedirect.fr/fr/page/portefeuille")
+            finally:
+                await browser.close()
+
+    async def test_the_login_waits_for_its_form_and_accepts_a_late_cookie_banner(self):
+        html = """
+            <script>
+              setTimeout(() => {
+                document.body.innerHTML = `
+                  <input data-testid="input-username"><input data-testid="input-password">
+                  <button data-testid="button-submit">Se connecter</button>`;
+                document.querySelector('[data-testid="input-password"]')
+                  .addEventListener('input', () => document.body.insertAdjacentHTML('beforeend',
+                    `<div id="banner" style="position: fixed; inset: 0">
+                        <button id="didomi-notice-agree-button">OK</button></div>`));
+                document.addEventListener('click', event => {
+                  if (event.target.id === 'didomi-notice-agree-button') {
+                    document.querySelector('#banner').remove();
+                  }
+                  if (event.target.dataset.testid === 'button-submit') {
+                    document.title = [...document.querySelectorAll('input')]
+                      .map(input => input.value).join(':');
+                  }
+                });
+              }, 700);
+            </script>
+            """
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            page = await browser.new_page()
+            try:
+                await page.route("**/*", lambda route: route.fulfill(
+                    content_type="text/html; charset=utf-8", body=html,
+                ))
+                await page.goto(LOGIN_URL, wait_until="domcontentloaded")
+
+                await _submit_login(page, "jane.doe", "secret")
+
+                self.assertEqual(await page.title(), "jane.doe:secret")
+            finally:
+                await browser.close()
+
+    async def test_a_cookie_banner_still_closing_does_not_stop_the_login(self):
+        html = """
+            <input data-testid="input-username"><input data-testid="input-password">
+            <button data-testid="button-submit">Se connecter</button>
+            <div id="banner" style="position: fixed; top: 100px">
+              <button id="didomi-notice-agree-button">OK</button>
+            </div>
+            <script>
+              document.addEventListener('click', event => {
+                const banner = document.querySelector('#banner');
+                if (event.target.id === 'didomi-notice-agree-button') {
+                  event.target.disabled = true;
+                  setTimeout(() => banner.remove(), 1000);
+                }
+                if (event.target.dataset.testid === 'button-submit') document.title = 'submitted';
+              });
+            </script>
+            """
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
+            page = await browser.new_page()
+            try:
+                await page.set_content(html)
+
+                await _submit_login(page, "jane.doe", "secret")
+
+                self.assertEqual(await page.title(), "submitted")
             finally:
                 await browser.close()
 

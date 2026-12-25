@@ -29,7 +29,10 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{clean, limit, money_close, sum_complete, weighted_average};
 
 const BANK: SidecarBank = SidecarBank::BourseDirect;
-const AUTH_TIMEOUT: Duration = Duration::from_secs(45);
+/// Longer than the waits of a slow sign-in the sidecar still finishes, about 109 s: 30 s for the page, 21 s
+/// for its form and cookie banner, 15 s for the code prompt, and 43 s to check the session when no
+/// code is asked for. Giving up first would lose that session.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(120);
 
 static ISIN: LazyLock<Regex> =
