@@ -16,7 +16,7 @@ use crate::error::AppResult;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::{PriceRead, Quote};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::{holdings, snapshots, transactions};
+use crate::ledger::{holdings, providers, snapshots, transactions};
 
 /// A line without a price over a period the history would otherwise have drawn.
 #[serde_with::skip_serializing_none]
@@ -43,7 +43,10 @@ pub async fn unpriced_lines(
     if !matches!(
         account.account_type,
         AccountType::Pea | AccountType::CompteTitres
-    ) {
+    ) || providers::is_pushed(account)
+    {
+        // A pushed account's past is what its source states: no rebuild draws it, so a missing
+        // price keeps nothing undrawn and following one would settle nothing.
         return Ok(Vec::new());
     }
     let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
