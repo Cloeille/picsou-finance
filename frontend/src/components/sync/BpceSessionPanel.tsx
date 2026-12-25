@@ -255,21 +255,15 @@ export function BpceSessionPanel({
   const sessions = useBpceSessions(provider, api.listSessions, status.dataUpdatedAt, sessionsEnabled)
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
-  // Two connections can share the last characters of their identifier, and a row may have none:
-  // those get the session id (a database id, never reused, non-sensitive) as a reference. It stays
-  // the same when another connection is removed, unlike a position in the list, so no row looks
-  // like another when one is picked for removal.
+  // Every row carries its session id (a database id, never reused, non-sensitive) next to the hint:
+  // two connections can share the last characters of their identifier, and a row may have none.
+  // The reference never depends on the other rows, so no row is renamed when another is removed.
   const connectionRows = Array.isArray(sessions.data) ? sessions.data : []
-  const hintCounts = new Map<string, number>()
-  for (const row of connectionRows) {
-    const hint = row.identifierHint ?? ""
-    hintCounts.set(hint, (hintCounts.get(hint) ?? 0) + 1)
-  }
   const labelOf = (row: CaisseEpargneSessionStatus) => {
     const hint = row.identifierHint ?? ""
-    return hint === "" || (hintCounts.get(hint) ?? 0) > 1
-      ? t(key("connectionLabelNumbered"), { hint, n: row.id })
-      : t(key("connectionLabel"), { hint })
+    return hint === ""
+      ? t(key("connectionLabelNoHint"), { n: row.id })
+      : t(key("connectionLabelNumbered"), { hint, n: row.id })
   }
   const removingRow = connectionRows.find((row) => row.id === removingId)
   const removingLabel = removingRow === undefined ? "" : labelOf(removingRow)

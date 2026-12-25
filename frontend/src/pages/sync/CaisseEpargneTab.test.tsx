@@ -1559,7 +1559,11 @@ describe('CaisseEpargneTab', () => {
         // The session id is the only thing added to a repeated or missing hint, never more of the identifier.
         expect(names[1]).toContain('connectionLabelNumbered')
         expect(names[1]).toContain('\\"n\\":12')
-        expect(names[3]).not.toContain('connectionLabelNumbered')
+        // A row without a hint is named by its id alone, any other by its hint and its id.
+        expect(names[2]).toContain('connectionLabelNoHint')
+        expect(names[2]).toContain('\\"n\\":13')
+        expect(names[3]).toContain('connectionLabelNumbered')
+        expect(names[3]).toContain('\\"n\\":14')
 
         fireEvent.click(buttons[1])
         expect(await screen.findByText(/disconnectRowConfirm.*n\\":12/)).toBeInTheDocument()
@@ -1596,6 +1600,34 @@ describe('CaisseEpargneTab', () => {
 
         // The remaining rows keep the label they had, whatever their position or hint count now.
         expect(names()).toEqual([before[1], before[2]])
+      })
+
+      it('keeps the label of the remaining connection when its duplicate is removed', async () => {
+        let listed = [
+          { ...CONNECTED, id: 11, identifierHint: '123' },
+          { ...CONNECTED, id: 12, identifierHint: '123' },
+        ]
+        apiGet.mockImplementation((url: string) =>
+          Promise.resolve({ data: url.endsWith('/sessions') ? listed : { ...CONNECTED, remembered: false } }),
+        )
+        apiDelete.mockImplementation(() => {
+          listed = listed.filter((row) => row.id !== 11)
+          return Promise.resolve({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        })
+        renderTab()
+
+        await screen.findAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)
+        const names = () =>
+          screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/).map((b) => b.getAttribute('aria-label'))
+        const before = names()
+        expect(before).toHaveLength(2)
+
+        fireEvent.click(screen.getAllByLabelText(/sync\.caisseEpargne\.disconnectRow/)[0])
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
+        await waitFor(() => expect(names()).toHaveLength(1))
+
+        expect(names()).toEqual([before[1]])
+        expect(screen.getByText(/connectionLabel.*123.*"n":12/)).toBeInTheDocument()
       })
 
       it('drops the removed last connection when the status turns inactive before the list answers', async () => {
