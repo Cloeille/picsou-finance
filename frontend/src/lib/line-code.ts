@@ -11,6 +11,11 @@ export function isGroupamaFund(ticker?: string | null): boolean {
   return ticker != null && /^GES-[0-9A-F]{24}$/i.test(ticker.trim())
 }
 
+/** Groupama sends zero when no units are reported. Members can supply a count after taking over. */
+export function hasUnknownFundQuantity(ticker: string | null | undefined, quantity: number): boolean {
+  return quantity === 0 && isGroupamaFund(ticker)
+}
+
 /** Whether a ticker is an internal key for an unlisted line or a private fund. */
 export function isInternalLineCode(ticker: string | null | undefined): boolean {
   return isGroupamaFund(ticker) || (ticker?.trim().toUpperCase().startsWith(INTERNAL_LINE_PREFIX) ?? false)

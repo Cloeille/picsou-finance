@@ -142,6 +142,15 @@ describe('HoldingDetailSheet', () => {
     securityInsight.mockResolvedValue({})
   })
 
+  it('shows the units entered by hand without requesting a price for a private fund', async () => {
+    renderSheet(makeLine({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', isin: null, quantity: 3, averageBuyIn: 8 }))
+    expect(await screen.findByText('holdings.totalValue')).toBeInTheDocument()
+    expect(screen.getByText('holdings.quantity').closest('dt')?.nextElementSibling).toHaveTextContent(/^3$/)
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+    expect(priceHistory).not.toHaveBeenCalled()
+    expect(securityInsight).not.toHaveBeenCalled()
+  })
+
   it('shows the reported Groupama total without inventing units or looking up the internal identifier', async () => {
     renderSheet(makeLine({ ticker: 'GES-A1B2C3D4E5F6A1B2C3D4E5F6', isin: null, accountType: 'EMPLOYEE_SAVINGS', quantity: 0, averageBuyIn: null }))
     expect(await screen.findByText('holdings.totalValue')).toBeInTheDocument()

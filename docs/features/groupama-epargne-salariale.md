@@ -66,6 +66,10 @@ average buy-in updates the cost and gain. Earlier snapshots stay unchanged.
 Manual portfolios with the same provider name remain editable. A plan converted
 to manual management keeps that choice through later category changes. A waiting
 import rechecks ownership under the account lock before writing its statement.
+In a manual account that lists holdings, the owner can edit the number of
+units and the average buy-in. A recorded quantity appears in the table and
+fund details. The internal code stays hidden, including on narrow screens.
+Privacy mode masks prices entered for these funds.
 
 A member can retain accounts from several Groupama customer numbers. Only
 the latest login refreshes. The [account key](../decisions/2026-12-24-groupama-session-and-plan-identity.md)

@@ -43,6 +43,19 @@ describe('EditHoldingModal', () => {
     expect(screen.getByText('Bitcoin')).toBeInTheDocument()
   })
 
+  it('accepts a quantity and cost for a former plan under the original private key', async () => {
+    const ticker = 'GES-A1B2C3D4E5F6A1B2C3D4E5F6'
+    const fund = { ...holding(), name: 'Fonds A', ticker, quantity: 0, averageBuyIn: null }
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<EditHoldingModal open holding={fund} onSubmit={onSubmit} onOpenChange={() => {}} />)
+
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: /holdings\.quantity/ }), { target: { value: '3' } })
+    fireEvent.change(screen.getByRole('textbox', { name: /holdings\.avgBuyIn/ }), { target: { value: '8' } })
+    fireEvent.click(screen.getByText('common.save'))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(ticker, 3, 8))
+  })
+
   it('submits the unchanged synced quantity with the edited cost basis', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     render(<EditHoldingModal open holding={holding()} onSubmit={onSubmit} onOpenChange={() => {}} quantityReadOnly />)

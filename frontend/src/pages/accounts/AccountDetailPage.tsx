@@ -638,6 +638,7 @@ export function AccountDetailPage() {
           key={`other-holdings-${accountId}`}
           title={t('crowdfunding.otherLines')}
           holdings={otherHoldings}
+          isManual={account?.isManual}
           // A crowdfunding account's lines: their buy-in and price are the member's own amounts.
           privatePrices
           onSelect={(h) => setSelectedTicker(h.ticker)}
@@ -658,6 +659,7 @@ export function AccountDetailPage() {
             <HoldingsTable
               key={`holdings-${accountId}`}
               holdings={holdings}
+              isManual={account?.isManual}
               countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
               privatePrices={account?.type === 'CROWDFUNDING'}
               onSelect={(h) => setSelectedTicker(h.ticker)}

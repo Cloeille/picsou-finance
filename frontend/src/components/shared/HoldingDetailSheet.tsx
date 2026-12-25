@@ -23,7 +23,7 @@ import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
-import { isGroupamaFund, shownTicker } from '@/lib/line-code'
+import { hasUnknownFundQuantity, isGroupamaFund, shownTicker } from '@/lib/line-code'
 
 type ChartMode = 'price' | 'holding'
 
@@ -243,7 +243,7 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
             </div>
 
             <FactTable>
-              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{valuationOnly ? '—' : money.quantity(formatQuantity(shown.quantity))}</span></>} />
+              <FactRow label={t('holdings.quantity')} value={<><span className="tabular-nums">{hasUnknownFundQuantity(shown.ticker, shown.quantity) ? '—' : money.quantity(formatQuantity(shown.quantity))}</span></>} />
               <FactRow label={t('holdings.capitalInvested')} value={shown.costBasisEur != null ? (
                   <span className="flex flex-col">
                     <span className="tabular-nums">{money.amount(shown.costBasisEur)}</span>

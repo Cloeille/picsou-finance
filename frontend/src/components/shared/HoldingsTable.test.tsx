@@ -107,6 +107,24 @@ describe('HoldingsTable sorting', () => {
     expect(edit).toHaveBeenCalledWith(ordinary)
   })
 
+  it('lets a manual owner edit a private fund without disclosing its key', async () => {
+    const edit = vi.fn()
+    const { rerender } = render(<HoldingsTable holdings={[GROUPAMA_FUND]} onEdit={edit} />)
+    expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+
+    rerender(<HoldingsTable holdings={[GROUPAMA_FUND]} isManual onEdit={edit} />)
+    const actions = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actions, { button: 0, ctrlKey: false })
+    fireEvent.click(actions)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(edit).toHaveBeenCalledWith(GROUPAMA_FUND)
+
+    rerender(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3, averageBuyIn: 8 }]} isManual />)
+    expect(rowFor('Fonds A').getAllByRole('cell')[1]).toHaveTextContent(/^3$/)
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
+
   it('distinguishes an unknown Groupama fund unit count from zero', () => {
     render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
     const cells = rowFor('Fonds A').getAllByRole('cell')
@@ -293,6 +311,13 @@ describe('HoldingsTable columns by width', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows manually recorded units on a phone without using the private code as a coin', () => {
+    measuredAt(303)
+    render(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3 }]} isManual countsInCoins />)
+    expect(rowFor('Fonds A').getByText('3 dashboard.shares')).toBeInTheDocument()
+    expect(screen.queryByText(/GES-/)).not.toBeInTheDocument()
+  })
+
   it('keeps every column on a wide card, the ticker under the name', () => {
     render(<HoldingsTable holdings={[AAPL]} />)
 
@@ -358,6 +383,12 @@ describe('HoldingsTable in privacy mode', () => {
 
   beforeEach(() => { useAppStore.getState().setHideAmounts(true) })
   afterEach(() => { useAppStore.getState().setHideAmounts(false) })
+
+  it('masks private fund prices entered by the member', () => {
+    render(<HoldingsTable holdings={[{ ...GROUPAMA_FUND, quantity: 3, averageBuyIn: 987654, currentPrice: 876543 }]} isManual />)
+    expect(digits()).not.toContain('987654')
+    expect(digits()).not.toContain('876543')
+  })
 
   it('masks the Groupama value even when there is no unit price', () => {
     render(<HoldingsTable holdings={[GROUPAMA_FUND]} />)
