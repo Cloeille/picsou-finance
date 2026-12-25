@@ -1910,7 +1910,7 @@ handlers.set(key('DELETE', '/bnp/session'), () => {
 // follows the backend precedence (RUNNING, QUEUED, FAILED, SUCCESS, IDLE as the fallback): the demo
 // only has SUCCESS and IDLE, so one synced connection is enough. A connection is told apart by its
 // full synthetic identifier and its region, as the backend does; only the last three characters
-// of the identifier ever leave this module.
+// of an identifier of six or more ever leave this module.
 interface DemoBanquePopulaireConnection {
   id: number
   identifier: string
@@ -1920,7 +1920,8 @@ interface DemoBanquePopulaireConnection {
 let demoBanquePopulaireConnections: DemoBanquePopulaireConnection[] = []
 let demoBanquePopulaireNextId = 1
 let demoBanquePopulairePending = { identifier: 'DEMO123', region: '' }
-const demoIdentifierHint = (identifier: string) => identifier.slice(-3)
+// The backend gives no hint to a short identifier, three characters would give most of it away.
+const demoIdentifierHint = (identifier: string) => (identifier.length >= 6 ? identifier.slice(-3) : null)
 const demoBanquePopulaireStatus = () => {
   const rows = demoBanquePopulaireConnections
   if (rows.length === 0) return { ...demoCaisseEpargneStatus }

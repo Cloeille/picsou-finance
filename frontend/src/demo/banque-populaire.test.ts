@@ -140,8 +140,8 @@ describe('demo Banque Populaire connections', () => {
   const sessions = () => call<Array<{ id: number, identifierHint: string }>>('GET', '/banque-populaire/sessions')
 
   it('keeps the first connection when a second login uses another identifier', async () => {
-    await login('A1234')
-    await login('B5678')
+    await login('AA1234')
+    await login('BB5678')
 
     expect(await sessions()).toMatchObject([
       { id: 1, identifierHint: '234' },
@@ -149,16 +149,26 @@ describe('demo Banque Populaire connections', () => {
     ])
   })
 
+  it('gives an identifier shorter than six characters no hint, as the backend does', async () => {
+    await login('A1234')
+    await login('AA1234')
+
+    expect(await sessions()).toMatchObject([
+      { id: 1, identifierHint: null },
+      { id: 2, identifierHint: '234' },
+    ])
+  })
+
   it('replaces a connection when the same identifier signs in again, and never reuses an id', async () => {
-    await login('A1234')
-    await login('A1234')
+    await login('AA1234')
+    await login('AA1234')
 
     expect(await sessions()).toMatchObject([{ id: 2, identifierHint: '234' }])
   })
 
   it('removes only the connection named by sessionId and leaves the others when it is unknown', async () => {
-    await login('A1234')
-    await login('B5678')
+    await login('AA1234')
+    await login('BB5678')
 
     const unknown = await call<{ removed: boolean }>('DELETE', '/banque-populaire/session', { params: { sessionId: 99 } })
     expect(unknown.removed).toBe(false)
@@ -207,11 +217,11 @@ describe('demo Banque Populaire connections', () => {
   })
 
   it('reports SUCCESS for the aggregate as soon as one connection synced, like the backend', async () => {
-    await login('A1234')
+    await login('AA1234')
     expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'IDLE' })
 
     await call('POST', '/banque-populaire/sync')
-    await login('B5678')
+    await login('BB5678')
 
     // One SUCCESS and one IDLE: the backend picks SUCCESS, and IDLE is only the fallback.
     expect(await call('GET', '/banque-populaire/status')).toMatchObject({ isActive: true, syncStatus: 'SUCCESS' })
