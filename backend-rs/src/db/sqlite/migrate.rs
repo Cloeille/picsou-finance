@@ -70,8 +70,12 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
-const V29_BIENPRETER_SIDECAR_SESSION: &str =
-    include_str!("migrations/V29__bienpreter_sidecar_session.sql");
+const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
+
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
+const V31_BIENPRETER_SIDECAR_SESSION: &str =
+    include_str!("migrations/V31__bienpreter_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -336,9 +340,23 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "29",
+            description: "account cash history",
+            sql: V29_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "31",
             description: "bienpreter sidecar session",
-            sql: V29_BIENPRETER_SIDECAR_SESSION,
-            checksum: sha256_checksum(V29_BIENPRETER_SIDECAR_SESSION),
+            sql: V31_BIENPRETER_SIDECAR_SESSION,
+            checksum: sha256_checksum(V31_BIENPRETER_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1673,7 +1691,7 @@ mod tests {
     }
 
     #[test]
-    fn v29_accepts_bienpreter_and_keeps_the_stored_sessions() {
+    fn v31_accepts_bienpreter_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         let sessions = "SELECT bank, session_state FROM sidecar_session ORDER BY id";
@@ -1717,6 +1735,6 @@ mod tests {
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
             Ok(())
         })
-        .expect("v29");
+        .expect("v31");
     }
 }

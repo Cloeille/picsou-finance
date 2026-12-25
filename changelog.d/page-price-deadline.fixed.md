@@ -1,0 +1,1 @@
+- **Pages no longer wait for slow price sources.** When Yahoo Finance, justETF or CoinGecko do not answer, pages show the last recorded prices after about two seconds, marked as such, and refresh when the new ones arrive. They could take over a minute.

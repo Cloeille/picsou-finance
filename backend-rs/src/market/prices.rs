@@ -21,6 +21,7 @@ use tokio::sync::watch;
 use super::coingecko::CoinGecko;
 use super::isin_prices::{IsinPriceService, IsinQuote};
 use super::metals::{self, PreciousMetals};
+use super::splits::SplitReading;
 use super::yahoo::{QuoteProbe, YahooFinance};
 use crate::clock::AppClock;
 use crate::ledger::prices::{self, MAX_FALLBACK_AGE_DAYS, PriceRead, Quote};
@@ -38,7 +39,7 @@ const UNDECIDED_RETRY: chrono::Duration = chrono::Duration::minutes(15);
 /// Wall-clock budget for serial Yahoo probes in one learn_crypto_tickers call.
 const PROBE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 /// ISIN lookups run side by side when a portfolio is priced, at most this many at once.
-const ISIN_LOOKUPS_IN_FLIGHT: usize = 4;
+pub(super) const ISIN_LOOKUPS_IN_FLIGHT: usize = 4;
 /// Longest ticker crypto_asset.ticker and price_snapshot.ticker can hold (VARCHAR(30)).
 const MAX_LEARNABLE_TICKER_LENGTH: usize = 30;
 
@@ -135,6 +136,62 @@ impl PriceService {
         })
     }
 
+    /// The tickers split by what one request can price: the coins together, the gold coins together,
+    /// and alone each ticker Yahoo prices (`true`), the gold gram included, so that a slow one holds
+    /// back no other.
+    pub(super) async fn by_request(
+        &self,
+        tickers: BTreeSet<String>,
+        crypto_only: bool,
+    ) -> Vec<(BTreeSet<String>, bool)> {
+        if crypto_only {
+            return vec![(tickers, false)];
+        }
+        let coins = self.crypto_of(&tickers).await;
+        let (metal, other): (BTreeSet<String>, BTreeSet<String>) = tickers
+            .into_iter()
+            .filter(|t| !coins.contains(t))
+            .partition(|t| metals::supports(t));
+        let (gram, minted): (BTreeSet<String>, BTreeSet<String>) =
+            metal.into_iter().partition(|t| metals::is_gram(t));
+        [coins, minted]
+            .into_iter()
+            .filter(|group| !group.is_empty())
+            .map(|group| (group, false))
+            .chain(
+                gram.into_iter()
+                    .chain(other)
+                    .map(|t| (BTreeSet::from([t]), true)),
+            )
+            .collect()
+    }
+
+    /// The quotes the cache holds right now, asking no provider.
+    pub(super) async fn cached_quotes(
+        &self,
+        tickers: &BTreeSet<String>,
+        crypto_only: bool,
+        today: NaiveDate,
+    ) -> HashMap<String, Quote> {
+        let mut quotes: HashMap<String, Quote> = tickers
+            .iter()
+            .filter_map(|ticker| {
+                let price = self.cached(ticker)??;
+                let quote = Quote {
+                    price,
+                    as_of: today,
+                    live: true,
+                };
+                Some((ticker.clone(), quote))
+            })
+            .collect();
+        if crypto_only && !quotes.is_empty() {
+            let coins = self.crypto_of(&quotes.keys().cloned().collect()).await;
+            quotes.retain(|ticker, _| coins.contains(ticker));
+        }
+        quotes
+    }
+
     /// clearPriceCache.
     pub fn clear_cache(&self) {
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -148,7 +205,7 @@ impl PriceService {
     }
 
     /// The upper-cased tickers the crypto registry maps (CoinGeckoPriceProvider.supports).
-    async fn crypto_of(&self, tickers: &BTreeSet<String>) -> BTreeSet<String> {
+    pub(super) async fn crypto_of(&self, tickers: &BTreeSet<String>) -> BTreeSet<String> {
         self.coingecko.coin_ids(tickers).await.into_keys().collect()
     }
 
@@ -517,7 +574,13 @@ impl PriceService {
                     continue;
                 }
             }
-            let series = self.historical_prices(&ticker, &crypto, from, to).await;
+            let (series, splits) = self.historical_prices(&ticker, &crypto, from, to).await;
+            if let Some(reading) = splits
+                && let Err(e) =
+                    super::splits::record(&self.db, self.clock.zone(), &ticker, &reading).await
+            {
+                tracing::warn!("Could not record the splits of {ticker}: {e}");
+            }
             for (date, price) in &series {
                 match insert_snapshot_if_absent(&self.db, &ticker, *date, *price, self.clock.now())
                     .await
@@ -600,20 +663,23 @@ impl PriceService {
         saved
     }
 
+    /// The daily series, with the splits Yahoo listed along with it.
     async fn historical_prices(
         &self,
         ticker: &str,
         crypto: &BTreeSet<String>,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Vec<(NaiveDate, Decimal)> {
+    ) -> (Vec<(NaiveDate, Decimal)>, Option<SplitReading>) {
         if metals::supports(ticker) {
-            return self.metals.historical_prices_eur(ticker, from, to).await;
+            let series = self.metals.historical_prices_eur(ticker, from, to).await;
+            return (series, None);
         }
         if crypto.contains(ticker) {
-            return self.coingecko.historical_prices_eur(ticker, from, to).await;
+            let series = self.coingecko.historical_prices_eur(ticker, from, to).await;
+            return (series, None);
         }
-        self.yahoo.historical_prices_eur(ticker, from, to).await
+        self.yahoo.historical_series_eur(ticker, from, to).await
     }
 
     async fn already_covered(

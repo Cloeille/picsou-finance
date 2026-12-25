@@ -3,6 +3,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { useMoney } from '@/hooks/use-money'
 import { formatPercent, translateInsightLabel } from '@/lib/utils'
 import type { DiversificationSecurity, DiversificationSlice } from '@/types/api'
+import { shownTicker } from '@/lib/line-code'
 
 // Aggregates of whole holdings: cents would only lengthen every amount on the tab.
 const WHOLE = { maximumFractionDigits: 0 }
@@ -61,7 +62,7 @@ export function SliceContributors({
                     ? t('analysis.drilldown.others', { count: slice.contributorCount - slice.contributors.length + 1 })
                     : (security?.name ?? c.ticker)}
                 </Text>
-                {c.ticker != null && security?.name && (
+                {shownTicker(c.ticker) != null && security?.name && (
                   <Text type="supporting" color="secondary">{c.ticker}</Text>
                 )}
               </span>

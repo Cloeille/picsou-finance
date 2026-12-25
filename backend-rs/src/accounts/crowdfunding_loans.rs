@@ -99,6 +99,9 @@ pub struct LoanSummary {
     /// Gain ÷ invested, in percent; absent when nothing was invested.
     #[serde(with = "crate::accounts::jdecimal::option")]
     pub gain_percent: Option<Decimal>,
+    /// A running manual loan's interest accrued to date, not yet paid (`accrued_interest`).
+    #[serde(with = "crate::accounts::jdecimal::option")]
+    pub accrued_interest_eur: Option<Decimal>,
     /// For a repaid loan only: repaid + interest (bonus and penalty included) − invested.
     #[serde(with = "crate::accounts::jdecimal::option")]
     pub realized_eur: Option<Decimal>,
@@ -184,12 +187,51 @@ fn view(line: &InstalmentRecord, loan_late: bool, today: NaiveDate) -> Instalmen
     }
 }
 
-/// The ticker its platform's connector gives the loan's line in the account.
-fn line_ticker(provider: Provider, product: Product, project_key: &str) -> String {
+/// The ticker its platform's connector gives the loan's line in the account; a manual loan has no
+/// line (the account's value is the member's own).
+fn line_ticker(provider: Provider, product: Product, project_key: &str) -> Option<String> {
     match provider {
-        Provider::PremiereBrique => premiere_brique::line_ticker(product.as_str(), project_key),
-        Provider::Bienpreter => bienpreter::line_ticker(product.as_str(), project_key),
+        Provider::PremiereBrique => {
+            Some(premiere_brique::line_ticker(product.as_str(), project_key))
+        }
+        Provider::Bienpreter => Some(bienpreter::line_ticker(product.as_str(), project_key)),
+        Provider::Manual => None,
     }
+}
+
+/// A running manual loan's interest accrued since its last paid instalment (since its start
+/// before any), up to today or its maturity: simple interest on the capital still owed,
+/// actual/365. Information only: never stored, never in the account's value. Absent for an
+/// imported loan, a repaid one, or one without a rate or a start date.
+fn accrued_interest(
+    loan: &StoredLoan,
+    schedule: &[&InstalmentRecord],
+    remaining: Decimal,
+    today: NaiveDate,
+) -> Option<Decimal> {
+    if loan.provider != Provider::Manual || loan.repaid {
+        return None;
+    }
+    let (rate, start) = (loan.rate_percent?, loan.collected_on?);
+    let from = schedule
+        .iter()
+        .filter(|line| line.paid)
+        .filter_map(|line| line.due_on)
+        .max()
+        .map_or(start, |due| due.max(start));
+    let to = loan
+        .maturity_on
+        .map_or(today, |maturity| maturity.min(today));
+    let days = (to - from).num_days().max(0);
+    Some(
+        divide(
+            remaining * rate * Decimal::from(days),
+            Decimal::ONE_HUNDRED * Decimal::from(365),
+            PERCENT_SCALE,
+            HALF_UP,
+        )
+        .max(Decimal::ZERO),
+    )
 }
 
 /// One month of repayments, for the account page's chart.
@@ -268,6 +310,40 @@ fn is_coming(line: &InstalmentRecord, loan: &StoredLoan, today: NaiveDate) -> bo
         && line
             .due_on
             .is_some_and(|due| due >= today || (loan.late && is_overdue(line, today)))
+}
+
+/// The loans entered by hand, as they stand today: the platform pays on its own, so an instalment
+/// due by today counts as paid on its due date, without the member marking it. Their capital
+/// repaid and `repaid` follow; such a loan is never late (default is not in this version).
+pub(crate) fn settle_manual(
+    loans: &mut [StoredLoan],
+    instalments: &mut [StoredInstalment],
+    today: NaiveDate,
+) {
+    for loan in loans
+        .iter_mut()
+        .filter(|loan| loan.provider == Provider::Manual)
+    {
+        let mut lines: Vec<&mut InstalmentRecord> = instalments
+            .iter_mut()
+            .filter(|line| line.loan_id == loan.id)
+            .map(|line| &mut line.instalment)
+            .collect();
+        for line in lines.iter_mut() {
+            if !line.paid && line.due_on.is_some_and(|due| due <= today) {
+                line.paid = true;
+                line.paid_on = line.due_on;
+                line.status = crate::ledger::crowdfunding_schedule::PAID.to_owned();
+            }
+        }
+        loan.capital_repaid_eur = lines
+            .iter()
+            .filter(|l| l.paid)
+            .filter_map(|l| l.capital_eur)
+            .sum();
+        loan.repaid = !lines.is_empty() && lines.iter().all(|l| l.paid);
+        loan.late = false;
+    }
 }
 
 /// Scheduled, past due and not a zero instalment. A zero one (amount, capital, interest, bonus
@@ -365,8 +441,10 @@ fn summarize(loan: StoredLoan, schedule: &[&InstalmentRecord], today: NaiveDate)
         overdue_count: overdue.len(),
         id: loan.id,
         state: LoanState::of(&loan),
+        accrued_interest_eur: accrued_interest(&loan, schedule, remaining, today),
         ticker: (remaining > Decimal::ZERO)
-            .then(|| line_ticker(loan.provider, loan.product, &loan.project_key)),
+            .then(|| line_ticker(loan.provider, loan.product, &loan.project_key))
+            .flatten(),
         provider: loan.provider,
         product: loan.product,
         name: loan.name,
@@ -411,10 +489,11 @@ async fn list(
 ) -> AppResult<axum::Json<Vec<LoanSummary>>> {
     // The owner's: a crowdfunding account takes no co-owner (ownership shares are refused on it).
     let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
-    let loans = crowdfunding_loans::find_by_account(&state.db, account.id).await?;
-    let instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
-    let schedules = by_loan(&instalments);
+    let mut loans = crowdfunding_loans::find_by_account(&state.db, account.id).await?;
+    let mut instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
     let today = state.clock.today();
+    settle_manual(&mut loans, &mut instalments, today);
+    let schedules = by_loan(&instalments);
     let latest = account.last_synced_at;
     Ok(axum::Json(
         loans
@@ -435,20 +514,34 @@ async fn detail(
 ) -> AppResult<axum::Json<LoanDetail>> {
     // The owner's: a crowdfunding account takes no co-owner (ownership shares are refused on it).
     let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
-    let loan = crowdfunding_loans::find_one(&state.db, account.id, loan_id)
+    load_detail(&state.db, &account, loan_id, state.clock.today())
+        .await
+        .map(axum::Json)
+}
+
+/// One loan of `account` (already checked to be the member's) and its whole schedule.
+pub async fn load_detail(
+    db: &crate::db::Db,
+    account: &crate::ledger::model::Account,
+    loan_id: i64,
+    today: NaiveDate,
+) -> AppResult<LoanDetail> {
+    let loan = crowdfunding_loans::find_one(db, account.id, loan_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Loan not found".to_owned()))?;
-    let instalments = crowdfunding_loans::instalments(&state.db, account.id, Some(loan.id)).await?;
+    let mut instalments = crowdfunding_loans::instalments(db, account.id, Some(loan.id)).await?;
+    let mut loans = [loan];
+    settle_manual(&mut loans, &mut instalments, today);
+    let [loan] = loans;
     let schedule: Vec<&InstalmentRecord> = instalments.iter().map(|i| &i.instalment).collect();
-    let today = state.clock.today();
     let latest = account.last_synced_at;
-    Ok(axum::Json(LoanDetail {
+    Ok(LoanDetail {
         instalments: schedule
             .iter()
             .map(|line| view(line, loan.late, today))
             .collect(),
         loan: with_import(summarize(loan, &schedule, today), latest),
-    }))
+    })
 }
 
 /// What the account's loans paid back each past month: one entry per month with a payment.
@@ -459,10 +552,13 @@ async fn repayments(
 ) -> AppResult<axum::Json<Vec<MonthRepayment>>> {
     // The owner's: a crowdfunding account takes no co-owner (ownership shares are refused on it).
     let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
-    let instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
+    let today = state.clock.today();
+    let mut loans = crowdfunding_loans::find_by_account(&state.db, account.id).await?;
+    let mut instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
+    settle_manual(&mut loans, &mut instalments, today);
     Ok(axum::Json(by_month(
         instalments.iter().map(|line| &line.instalment),
-        state.clock.today(),
+        today,
     )))
 }
 
@@ -487,27 +583,23 @@ async fn upcoming(
     let until = today
         .checked_add_months(Months::new(months))
         .unwrap_or(NaiveDate::MAX);
-    let loans: HashMap<i64, StoredLoan> =
-        crowdfunding_loans::find_by_account(&state.db, account.id)
-            .await?
-            .into_iter()
-            .map(|loan| (loan.id, loan))
-            .collect();
-    let mut coming: Vec<UpcomingInstalment> =
-        crowdfunding_loans::instalments(&state.db, account.id, None)
-            .await?
-            .iter()
-            .filter(|line| line.instalment.due_on.is_some_and(|due| due <= until))
-            .filter_map(|line| {
-                let loan = loans.get(&line.loan_id)?;
-                is_coming(&line.instalment, loan, today).then(|| UpcomingInstalment {
-                    loan_id: loan.id,
-                    name: loan.name.clone(),
-                    product: loan.product,
-                    instalment: view(&line.instalment, loan.late, today),
-                })
+    let mut instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
+    let mut stored = crowdfunding_loans::find_by_account(&state.db, account.id).await?;
+    settle_manual(&mut stored, &mut instalments, today);
+    let loans: HashMap<i64, StoredLoan> = stored.into_iter().map(|loan| (loan.id, loan)).collect();
+    let mut coming: Vec<UpcomingInstalment> = instalments
+        .iter()
+        .filter(|line| line.instalment.due_on.is_some_and(|due| due <= until))
+        .filter_map(|line| {
+            let loan = loans.get(&line.loan_id)?;
+            is_coming(&line.instalment, loan, today).then(|| UpcomingInstalment {
+                loan_id: loan.id,
+                name: loan.name.clone(),
+                product: loan.product,
+                instalment: view(&line.instalment, loan.late, today),
             })
-            .collect();
+        })
+        .collect();
     coming.sort_by_key(|line| (line.instalment.due_on, line.loan_id, line.instalment.number));
     Ok(axum::Json(coming))
 }

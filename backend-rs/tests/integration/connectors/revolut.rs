@@ -157,9 +157,13 @@ async fn discover_then_confirm_persists_selected_subset_parents_first_and_money_
     .await
     .unwrap();
     assert_eq!(accounts.len(), 3);
-    let wallet_id = accounts.iter().find(|a| a.1 == "wallet-1").unwrap().0;
-    let pocket = accounts.iter().find(|a| a.1 == "pocket-1").unwrap();
-    let vault = accounts.iter().find(|a| a.1 == "vault-1").unwrap();
+    let wallet_id = accounts
+        .iter()
+        .find(|a| a.1 == "revolut_wallet-1")
+        .unwrap()
+        .0;
+    let pocket = accounts.iter().find(|a| a.1 == "revolut_pocket-1").unwrap();
+    let vault = accounts.iter().find(|a| a.1 == "revolut_vault-1").unwrap();
     assert_eq!(pocket.3, Some(wallet_id));
     assert_eq!(vault.2, "SAVINGS");
     assert_eq!(vault.4, "Revolut");
@@ -335,7 +339,7 @@ async fn iban_match_adopts_existing_account_keeping_provenance_and_filters_fx_an
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    assert_eq!(adopted.1, "rev-a");
+    assert_eq!(adopted.1, "revolut_rev-a");
     assert_eq!(adopted.2, "Enable Banking");
     assert_eq!(adopted.3, d("1500.00"));
 
@@ -1049,7 +1053,7 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
     };
     import(&["pocket-1"], true).await;
     assert_eq!(nested().await, 1);
-    keep_by_hand(&app, &client, "wallet-1").await;
+    keep_by_hand(&app, &client, "revolut_wallet-1").await;
 
     // Left unticked, as an account now kept by hand may be.
     import(&["pocket-1"], false).await;
@@ -1060,9 +1064,9 @@ async fn the_pockets_of_a_wallet_the_member_keeps_by_hand_count_on_their_own() {
     assert_eq!(
         balances(&app).await,
         vec![
-            ("pocket-1".into(), d("50")),
-            ("pocket-2".into(), d("50")),
-            ("wallet-1".into(), d("7")),
+            ("revolut_pocket-1".into(), d("50")),
+            ("revolut_pocket-2".into(), d("50")),
+            ("revolut_wallet-1".into(), d("7")),
         ]
     );
 }
@@ -1103,26 +1107,29 @@ async fn a_wallet_the_member_keeps_by_hand_neither_changes_nor_stands_for_one_of
     };
     import("1500.00").await;
     // A peer loan is in EUR and keeps the IBAN its wallet shares with the EUR one.
-    keep_by_hand(&app, &client, "rev-usd").await;
+    keep_by_hand(&app, &client, "revolut_rev-usd").await;
 
     import("1600.00").await;
 
-    assert_left_alone(&app, "rev-usd").await;
+    assert_left_alone(&app, "revolut_rev-usd").await;
     assert_eq!(
         balances(&app).await,
-        vec![("rev-eur".into(), d("1600")), ("rev-usd".into(), d("7")),]
+        vec![
+            ("revolut_rev-eur".into(), d("1600")),
+            ("revolut_rev-usd".into(), d("7")),
+        ]
     );
 
     // The EUR wallet as Enable Banking brought it, under an id of its own: still found behind the
     // older account kept by hand that shares its IBAN, not duplicated.
     picsou::db::query(
-        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'rev-eur'",
+        "UPDATE account SET external_account_id = 'uid-eur' WHERE external_account_id = 'revolut_rev-eur'",
     )
     .execute(&app.state.db)
     .await
     .unwrap();
     import("1700.00").await;
-    assert_left_alone(&app, "rev-usd").await;
+    assert_left_alone(&app, "revolut_rev-usd").await;
     let mut amounts: Vec<Decimal> = balances(&app).await.into_iter().map(|b| b.1).collect();
     amounts.sort();
     assert_eq!(amounts, vec![d("7"), d("1700")]);
@@ -1224,5 +1231,63 @@ async fn sync_without_a_revolut_login_on_this_install_never_calls_out() {
     assert_eq!(
         progress["error"], "Revolut sign-in is not available on this install.",
         "{progress}"
+    );
+}
+
+#[tokio::test]
+async fn renaming_a_pocket_updates_the_wallet_side_legs_ending_in_its_raw_id() {
+    let sidecar = MockServer::start().await;
+    mount_sync(
+        &sidecar,
+        json!([
+            { "externalId": "wallet-1", "name": "Revolut EUR", "type": "CHECKING", "iban": IBAN,
+              "balance": n("100.00"), "currency": "EUR", "transactions": [
+                { "externalId": "tx-wallet", "date": "2026-09-20", "description": "Top up mb:pocket-1",
+                  "amount": n("-10.00"), "kind": "TRANSFER" }
+              ] },
+            { "externalId": "pocket-1", "name": "Holiday", "type": "CHECKING", "balance": n("10.00"),
+              "currency": "EUR", "parentExternalId": "wallet-1", "transactions": [] }
+        ]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    discover(&app, &client).await;
+    let confirmed = client
+        .post("/api/revolut/sync/confirm")
+        .json(&json!({ "selectedExternalIds": ["wallet-1", "pocket-1"], "voluntary": false }))
+        .send()
+        .await;
+    assert_eq!(confirmed.status, 204, "{}", confirmed.text());
+
+    // Rename the pocket: the stored id is now prefixed (revolut_pocket-1, #1447), while the
+    // wallet-side leg's description still ends in the raw id (mb:pocket-1).
+    let pocket_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'revolut_pocket-1'",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let renamed = client
+        .put(&format!("/api/accounts/{pocket_id}"))
+        .json(&json!({
+            "name": "Vacances", "type": "CHECKING", "provider": "Revolut",
+            "currency": "EUR", "isManual": false, "currentBalance": 10
+        }))
+        .send()
+        .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.text());
+
+    let wallet_label: Option<String> = picsou::db::query_scalar(
+        "SELECT merchant_label FROM \"transaction\" WHERE description LIKE '%mb:pocket-1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        wallet_label.as_deref(),
+        Some("Vacances"),
+        "the wallet-side leg ending in the raw pocket id gets the new name too"
     );
 }

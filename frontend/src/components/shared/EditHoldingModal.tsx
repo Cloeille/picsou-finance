@@ -9,6 +9,7 @@ import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { totalFromAvg, avgFromTotal } from '@/features/accounts/cost-basis'
 import type { HoldingResponse } from '@/types/api'
+import { lineCodeOrName, shownTicker } from '@/lib/line-code'
 
 interface EditHoldingModalProps {
   open: boolean
@@ -121,8 +122,8 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
 
   return (
     <DialogForm
-      title={t('holdings.editTitle', { ticker: holding.ticker })}
-      subtitle={holding.name && holding.name !== holding.ticker ? holding.name : undefined}
+      title={t('holdings.editTitle', { ticker: lineCodeOrName(holding.ticker, holding.name) })}
+      subtitle={holding.name && holding.name !== holding.ticker && shownTicker(holding.ticker) ? holding.name : undefined}
       onClose={() => onOpenChange(false)}
       onSubmit={() => void handleSubmit()}
       submitLabel={t('common.save')}

@@ -342,6 +342,11 @@ def require_logged_in(site: Site, stage: str, response: httpx.Response) -> None:
 
 async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: str) -> str:
     """A page of the customer space, or why the session cannot read it."""
+    return (await fetch_response(site, client, path, label)).text
+
+
+async def fetch_response(site: Site, client: httpx.AsyncClient, path: str, label: str) -> httpx.Response:
+    """`fetch_page`, with the address the site's redirects ended on."""
     response = await client.get(path)
     if response.is_redirect:
         target = urljoin(str(response.url), response.headers.get("location", ""))
@@ -358,7 +363,7 @@ async def fetch_page(site: Site, client: httpx.AsyncClient, path: str, label: st
         # Parked on the strong-authentication page: the session needs a new
         # second factor, which only the customer can give.
         raise UpstreamError("SESSION_EXPIRED", "Session expired")
-    return response.text
+    return response
 
 
 # ─── Login ──────────────────────────────────────────────────────────────────

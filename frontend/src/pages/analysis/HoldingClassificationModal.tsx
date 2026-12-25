@@ -15,6 +15,7 @@ import type {
   HoldingClassificationView,
   WealthTier,
 } from '@/types/api'
+import { shownTicker } from '@/lib/line-code'
 
 /**
  * The Morningstar sectors, in the order the breakdown legend uses. These are the same keys the
@@ -260,7 +261,7 @@ export function HoldingClassificationModal({
   const header = (
     <DialogHeader
       title={t('analysis.classification.title')}
-      subtitle={name && name !== ticker ? `${name} · ${ticker}` : (ticker ?? undefined)}
+      subtitle={name && name !== ticker ? [name, shownTicker(ticker)].filter(Boolean).join(' · ') : (ticker ?? undefined)}
       onOpenChange={(next) => { if (!next) handleClose() }}
     />
   )

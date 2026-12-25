@@ -127,6 +127,18 @@ async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStoc
         today: state.clock.today(),
         by_id: HashMap::new(),
     };
+    let priced: Vec<Account> = accounts
+        .iter()
+        .filter(|a| match a.parent_account_id {
+            None => true,
+            Some(parent) => by_id
+                .get(&parent)
+                .is_some_and(|p| AssetClass::of(p.account_type) != AssetClass::of(a.account_type)),
+        })
+        .cloned()
+        .collect();
+    let prices = &*state.ledger.prices;
+    valuation::prefetch_batch(prices, &priced, &values.batch, values.today).await;
     let mut by_class: BTreeMap<AssetClass, Decimal> = BTreeMap::new();
     // What is left of each parent wallet after the sub-accounts taken out of it so far.
     let mut parent_left: HashMap<i64, Decimal> = HashMap::new();

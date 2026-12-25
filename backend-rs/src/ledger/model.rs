@@ -240,10 +240,12 @@ string_enum!(RuleSource {
 });
 
 string_enum!(
-    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK).
+    /// The platform a crowdfunding loan comes from (`crowdfunding_loan.provider`, no CHECK);
+    /// `MANUAL`: recorded by the member in an account no connector imports into.
     LoanProvider {
         PremiereBrique = "PREMIERE_BRIQUE",
         Bienpreter = "BIENPRETER",
+        Manual = "MANUAL",
     }
 );
 
