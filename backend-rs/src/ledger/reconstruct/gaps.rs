@@ -10,7 +10,7 @@ use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::{FollowedLine, Position, securities};
+use super::{FollowedLine, Position, Purpose, securities};
 use crate::db::DbHandle;
 use crate::error::AppResult;
 use crate::ledger::model::{Account, AccountType};
@@ -63,7 +63,14 @@ pub async fn unpriced_lines(
     // taken off, as in the rebuild: a price for them would draw no day.
     let cash = cash_history::of_account(&mut *conn, account.id).await?;
     let replay = securities(
-        conn, account, &NoAmounts, &ledger, as_of, zone, &cash, false, true,
+        conn,
+        account,
+        &NoAmounts,
+        &ledger,
+        as_of,
+        zone,
+        &cash,
+        Purpose::Gaps,
     )
     .await?;
     let Some(first_day) = replay.from else {

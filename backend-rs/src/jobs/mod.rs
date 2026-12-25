@@ -92,7 +92,7 @@ pub fn spawn_schedulers(state: AppState, stop: watch::Receiver<bool>) -> Schedul
     }
 
     // 3. Ordered startup maintenance (FX cleanup -> ISIN repair -> price backfill -> history
-    //    rewrite) followed by SchedulerService.refreshPrices every 3600 s. Running maintenance
+    //    rewrites) followed by SchedulerService.refreshPrices every 3600 s. Running maintenance
     //    here (after HTTP bind) keeps boot latency free of external network calls, and sequencing
     //    refresh_prices after maintenance plus a short settle window prevents startup contention
     //    on SQLite's writer gate and upstream rate limits.
