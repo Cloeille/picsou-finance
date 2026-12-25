@@ -1262,6 +1262,7 @@
       "pickAccountFirst": "Wähle zuerst das Konto aus, das bespart wird.",
       "noHoldings": "Dieses Konto hält noch keine Positionen.",
       "amountFor": "Monatsbetrag für {{ticker}}",
+      "unlistedLine": "Nicht notierte Position",
       "unallocated": "Nicht zugeteilt",
       "splitEqually": "Gleichmäßig aufteilen",
       "summaryLeft": "{{allocated}} verteilt, {{left}} übrig.",

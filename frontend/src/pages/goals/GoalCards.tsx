@@ -14,6 +14,7 @@ import { formatLocalDate, formatPercent } from '@/lib/utils'
 import { savingsGoalState, type PlanStatus, type SavingsGoalState } from './plan-math'
 import { useMonthFormat } from './use-month-format'
 import type { GoalProgress } from '@/types/api'
+import { lineCodeOrName, shownTicker } from '@/lib/line-code'
 
 /** The card's name, its state and its menu on one row; the name wraps, the rest keeps its width. */
 function CardTop({ title, aside }: { title: ReactNode; aside: ReactNode }) {
@@ -215,8 +216,8 @@ export function RecurringPlanSummary({
               {goal.allocations.map((line) => (
                 <li key={line.ticker} className="flex items-baseline justify-between gap-3">
                   <span className="flex min-w-0 items-baseline gap-2">
-                    <Text weight="medium">{line.ticker}</Text>
-                    {line.name && line.name !== line.ticker && (
+                    <Text weight="medium">{lineCodeOrName(line.ticker, line.name || t('goals.allocation.unlistedLine'))}</Text>
+                    {line.name && line.name !== line.ticker && shownTicker(line.ticker) && (
                       <Text color="secondary" maxLines={1}>{line.name}</Text>
                     )}
                   </span>

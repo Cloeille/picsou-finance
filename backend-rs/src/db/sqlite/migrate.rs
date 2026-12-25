@@ -70,7 +70,11 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
-const V29_CIC_ACCOUNT_SELECTION: &str = include_str!("migrations/V29__cic_account_selection.sql");
+const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
+
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
+const V31_CIC_ACCOUNT_SELECTION: &str = include_str!("migrations/V31__cic_account_selection.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -335,9 +339,23 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "29",
+            description: "account cash history",
+            sql: V29_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "31",
             description: "cic account selection",
-            sql: V29_CIC_ACCOUNT_SELECTION,
-            checksum: sha256_checksum(V29_CIC_ACCOUNT_SELECTION),
+            sql: V31_CIC_ACCOUNT_SELECTION,
+            checksum: sha256_checksum(V31_CIC_ACCOUNT_SELECTION),
             mode: MigrationMode::Transactional,
         },
     ]

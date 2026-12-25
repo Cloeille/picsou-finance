@@ -188,4 +188,23 @@ describe('RecurringPlanCard', () => {
     expect(screen.getByText('goals.allocation.unallocated')).toBeInTheDocument()
     expect(screen.getByText(new RegExp(`^50${EUR}$`))).toBeInTheDocument()
   })
+
+  it('never prints the key of an unlisted line its account no longer holds', () => {
+    render(
+      <RecurringPlanCard
+        goal={plan({
+          allocations: [
+            { ticker: 'UNLISTED-0A1B2C3D4E5F6071', name: null, monthlyAmount: 150 },
+          ] as GoalProgress['allocations'],
+        })}
+        status="active"
+        schedule={null}
+        menu={null}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('goals.allocation.title'))
+    expect(screen.getByText('goals.allocation.unlistedLine')).toBeInTheDocument()
+    expect(screen.queryByText(/UNLISTED-/)).not.toBeInTheDocument()
+  })
 })

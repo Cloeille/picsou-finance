@@ -163,9 +163,9 @@ the previous app image ID in the backup directory; keep that image locally and d
 during the upgrade.
 
 **CIC and Crédit Mutuel account selection.** The previous release rejects the migration
-history as soon as PostgreSQL V182 commits in step 4, before Compose replaces the app
+history as soon as PostgreSQL V184 commits in step 4, before Compose replaces the app
 or checks its health. The old process may still answer requests but cannot restart on
-that database. The same restriction applies to SQLite once V29 commits. It applies
+that database. The same restriction applies to SQLite once V31 commits. It applies
 even if the new tables are empty and nobody has synced a bank account.
 
 If the upgrade stops there, block writes and check the migration history on a copy.

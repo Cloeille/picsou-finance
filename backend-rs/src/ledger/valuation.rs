@@ -616,10 +616,12 @@ pub fn value_holding(
     };
     // abs(): a short's cost basis is negative, and the percentage keeps the P&L's own sign.
     let pnl_percent = match (pnl_eur, cost_basis_eur) {
-        (Some(pnl), Some(cost)) if !cost.is_zero() => Some(jmul(
-            divide(pnl, cost.abs(), 4, HALF_UP),
-            Decimal::ONE_HUNDRED,
-        )),
+        // A cost next to nothing gives a percentage no Decimal holds: it is left unknown.
+        (Some(pnl), Some(cost)) if !cost.is_zero() => pnl
+            .checked_div(cost.abs())
+            .map(|ratio| set_scale(ratio, 4, HALF_UP))
+            .filter(|ratio| ratio.checked_mul(Decimal::ONE_HUNDRED).is_some())
+            .map(|ratio| jmul(ratio, Decimal::ONE_HUNDRED)),
         _ => None,
     };
 

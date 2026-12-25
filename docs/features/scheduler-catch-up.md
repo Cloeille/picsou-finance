@@ -1,6 +1,6 @@
 # Feature: Scheduler catch-up after a missed slot
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -14,8 +14,8 @@ through the tick, even though the image keeps the startup sync off (`APP_STARTUP
 ## How it works
 
 `CatchUpScheduler` owns the cron jobs of `SchedulerService` (daily bank sync, daily snapshots,
-monthly property valuation, weekly security profiles, weekly dividend history). `refreshPrices`
-keeps its own hourly fixed delay.
+monthly property valuation, weekly security profiles, weekly dividend history, weekly share
+splits). `refreshPrices` keeps its own hourly fixed delay.
 
 Every minute (first tick one minute after startup), it reads `scheduler.daily-sync-times` from
 `app_setting` (default `08:00`, so admin changes apply without a restart) and, for each job in that

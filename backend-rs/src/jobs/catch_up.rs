@@ -1,4 +1,4 @@
-//! CatchUpScheduler: runs the five scheduled jobs of `scheduler` from their last recorded run in
+//! CatchUpScheduler: runs the scheduled jobs of `scheduler` from their last recorded run in
 //! `app_setting`, so a slot missed while the machine was off or asleep is made up once at the next
 //! tick.
 //!
@@ -36,6 +36,7 @@ pub const DAILY_SNAPSHOTS: &str = "daily-snapshots";
 pub const MONTHLY_PROPERTY_VALUATION: &str = "monthly-property-valuation";
 pub const WEEKLY_SECURITY_PROFILES: &str = "weekly-security-profiles";
 pub const WEEKLY_DIVIDEND_HISTORY: &str = "weekly-dividend-history";
+pub const WEEKLY_SPLITS: &str = "weekly-splits";
 
 pub const DAILY_SYNC_TIMES_KEY: &str = "scheduler.daily-sync-times";
 const DAILY_SYNC_COUNT_KEY: &str = "scheduler.daily-sync-count";
@@ -276,6 +277,10 @@ impl JobRunner for LiveJobRunner {
                 .await
                 .map(|_| ())
                 .map_err(|e| anyhow::anyhow!("{e}")),
+            WEEKLY_SPLITS => scheduler::refresh_splits(state)
+                .await
+                .map(|_| ())
+                .map_err(|e| anyhow::anyhow!("{e}")),
             other => Err(anyhow::anyhow!("Unknown scheduled job {other}")),
         }
     }
@@ -322,6 +327,14 @@ const JOBS: &[JobDef] = &[
             minute: 15,
         },
     },
+    JobDef {
+        name: WEEKLY_SPLITS,
+        schedule: Schedule::Weekly {
+            weekday: Weekday::Sun,
+            hour: 4,
+            minute: 45,
+        },
+    },
 ];
 
 pub struct CatchUpScheduler {
@@ -359,7 +372,7 @@ impl CatchUpScheduler {
         }
     }
 
-    /// Checks all five cron jobs in order and runs any whose first slot after `last_run` is `<= now`.
+    /// Checks every cron job in order and runs any whose first slot after `last_run` is `<= now`.
     pub async fn tick(&self, state: Option<&AppState>) {
         let sync_times = self
             .store
@@ -759,12 +772,14 @@ mod tests {
         let runner = Arc::new(RecordingRunner::new());
         set_last(&store, WEEKLY_SECURITY_PROFILES, "2026-11-08T03:45:30");
         set_last(&store, WEEKLY_DIVIDEND_HISTORY, "2026-11-08T04:15:30");
+        set_last(&store, WEEKLY_SPLITS, "2026-11-08T04:45:30");
         let (_, scheduler) = make("2026-11-16T09:00:00", store, runner.clone());
 
         scheduler.tick(None).await;
 
         assert_eq!(runner.count(WEEKLY_SECURITY_PROFILES), 1);
         assert_eq!(runner.count(WEEKLY_DIVIDEND_HISTORY), 1);
+        assert_eq!(runner.count(WEEKLY_SPLITS), 1);
     }
 
     #[tokio::test]
