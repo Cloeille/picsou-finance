@@ -1,1 +1,0 @@
-- **Property and loan history** no longer keeps a one-day spike on the day the account is added: the day’s point follows the first estimate of a property, and the schedule of a manual loan.

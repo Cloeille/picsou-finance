@@ -1094,6 +1094,7 @@ handlers.set(key('GET', '/accounts/2/realized-pnl'), () => ({
     { ticker: 'TSLA', name: 'Tesla Inc.', date: '2024-09-02', quantity: 3, avgCost: 250.5, proceeds: 660, realized: -91.5 },
   ],
 }))
+handlers.set(key('GET', '/accounts/:id/history-gaps'), () => [])
 handlers.set(key('GET', '/accounts/:id/realized-pnl'), () => ({
   currency: 'EUR', realizedTotal: 0, byTicker: [], lots: [],
 }))
@@ -2047,7 +2048,7 @@ const demoIdleSyncProgress = {
   errorCode: null,
   discovered: [],
 }
-handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, remembered: false, lastSyncedAt: null }))
+handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, lastSyncedAt: null }))
 handlers.set(key('GET', '/revolut/sync/progress'), () => demoIdleSyncProgress)
 handlers.set(key('POST', '/revolut/webview/start'), () => ({
   processId: 'demo',
@@ -2055,7 +2056,7 @@ handlers.set(key('POST', '/revolut/webview/start'), () => ({
 }))
 handlers.set(key('GET', '/revolut/webview/status/:processId'), () => ({
   status: 'SYNCING',
-  session: { connected: true, remembered: false, lastSyncedAt: null },
+  session: { connected: true, lastSyncedAt: null },
 }))
 handlers.set(key('POST', '/revolut/webview/cancel/:processId'), () => ({
   cancelled: true,

@@ -2275,6 +2275,27 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
             .await["id"],
         rec_id
     );
+    // Seen only in the hidden account, the series leaves the list but is still found by its id.
+    let link = async |series: Option<i64>| {
+        picsou::db::query("UPDATE transaction SET recurring_series_id = $1 WHERE account_id = $2")
+            .bind(series)
+            .bind(copy_id)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    };
+    link(Some(rec_id)).await;
+    assert_eq!(
+        mcp.call_tool_json(230, "list_recurring_series", json!({}))
+            .await,
+        json!([])
+    );
+    assert_eq!(
+        mcp.call_tool_json(231, "get_recurring_series", json!({ "seriesId": rec_id }))
+            .await["id"],
+        rec_id
+    );
+    link(None).await;
     let cal_no_card = mcp
         .call_tool_json(24, "get_recurring_calendar", json!({ "horizonDays": 30 }))
         .await;
@@ -3362,11 +3383,8 @@ async fn broker_sync_reports_an_unreadable_bricks_session_as_needing_reauth() {
 }
 
 #[tokio::test]
-async fn sync_status_asks_a_remote_browser_revolut_member_to_sign_in_again() {
-    for (desktop, expected) in [
-        ("false", "sign in from the Sync page to refresh"),
-        ("true", "credentials not remembered"),
-    ] {
+async fn sync_status_asks_a_connected_revolut_member_to_sign_in_again() {
+    for desktop in ["false", "true"] {
         let app = TestApp::builder()
             .with_admin()
             .env("MCP_PROTOCOL", "STREAMABLE")
@@ -3376,8 +3394,8 @@ async fn sync_status_asks_a_remote_browser_revolut_member_to_sign_in_again() {
             .await;
         let (uid, mid) = app.create_member("revolut-rita", "pass12345678").await;
         picsou::db::query(
-            "INSERT INTO revolut_session (member_id, remember_credentials, created_at, updated_at) \
-             VALUES ($1, FALSE, now(), now())",
+            "INSERT INTO revolut_session (member_id, created_at, updated_at) \
+             VALUES ($1, now(), now())",
         )
         .bind(mid)
         .execute(&app.state.db)
@@ -3392,6 +3410,9 @@ async fn sync_status_asks_a_remote_browser_revolut_member_to_sign_in_again() {
             .find(|line| line.starts_with("revolut:"))
             .unwrap_or_else(|| panic!("missing revolut line in:\n{status}"));
         assert!(line.contains("CONNECTED"), "desktop={desktop}: {line}");
-        assert!(line.contains(expected), "desktop={desktop}: {line}");
+        assert!(
+            line.contains("sign in from the Sync page to refresh"),
+            "desktop={desktop}: {line}"
+        );
     }
 }

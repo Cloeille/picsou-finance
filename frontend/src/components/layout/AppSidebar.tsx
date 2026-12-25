@@ -21,6 +21,7 @@ import { useLogout } from '@/features/auth/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
+import { ChristmasTree } from '@/components/christmas/ChristmasTree'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 import { settingsPath } from '@/pages/settings/settings-paths'
 import { HOUSEHOLD_NAV_ITEMS, NAV_ITEMS, isNavActive, type NavEntry } from './sidebar-nav-items'
@@ -181,6 +182,7 @@ function AccountMenu() {
  */
 export function AppSidebar() {
   const { t } = useTranslation()
+  const christmas = useAppStore((s) => s.christmasMode) !== 'off'
   return (
     <SideNav
       header={
@@ -194,7 +196,12 @@ export function AppSidebar() {
       }
       footer={
         <div className="flex flex-col gap-2">
-          <SidebarWhatsNewCard />
+          {/* One block, whose last margin is the card's own: as the card collapses, the tree
+              comes down onto the account row in one move, without a gap left to jump at the end. */}
+          <div className="-mb-2 flex flex-col">
+            {christmas && <ChristmasTree />}
+            <SidebarWhatsNewCard />
+          </div>
           <div className="flex items-center gap-1">
             <AccountMenu />
             {/* Below 1024 px the top bar carries the eye, and this footer sits in the drawer. */}

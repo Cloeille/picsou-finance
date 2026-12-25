@@ -1,6 +1,6 @@
 # Shared base for the Picsou sidecars. Three targets, each published once:
 #   python   - Python runtime and the shared pins (browserless sidecars)
-#   chromium - python + Playwright and its Chromium (browser sidecars)
+#   chromium - python + Playwright and its headless Chromium (browser sidecars)
 #   camoufox - python + Playwright, pinned Camoufox Firefox and Xvfb
 # A sidecar image adds only its user and its code on top, so Docker stores and
 # pulls these layers once for every sidecar. See
@@ -36,8 +36,11 @@ COPY bpce/__init__.py bpce/site.py bpce/keypad_table.py bpce/replay.py bpce/logi
 RUN echo /opt/sidecar-base/lib > "$(python -c 'import site; print(site.getsitepackages()[0])')/picsou-sidecar.pth" \
     && python -c "import picsou_sidecar"
 
+# Docker starts this probe every 30 s in every sidecar, so its start-up is the whole cost. A bare
+# socket under `-I -S` (no site-packages) takes a third of the CPU time of urllib.request, and a
+# direct connection to the loopback never goes through HTTP_PROXY.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import os, sys, urllib.request; r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:' + (os.environ.get('SIDECAR_PORT') or '8001') + '/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
+    CMD ["python", "-I", "-S", "-c", "import os, socket, sys; s = socket.create_connection(('127.0.0.1', int(os.environ.get('SIDECAR_PORT') or '8001')), timeout=3); s.sendall(b'GET /health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n'); sys.exit(0 if s.makefile('rb').readline().split()[1:2] == [b'200'] else 1)"]
 
 # Playwright's ARM64 Node downloader can crash under QEMU on a cold build.
 # Run it natively. Docker's legacy builder has no automatic platform arguments,
@@ -51,9 +54,11 @@ RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt
 COPY chromium_target.py /opt/sidecar-base/
 ARG TARGETARCH
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
+# Only the headless shell: it is what `launch(headless=True)` starts, and every Chromium sidecar
+# launches that way. The full browser would add about 440 MB on disk that nothing runs.
 RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && platform="$(python /opt/sidecar-base/chromium_target.py platform "$arch")" \
-    && PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium \
+    && PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium-headless-shell \
     && python /opt/sidecar-base/chromium_target.py verify "$arch" \
     && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 

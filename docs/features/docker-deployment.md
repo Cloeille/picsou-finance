@@ -35,7 +35,7 @@ into place: both `x86_64` and `arm64` Camoufox archives and each default addon
 XPI at a fixed AMO version. Download or digest verification failures fail the
 build; no token is baked into the image and no IP-geolocation database is
 installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly).
-A version tag `1.1.0` publishes `:1.1.0`; `:latest` moves only to the highest
+A version tag `1.1.0` publishes `:1.1.0`; `:latest` and `:stable` move only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
 For a pinned release deployment, override their image values with
@@ -111,18 +111,26 @@ There is no supervisor: Docker (`restart: unless-stopped`) and Kubernetes restar
 Every sidecar builds `FROM` one of three shared bases, built from one common pin
 set (`services/base/requirements.txt`, `services/base/requirements-chromium.txt`, and
 `services/base/targets/camoufox/requirements.txt`): `python` (Python 3.12 slim bookworm,
-fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and
-Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
+fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and the
+headless build of Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
 BNP Paribas uses `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
+Camoufox ships the fonts of Linux, macOS and Windows. The build keeps the Linux ones only,
+since every sidecar launches with `os="linux"`; `.github/tests/test_sidecar_workflows.py` checks each launch.
+A page still finds the same font families. At a normal weight they measure the same; five of them
+(Armenian, Kannada, Myanmar twice, Oriya) differ in light and bold weights, which used to come from the
+macOS file of the same name. A sidecar that must imitate another system needs that system's fonts back in the base.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
 The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
 running its Node downloader under QEMU when building ARM64 images on AMD64.
 `services/base/chromium_target.py` selects the browser for the target CPU and
-checks the ELF headers of Chromium, its headless shell and FFmpeg. Only the
+checks the ELF headers of the headless shell and FFmpeg. The full Chromium is not
+installed, and the check refuses it: `launch(headless=True)`, the only launch the Chromium
+sidecars make, runs the headless shell. A sidecar that ever needs a window, or
+`channel="chromium"`, needs the full browser back in this stage. Only the
 browser directory crosses stages. The runtime installs its own Playwright wheel
 from the same pin. Keep the platform names in sync with the pinned Debian release.
 
@@ -325,7 +333,7 @@ cannot read the app's `/data/.secrets/` volume.
 ### Database isolation, health checks and container hardening
 
 - **Internal database network (`db-net`).** In `docker/docker-compose.yml`, `db` attaches only to the internal `db-net` bridge network, shared exclusively with `app`. Connector sidecars, `proxy`, and `ollama` cannot reach `db:5432` over the `default` network. Existing deployments upgraded with `docker/deploy.sh` keep working without recreating `db` immediately because `app` remains attached to `default` as well; run `docker compose -f docker/docker-compose.yml up -d db` once to move an existing `db` container onto `db-net`.
-- **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` with proxies bypassed. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
+- **Health checks.** `db` defines a `pg_isready -h 127.0.0.1` health check against the container's `POSTGRES_USER` and `POSTGRES_DB` (probing TCP loopback so PostgreSQL's Unix-socket-only `initdb` phase cannot report healthy early), and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` over a plain socket, which no proxy setting reaches. It runs every 30 s in each sidecar, so it starts Python without site-packages (`-I -S`) and imports no HTTP client. A sidecar that listens on another port sets `SIDECAR_PORT` in its Dockerfile, as Revolut does (8002); `.github/tests/test_sidecar_workflows.py` checks it for all of them. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
 - **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), Camoufox sidecars (`2g`: `bnp-auth`, `bricks-auth`, `premiere-brique-auth` and `revolut-auth`, whose browser was measured between 1.2 and 1.8 GiB, #1254), the other browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
 
 ### Secrets and the trusted proxy
@@ -641,6 +649,27 @@ docker save ghcr.io/cloeille/picsou-finance:latest \
 docker load < picsou-release.tar.gz
 ```
 
+### Release channels
+
+| Channel | Tag | What it is | When it moves |
+|---|---|---|---|
+| Stable | `stable`, also named `latest` | the newest release | at each release, about every week or two |
+| Nightly | `nightly` | a commit of `main` whose CI run is green | when a maintainer runs **Publish nightly** |
+| One version | `1.3.0`, `1.3`, `1`, `sha-<short>` | that release, line or commit | see the tags in `docker.yml` |
+
+`PICSOU_TAG` in `docker/.env` picks the tag of the app and of every connector in both Compose files. The
+default is `latest`. The app and its connectors must run the same version, so set the variable
+rather than the tag of one image.
+
+A nightly may carry migrations that no release has yet. Back up first, and expect to stay on `nightly`
+until the next release: an older image [refuses to start](#starting-an-older-image-on-a-newer-database) on
+a database that a newer one migrated.
+
+To publish a nightly, run Actions > **Publish nightly** > **Run workflow**. The run takes the newest green commit
+of `main`, and its summary links what that commit adds to the last release. The app shows
+`nightly-<short sha>` as its version ([why it works this way](../decisions/2026-12-23-stable-and-nightly-channels.md)).
+The same run then builds the [desktop nightly](desktop-app.md#nightly-channel) from that commit.
+
 ### Pulling from GHCR
 
 The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
@@ -649,12 +678,11 @@ The app, the demo frontend (`ghcr.io/cloeille/picsou-finance/demo`, see
 from `services/*-auth` by `.github/scripts/sidecars.py`) **only after CI is green**: backend tests, frontend
 lint/typecheck/unit, Playwright e2e, every sidecar's image tests, the Compose sidecar build
 and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow on a successful `push` to `main` or a
-version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
+version tag — not on pull requests, so a failing test never produces `sha-<short>` / `latest` / `stable` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
 Pushes to `main` run one at a time. While a run is in progress, only the newest waiting push
-keeps its place, so `nightly` never goes back to an older commit, and a commit merged in a burst may
-have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
+keeps its place, so a commit merged in a burst may have no `sha-` image ([why](../decisions/2026-12-23-one-main-ci-run-at-a-time.md)).
 
 On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
 Editing one connector selects just that connector for image tests. Changes to `services/base`
@@ -686,7 +714,7 @@ run can satisfy the required `ci-ok`.
 To deploy from the registry instead of building or loading a tar.gz:
 
 ```bash
-# Replace 1.1.0 with the desired tag (nightly, latest, or semver).
+# Replace 1.1.0 with the desired tag (nightly, stable, latest, or semver).
 docker pull ghcr.io/cloeille/picsou-finance:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/tr-auth:1.1.0
 docker pull ghcr.io/cloeille/picsou-finance/revolut-auth:1.1.0
@@ -705,11 +733,11 @@ docker pull ghcr.io/cloeille/picsou-finance/degiro-auth:1.1.0
 ```
 
 Tag scheme:
-- `main` push (CI green) → `nightly` + `sha-<short>`
+- `main` push (CI green) → `sha-<short>`; [Publish nightly](#release-channels) then names one of them `nightly`
 - version tag (`1.0.0` or `v1.0.0`, CI green) → semver (`1.0.0`, `1.0`), plus `1` when it is
-  the highest release of its major and `latest` when it is the highest stable tag. A patch of an
+  the highest release of its major, and `latest` and `stable` when it is the highest stable tag. A patch of an
   older line (`1.0.19` after `1.1.0`) or a prerelease (`1.2.0-rc.1`) leaves both where they are.
-- `latest` never follows `main`: a revert on `main` would hand installs that auto-update
+- `latest` and `stable` never follow `main`: a revert on `main` would hand installs that auto-update
   `:latest` an image with fewer migrations than their database already ran (#553).
 - feature-branch pushes no longer publish an image (open a PR to run CI; build
   locally if you need a one-off image)

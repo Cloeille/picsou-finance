@@ -17,10 +17,9 @@ Auth flow:
 
 Every body takes an optional `bank`, "CREDIT_MUTUEL" (the default) or "CIC":
 CIC Épargne Salariale (www.cic-ere.fr) is the same platform on another host,
-with its own accounts, and still keeps the saver's pages under the paths
-www.creditmutuel-ere.fr left in November 2026. Each site keeps its own pending
-second factors, so a confirmation started at one cannot be completed at the
-other.
+with its own accounts, whose pages are still in the former saver space
+(LEGACY_SAVER_SPACE). Each site keeps its own pending second factors, so a
+confirmation started at one cannot be completed at the other.
 
 Once the second factor is passed, the site sets a remembered-device cookie
 (`auth_client_state`) that spares the second factor for a while (90 days on the
@@ -56,6 +55,7 @@ from euro_information.client import (
     UpstreamError,
     diagnose,
     fetch_page,
+    fetch_response,
     finish_login,
     follow,
     http_errors,
@@ -86,12 +86,14 @@ LOGIN_PATH = "/fr/identification/authentification.html"
 SAVER_SPACE = "/fr/epargnants/espace-client/epargne-salariale"
 SITUATION_PATH = f"{SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
 DASHBOARD_PATH = f"{SAVER_SPACE}/tableau-de-bord/index.html"
+# The saver space www.creditmutuel-ere.fr moved away from in November 2026. CIC Épargne Salariale's
+# is still there, and so are some Crédit Mutuel savers': the site answers their SITUATION_PATH
+# with a redirect to this space's dashboard, which lists no plan.
+LEGACY_SAVER_SPACE = "/epargne-salariale/fr/epargnants"
+LEGACY_SITUATION_PATH = f"{LEGACY_SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
+LEGACY_DASHBOARD_PATH = f"{LEGACY_SAVER_SPACE}/tableau-de-bord/index.html"
 
 CIC_BASE_URL = os.environ.get("CIC_ERE_BASE_URL", "https://www.cic-ere.fr").rstrip("/")
-# Where www.creditmutuel-ere.fr kept the saver's space before November 2026.
-CIC_SAVER_SPACE = "/epargne-salariale/fr/epargnants"
-CIC_SITUATION_PATH = f"{CIC_SAVER_SPACE}/mon-epargne/situation-financiere-detaillee/index.html"
-CIC_DASHBOARD_PATH = f"{CIC_SAVER_SPACE}/tableau-de-bord/index.html"
 
 SITE = Site(
     name="CMES",
@@ -125,7 +127,7 @@ Bank = Literal["CREDIT_MUTUEL", "CIC"]
 SITES: dict[str, Site] = {"CREDIT_MUTUEL": SITE, "CIC": CIC_SITE}
 PAGES: dict[str, SaverPages] = {
     "CREDIT_MUTUEL": SaverPages(SITUATION_PATH, DASHBOARD_PATH),
-    "CIC": SaverPages(CIC_SITUATION_PATH, CIC_DASHBOARD_PATH),
+    "CIC": SaverPages(LEGACY_SITUATION_PATH, LEGACY_DASHBOARD_PATH),
 }
 
 _pending = pending_store(log)
@@ -237,8 +239,13 @@ def legacy_external_ids(plan: dict) -> list[str]:
     return [f"cmes_{slug}"[:100] for slug in slugs]
 
 
-async def _situation(bank: str, client: httpx.AsyncClient) -> str:
-    return await fetch_page(SITES[bank], client, PAGES[bank].situation, "Situation")
+async def _situation(bank: str, client: httpx.AsyncClient) -> httpx.Response:
+    site = SITES[bank]
+    page = await fetch_response(site, client, PAGES[bank].situation, "Situation")
+    path = path_of(page.url)
+    if path.startswith(LEGACY_SAVER_SPACE) and path != LEGACY_SITUATION_PATH:
+        return await fetch_response(site, client, LEGACY_SITUATION_PATH, "Situation")
+    return page
 
 
 async def _employer(bank: str, client: httpx.AsyncClient) -> str | None:
@@ -256,7 +263,7 @@ async def _employer(bank: str, client: httpx.AsyncClient) -> str | None:
 
 async def _collect_plans(bank: str, client: httpx.AsyncClient) -> list[PlanPayload]:
     employer = await _employer(bank, client)
-    plans = parse_situation(await _situation(bank, client))
+    plans = parse_situation((await _situation(bank, client)).text)
     external_ids = [plan_external_id(plan["name"]) for plan in plans]
     if len(set(external_ids)) != len(external_ids):
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "Two plans share an external id")
@@ -292,14 +299,14 @@ async def fetch_fund(client: httpx.AsyncClient, fund: dict, bank: str = "CREDIT_
     from a fresh situation page: the form carries the page state, and one
     posted from a page the server has since moved away from is refused.
     """
-    site, situation_path = SITES[bank], PAGES[bank].situation
+    site = SITES[bank]
     page = await _situation(bank, client)
-    form = find_form(page, button=fund["button"])
+    form = find_form(page.text, button=fund["button"])
     if form is None:
         raise UpstreamError("UPSTREAM_FORMAT_CHANGED", "No form holds the fund button")
     # The pressed button is replayed with the value it was served with.
     fields = {**form.fields, fund["button"]: form.buttons[fund["button"]]}
-    target = same_origin(site, urljoin(site.base_url + situation_path, form.action or situation_path))
+    target = same_origin(site, urljoin(str(page.url), form.action or path_of(page.url)))
     summary = _require_session(
         await follow(site, client, await client.post(target, data=fields, headers={"Origin": site.base_url}))
     )

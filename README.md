@@ -24,7 +24,7 @@ Picsou is a personal finance dashboard. It shows your bank accounts, investments
 
 - **Your data on your computer.** Picsou stores it in a local database on your machine. No online account is needed.
 - **Your banks in the app.** The bank connections run inside the app. Some of them use a browser component of about 150 MB, which the app downloads once in the background after the first launch.
-- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu.
+- **Automatic updates.** The app checks for new versions in the background. You install them from the tray menu. To try the next version early, turn on **Nightly versions** in **Settings > System**.
 - **First launch.** The installers are not signed yet, so macOS Gatekeeper or Windows SmartScreen asks you to confirm the first launch. The [opening guide](docs/features/desktop-app.md#opening-the-unsigned-desktop-app-macos-gatekeeper--windows-smartscreen) shows each step.
 
 Use the download buttons above for macOS on Apple Silicon (Intel Macs are not supported), Windows 64-bit, or Linux x86_64 (AppImage).
@@ -176,7 +176,7 @@ docker compose -f docker/docker-compose.yml pull    # fetch the published images
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-> The compose file pins `:latest`, the highest release tag. To follow the bleeding edge instead, override with `:nightly`, which follows `main` and may carry migrations not yet released, or pin a release such as `:1.0.0`.
+> You get the newest release (`:latest`, also named `:stable`), about one every week or two. To try the next version early, set `PICSOU_TAG=nightly` in `docker/.env`, then `pull` and `up -d` again. Back up first: a nightly may carry migrations not yet released, and an older version refuses to start on a migrated database, so you stay on `nightly` until the next release. `PICSOU_TAG` also pins a release, such as `PICSOU_TAG=1.3.0`. See [release channels](docs/features/docker-deployment.md#release-channels).
 >
 > Building from source instead of pulling? Run `docker compose -f docker/docker-compose.yml up --build` — the `build:` sections are kept for contributors.
 

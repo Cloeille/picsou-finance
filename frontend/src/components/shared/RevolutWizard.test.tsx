@@ -54,14 +54,14 @@ describe('RevolutWizard', () => {
     expect(screen.getByText('common.loading')).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 
-    revolutStatus.current = { data: { connected: true, remembered: true, lastSyncedAt: null }, isLoading: false }
+    revolutStatus.current = { data: { connected: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true }, isLoading: false }
     rerender(<MemoryRouter><RevolutWizard onDone={vi.fn()} onBack={vi.fn()} /></MemoryRouter>)
-    expect(screen.getByRole('button', { name: 'sync.revolut.sync' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
   it('shows a not-available notice and no credentials form without a Revolut login on this install', () => {
-    revolutStatus.current = { data: { connected: false, remembered: false, lastSyncedAt: null }, isLoading: false }
+    revolutStatus.current = { data: { connected: false, lastSyncedAt: null }, isLoading: false }
     renderWizard()
     expect(screen.queryByText('common.loading')).not.toBeInTheDocument()
     expect(screen.getByText('sync.revolut.unavailable')).toBeInTheDocument()
@@ -69,14 +69,14 @@ describe('RevolutWizard', () => {
   })
 
   it('opens the remote login dialog once the remote browser is up', () => {
-    revolutStatus.current = { data: { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true }, isLoading: false }
+    revolutStatus.current = { data: { connected: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true }, isLoading: false }
     webview.current = { ...webview.current, webviewState: 'WAITING', webviewInProgress: true, webviewProcessId: 'rv-1', webviewRemoteView: true }
     renderWizard()
     expect(screen.getByRole('dialog', { name: 'sync.revolut.webview.remoteWaiting' })).toBeInTheDocument()
   })
 
   it('shows the fetching state instead of the remote login dialog while the accounts are read', () => {
-    revolutStatus.current = { data: { connected: false, remembered: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true }, isLoading: false }
+    revolutStatus.current = { data: { connected: false, lastSyncedAt: null, webviewLoginSupported: true, remoteLogin: true }, isLoading: false }
     webview.current = { ...webview.current, webviewState: 'FETCHING', webviewInProgress: true, webviewProcessId: 'rv-1', webviewRemoteView: true }
     renderWizard()
     expect(screen.getByText('sync.revolut.webview.fetching')).toBeInTheDocument()

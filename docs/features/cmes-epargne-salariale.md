@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -18,13 +18,17 @@ and retirement savings (`/fr/epargnants/espace-client/tableau-de-bord/`); the lo
 tells a logged-in page is the one with class `ei_tpl_ident_logout`. The page header no longer
 shows the employer and the saver number.
 
+Some Crédit Mutuel savers are still served the former space: the site redirects the new situation
+address to `/epargne-salariale/fr/epargnants/tableau-de-bord/`. The connector then reads
+`mon-epargne/situation-financiere-detaillee/index.html` under that former space, whose plan tables
+are the same. The former dashboard may not name the employer: these accounts then carry none.
+
 `www.cic-ere.fr` has the same login (`/fr/identification/authentification.html`, the same
-`bloc_ident` form, the same logout class), but as of December 2026 its saver's space is still
-under the old prefix: `/epargne-salariale/fr/epargnants/mon-epargne/situation-financiere-detaillee/`
-and `/epargne-salariale/fr/epargnants/tableau-de-bord/`, read with the same parsers. The new
-prefix there answers with the dashboard, which has no plan table. A live login and read of one
-plan confirmed this; whether its dashboard title carries the employer was not checked, and the
-plans are imported without one if it does not.
+`bloc_ident` form, the same logout class), but as of December 2026 its saver's space is still the
+former one, so the connector asks for its situation page and its dashboard there directly, and
+reads them with the same parsers. The new prefix there answers with the dashboard, which has no
+plan table. A live login and read of one plan confirmed this; whether its dashboard title carries
+the employer was not checked, and the plans are imported without one if it does not.
 
 ## How it works
 
@@ -211,7 +215,7 @@ nor a code keeps its label slug as ticker and can still be asked.
 
 ### Frontend
 
-`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form with a site select (Crédit
+`CmesPanel` is a `SidecarSessionPanel` with `appPush`: login form with a site choice (Crédit
 Mutuel by default, or CIC; brand names and hosts, not translated), then either a waiting state
 while the saver confirms on the phone or a field for the SMS code, depending on `mfaType`. Tab `cmes` on `/sync`.
 With `otpRetryable`, a wrong SMS code keeps the attempt and the panel stays on the code form.

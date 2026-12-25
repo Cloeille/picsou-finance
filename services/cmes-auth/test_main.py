@@ -69,6 +69,7 @@ class FakeSite:
         self.situation = SITUATION_PAGE
         self.dashboard = DASHBOARD_PAGE
         self.expire_before_savings = False
+        self.legacy_space = False
 
     def redirect(self, location: str, *cookies: str) -> httpx.Response:
         headers = [("location", location)] + [("set-cookie", cookie) for cookie in cookies]
@@ -124,28 +125,37 @@ class FakeSite:
             return self.redirect(HOME_PATH, "IdSes=live; Path=/")
         if not logged:
             return self.redirect(main.LOGIN_PATH)
+        if self.legacy_space and path.startswith(self.saver_space):
+            return self.redirect(main.LEGACY_DASHBOARD_PATH)
+        if self.legacy_space and path == main.LEGACY_DASHBOARD_PATH:
+            return httpx.Response(200, text='<a class="ei_tpl_ident_logout">Déconnexion</a>')
+        space, situation_path, form_action = self.saver_space, self.situation_path, self.situation_path
+        if self.legacy_space:
+            # A relative action only reaches the fund when resolved against the page served.
+            space, situation_path, form_action = main.LEGACY_SAVER_SPACE, main.LEGACY_SITUATION_PATH, "index.html"
         if path == HOME_PATH:
             return self.redirect(self.dashboard_path)
         if path == self.dashboard_path:
             if isinstance(self.dashboard, int):
                 return httpx.Response(self.dashboard, text="")
             return httpx.Response(200, text=self.dashboard)
-        if path == self.situation_path and request.method == "GET":
-            # The fixtures carry the Crédit Mutuel saver space in their links and form actions.
-            return httpx.Response(200, text=self.situation.replace(main.SAVER_SPACE, self.saver_space))
-        if path == self.situation_path:
+        if path == situation_path and request.method == "GET":
+            # The fixtures carry the new saver space in their links and form actions.
+            page = self.situation.replace(main.SITUATION_PATH, form_action).replace(main.SAVER_SPACE, space)
+            return httpx.Response(200, text=page)
+        if path == situation_path:
             fields = parse_qs(request.content.decode(), keep_blank_values=True)
             self.fund_fields = fields
             assert fields["$CPT"] == ["opaque-page-state"], "page state must be replayed"
             index = next(
                 int(name.rsplit(":", 1)[1]) for name in fields if name.startswith("_FID_GoFundSummary")
             )
-            return self.redirect(f"{self.saver_space}/supports/synthese-du-support.html?k_fundIndex={index}")
+            return self.redirect(f"{space}/supports/synthese-du-support.html?k_fundIndex={index}")
         if path.endswith("synthese-du-support.html"):
             index = int(request.url.params["k_fundIndex"])
             if request.url.params.get("_fid") == "GoMyAsset":
-                return self.redirect(f"{self.saver_space}/supports/epargne-sur-le-support.html?k_fundIndex={index}")
-            return httpx.Response(200, text=fund_summary_page(index, code=f"16{index}"))
+                return self.redirect(f"{space}/supports/epargne-sur-le-support.html?k_fundIndex={index}")
+            return httpx.Response(200, text=fund_summary_page(index, code=f"16{index}").replace(main.SAVER_SPACE, space))
         if path.endswith("epargne-sur-le-support.html"):
             if self.expire_before_savings:
                 return self.redirect(main.LOGIN_PATH)
@@ -367,6 +377,18 @@ class FlowTest(SiteTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self.site.fund_fields["_FID_GoFundSummary_selectedFundIndex:1"], ["Voir le support"])
 
+    def test_a_saver_still_on_the_legacy_space_gets_the_plans(self):
+        session = self.confirm()
+        self.site.legacy_space = True
+
+        response = self.client.post("/positions", json={"sessionState": session}, headers=HEADERS)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        [plan] = response.json()
+        self.assertEqual(len(plan["positions"]), 2)
+        self.assertEqual(plan["externalId"], main.plan_external_id(plan["name"]))
+        self.assertIsNone(plan["employer"])
+
     def test_a_session_that_ends_before_the_savings_tab_reads_as_session_expired(self):
         session = self.confirm()
         self.site.expire_before_savings = True
@@ -508,10 +530,9 @@ class FlowTest(SiteTestCase):
         self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_DATA"}))
 
 
-
 class CicSiteTest(SiteTestCase):
-    """CIC Épargne Salariale: the same flows on www.cic-ere.fr, whose saver's space is still under
-    the paths www.creditmutuel-ere.fr left in November 2026."""
+    """CIC Épargne Salariale: the same flows on www.cic-ere.fr, whose savers are still in
+    the former saver space."""
 
     CIC_HOST = "www.cic-ere.fr"
     CREDIT_MUTUEL_HOST = "www.creditmutuel-ere.fr"
@@ -519,9 +540,9 @@ class CicSiteTest(SiteTestCase):
     def setUp(self):
         super().setUp()
         self.site = FakeSite(
-            saver_space=main.CIC_SAVER_SPACE,
-            situation_path=main.CIC_SITUATION_PATH,
-            dashboard_path=main.CIC_DASHBOARD_PATH,
+            saver_space=main.LEGACY_SAVER_SPACE,
+            situation_path=main.LEGACY_SITUATION_PATH,
+            dashboard_path=main.LEGACY_DASHBOARD_PATH,
         )
 
     def cic_login(self) -> str:
@@ -546,7 +567,7 @@ class CicSiteTest(SiteTestCase):
         self.assertEqual(plan["employer"], "ACME INDUSTRIES")
         self.assertEqual(len(plan["positions"]), 2)
         self.assertEqual(self.site.hosts, {self.CIC_HOST})
-        self.assertIn(("GET", main.CIC_SITUATION_PATH), self.site.requests)
+        self.assertIn(("GET", main.LEGACY_SITUATION_PATH), self.site.requests)
         self.assertNotIn(("GET", main.SITUATION_PATH), self.site.requests)
 
     def test_a_body_without_bank_still_goes_to_credit_mutuel(self):

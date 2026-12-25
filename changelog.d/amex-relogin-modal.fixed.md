@@ -1,1 +1,0 @@
-- **American Express reconnects by itself behind a "Continue" window (#1485).** When the site opens such a window over its login form, the automatic reconnection closes it before it types.

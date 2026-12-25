@@ -435,14 +435,14 @@ export const revolutApi = {
   getSessionStatus: () =>
     api.get<RevolutSessionStatus>('/revolut/status').then(r => r.data),
 
-  startSync: (body: { phoneNumber?: string; passcode?: string }) =>
-    api.post<SyncProgress>('/revolut/sync', body).then(r => r.data),
+  startSync: () =>
+    api.post<SyncProgress>('/revolut/sync').then(r => r.data),
 
   getSyncProgress: () =>
     api.get<SyncProgress>('/revolut/sync/progress').then(r => r.data),
 
-  confirmSync: (selectedExternalIds: string[], remember: boolean, voluntary: boolean) =>
-    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, remember, voluntary }).then(r => r.data),
+  confirmSync: (selectedExternalIds: string[], voluntary: boolean) =>
+    api.post<void>('/revolut/sync/confirm', { selectedExternalIds, voluntary }).then(r => r.data),
 
   clearSession: () =>
     api.delete('/revolut/session'),

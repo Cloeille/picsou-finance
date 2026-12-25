@@ -7,7 +7,7 @@
   "readmeHeader": ".design-sync/conventions.md",
   "srcDir": "src/components",
   "tsconfig": "tsconfig.app.json",
-  "cssEntry": "dist/assets/index-BLENs71N.css",
+  "cssEntry": "dist/assets/initial-XXOrZOVZ.css",
   "extraFonts": [
     "node_modules/@fontsource-variable/hubot-sans/index.css",
     "node_modules/@fontsource-variable/libre-franklin/index.css"

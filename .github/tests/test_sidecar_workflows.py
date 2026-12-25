@@ -1,5 +1,6 @@
 """Regression checks for published sidecar and image-test workflow coverage."""
 
+import ast
 from collections import Counter
 from functools import cache
 import json
@@ -17,6 +18,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKER_WORKFLOW = ROOT / ".github/workflows/docker.yml"
+NIGHTLY_WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 CODEQL_WORKFLOW = ROOT / ".github/workflows/codeql.yml"
 APP_DOCKERFILE = ROOT / "docker/Dockerfile"
@@ -434,6 +436,23 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"useradd -r -u 999 -g revoauth .*revoauth")
         self.assertRegex(dockerfile, r"(?m)^USER revoauth$")
 
+    def test_every_sidecar_is_probed_on_the_port_it_listens_on(self):
+        # The health check of the shared base probes 8001 unless the image sets SIDECAR_PORT.
+        dockerfiles = sorted(ROOT.glob("services/*-auth/Dockerfile"))
+        self.assertGreater(len(dockerfiles), 10)
+        for path in dockerfiles:
+            with self.subTest(sidecar=path.parent.name):
+                # One instruction per line, comments out. An ARG does not exist at run time: only ENV counts.
+                text = re.sub(r"(?m)^\s*#.*\n", "", path.read_text(encoding="utf-8")).replace("\\\n", " ")
+                env = " ".join(re.findall(r"(?m)^ENV\s(.*)", text))
+                command = " ".join(re.findall(r"(?m)^(?:CMD|ENTRYPOINT)\s(.*)", text))
+                probed = (re.findall(r'\bSIDECAR_PORT[= ]"?(\d+)', env) or ["8001"])[-1]
+                listened = re.findall(r'--port(?:=|\s+|",\s*")(\d+)', command)
+                if not listened and "/entrypoint.sh" in command:
+                    # It starts uvicorn on SIDECAR_PORT, 8001 by default, as the health check does.
+                    listened = [probed]
+                self.assertEqual(listened, [probed])
+
     def test_camoufox_sidecars_also_run_on_a_native_arm64_runner(self):
         # A native runner proves the image contains an ARM Firefox binary; QEMU can
         # build the manifest but cannot provide this runtime guarantee.
@@ -463,6 +482,27 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                     self.assertIn("python /opt/sidecar-base/smoke_camoufox.py", commands)
                     self.assertIn("-m unittest discover -v", commands)
         self.assertNotIn("smoke_camoufox.py", _sidecar_steps("tr-auth"))
+
+    def test_every_camoufox_launch_imitates_linux(self):
+        # The base image has the Linux fonts only: a browser that says it runs macOS or Windows would
+        # announce fonts a page cannot find. Tracked files only, so a virtualenv is never read.
+        entry_points = {"AsyncCamoufox", "Camoufox", "AsyncNewBrowser", "NewBrowser", "launch_options", "launch_server"}
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "services/*.py"], cwd=ROOT, capture_output=True, text=True, check=True)
+        launches = {}
+        for name in tracked.stdout.splitlines():
+            if Path(name).name.startswith("test"):
+                continue
+            for node in ast.walk(ast.parse((ROOT / name).read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in entry_points:
+                    system = next((ast.unparse(k.value) for k in node.keywords if k.arg == "os"), None)
+                    launches[f"{name}:{node.lineno}"] = system
+                elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "camoufox":
+                    # Under another name, a launch would escape the check above.
+                    self.assertEqual([a.name for a in node.names if a.asname and a.name in entry_points], [], name)
+
+        self.assertGreaterEqual(len(launches), 4)
+        self.assertEqual({where: system for where, system in launches.items() if system != "'linux'"}, {})
 
     def test_every_shared_base_test_module_runs_in_the_camoufox_base(self):
         # The camoufox target inherits the python one: discovery there runs the
@@ -600,7 +640,11 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             with self.subTest(step=step["id"]):
                 tag_lines = step["with"]["tags"].splitlines()
                 self.assertEqual(step["with"]["flavor"], "latest=false")
-                self.assertIn(f"type=raw,value=latest,enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                # Two names of one channel, on the same condition: they can never point at two releases.
+                for channel in ("latest", "stable"):
+                    self.assertIn(f"type=raw,value={channel},enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                # Only nightly.yml moves `nightly`: a push to main names its images by commit.
+                self.assertNotIn("nightly", step["with"]["tags"])
                 self.assertIn(
                     f"type=semver,pattern={{{{major}}}}.{{{{minor}}}},enable=${{{{ {outputs}.latest-minor == 'true' }}}}",
                     tag_lines,
@@ -846,6 +890,96 @@ def _gate(needs):
     )
 
 
+class NightlyChannelTest(unittest.TestCase):
+    """`nightly` moves by hand onto the images of a green run of main, all of them or none."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def run_publish(self, missing=""):
+        """Runs the publishing step with a fake registry; returns the result and the docker calls."""
+        step = _load(NIGHTLY_WORKFLOW)["jobs"]["publish"]["steps"][-1]
+        with tempfile.TemporaryDirectory() as directory:
+            log, summary = Path(directory) / "log", Path(directory) / "summary"
+            log.touch()
+            docker, gh = Path(directory) / "docker", Path(directory) / "gh"
+            docker.write_text(
+                f'#!/bin/sh\necho "$*" >> "{log}"\n'
+                f'case "$*" in *"inspect {missing or "none"}:"*) exit 1;; esac\n', encoding="utf-8")
+            gh.write_text("#!/bin/sh\necho 1.2.3\n", encoding="utf-8")
+            for stub in (docker, gh):
+                stub.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]], cwd=ROOT,
+                env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}", "SHA": self.SHA,
+                     "REGISTRY": "ghcr.io", "GITHUB_REPOSITORY": "Owner/Repo",
+                     "GITHUB_SERVER_URL": "https://github.com", "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True, text=True)
+            return result, log.read_text(encoding="utf-8").splitlines()
+
+    def test_every_published_image_moves_to_the_same_commit(self):
+        result, calls = self.run_publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        published = {f"ghcr.io/{entry['image'].lower()}"
+                     for entry in json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "Owner/Repo"}))}
+        published |= {f"ghcr.io/owner/repo/sidecar-{base}" for base in ("python", "chromium", "camoufox")}
+        moved = [call for call in calls if " create " in call]
+        self.assertEqual(sorted(moved), sorted(
+            f"buildx imagetools create --tag {image}:nightly {image}:sha-0123456" for image in published))
+
+    def test_a_missing_image_leaves_the_previous_nightly_whole(self):
+        # The last image of the list, so every other one was already seen.
+        result, calls = self.run_publish(missing="ghcr.io/owner/repo/sidecar-python")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(calls)
+        self.assertEqual([call for call in calls if " create " in call], [])
+
+    def test_the_desktop_app_is_built_from_the_commit_of_the_images(self):
+        workflow = _load(NIGHTLY_WORKFLOW)["jobs"]
+        desktop, publish = workflow["desktop"], workflow["publish"]
+        self.assertEqual(desktop["needs"], "publish")
+        self.assertEqual(desktop["uses"], "./.github/workflows/desktop-release.yml")
+        self.assertEqual(desktop["with"], {
+            "tag": "nightly",
+            "ref": "${{ needs.publish.outputs.sha }}",
+            "version": "${{ needs.publish.outputs.version }}",
+        })
+        self.assertEqual(publish["outputs"], {
+            "sha": "${{ steps.commit.outputs.sha }}", "version": "${{ steps.version.outputs.version }}"})
+        called = _load(ROOT / desktop["uses"])
+        call = called.get("on", called.get(True))["workflow_call"]
+        self.assertEqual(set(call["inputs"]), set(desktop["with"]))
+        self.assertEqual(set(call["secrets"]), set(desktop["secrets"]))
+        # The version is named before an image moves: a failure there leaves the previous nightly whole.
+        names = [step.get("id") or step.get("name") for step in publish["steps"]]
+        self.assertLess(names.index("version"), names.index("Point nightly at that commit"))
+
+    def test_only_a_green_run_of_main_can_become_nightly(self):
+        workflow = _load(NIGHTLY_WORKFLOW)
+        # No input: an older commit may not know a migration that a nightly install already applied.
+        self.assertEqual(workflow.get("on", workflow.get(True)), {"workflow_dispatch": None})
+        job = workflow["jobs"]["publish"]
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        steps = {step.get("id"): step for step in job["steps"]}
+        find = steps["commit"]["run"]
+        self.assertIn("workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1", find)
+        checkout = next(step for step in job["steps"] if "checkout" in step.get("uses", ""))
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.commit.outputs.sha }}")
+        with tempfile.TemporaryDirectory() as directory:
+            gh, output = Path(directory) / "gh", Path(directory) / "output"
+            for answer, expected in ((self.SHA, 0), ("", 1)):
+                gh.write_text(f"#!/bin/sh\necho '{answer}'\n", encoding="utf-8")
+                gh.chmod(0o755)
+                output.write_text("", encoding="utf-8")
+                with self.subTest(answer=answer):
+                    result = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", find],
+                        env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                             "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output)},
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected)
+                    self.assertEqual(output.read_text(encoding="utf-8"), f"sha={self.SHA}\n" if answer else "")
+
+
 class CiJobSelectionTest(unittest.TestCase):
     def test_only_a_pull_requests_stale_run_is_cancelled_and_main_pushes_wait_in_line(self):
         def group(expression, event, ref, run, number=""):
@@ -1048,7 +1182,7 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/Dockerfile": sidecars
-            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | {"docker-compose", "sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/picsou_sidecar/app.py": sidecars
             | {"sidecar-base", "desktop-windows", "desktop-macos"}
@@ -1454,7 +1588,8 @@ class JobTimeoutTest(unittest.TestCase):
     # Minutes a job may be given: about twice its slowest observed run. Per job overrides the file's cap.
     FILE_CAP = {"ci.yml": 20, "codeql.yml": 60, "docker.yml": 30, "desktop-release.yml": 40, "stale.yml": 10,
                 "pr-rules.yml": 5, "issue-labels.yml": 5,
-                "pr-triage.yml": 5, "dependabot-merge.yml": 5}
+                 "pr-triage.yml": 5, "prepare-release.yml": 5, "dependabot-merge.yml": 5,
+                 "nightly.yml": 10}
     JOB_CAP = {
         ("ci.yml", "e2e"): 30,  # bimodal: most runs take 2 min, the slow tail 9-15 min
         # The Rust jobs with no dependency cache; a backend-rs leg then takes 10 min, under the file's cap.
@@ -1634,7 +1769,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
                         {compose[s]["profiles"][0] for s in users} | {"all-connectors"},
                     )
                     self.assertEqual(base["scale"], 0)
-                    self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:latest")
+                    self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:${{PICSOU_TAG:-latest}}")
             for service in _shared_base_services():
                 target = _sidecar_base(service)
                 with self.subTest(compose_file=path.relative_to(ROOT), service=service):

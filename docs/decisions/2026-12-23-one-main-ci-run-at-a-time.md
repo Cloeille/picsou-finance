@@ -56,11 +56,12 @@ Tags, `release/**` branches and the nightly run keep a group each: no newer run 
 - A macOS break is seen the next morning instead of after the merge. GitHub emails a failed
   scheduled run to the last person who changed its `cron` line. The release workflow still builds
   and signs the macOS app itself.
-- Re-running an old `main` run by hand can still publish its older `nightly` images.
+- Re-running an old `main` run by hand can still publish its older `nightly` images. (No longer:
+  `nightly` [moves by hand](./2026-12-23-stable-and-nightly-channels.md) since the same day.)
 
 ## Consequences
 
-- `nightly` follows the order of the commits on `main`.
+- The images of `main` are published in the order of its commits.
 - `ci-ok` and image publishing do not change: they never depended on `desktop-macos`.
 - This replaces, for macOS only, the rule of
   [2026-11-06](./2026-11-06-parallel-ci-legs.md) that desktop jobs run on every push to `main`.

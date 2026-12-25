@@ -1,1 +1,0 @@
-- **A refused CIC, Crédit Mutuel or CMES password is no longer replayed (#1378).** When the bank refuses the stored password for a reason Picsou does not recognise, scheduled syncs stop and Picsou asks you to reconnect, instead of trying it again several times a day and risking a locked access. The password is kept.

@@ -1,1 +1,0 @@
-- **Removing a bank connection during a login (#1350).** A bank connection you disconnect, or remove with its last account, no longer comes back when the login you had started ends. Connections made with a token (Wise, SimpleFIN, crypto exchanges) are not covered. Deleting the last account during a sync no longer fails from time to time.

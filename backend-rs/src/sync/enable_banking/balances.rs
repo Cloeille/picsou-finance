@@ -15,6 +15,18 @@ use crate::ledger::model::{AccountType, CardNature};
 use crate::ledger::sync_values::java_trim;
 
 const BALANCE_TYPE_PRIORITY: [&str; 5] = ["CLBD", "XPCD", "ITBD", "ITAV", "CLAV"];
+/// ISO 20022 balance types that count booked operations only. An available/expected balance
+/// (XPCD, ITAV, CLAV, ...) also counts pending operations, so it must never anchor the history
+/// reconstruction: every day walked back from it would be off by what was pending then (#1447).
+pub const BOOKED_BALANCE_TYPES: [&str; 2] = ["CLBD", "ITBD"];
+
+/// Whether a selected balance type is booked-only (CLBD/ITBD), the only kind safe to anchor on.
+pub fn is_booked_balance_type(balance_type: Option<&str>) -> bool {
+    balance_type
+        .map(java_trim)
+        .map(|t| t.to_uppercase())
+        .is_some_and(|t| BOOKED_BALANCE_TYPES.contains(&t.as_str()))
+}
 /// account.name is VARCHAR(100).
 const MAX_ACCOUNT_NAME_LENGTH: usize = 100;
 /// ISO 20022 cash account type of a card account, as Enable Banking relays it.
@@ -74,6 +86,9 @@ pub struct AccountData {
     /// None when the provider sent no balance that can be trusted: the stored one is then left as
     /// is (a new account starts at zero).
     pub balance: Option<Decimal>,
+    /// The ISO 20022 type of the selected balance (CLBD, XPCD, ...): only a booked type
+    /// (CLBD/ITBD) may anchor the history reconstruction (#1447).
+    pub balance_type: Option<String>,
     /// What the provider says the account is; Checking when it says nothing more precise.
     pub account_type: AccountType,
     /// How a card is debited, when the provider says so; None for any other account.
@@ -328,6 +343,7 @@ fn account_data(
         iban: iban_of(details),
         currency,
         balance: Some(balance),
+        balance_type: selected.balance_type.clone(),
         account_type: details.map_or(AccountType::Checking, account_type_of),
         card_nature: None,
         legacy_name: None,
@@ -402,6 +418,7 @@ fn card_data(
         iban: iban_of(Some(details)),
         currency: Some(currency),
         balance,
+        balance_type: selected.and_then(|item| item.balance_type.clone()),
         account_type: AccountType::CreditCard,
         card_nature: nature,
         statement,
@@ -508,8 +525,16 @@ fn iban_of(details: Option<&AccountDetails>) -> Option<String> {
 }
 
 /// ISO 4217 `XXX` means "no currency" (Boursorama sends it on cards): treat it as absent.
-fn real_currency(currency: Option<&str>) -> Option<String> {
+pub(super) fn real_currency(currency: Option<&str>) -> Option<String> {
     first_non_blank(&[currency]).filter(|value| !eq_ignore_case(NO_CURRENCY, value))
+}
+
+/// Whether two stored currencies may be one: an account kept with `XXX` can be in any.
+pub(super) fn may_share_currency(a: &str, b: &str) -> bool {
+    match (real_currency(Some(a)), real_currency(Some(b))) {
+        (Some(a), Some(b)) => eq_ignore_case(&a, &b),
+        _ => true,
+    }
 }
 
 /// Only the exact tokens seen on an ASPSP are mapped; a token we don't know leaves the nature
@@ -745,6 +770,54 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(amounts(&result), [("a".into(), "2.00".into())]);
+    }
+
+    #[test]
+    fn only_booked_balance_types_anchor_the_reconstruction() {
+        assert!(is_booked_balance_type(Some("CLBD")));
+        assert!(is_booked_balance_type(Some(" clbd ")));
+        assert!(is_booked_balance_type(Some("ITBD")));
+        // Available/expected balances count pending operations and must never anchor (#1447).
+        for not_booked in ["XPCD", "ITAV", "CLAV", "OPAV", "FWAV", "OTHR", ""] {
+            assert!(
+                !is_booked_balance_type(Some(not_booked)),
+                "{not_booked} must not be a booked anchor"
+            );
+        }
+        assert!(!is_booked_balance_type(None));
+    }
+
+    #[tokio::test]
+    async fn the_selected_balance_type_is_kept_on_the_account_data() {
+        // CLBD wins the priority ranking and its type travels with the balance.
+        let booked = run(
+            vec![("a", json!({"details": "Compte"}))],
+            vec![(
+                "a",
+                json!([
+                    balance(Some("x"), "1.00", "ITAV"),
+                    balance(Some("x"), "2.00", "CLBD")
+                ]),
+            )],
+            Scope::AccountScoped,
+        )
+        .await
+        .unwrap();
+        assert_eq!(booked[0].balance_type.as_deref(), Some("CLBD"));
+
+        // Without a booked balance the selected (available) type is still reported, so the
+        // caller can refuse to anchor on it.
+        let available = run(
+            vec![("a", json!({"details": "Compte"}))],
+            vec![("a", json!([balance(Some("x"), "1.00", "XPCD")]))],
+            Scope::AccountScoped,
+        )
+        .await
+        .unwrap();
+        assert_eq!(available[0].balance_type.as_deref(), Some("XPCD"));
+        assert!(!is_booked_balance_type(
+            available[0].balance_type.as_deref()
+        ));
     }
 
     #[tokio::test]
@@ -1105,6 +1178,7 @@ mod tests {
                     iban: None,
                     currency: Some("EUR".into()),
                     balance: Some("-581.81".parse().unwrap()),
+                    balance_type: Some("XPCD".into()),
                     account_type: AccountType::CreditCard,
                     card_nature: nature,
                     legacy_name: legacy.map(Into::into),

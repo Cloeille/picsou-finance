@@ -1,1 +1,0 @@
-- **The log names why Finary refuses a sign-in (#899).** When Finary turns down the password, the two-factor code or another step, the log gives its error code instead of only "HTTP 403".

@@ -1,6 +1,6 @@
 //! Native Rust port of `services/cmes-auth/` (Crédit Mutuel Épargne Salariale), which also
 //! serves CIC Épargne Salariale: `www.cic-ere.fr` is the same platform on another host, with its
-//! own accounts, still under the saver-space paths `www.creditmutuel-ere.fr` left in November 2026.
+//! own accounts, whose pages are still in the former saver space (`LEGACY_SAVER_SPACE`).
 //!
 //! Endpoints:
 //! - `GET /health` -> `{"status": "ok"}`
@@ -40,11 +40,14 @@ pub const SAVER_SPACE: &str = "/fr/epargnants/espace-client/epargne-salariale";
 pub const SITUATION_PATH: &str = "/fr/epargnants/espace-client/epargne-salariale/mon-epargne/situation-financiere-detaillee/index.html";
 pub const DASHBOARD_PATH: &str =
     "/fr/epargnants/espace-client/epargne-salariale/tableau-de-bord/index.html";
-/// CIC Épargne Salariale's saver space, where `www.creditmutuel-ere.fr` had it before November 2026.
-pub const CIC_SAVER_SPACE: &str = "/epargne-salariale/fr/epargnants";
-pub const CIC_SITUATION_PATH: &str =
+/// The saver space `www.creditmutuel-ere.fr` moved away from in November 2026. CIC Épargne
+/// Salariale's is still there, and so are some Crédit Mutuel savers': the site answers their
+/// `SITUATION_PATH` with a redirect to this space's dashboard, which lists no plan.
+pub const LEGACY_SAVER_SPACE: &str = "/epargne-salariale/fr/epargnants";
+pub const LEGACY_SITUATION_PATH: &str =
     "/epargne-salariale/fr/epargnants/mon-epargne/situation-financiere-detaillee/index.html";
-pub const CIC_DASHBOARD_PATH: &str = "/epargne-salariale/fr/epargnants/tableau-de-bord/index.html";
+pub const LEGACY_DASHBOARD_PATH: &str =
+    "/epargne-salariale/fr/epargnants/tableau-de-bord/index.html";
 pub const MY_SAVINGS_PATH_MARKER: &str = "epargne-sur-le-support";
 
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
@@ -96,8 +99,8 @@ const CREDIT_MUTUEL_PAGES: SaverPages = SaverPages {
     dashboard: DASHBOARD_PATH,
 };
 const CIC_PAGES: SaverPages = SaverPages {
-    situation: CIC_SITUATION_PATH,
-    dashboard: CIC_DASHBOARD_PATH,
+    situation: LEGACY_SITUATION_PATH,
+    dashboard: LEGACY_DASHBOARD_PATH,
 };
 
 /// One site: its client, which holds its pending second factors, and its saver pages.
@@ -164,10 +167,19 @@ impl SaverSite {
     async fn fetch_situation(
         &self,
         client: &reqwest::Client,
-    ) -> Result<String, NativeSidecarError> {
-        self.euro
-            .fetch_page(client, self.pages.situation, "Situation")
-            .await
+    ) -> Result<HttpPage, NativeSidecarError> {
+        let page = self
+            .euro
+            .fetch_http_page(client, self.pages.situation, "Situation")
+            .await?;
+        let path = page.url.path();
+        if path.starts_with(LEGACY_SAVER_SPACE) && path != LEGACY_SITUATION_PATH {
+            return self
+                .euro
+                .fetch_http_page(client, LEGACY_SITUATION_PATH, "Situation")
+                .await;
+        }
+        Ok(page)
     }
 
     fn require_session(&self, page: HttpPage) -> Result<HttpPage, NativeSidecarError> {
@@ -190,7 +202,7 @@ impl SaverSite {
         fund: &SituationFund,
     ) -> Result<PositionPayload, NativeSidecarError> {
         let page = self.fetch_situation(client).await?;
-        let Some(form) = find_form_by_button(&page, &fund.button) else {
+        let Some(form) = find_form_by_button(&page.text, &fund.button) else {
             return Err(
                 UpstreamError::new(FORMAT_CHANGED, "No form holds the fund button")
                     .into_sidecar_error(),
@@ -200,21 +212,14 @@ impl SaverSite {
         if let Some(btn_val) = form.buttons.get(&fund.button) {
             fields.insert(fund.button.clone(), btn_val.clone());
         }
-        let situation_url = self
-            .euro
-            .base_url()
-            .join(self.pages.situation)
-            .map_err(|_| {
-                NativeSidecarError::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
-            })?;
         let action = if form.action.is_empty() {
-            self.pages.situation
+            page.url.path()
         } else {
             &form.action
         };
         let target = self
             .euro
-            .same_origin(&situation_url, action)
+            .same_origin(&page.url, action)
             .map_err(UpstreamError::into_sidecar_error)?;
         let resp = self.euro.post_form(client, target, &fields, None).await?;
         let summary = self.require_session(self.euro.follow(client, resp).await?)?;
@@ -277,7 +282,7 @@ impl SaverSite {
             Err(e) => return Err(e),
         };
         let page = self.fetch_situation(client).await?;
-        let plans = parse_situation(&page).map_err(|e| e.into_sidecar_error())?;
+        let plans = parse_situation(&page.text).map_err(|e| e.into_sidecar_error())?;
 
         let external_ids: Vec<String> = plans.iter().map(|p| plan_external_id(&p.name)).collect();
         let unique: HashSet<&str> = external_ids.iter().map(String::as_str).collect();

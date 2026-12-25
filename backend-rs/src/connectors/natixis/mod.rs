@@ -719,7 +719,7 @@ async fn reconcile_operations(
                     row.amount = operation.amount;
                     row.native_currency = "EUR".to_owned();
                     row.budget_neutral = true;
-                    transactions::update(&mut *conn, &row).await?;
+                    transactions::update_synced(&mut *conn, &row, row.category_id).await?;
                 }
                 None => {
                     let mut row = NewTransaction::new(

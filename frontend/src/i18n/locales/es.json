@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Introduce uno de los códigos de recuperación que guardaste al activar la verificación en dos pasos.",
     "mfaBackToLogin": "Volver al inicio de sesión"
   },
+  "christmas": {
+    "snowfall": "Nieve",
+    "stopSnow": "Detener la nieve",
+    "startSnow": "Hacer que nieve",
+    "mode": "Modo Navidad",
+    "modeHint": "Nieve y regalos en la página de inicio y un árbol en el menú.",
+    "bigGift": "Regalo grande",
+    "smallGift": "Regalo pequeño"
+  },
   "dashboard": {
     "title": "Inicio",
     "netWorth": "Patrimonio neto",
@@ -435,6 +444,13 @@
       "amountInvalid": "Introduce un importe igual o mayor que cero.",
       "rateInvalid": "Introduce un tipo entre 0 y 100.",
       "scpiInEuros": "Una SCPI se sigue en euros."
+    },
+    "historyGaps": {
+      "title": "Curva incompleta: líneas sin cotización",
+      "description": "Un día en el que una línea en cartera no tiene cotización no se dibuja, para no mostrar nunca un total erróneo: la curva solo empieza, o se reanuda, después. No se estima ningún importe.",
+      "line": "{{name}}: sin cotización del {{from}} al {{to}}",
+      "help": "Si un valor cotizado tiene la misma cotización (otra línea de la misma acción), indíquelo: el historial se recalcula al instante.",
+      "settled": "Ya no queda ningún periodo largo sin cotización que señalar. Un día en el que una línea en cartera no tiene cotización queda vacío. Aún puede cambiar o quitar la cotización seguida abajo."
     }
   },
   "analysis": {
@@ -4841,7 +4857,10 @@
       "install": "Instalar",
       "installing": "Instalando…",
       "checking": "Comprobando…",
-      "checkFailed": "No se pudieron buscar actualizaciones."
+      "checkFailed": "No se pudieron buscar actualizaciones.",
+      "nightly": "Versiones nightly",
+      "nightlyHint": "Recibe las novedades antes que la versión estable, con más riesgo de errores. Si lo desactivas, Picsou conserva su versión actual hasta la próxima versión estable.",
+      "nightlyNotSaved": "No se pudo guardar tu elección."
     }
   }
 }

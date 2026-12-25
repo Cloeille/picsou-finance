@@ -1,1 +1,0 @@
-- **Transaction edits** refresh the merchant name and logo in the list, including when you correct an accent after a CSV import.

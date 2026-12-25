@@ -328,8 +328,7 @@ async fn upsert_jar(
         today,
         now,
     };
-    valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, jar.total_worth, today)
-        .await?;
+    valuation::upsert_synced_snapshot(&mut *conn, &ctx, &account, jar.total_worth, today).await?;
     let response = state
         .sync
         .wise

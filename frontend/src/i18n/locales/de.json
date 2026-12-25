@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Gib einen der Wiederherstellungscodes ein, die du beim Aktivieren der Zwei-Faktor-Authentifizierung gespeichert hast.",
     "mfaBackToLogin": "Zurück zur Anmeldung"
   },
+  "christmas": {
+    "snowfall": "Schnee",
+    "stopSnow": "Schnee anhalten",
+    "startSnow": "Schneien lassen",
+    "mode": "Weihnachtsmodus",
+    "modeHint": "Schnee und Geschenke auf der Startseite und ein Tannenbaum im Menü.",
+    "bigGift": "Großes Geschenk",
+    "smallGift": "Kleines Geschenk"
+  },
   "dashboard": {
     "title": "Start",
     "netWorth": "Nettovermögen",
@@ -435,6 +444,13 @@
       "amountInvalid": "Geben Sie einen Betrag von null oder mehr ein.",
       "rateInvalid": "Geben Sie einen Satz zwischen 0 und 100 ein.",
       "scpiInEuros": "Eine SCPI wird in Euro geführt."
+    },
+    "historyGaps": {
+      "title": "Unvollständige Kurve: Positionen ohne Kurs",
+      "description": "Ein Tag, an dem eine gehaltene Position keinen Kurs hat, wird nicht gezeichnet, damit nie eine falsche Summe erscheint: Die Kurve beginnt oder setzt erst danach wieder ein. Kein Betrag wird geschätzt.",
+      "line": "{{name}}: kein Kurs vom {{from}} bis {{to}}",
+      "help": "Wenn ein börsennotiertes Wertpapier denselben Kurs hat (eine andere Notierung derselben Aktie), geben Sie es an: Der Verlauf wird sofort neu berechnet.",
+      "settled": "Es gibt keinen längeren Zeitraum ohne Kurs mehr zu melden. Ein Tag, an dem eine gehaltene Position keinen Kurs hat, bleibt leer. Den gefolgten Kurs können Sie unten noch ändern oder entfernen."
     }
   },
   "analysis": {
@@ -4841,7 +4857,10 @@
       "install": "Installieren",
       "installing": "Wird installiert…",
       "checking": "Suche läuft…",
-      "checkFailed": "Updates konnten nicht geprüft werden."
+      "checkFailed": "Updates konnten nicht geprüft werden.",
+      "nightly": "Nightly-Versionen",
+      "nightlyHint": "Erhalte Neuerungen vor der stabilen Version, mit höherem Fehlerrisiko. Wenn du das ausschaltest, behält Picsou seine aktuelle Version bis zur nächsten stabilen Version.",
+      "nightlyNotSaved": "Deine Auswahl konnte nicht gespeichert werden."
     }
   }
 }

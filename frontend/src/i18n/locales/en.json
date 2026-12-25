@@ -111,6 +111,15 @@
     "mfaRecoveryDesc": "Enter one of the recovery codes you saved when you turned on two-step verification.",
     "mfaBackToLogin": "Back to sign-in"
   },
+  "christmas": {
+    "snowfall": "Snow",
+    "stopSnow": "Stop the snow",
+    "startSnow": "Let it snow",
+    "mode": "Christmas mode",
+    "modeHint": "Snow and presents on the home page and a tree in the menu.",
+    "bigGift": "Large present",
+    "smallGift": "Small present"
+  },
   "dashboard": {
     "title": "Home",
     "netWorth": "Net worth",
@@ -445,6 +454,13 @@
       "amountInvalid": "Enter an amount of zero or more.",
       "rateInvalid": "Enter a rate between 0 and 100.",
       "scpiInEuros": "An SCPI is tracked in euros."
+    },
+    "historyGaps": {
+      "title": "Incomplete curve: lines without a price",
+      "description": "A day on which a held line has no price is not drawn, so that no wrong total is ever shown: the curve only starts, or resumes, afterwards. No amount is estimated.",
+      "line": "{{name}}: no price from {{from}} to {{to}}",
+      "help": "If a listed instrument has the same price (another listing of the same share), enter it: the history is recalculated at once.",
+      "settled": "No long period without a price is left to report. A day on which a held line has no price stays empty. You can still change or remove the price followed below."
     }
   },
   "analysis": {
@@ -4841,7 +4857,10 @@
       "install": "Install",
       "installing": "Installing…",
       "checking": "Checking…",
-      "checkFailed": "Could not check for updates."
+      "checkFailed": "Could not check for updates.",
+      "nightly": "Nightly versions",
+      "nightlyHint": "Get new features before the stable version, with a higher risk of bugs. If you turn this off, Picsou keeps its current version until the next stable one.",
+      "nightlyNotSaved": "Your choice could not be saved."
     }
   }
 }

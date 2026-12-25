@@ -1,6 +1,6 @@
 //! HomeBankImportService: the preview built from a decoded source, then the mapped import.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
@@ -20,6 +20,7 @@ use crate::ledger::members;
 use crate::ledger::model::{
     Account, AccountType, CardNature, Category, CategoryKind, NewTransaction, RecurringCadence,
 };
+use crate::ledger::snapshots;
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::transactions;
 use crate::ledger::valuation;
@@ -1211,7 +1212,21 @@ async fn write_import(
         }
     };
 
+    let prices = &*state.ledger.prices;
     let mut with_new_rows: HashSet<i64> = HashSet::new();
+    // In id order, as each is locked.
+    let mut counted = BTreeMap::new();
+    for target in targets.values().filter(|t| t.is_manual) {
+        counted.insert(target.id, HashMap::new());
+    }
+    for (id, days) in &mut counted {
+        *days = manual_ledger::counted_days(&mut *conn, *id, state.clock.zone()).await?;
+    }
+    let stored_at = |row: &NewTransaction| {
+        let days = counted.get(&row.account_id);
+        days.and_then(|days| days.get(&row.date).copied())
+            .unwrap_or(now)
+    };
     for source in &parsed.accounts {
         if account_action(account_mappings, &source.id) == AccountAction::Skip {
             continue;
@@ -1246,7 +1261,7 @@ async fn write_import(
         row.native_currency = source.currency.clone();
         row.external_id = Some(external_id);
         row.is_manual = true;
-        transactions::insert(&mut *conn, &row, now).await?;
+        transactions::insert(&mut *conn, &row, stored_at(&row)).await?;
         with_new_rows.insert(target.id);
     }
 
@@ -1293,7 +1308,7 @@ async fn write_import(
         row.external_id = Some(external_id);
         row.native_currency = t.currency.clone();
         row.is_manual = true;
-        transactions::insert(&mut *conn, &row, now).await?;
+        transactions::insert(&mut *conn, &row, stored_at(&row)).await?;
         with_new_rows.insert(account.id);
         counts.transactions_imported += 1;
     }
@@ -1301,7 +1316,6 @@ async fn write_import(
     // ManualTransactionService.recomputeDerivedState for the cash balance: a manual target that
     // received a new row is re-anchored and its derived history rebuilt; synced targets keep
     // their provider balance.
-    let prices = &*state.ledger.prices;
     for source in &parsed.accounts {
         if account_action(account_mappings, &source.id) == AccountAction::Skip {
             continue;
@@ -1312,11 +1326,22 @@ async fn write_import(
         if !account.is_manual || !with_new_rows.contains(&account.id) {
             continue;
         }
+        // The file is complete, its own start included: it replaces the balance the account was
+        // added with, unless the member typed another since.
+        if source.states_initial_balance {
+            snapshots::forget_opening(&mut *conn, account.id, today, false).await?;
+        }
         account.current_balance =
             manual_ledger::compute_manual_ledger_balance(&mut *conn, account, prices, today)
                 .await?;
-        manual_ledger::reconstruct_snapshots_from_db(&mut *conn, account, prices, today, now)
-            .await?;
+        manual_ledger::reconstruct_snapshots_from_db(
+            &mut *conn,
+            account,
+            prices,
+            now,
+            state.clock.zone(),
+        )
+        .await?;
         accounts::update(&mut *conn, account, now).await?;
     }
     Ok(counts)

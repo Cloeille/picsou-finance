@@ -15,6 +15,34 @@ pub async fn get_or_throw<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> A
         .ok_or_else(account_not_found)
 }
 
+/// [`get_or_throw`] for a request that writes the account, its days, its debt or its property: the
+/// row stays locked until the transaction ends, and is read once the lock is held. Taken before
+/// those other rows, or two requests would wait for each other, and after the member's
+/// (`members::lock_shared`) when one of them is a new row that refers to it. Not FOR
+/// UPDATE: two requests that each inserted a row of the account hold its key share.
+pub async fn lock_or_throw<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> AppResult<Account> {
+    crate::db::query_as(&format!(
+        "{} FOR NO KEY UPDATE",
+        select("a.id = $1 AND a.member_id = $2")
+    ))
+    .bind(id)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(account_not_found)
+}
+
+/// The lock of [`lock_or_throw`] on an account already checked, with its current type and
+/// currency; None once it is gone.
+pub async fn lock<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<Option<(AccountType, String)>> {
+    crate::db::query_as(
+        "SELECT type::text AS type, currency FROM account WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
 /// ResourceNotFoundException.account: the same body whichever account was asked for.
 pub fn account_not_found() -> AppError {
     AppError::NotFound("Account not found".to_owned())
@@ -106,6 +134,22 @@ pub async fn find_by_external_id_and_member<'e>(
         .bind(member_id)
         .fetch_optional(db)
         .await
+}
+
+/// The first live account carrying any of the given external ids (a source whose stored ids
+/// gained a prefix keeps matching its legacy rows by listing both forms).
+pub async fn find_by_any_external_id_and_member<'e>(
+    db: impl DbExec<'e>,
+    external_account_ids: &[String],
+    member_id: i64,
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&select(
+        "a.external_account_id = ANY($1) AND a.member_id = $2 ORDER BY a.id",
+    ))
+    .bind(external_account_ids)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// Whether a sync must write nothing on the account it found: see [`Account::is_kept_by_hand`].
@@ -281,6 +325,22 @@ pub async fn exists_soft_deleted_by_external_id<'e>(
          AND deleted_at IS NOT NULL)",
     )
     .bind(external_account_id)
+    .bind(member_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Whether the member deleted an account carrying any of the given external ids.
+pub async fn exists_soft_deleted_by_any_external_id<'e>(
+    db: impl DbExec<'e>,
+    external_account_ids: &[String],
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE external_account_id = ANY($1) AND member_id = $2 \
+         AND deleted_at IS NOT NULL)",
+    )
+    .bind(external_account_ids)
     .bind(member_id)
     .fetch_one(db)
     .await
@@ -488,19 +548,24 @@ where
 pub async fn restore_soft_deleted_revolut_account<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    external_account_id: &str,
+    external_account_ids: &[String],
     iban: Option<&str>,
     currency: &str,
 ) -> sqlx::Result<u64> {
+    // Source identity is the revolut_ id prefix, never the user-editable provider label (#1447):
+    // a relabeled account must still restore. Accounts the member keeps by hand stay deleted.
     Ok(crate::db::query(
-        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND provider = 'Revolut' \
-         AND deleted_at IS NOT NULL AND (external_account_id = $2 OR ($3::text IS NOT NULL AND iban = $3 \
+        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND deleted_at IS NOT NULL \
+         AND (provider = 'Revolut' OR substr(external_account_id, 1, length($5)) = $5) \
+         AND NOT (is_manual AND type IN ('SCPI', 'PEER_LOAN')) \
+         AND (external_account_id = ANY($2) OR ($3::text IS NOT NULL AND iban = $3 \
          AND currency = $4))",
     )
     .bind(member_id)
-    .bind(external_account_id)
+    .bind(external_account_ids)
     .bind(iban)
     .bind(currency)
+    .bind(crate::ledger::providers::REVOLUT_ID_PREFIX)
     .execute(db)
     .await?
     .rows_affected())

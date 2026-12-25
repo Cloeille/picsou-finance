@@ -453,6 +453,32 @@ async fn rows_without_ids_replace_only_the_trailing_ninety_day_window() {
 }
 
 #[tokio::test]
+async fn a_replaced_row_keeps_its_recurring_series() {
+    let s = Synced::new().await;
+    let sync = async |id: Option<&str>| {
+        let rent = tx(id, &day(s.today(), 10), "RENT", "-700");
+        let after = s.sync(json!([checking("100", vec![rent])])).await;
+        assert_eq!(after["syncStatus"], "SUCCESS");
+    };
+    sync(None).await;
+    for sql in [
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) SELECT member_id, 'Rent', -700, 'MONTHLY' FROM account",
+        "UPDATE \"transaction\" SET recurring_series_id = (SELECT id FROM recurring_series)",
+    ] {
+        picsou::db::query(sql)
+            .execute(&s.app.state.db)
+            .await
+            .unwrap();
+    }
+    let linked = "SELECT count(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL";
+    // Replaced in the window, then replaced once more when the provider starts to send ids.
+    for id in [None, Some("op-1")] {
+        sync(id).await;
+        assert_eq!(count(&s.app, linked).await, 1, "{id:?}");
+    }
+}
+
+#[tokio::test]
 async fn identified_rows_import_the_whole_history_and_update_in_place() {
     let s = Synced::new().await;
     let today = s.today();
@@ -2061,4 +2087,131 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
     )
     .await;
     check_kept_by_hand(BANK, URL, "/api/fortuneo", &sidecar, "ft_chk-1").await;
+}
+
+/// Another bank's import ends, and pairs the transfers, while Fortuneo is being written. The
+/// transfer was paired long ago, so the pairing has nothing to change.
+#[tokio::test]
+async fn a_pairing_run_during_a_sync_does_not_deadlock_with_it() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let body = json!([
+        checking(
+            "100",
+            vec![
+                tx(Some("first"), &day(today, 1), "ACHAT", "-20"),
+                tx(Some("out"), &day(today, 3), "VIREMENT PEA", "-300"),
+            ]
+        ),
+        pea(
+            vec![],
+            "250",
+            "250",
+            vec![operation(
+                Some("in"),
+                &day(today, 2),
+                "VERSEMENT",
+                "300",
+                None
+            )]
+        )
+    ]);
+    assert_eq!(s.sync(body.clone()).await["syncStatus"], "SUCCESS");
+    let paired = count(
+        &s.app,
+        "SELECT COUNT(*) FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE c.kind = 'TRANSFER'",
+    )
+    .await;
+    assert_eq!(paired, 2, "the first import paired the transfer");
+
+    // Holds the sync, which has taken the member row, before it reaches the transfer.
+    let mut busy = s.app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "UPDATE \"transaction\" SET description = description WHERE description = 'ACHAT'",
+    )
+    .execute(&mut busy)
+    .await
+    .unwrap();
+    let (synced, pairing, ()) = tokio::join!(
+        s.sync(body),
+        async {
+            s.app.wait_for_blocked(1).await;
+            picsou::ledger::transfers::pair_all(
+                &s.app.state.db,
+                s.member_id,
+                today,
+                s.app.state.clock.now(),
+            )
+            .await
+        },
+        async {
+            s.app.wait_for_blocked(2).await;
+            // Past PostgreSQL's deadlock_timeout (1 s): the pairing has then done its only check,
+            // so the sync is the one PostgreSQL cancels.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            busy.commit().await.unwrap();
+        },
+    );
+
+    assert_eq!(synced["syncStatus"], "SUCCESS", "{synced}");
+    assert_eq!(pairing.unwrap(), 0);
+}
+
+/// Files the only stored row by hand, and answers the category chosen.
+async fn file_by_hand(s: &Synced) -> i64 {
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM \"transaction\"")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    let categories = s.client.get("/api/categories").send().await.json();
+    let chosen = categories[3]["id"].as_i64().unwrap();
+    let r = s
+        .client
+        .put(&format!("/api/transactions/{id}/category"))
+        .json(&json!({"categoryId": chosen}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    chosen
+}
+
+async fn filed(s: &Synced) -> Vec<(Option<i64>, bool)> {
+    picsou::db::query_as("SELECT category_id, category_manual FROM \"transaction\"")
+        .fetch_all(&s.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_window_import_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let rows = vec![tx(None, &day(today, 3), "BAKERY", "-12.30")];
+    s.sync(json!([checking("100", rows.clone())])).await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking("100", rows)])).await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
+}
+
+#[tokio::test]
+async fn an_operation_sent_again_with_an_id_keeps_a_category_chosen_by_hand() {
+    let s = Synced::new().await;
+    let today = s.today();
+    s.sync(json!([checking(
+        "100",
+        vec![tx(None, &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+    let chosen = file_by_hand(&s).await;
+
+    s.sync(json!([checking(
+        "100",
+        vec![tx(Some("op-1"), &day(today, 3), "BAKERY", "-12.30")]
+    )]))
+    .await;
+
+    assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
 }
