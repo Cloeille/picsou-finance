@@ -20,6 +20,36 @@ pub fn is_source_id(id: &str) -> bool {
     SOURCE.is_match(id)
 }
 
+/// Whether a character is seen: neither a control nor one that hides, turns or leaves blank the
+/// text around it (zero width, direction, fillers), with which a name could look like another.
+fn is_shown(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// What joins the letters of some scripts and the parts of an emoji, or picks the emoji's colour:
+/// unseen, but a script's name may need one.
+const JOINERS: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+
+/// Whether a text a source gives to be shown may hold the character.
+pub fn is_printable(c: char) -> bool {
+    is_shown(c) || JOINERS.contains(&c)
+}
+
+/// A name as it reads: without what joins, every blank a plain space.
+fn as_read(name: &str) -> String {
+    let seen = name.replace(JOINERS, "");
+    seen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether nothing of a text is seen.
+pub fn is_blank(text: &str) -> bool {
+    as_read(text).is_empty()
+}
+
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
 #[derive(Debug, Clone, Copy)]
@@ -64,15 +94,16 @@ impl ExternalSource {
             );
         }
         let name = provider.trim();
-        if name.is_empty()
+        let read = as_read(name);
+        if is_blank(name)
             || name.encode_utf16().count() > PROVIDER_MAX
-            || name.chars().any(char::is_control)
+            || !name.chars().all(is_printable)
         {
             found.add(
                 "provider".to_owned(),
                 format!("must be 1 to {PROVIDER_MAX} printable characters"),
             );
-        } else if providers::is_built_in_name(name) {
+        } else if providers::is_built_in_name(&read) {
             // Built-in code still finds accounts by this name alone: an account carrying it
             // would be written to, restored or valued as one of that connector's.
             found.add(
@@ -111,12 +142,25 @@ mod tests {
             (target.id_prefix, target.provider),
             ("ext_my-club_", "My Club")
         );
+        // A composed emoji holds a joiner.
+        let family = "Club \u{1f469}\u{200d}\u{1f467}";
+        let source = ExternalSource::new("my-club", family).expect("a source");
+        let target = source.target(7);
+        assert_eq!(target.provider, family);
         for (id, provider, field) in [
             ("My_Club", "My Club", "source"),
             ("a", "My Club", "source"),
             ("my-club", "  ", "provider"),
             ("my-club", " trade REPUBLIC ", "provider"),
             ("my-club", "Revolut", "provider"),
+            ("my-club", "Trade\u{200b} Republic", "provider"),
+            ("my-club", "\u{202e}My Club", "provider"),
+            ("my-club", "Trade Republic\u{61c}", "provider"),
+            ("my-club", "Trade\u{200d} Republic", "provider"),
+            ("my-club", "\u{200d}", "provider"),
+            ("my-club", "Trade\u{a0}Republic", "provider"),
+            ("my-club", "Trade\u{fe0f}  Republic", "provider"),
+            ("my-club", "My\u{3164}Club", "provider"),
         ] {
             let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, provider) else {
                 panic!("accepted: {id} / {provider}");
