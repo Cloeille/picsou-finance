@@ -1,0 +1,90 @@
+//! A Bitvavo sync owns the imported positions even after the member changes the account label.
+
+use super::*;
+use crate::connectors::support::edit_account;
+
+#[tokio::test]
+async fn reclassifying_a_bitvavo_wallet_preserves_its_quote_and_cost_only_edits() {
+    let server = MockServer::start().await;
+    let spot = r#"[{"symbol":"BVTEST","available":"3","inOrder":"0"}]"#;
+    replies(&server, ok(spot), ok("[]")).await;
+    public_prices(&server, ok(BVTEST_EUR)).await;
+    let app = app_with(&server).await;
+    let client = app.login_admin().await;
+    let added = add(&client, credentials()).await;
+    assert_eq!(added.status, 200, "{}", added.text());
+    let id = added.json()["id"].as_i64().unwrap();
+    let first = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    edit_account(
+        &app,
+        &client,
+        "crypto_exchange_bitvavo",
+        "BROKERAGE",
+        Some("Savings"),
+    )
+    .await;
+
+    let status = get(&client, &format!("{EXCHANGE}/status")).await;
+    let sync = format!("{EXCHANGE}/{}/sync", status[0]["id"]);
+    app.clock.advance(std::time::Duration::from_secs(86_400));
+    let client = app.login_admin().await;
+    replies(&server, ok(spot), ok("[]")).await;
+    public_prices(&server, ResponseTemplate::new(503)).await;
+    let refreshed = client.post(&sync).send().await;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.text());
+    assert_eq!(refreshed.json()["id"], id);
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    assert!(history.contains(&first[0]));
+    assert_eq!(history.len(), 2);
+    assert!(history.iter().all(|point| point.balance == d("6")));
+
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let mut args = json!({
+        "accountId": id, "ticker": "BVTEST", "name": "Test", "quantity": 99,
+        "currentPriceEur": 99, "averageBuyIn": 1
+    });
+    let (error, text) = mcp.call_tool(2, "upsert_holding", args.clone()).await;
+    assert!(!error, "{text}");
+    let lines: Value = serde_json::from_str(&text).unwrap();
+    assert_line(&lines, "BVTEST", None, 3, Some(d("2")));
+    assert_eq!(d(&lines[0]["averageBuyIn"].to_string()), d("1"));
+    args["ticker"] = json!("NEW");
+    let (error, text) = mcp.call_tool(3, "upsert_holding", args).await;
+    assert!(error && text.contains("ticker"), "{text}");
+}
+
+#[tokio::test]
+async fn neither_holding_delete_route_can_erase_a_bitvavo_price_or_edited_cost() {
+    let (app, client, _server, account) = connected().await;
+    let id = account["id"].as_i64().unwrap();
+    let base = format!("/api/accounts/{id}/holdings");
+    let saved = client
+        .put(&format!("{base}/ETH"))
+        .json(&json!({"quantity": 2, "averageBuyIn": 7}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let before = get(&client, &base).await;
+    let history = snapshots::find_by_account(&app.state.db, id).await.unwrap();
+    let deleted = client.delete(&format!("{base}/ETH")).send().await;
+    assert_eq!(deleted.status, 400, "{}", deleted.text());
+    let mcp = crate::mcp::StreamableClient::admin(&app, &["accounts:read", "accounts:write"]).await;
+    let (error, text) = mcp
+        .call_tool(
+            2,
+            "delete_holding",
+            json!({
+                "accountId": id, "ticker": "EUR"
+            }),
+        )
+        .await;
+    assert!(error && text.contains("synced"), "{text}");
+    assert_eq!(account["holdingDeletionLocked"], true);
+    let detail = get(&client, &format!("/api/accounts/{id}")).await;
+    assert_eq!(detail["holdingDeletionLocked"], true);
+    assert_eq!(get(&client, &base).await, before);
+    assert_eq!(
+        snapshots::find_by_account(&app.state.db, id).await.unwrap(),
+        history
+    );
+}

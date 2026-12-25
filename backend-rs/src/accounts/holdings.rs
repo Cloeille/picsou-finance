@@ -21,8 +21,7 @@ use crate::db::{self, DbExec};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::model::{
-    Account, AccountHolding, AccountType, HOLDING_COLUMNS, HOLDING_RETURNING, HoldingDraft,
-    WealthTier,
+    Account, AccountHolding, HOLDING_COLUMNS, HOLDING_RETURNING, HoldingDraft, WealthTier,
 };
 use crate::ledger::prices::{PriceRead, Quote};
 use crate::ledger::sync_values::java_is_blank;
@@ -156,7 +155,7 @@ pub async fn owned_holdings_batch(
         let Some(lines) = lines_by_account.get(&account.id) else {
             continue;
         };
-        let is_crypto = account.account_type == AccountType::Crypto;
+        let is_crypto = account.uses_crypto_prices();
         if is_crypto {
             crypto_logo_tickers.extend(valuation::tickers_of(lines));
         } else {
@@ -245,12 +244,12 @@ pub async fn owned_holdings_batch(
             .unwrap_or(&[]);
         let quotes = if providers::is_never_market_priced(account) {
             &empty_quotes
-        } else if account.account_type == AccountType::Crypto {
+        } else if account.uses_crypto_prices() {
             &crypto_quotes
         } else {
             &non_crypto_quotes
         };
-        let logos = if account.account_type == AccountType::Crypto {
+        let logos = if account.uses_crypto_prices() {
             &crypto_logos_map
         } else {
             &non_crypto_logos
@@ -339,7 +338,7 @@ async fn logos_for(
     if tickers.is_empty() {
         return Ok(HashMap::new());
     }
-    if account.account_type != AccountType::Crypto {
+    if !account.uses_crypto_prices() {
         let followed = price_alias::aliases_of(&mut *conn, account.member_id).await?;
         return instrument_logo::stored_urls_following(conn, &tickers, &followed).await;
     }
@@ -372,7 +371,7 @@ fn to_response(
         .and_then(|k| logos.get(&k));
     HoldingResponse {
         ticker: holding.ticker.clone(),
-        isin: (account.account_type != AccountType::Crypto)
+        isin: (!account.uses_crypto_prices())
             .then(|| holding.isin.clone())
             .flatten(),
         name: holding.name.clone(),
@@ -520,9 +519,25 @@ async fn remove(
     auth: Auth,
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<StatusCode> {
+    remove_holding(&state, id, auth.member_id, &ticker).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP and MCP must both preserve the price and cost used by the next exchange sync.
+pub(crate) async fn remove_holding(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+    ticker: &str,
+) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    accounts::get_or_throw(&mut tx, id, auth.member_id).await?;
-    let holding = holdings::find_by_account_and_ticker(&mut tx, id, &ticker)
+    let account = accounts::lock_or_throw(&mut tx, id, member_id).await?;
+    if account.is_synced_bitvavo() {
+        return Err(AppError::BadRequest(
+            "A synced Bitvavo position can only be removed by the exchange.".to_owned(),
+        ));
+    }
+    let holding = holdings::find_by_account_and_ticker(&mut tx, id, ticker)
         .await?
         .ok_or_else(holding_not_found)?;
     db::query("DELETE FROM account_holding WHERE id = $1")
@@ -530,7 +545,7 @@ async fn remove(
         .execute(&mut tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]

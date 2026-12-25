@@ -283,6 +283,7 @@ export function AccountDetailPage() {
   }
   const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
   const canManageHoldings = account?.isOwner !== false
+  const canDeleteHoldings = canManageHoldings && !account?.holdingDeletionLocked
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -642,7 +643,7 @@ export function AccountDetailPage() {
           onSelect={(h) => setSelectedTicker(h.ticker)}
           onEdit={canManageHoldings ? setEditingHolding : undefined}
           onClassify={canManageHoldings ? setClassifyingHolding : undefined}
-          onDelete={canManageHoldings ? (h) => {
+          onDelete={canDeleteHoldings ? (h) => {
             setDeleteHoldingError(null)
             setDeletingHolding(h)
           } : undefined}
@@ -662,7 +663,7 @@ export function AccountDetailPage() {
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
-              onDelete={canManageHoldings ? (h) => {
+              onDelete={canDeleteHoldings ? (h) => {
                 setDeleteHoldingError(null)
                 setDeletingHolding(h)
               } : undefined}

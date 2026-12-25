@@ -446,6 +446,10 @@ Errors redirect with `ssoError={CODE}` to the page the flow came from: `/login` 
 ]
 ```
 
+`holdingDeletionLocked` is present and true when only a sync can remove positions.
+For a synced Bitvavo account, `DELETE /api/accounts/{id}/holdings/{ticker}` returns 400.
+The cost remains editable. These rules follow the connection across account type changes.
+
 `providerLocked` is present and true when the bank connection determines the provider.
 The account editor shows that bank read-only. Converting to an SCPI or a peer loan
 ends the sync and releases the provider. A loan's lender is a separate field.

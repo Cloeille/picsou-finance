@@ -4,6 +4,8 @@ use picsou::ledger::snapshots;
 
 use super::*;
 
+mod ownership;
+
 const SPOT: &str = "/v2/balance";
 const STAKING: &str = "/v2/stakingBalance";
 const PRICES: &str = "/v2/ticker/price";

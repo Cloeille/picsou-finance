@@ -442,7 +442,7 @@ pub async fn get_intraday(
                 // rate of the account's currency may be needed.
                 return true;
             }
-            let crypto = account.account_type == AccountType::Crypto;
+            let crypto = account.uses_crypto_prices();
             let never_market_priced = providers::is_never_market_priced(account);
             let by_isin = !crypto && !never_market_priced && lines.iter().any(|h| h.isin.is_some());
             let any_cost_unknown = lines.iter().any(|h| {
@@ -498,7 +498,7 @@ pub async fn get_intraday(
             holdings_invested.insert(id, Decimal::ZERO);
             continue;
         }
-        let crypto = account.account_type == AccountType::Crypto;
+        let crypto = account.uses_crypto_prices();
         let never_market_priced = providers::is_never_market_priced(account);
         let by_isin = !crypto && !never_market_priced && lines.iter().any(|h| h.isin.is_some());
         let quotes = if by_isin {
@@ -820,7 +820,7 @@ pub async fn get_pnl(
     let mut equity_tickers: BTreeSet<String> = BTreeSet::new();
     let mut crypto_tickers: BTreeSet<String> = BTreeSet::new();
     for &(account, h) in &range_holdings {
-        let is_crypto = account.account_type == AccountType::Crypto;
+        let is_crypto = account.uses_crypto_prices();
         let isin = h.isin.as_ref().filter(|_| !is_crypto);
         if let Some(isin) = isin {
             snap_keys.insert(isin.clone());
@@ -871,7 +871,7 @@ pub async fn get_pnl(
     let mut live_matched = Decimal::ZERO;
     let mut matched = 0;
     for &(account, h) in &range_holdings {
-        let is_crypto = account.account_type == AccountType::Crypto;
+        let is_crypto = account.uses_crypto_prices();
         let isin = h.isin.as_ref().filter(|_| !is_crypto);
         let (then, now_price) = match isin {
             Some(isin) => (

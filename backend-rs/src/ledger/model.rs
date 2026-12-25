@@ -360,10 +360,14 @@ impl Account {
                 .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
     }
 
+    /// Members can change the account type or display name without detaching the exchange.
     pub fn is_synced_bitvavo(&self) -> bool {
-        !self.is_manual
-            && self.account_type == AccountType::Crypto
-            && self.external_account_id.as_deref() == Some("crypto_exchange_bitvavo")
+        !self.is_manual && self.external_account_id.as_deref() == Some("crypto_exchange_bitvavo")
+    }
+
+    /// Reclassifying Bitvavo must not switch a coin to the stock with the same symbol.
+    pub fn uses_crypto_prices(&self) -> bool {
+        self.account_type == AccountType::Crypto || self.is_synced_bitvavo()
     }
 
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.

@@ -209,7 +209,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
         if providers::is_never_market_priced(account) {
             continue;
         }
-        let crypto = account.account_type == AccountType::Crypto;
+        let crypto = account.uses_crypto_prices();
         for h in lines {
             match (crypto, h.isin.as_deref()) {
                 (false, Some(isin)) => {
@@ -773,7 +773,7 @@ pub fn tickers_of(holdings: &[AccountHolding]) -> BTreeSet<String> {
 /// The primary key a line's quote is read under in [`quotes_for`]: its ISIN when it has one,
 /// else its upper-cased ticker. None for a line with neither. A crypto account keeps its tickers.
 pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> {
-    if account.account_type != AccountType::Crypto
+    if !account.uses_crypto_prices()
         && let Some(isin) = &holding.isin
     {
         return Some(isin.clone());
@@ -836,7 +836,7 @@ pub async fn quotes_for(
     if providers::is_never_market_priced(account) {
         return Default::default();
     }
-    let crypto = account.account_type == AccountType::Crypto;
+    let crypto = account.uses_crypto_prices();
     let mut tickers = BTreeSet::new();
     let mut isins = BTreeSet::new();
     for h in holdings {

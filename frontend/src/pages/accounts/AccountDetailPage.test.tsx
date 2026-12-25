@@ -113,16 +113,19 @@ vi.mock('@/components/shared/HoldingsTable', () => ({
   HoldingsTable: ({
     holdings,
     onSelect,
+    onEdit,
     onDelete,
   }: {
     holdings: Array<{ ticker: string; name: string | null }>
     onSelect?: (h: { ticker: string; name: string | null }) => void
+    onEdit?: (h: { ticker: string; name: string | null }) => void
     onDelete?: (h: { ticker: string; name: string | null }) => void
   }) => (
     <div data-testid="holdings-table">
       {holdings.map((h) => (
         <div key={h.ticker}>
           <button type="button" onClick={() => onSelect?.(h)}>{`select-${h.ticker}`}</button>
+          {onEdit && <button type="button" onClick={() => onEdit(h)}>{`edit-${h.ticker}`}</button>}
           <button type="button" onClick={() => onDelete?.(h)}>{`delete-${h.ticker}`}</button>
         </div>
       ))}
@@ -875,6 +878,23 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     expect(hooks.useAccountPositions).toHaveBeenCalledWith(Number.NaN, false)
     expect(hooks.useHistory).toHaveBeenCalledWith([], 1200)
     expect(screen.getByText('common.notFound')).toBeInTheDocument()
+  })
+
+  it('keeps provider-managed holdings visible without offering deletion', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'BROKERAGE', isManual: false, holdingDeletionLocked: true },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{ ticker: 'BVTEST', name: 'Test asset', quantity: 3, currentValueEur: 6 }],
+    })
+
+    renderPath('/accounts/42')
+
+    expect(screen.getByRole('button', { name: 'select-BVTEST' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'edit-BVTEST' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'delete-BVTEST' }))
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
   })
 
   it('opens HoldingDetailSheet when selecting a holding row and confirms before deleting', async () => {
