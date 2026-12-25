@@ -421,12 +421,13 @@ async fn import_cash(
         for row in &mut to_save {
             categorize::auto_categorize(row, &context);
         }
+        let zone = state.clock.zone();
         let ctx = ManualEntryContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
             now,
+            zone,
         };
-        let zone = state.clock.zone();
         let counted = manual_ledger::counted_days(&mut tx.as_handle(), account.id, zone).await?;
         // A balance typed the day a line was booked counts it already.
         let (before, after): (Vec<_>, Vec<_>) = to_save

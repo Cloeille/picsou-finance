@@ -591,7 +591,7 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
 /// The prototype rebuilt the constraints from V170 and could no longer accept a
 /// BRICKS or LINXEA row. Exercise the upgrade on an already populated table.
 #[tokio::test]
-async fn v182_keeps_existing_sessions_and_account_history_when_adding_groupama() {
+async fn v184_keeps_existing_sessions_and_account_history_when_adding_groupama() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
     let migrations = flyway::migrations().unwrap();
@@ -624,7 +624,7 @@ async fn v182_keeps_existing_sessions_and_account_history_when_adding_groupama()
          CREATE TEMP TABLE saved AS SELECT * FROM sidecar_session;"
     ).execute(&mut conn).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(script(
-        "V182__groupama_es_sidecar_session.sql",
+        "V184__groupama_es_sidecar_session.sql",
     )))
     .execute(&mut conn)
     .await

@@ -1,6 +1,6 @@
 # Groupama Épargne Salariale PEE sync
 
-> Last updated: 2026-12-24
+> Last updated: 2026-12-25
 
 ## Scope
 
@@ -9,6 +9,8 @@ connector imports each Plan d'épargne entreprise (PEE) as an `EMPLOYEE_SAVINGS`
 account in EUR. It reads fund valuations and any absolute gains or losses shown
 on the detailed statement. Retirement plans, unlock dates, contributions and
 transactions are outside its scope.
+The [snapshot hook](snapshot-hook.md) reserves the full provider name for this
+connector. The shorter name `Groupama` remains available for other sources.
 
 ## Authentication and refresh
 
@@ -72,13 +74,13 @@ Enable the `groupama-es` Compose profile with the shared `APP_SIDECAR_API_KEY`.
 For a local build, use the shared Chromium image and set `GROUPAMA_ES_AUTH_URL`
 to the sidecar's loopback address (the dev default is `http://127.0.0.1:8021`).
 The [API contract](../../backend-rs/docs/API.md) lists the five member routes.
-Migrations V182 (PostgreSQL) and V29 (SQLite) allow Groupama sessions and
+Migrations V184 (PostgreSQL) and V31 (SQLite) allow Groupama sessions and
 their error codes while disallowing stored credentials. In Helm the browser
 service is optional. Set `sidecars.groupama-es-auth.enabled=true` to enable it.
 
-Earlier development builds used V172/V19, V179/V26, V180/V27 or V181/V28.
+Earlier development builds used V172/V19, V179/V26, V180/V27, V181/V28 or V182/V29.
 The main branch now uses those versions for BRICKS, recurring series edits,
-opening balances and source balances. If you applied a Groupama draft pair,
+opening balances, source balances and cash history. If you applied a Groupama draft pair,
 keep the original database and its encryption key. Reconcile the migration
 conflict on a restored copy before upgrading. The normal migration checks
 reject a conflicting history. Never reset a database holding real accounts

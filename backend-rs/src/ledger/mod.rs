@@ -5,8 +5,10 @@
 pub mod access;
 pub mod accounts;
 pub mod bank_import;
+pub mod cash_history;
 pub mod categorize;
 pub mod crowdfunding_loans;
+pub mod crowdfunding_schedule;
 pub mod decimal;
 pub mod display_prefs;
 pub mod holding_compute;

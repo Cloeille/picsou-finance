@@ -1,4 +1,4 @@
-import { isGroupamaFund } from './employee-savings'
+import { isGroupamaFund } from '@/lib/line-code'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -877,6 +877,16 @@ export function useCrowdfundingLoansByAccount(accountIds: number[]): Map<number,
 /** Module scope: a stable `combine` keeps its result's identity while the data stays the same. */
 function loansData(results: { data?: CrowdfundingLoan[] }[]): (CrowdfundingLoan[] | undefined)[] {
   return results.map(result => result.data)
+}
+
+/** Read apart from the page: the replay behind it never delays the account's own figures. */
+export function useAccountHistoryGaps(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'history-gaps'],
+    queryFn: () => accountsApi.historyGaps(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
 }
 
 export function useRealizedPnl(accountId: number, enabled = true) {

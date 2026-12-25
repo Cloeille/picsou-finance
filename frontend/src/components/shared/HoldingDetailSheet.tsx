@@ -10,7 +10,6 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
 import { Tag } from '@phosphor-icons/react'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { useMoney } from '@/hooks/use-money'
 import { usePriceHistory, useSecurityInsight, type PortfolioLine } from '@/features/accounts/hooks'
 import { DetailPanel } from '@/components/shared/DetailPanel'
@@ -24,6 +23,7 @@ import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
+import { isGroupamaFund, shownTicker } from '@/lib/line-code'
 
 type ChartMode = 'price' | 'holding'
 
@@ -172,7 +172,7 @@ export function HoldingDetailSheet({ line, onClose, now: nowProp }: HoldingDetai
         onClose={onClose}
         title={shown?.name ?? ''}
         subtitle={shown
-          ? [valuationOnly ? null : shown.ticker, t(accountTypeLabelKey(shown.accountType))].filter(Boolean).join(' · ')
+          ? [shownTicker(shown.ticker), t(accountTypeLabelKey(shown.accountType))].filter(Boolean).join(' · ')
           : undefined}
         width={560}
       >

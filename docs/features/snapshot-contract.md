@@ -1,0 +1,212 @@
+# Feature: The snapshot contract (version 1)
+
+> Last updated: 2026-12-24
+
+> **Experimental.** Version 1 may still change from one release of Picsou to the next, with no
+> transition period: see [Experimental](#experimental).
+
+## Context
+
+A snapshot is what a source read of a member's accounts, in one JSON document: accounts and
+their positions. It is the document of the connectors that live outside this repository
+(#1264): a member's own script pushes it, and an external connector will answer it. The format,
+its checks and the reasons for both are settled here, once, for every sender
+([ADR](../decisions/2026-12-22-snapshot-contract-v1.md)). The route that receives a snapshot and
+writes it is the [push hook](snapshot-hook.md).
+
+## How it works
+
+```json
+{
+  "contractVersion": 1,
+  "snapshotComplete": true,
+  "accounts": [
+    {
+      "id": "portfolio",
+      "name": "My Club portfolio",
+      "type": "BROKERAGE",
+      "currency": "EUR",
+      "balance": "18450.00",
+      "holdings": [
+        { "id": "deal-2041", "name": "Acme Robotics (Series B)", "quantity": "120",
+          "value": "12500.00", "pnl": "2500.00", "priceDate": "2026-09-30" },
+        { "id": "deal-2188", "name": "Northwind Energy", "isin": "FR0019990001",
+          "quantity": "50", "averageBuyIn": "100", "value": "5950.00" }
+      ]
+    },
+    { "id": "wallet", "name": "My Club wallet", "type": "CHECKING", "currency": "EUR",
+      "balance": "320.50" }
+  ]
+}
+```
+
+A sender wraps it in an envelope of its own, which says who it is; the snapshot is the same
+object in every envelope.
+
+### The fields (version 1, revision 1)
+
+Amounts are decimal strings and nothing else (`"1234.56"`, `"-12"`: no `+`, space, exponent or
+separator; below 10^12, at most 8 decimals), dates are ISO, and an account's amounts are in its
+own `currency`. A field the table does not list is refused.
+
+| Field | | Notes |
+|---|---|---|
+| `contractVersion` | required | `1` |
+| `snapshotComplete` | required | `false` when the source could not read everything: nothing is written |
+| `accounts[]` | required | at most 50 |
+| account `id` | required | the source's own id, stable: 1 to 64 of `A-Z a-z 0-9 . _ -`, unique in the snapshot |
+| account `name` | required | at most 100 characters |
+| account `type` | required | `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`, `CROWDFUNDING`, `EMPLOYEE_SAVINGS`, `CHECKING`, `SAVINGS`, `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL` or `OTHER` |
+| account `currency` | required | `EUR`; another ISO 4217 code only on a type that holds no positions (see "Another currency") |
+| account `balance` | required | not negative, except on `CHECKING` (an overdraft) |
+| account `cash` | optional | uninvested cash, only with `holdings` and on a type that holds positions |
+| account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
+| account `holdings[]` | see below | at most 2,000 |
+| holding `id` | required | stable, unique in the account, same form as an account id |
+| holding `name` | required | at most 255 characters |
+| holding `isin`, `ticker` | optional | each instrument once per account; `ticker` is required on a `CRYPTO` account, which is priced by ticker alone |
+| holding `quantity`, `value` | required | `value` is the source's own valuation of the position |
+| holding `pnl` or `averageBuyIn` | optional | what the position cost, stated once: its gain (at most its `value`), or its average price per unit. Giving both is refused |
+| holding `unitPrice`, `quoteCurrency`, `priceDate` | optional | the price the source shows, its currency, its date (1900 to 2100) |
+
+`holdings` absent and `holdings: []` are two things. The list is required on the types that hold
+positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
+`CROWDFUNDING` and `EMPLOYEE_SAVINGS`; on the other types only the empty list is read. `[]` says the account holds
+nothing any more and empties it. Absent says the snapshot carries no positions for the account:
+it is then written with its balance alone, and refused if positions are stored for it, since a
+new balance beside old positions would show a wrong total.
+
+### Another currency
+
+An account that is a balance alone may be in another currency than the euro: a pocket in
+dollars at a bank, a savings account in pounds. Its `balance` is in its own `currency`, an
+ISO 4217 code in capitals that Picsou knows (`USD`, `GBP`; not a metal such as `XAU`). The
+account is stored in that currency with the amount as given, as a bank account in dollars read
+by a built-in connector, and the day's point on its curve is its worth in euros at the day's
+rate. When no rate is known, the balance is saved and no point is drawn: the next snapshot, or
+the daily job, draws it.
+
+Everything else a snapshot writes is stored in euros, and this version converts none of it:
+in another currency than the euro, an account whose type holds positions is refused on
+`currency` (422). A source that reads such an account converts it itself and sends it in `EUR`,
+or sends its balance alone under a type that holds none (`OTHER`).
+
+### The checks
+
+`connectors::snapshot::validate` checks the document alone, the same way whoever sends it, and
+gives back the only value a write accepts (`Checked`):
+
+1. Every field that breaks a rule is reported at once, by its path (`snapshot.accounts[0].holdings[2].value`).
+2. Then `snapshotComplete: false` refuses the whole snapshot (`PORTFOLIO_INCOMPLETE`): the source
+   said its read was partial.
+3. Then each account that holds positions must add up: the values of its `holdings` plus its
+   `cash` make its `balance`, to a cent a position and never more than 1.00 over the account.
+   Otherwise the snapshot is refused the same way.
+
+It also works out what each account cost, for the balance point a write records: `cash` plus the
+cost of each position (`value - pnl`, or `averageBuyIn × quantity`). As soon as one position
+gives neither, and for an account without positions, it is the balance itself: the account then
+shows a gain of 0 until the source gives the missing cost, never a gain it cannot prove. The
+valuation computes the same figure from stored positions, so a day with a snapshot and a day
+without agree.
+
+A position is stored under its `ticker`, else its `isin`, else a code derived from its member, its
+account's key and its id (`UNLISTED-…`) that no price source is ever asked for: the same from one
+snapshot to the next whatever the names, and never shared with another account or another member. A
+`ticker` that starts with `UNLISTED-` is refused. That code is Picsou's
+own key: the app keeps it as the line's key and never prints it (`frontend/src/lib/line-code.ts`),
+so such a line shows its name alone, while an ISIN or a ticker a source gave is shown as before.
+The account workbook, the data export and the tools an assistant reads keep it, as the key their
+rows are joined by: hiding it there would leave two unlisted lines of the same name with nothing
+to tell them apart.
+
+### Who sends it
+
+A sender outside Picsou is named by `ExternalSource`: a `source` id (2 to 24 lowercase letters,
+digits or dashes), which makes the stored key of each account, `ext_<source>_<account id>`, and
+a `provider`, the name shown on the accounts. A `provider` that is the name of a built-in
+connector is refused, whatever its case: built-in code still finds accounts by that name.
+
+### Versions
+
+`contractVersion` is required. A change that would break a sender raises it. A field or a value
+added within a version raises `revision` (`connectors::snapshot::REVISION`), which a receiver
+tells its senders: one that has seen revision N may use every field listed here up to N, and
+one that sends a newer field to an older Picsou gets the 422 that names it.
+
+### Experimental
+
+Version 1 is experimental for a few releases, so that what the first real connectors need can
+still change it. As long as this section is here:
+
+- the contract may change between two releases of Picsou with **no transition period**: a
+  field, a value, a check, an answer or a call of a connector can be renamed, removed or made
+  stricter, and `contractVersion` stays 1;
+- each change is listed in the changelog of its release, and nowhere else: no release reads
+  both the old form and the new one;
+- a sender is tested against the Picsou it runs beside, and its author reads the changelog
+  before upgrading. A snapshot the new release refuses writes nothing, so the accounts stay
+  as the last accepted snapshot left them until the sender is updated;
+- the hook's answer carries `"experimental": true`.
+
+The mention is lifted by a release's changelog. From that release on the rules of
+[Versions](#versions) hold in full: a change that would break a sender raises `contractVersion`.
+
+### Key files
+
+- `backend-rs/src/connectors/snapshot/model.rs`: the document, declared with `strict_body!`.
+- `backend-rs/src/connectors/snapshot/validate.rs`: the rules on the document alone.
+- `backend-rs/src/connectors/snapshot/source.rs`: `ExternalSource` and `Target`, whose accounts
+  a snapshot may write.
+- `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
+  `is_built_in_name`.
+
+## Technical choices
+
+| Choice | Why | Rejected alternative |
+|--------|-----|----------------------|
+| Unknown fields refused | A snapshot is a write: a field read as nothing is data lost without a word. Refusing can be relaxed later, ignoring cannot be tightened | Ignoring them, the rule of the other request bodies |
+| The currency on the account | A wallet in euros and a pocket in pounds come in one reading | One currency for the snapshot |
+| `holdings` absent is not `[]` | A source that could not read the positions of one account must not empty it | Defaulting to an empty list |
+| One generic rule for an unlisted position (`UNLISTED-` in `is_fund_code`) | A source is not known to the code, so a list of sources never priced cannot grow with each one | Adding each source to `NEVER_MARKET_PRICED` |
+| A cost stated once per position, none for the account | Two figures for one cost can disagree, and the valuation recomputes the account's cost from its positions every day | `invested` on the account, as #1264 first drafted |
+| A `provider` equal to a built-in connector's name is refused | Syncs and the valuation still find accounts by that name: the account would be valued, synced or closed as one of theirs | Trusting the sender |
+
+## Gotchas / Pitfalls
+
+- `transactions` and `loans` are sections the contract names but this version does not read:
+  sending one is refused, never dropped in silence.
+- A currency Picsou finds no rate for leaves the account without a point on its curve, and its
+  balance counts unconverted in the totals until a rate is known, as for any account in that
+  currency.
+- The list of built-in names (`BUILT_IN_NAMES`) is kept by hand; a unit test fails when a
+  sidecar bank or a valuation list names a provider it lacks.
+- A `ticker` is trusted as a market symbol: a made-up one that happens to be quoted would be
+  priced by the market. Leave it out for a position no market knows. On a `CRYPTO` account a
+  position must give one.
+- Every struct of the document goes through `strict_body!`: a nested type with a plain derive
+  would ignore unknown fields again.
+
+## Tests
+
+Unit tests, in the files they test:
+- `connectors/snapshot/validate.rs`: each rule of an account and of a position names the field
+  that breaks it; one instrument per account and the caps; the tolerance (a cent a position, one
+  unit an account); the derived cost, and the balance when a cost is missing; the savings books
+  and the opening day; another currency on a balance alone.
+- `connectors/snapshot/model.rs`: the form of an amount; the stored ticker, and the code of an
+  unlisted position (its own, stable, never shared with another account).
+- `connectors/snapshot/source.rs`: the prefix of an external source, and the names it cannot take.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
+- `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
+  follows when the source gives it in euros again.
+- `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
+- `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
+- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, and a code that
+  is no currency.
+
+## Links
+
+- Related ADR: [The snapshot contract, version 1](../decisions/2026-12-22-snapshot-contract-v1.md)
+- Issue: #1264

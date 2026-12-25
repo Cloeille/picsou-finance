@@ -70,8 +70,12 @@ const V27_OPENING_BALANCE_STATEMENTS: &str =
 
 const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
 
-const V29_GROUPAMA_ES_SIDECAR_SESSION: &str =
-    include_str!("migrations/V29__groupama_es_sidecar_session.sql");
+const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
+
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
+const V31_GROUPAMA_ES_SIDECAR_SESSION: &str =
+    include_str!("migrations/V31__groupama_es_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -336,9 +340,23 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "29",
+            description: "account cash history",
+            sql: V29_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "31",
             description: "groupama es sidecar session",
-            sql: V29_GROUPAMA_ES_SIDECAR_SESSION,
-            checksum: sha256_checksum(V29_GROUPAMA_ES_SIDECAR_SESSION),
+            sql: V31_GROUPAMA_ES_SIDECAR_SESSION,
+            checksum: sha256_checksum(V31_GROUPAMA_ES_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1673,11 +1691,11 @@ mod tests {
     }
 
     #[test]
-    fn v29_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
+    fn v31_preserves_sessions_credentials_and_deleted_ids_when_adding_groupama() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..28])?, 28);
+            assert_eq!(migrate_with(conn, &all[..30])?, 30);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Test', 0);
                  INSERT INTO sidecar_session (id, bank, member_id, session_state, encrypted_credentials)
@@ -1692,7 +1710,7 @@ mod tests {
             let groupama = "INSERT INTO sidecar_session (bank, member_id, session_state)
                             VALUES ('GROUPAMA_ES', 1, 'test')";
             assert!(conn.execute(groupama, []).is_err());
-            assert_eq!(migrate_with(conn, &all[..29])?, 1);
+            assert_eq!(migrate_with(conn, &all[..31])?, 1);
             let unchanged: i64 = conn.query_row(
                 "SELECT count(*) FROM (SELECT * FROM saved INTERSECT SELECT * FROM sidecar_session)",
                 [], |row| row.get(0),
@@ -1706,7 +1724,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v29");
-        db.verify_schema().expect("schema parity after V29");
+        .expect("v31");
+        db.verify_schema().expect("schema parity after V31");
     }
 }

@@ -6,6 +6,7 @@ import { useProfileStore } from '@/stores/profile-store'
 import { managedMemberId } from '@/lib/managed-member'
 import { getErrorCode } from '@/lib/errors'
 import { markSsoRevalidate } from '@/lib/sso-revalidate'
+import { PRICES_PENDING_HEADER } from '@/lib/pending-prices'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -41,6 +42,15 @@ export function registerImpersonationResetHandler(handler: () => void): () => vo
   onImpersonationReset = handler
   return () => {
     if (onImpersonationReset === handler) onImpersonationReset = undefined
+  }
+}
+
+let onPricesPending: (() => void) | undefined
+
+export function registerPricesPendingHandler(handler: () => void): () => void {
+  onPricesPending = handler
+  return () => {
+    if (onPricesPending === handler) onPricesPending = undefined
   }
 }
 
@@ -125,6 +135,7 @@ api.interceptors.response.use(
     if (!useAppStore.getState().demoMode) {
       useConnectivityStore.getState().setConnected(true)
     }
+    if (res.headers?.[PRICES_PENDING_HEADER]) onPricesPending?.()
     return res
   },
   async error => {

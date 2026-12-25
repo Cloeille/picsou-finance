@@ -791,8 +791,8 @@ pub(super) async fn execute(
                 &mut tx.as_handle(),
                 &account,
                 prices,
-                today,
                 now,
+                zone,
             )
             .await?;
         }

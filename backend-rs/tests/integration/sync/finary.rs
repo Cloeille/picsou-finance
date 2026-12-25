@@ -1917,6 +1917,32 @@ async fn a_day_recorded_from_a_mistyped_row_does_not_outlive_it() {
     assert_ne!(f.point(savings.id, "2026-01-12").await, Some(d("11500")));
 }
 
+/// Finary gives a PEA at 1,500 and one movement of the 14th. What it said on the 10th stays at the next
+/// sync, as on a current account.
+#[tokio::test]
+async fn a_sync_keeps_the_days_recorded_on_a_securities_account() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("investments", json!([eur_checking("pea-1", "1500")]))
+        .await;
+    f.transactions(
+        "investments",
+        json!([{"id": 1, "name": "FEE", "date": "2026-01-14T10:00:00Z", "value": -50,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    let pea = f
+        .account("PEA", AccountType::Pea, |a| {
+            a.external_account_id = Some("finary_investments_pea-1".into());
+        })
+        .await;
+    f.given_on_the_tenth(pea.id).await;
+
+    f.sync_later().await;
+
+    assert_eq!(f.point(pea.id, "2026-01-10").await, Some(d("1400")));
+}
+
 /// Finary gives a livret by its balance alone, two days in a row. The row entered on the second day
 /// does not erase the first one.
 #[tokio::test]
@@ -1946,6 +1972,71 @@ async fn the_day_of_a_sync_stays_once_a_row_is_entered_after_the_next_one() {
     assert_eq!(row.status, 201, "{}", row.text());
 
     assert_eq!(f.point(savings.id, "2026-01-15").await, Some(d("1500")));
+}
+
+/// Finary gives a PEA by its value alone. Its first movement comes the next day: what the PEA was
+/// worth the day before stays.
+#[tokio::test]
+async fn the_first_movement_of_a_securities_account_keeps_its_past_values() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    f.accounts("investments", json!([eur_checking("pea-1", "1500")]))
+        .await;
+    let pea = f
+        .account("PEA", AccountType::Pea, |a| {
+            a.external_account_id = Some("finary_investments_pea-1".into());
+        })
+        .await;
+    f.sync_later().await;
+    picsou::jobs::scheduler::daily_snapshots(&f.app.state)
+        .await
+        .unwrap();
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
+
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+    f.transactions(
+        "investments",
+        json!([{"id": 1, "name": "FEE", "date": "2026-01-16T08:00:00Z", "value": -50,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    f.sync_later().await;
+
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
+}
+
+/// Finary gives a PEA at 1,500 and one movement of the 14th. No movement tells what the PEA is worth on
+/// the days after it: the value of the 15th stays at the sync of the 16th.
+#[tokio::test]
+async fn a_sync_keeps_the_values_of_a_securities_account_since_its_first_movement() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    f.accounts("investments", json!([eur_checking("pea-1", "1500")]))
+        .await;
+    f.transactions(
+        "investments",
+        json!([{"id": 1, "name": "FEE", "date": "2026-01-14T10:00:00Z", "value": -50,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    let pea = f
+        .account("PEA", AccountType::Pea, |a| {
+            a.external_account_id = Some("finary_investments_pea-1".into());
+        })
+        .await;
+    f.sync_later().await;
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
+
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+    f.sync_later().await;
+
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
 }
 
 /// Finary said 1,400 on the 10th at 07:05. The member entered 1,000 received that day at noon, and
@@ -2015,4 +2106,268 @@ async fn a_row_entered_after_the_sync_of_its_day_does_not_lower_the_interest() {
         .json();
 
     assert_eq!(projection["projectedInterestFullYear"].to_string(), "56.60");
+}
+
+/// Finary gives a PEA by its value alone, then the next day the deposit of 5 January, as when a bank just
+/// connected brings its movements later. The value recorded on the 15th stays, and the past starts on
+/// the 5th, as it does when the movements come with the first sync.
+#[tokio::test]
+async fn movements_that_come_after_a_recorded_day_still_give_a_past() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    f.accounts("investments", json!([eur_checking("pea-1", "1500")]))
+        .await;
+    let pea = f
+        .account("PEA", AccountType::Pea, |a| {
+            a.external_account_id = Some("finary_investments_pea-1".into());
+        })
+        .await;
+    f.sync_later().await;
+    picsou::jobs::scheduler::daily_snapshots(&f.app.state)
+        .await
+        .unwrap();
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
+
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+    f.transactions(
+        "investments",
+        json!([{"id": 1, "name": "DEPOSIT", "date": "2026-01-05T10:00:00Z", "value": 1000,
+                "transactionType": "credit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    f.sync_later().await;
+
+    assert_eq!(f.point(pea.id, "2026-01-15").await, Some(d("1500")));
+    assert!(f.point(pea.id, "2026-01-05").await.is_some());
+}
+
+/// The member adds an empty PEA, which the daily job records at 0, and links it to Finary the next day:
+/// 1,500, made of 200 received on the 2nd and 1,000 on the 5th among others. A PEA never owed money.
+#[tokio::test]
+async fn a_securities_account_added_empty_gets_no_negative_past() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    let created = f
+        .admin
+        .post("/api/accounts")
+        .json(&json!({"name": "PEA", "type": "PEA", "currency": "EUR", "isManual": true}))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let pea = created.json()["id"].as_i64().unwrap();
+    picsou::jobs::scheduler::daily_snapshots(&f.app.state)
+        .await
+        .unwrap();
+    assert_eq!(f.point(pea, "2026-01-15").await, Some(d("0")));
+
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+    f.accounts("investments", json!([eur_checking("pea-1", "1500")]))
+        .await;
+    f.transactions(
+        "investments",
+        json!([{"id": 1, "name": "DEPOSIT", "date": "2026-01-05T10:00:00Z", "value": 1000,
+                "transactionType": "credit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}},
+               {"id": 2, "name": "DEPOSIT", "date": "2026-01-02T10:00:00Z", "value": 200,
+                "transactionType": "credit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    let preview = f.preview().await;
+    let (status, body) = f
+        .execute(
+            preview["fileToken"].as_str().unwrap(),
+            json!([map_existing("pea-1", "investments", pea)]),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    let first = f.point(pea, "2026-01-02").await;
+    assert!(
+        first.is_none_or(|balance| balance >= Decimal::ZERO),
+        "worth {first:?} on the 2nd"
+    );
+}
+
+/// Picsou was off from the 11th to the 14th. On the 12th the member moved 1,000 from the current account
+/// to the PEA: both held 1,400 on the 10th, and the two together hold 2,800 on every day since.
+#[tokio::test]
+async fn a_transfer_to_a_securities_account_does_not_lower_the_net_worth() {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("checkings", json!([eur_checking("chk-1", "400")]))
+        .await;
+    f.accounts("investments", json!([eur_checking("pea-1", "2400")]))
+        .await;
+    f.transactions(
+        "checkings",
+        json!([{"id": 1, "name": "TO PEA", "date": "2026-01-12T10:00:00Z", "value": -1000,
+                "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "chk-1"}}]),
+    )
+    .await;
+    f.transactions(
+        "investments",
+        json!([{"id": 2, "name": "DEPOSIT", "date": "2026-01-12T10:00:00Z", "value": 1000,
+                "transactionType": "credit", "currency": {"code": "EUR"}, "account": {"id": "pea-1"}}]),
+    )
+    .await;
+    let checking = f
+        .account("Courant", AccountType::Checking, |a| {
+            a.external_account_id = Some("finary_checkings_chk-1".into());
+        })
+        .await;
+    let pea = f
+        .account("PEA", AccountType::Pea, |a| {
+            a.external_account_id = Some("finary_investments_pea-1".into());
+        })
+        .await;
+    f.given_on_the_tenth(checking.id).await;
+    f.given_on_the_tenth(pea.id).await;
+
+    f.sync_later().await;
+
+    let history = f
+        .admin
+        .get(&format!(
+            "/api/history?accountIds={},{}&months=1",
+            checking.id, pea.id
+        ))
+        .send()
+        .await;
+    assert_eq!(history.status, 200, "{}", history.text());
+    let history = history.json();
+    let of_the_twelfth = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|point| point["date"] == "2026-01-12")
+        .expect("the day of the transfer");
+    assert_eq!(of_the_twelfth["total"].as_f64(), Some(2800.0), "{history}");
+}
+
+/// What Finary answers from now on: the PEA's value, and its movements (day, name, amount).
+async fn finary_says(f: &Finary, value: &str, movements: &[(&str, &str, i64)]) {
+    f.server.reset().await;
+    f.clerk("complete").await;
+    f.empty_portfolio().await;
+    f.accounts("investments", json!([eur_checking("pea-1", value)]))
+        .await;
+    let rows: Vec<Value> = (1..)
+        .zip(movements)
+        .map(|(id, (day, name, amount))| {
+            json!({"id": id, "name": name, "date": format!("{day}T10:00:00Z"), "value": amount,
+                   "transactionType": if *amount < 0 { "debit" } else { "credit" },
+                   "currency": {"code": "EUR"}, "account": {"id": "pea-1"}})
+        })
+        .collect();
+    f.transactions("investments", json!(rows)).await;
+}
+
+async fn pea(f: &Finary) -> i64 {
+    f.account("PEA", AccountType::Pea, |a| {
+        a.external_account_id = Some("finary_investments_pea-1".into());
+    })
+    .await
+    .id
+}
+
+async fn days_later(f: &mut Finary, days: u64) {
+    f.app
+        .clock
+        .advance(std::time::Duration::from_secs(days * 24 * 60 * 60));
+    f.admin = f.app.login_admin().await;
+}
+
+/// The member puts 500 in a PEA on the 16th, and Finary tells of it on the 17th, as every day. Its value
+/// only rises: 10,000, 10,100, 10,600 then 12,000. The curve must not lose 1,400 on the 17th.
+#[tokio::test]
+async fn a_deposit_told_the_next_day_draws_no_spike() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    let pea = pea(&f).await;
+    let before = [("2026-01-05", "DEPOSIT", 1000)];
+    let since = [
+        ("2026-01-16", "DEPOSIT", 500),
+        ("2026-01-05", "DEPOSIT", 1000),
+    ];
+    finary_says(&f, "10000", &before).await;
+    f.sync_later().await;
+    days_later(&mut f, 1).await;
+    finary_says(&f, "10100", &before).await;
+    f.sync_later().await;
+    days_later(&mut f, 1).await;
+    finary_says(&f, "10600", &since).await;
+    f.sync_later().await;
+    days_later(&mut f, 1).await;
+    finary_says(&f, "12000", &since).await;
+    f.sync_later().await;
+
+    let history = f
+        .admin
+        .get(&format!("/api/history?accountIds={pea}&months=1"))
+        .send()
+        .await;
+    assert_eq!(history.status, 200, "{}", history.text());
+    let history = history.json();
+    // The last point on or before the day, as the curve carries it.
+    let worth = |day: &str| {
+        let mut points = history.as_array().unwrap().iter();
+        let point = points
+            .rfind(|point| point["date"].as_str().unwrap() <= day)
+            .expect("a point");
+        point["total"].as_f64().unwrap()
+    };
+    assert!(worth("2026-01-16") <= worth("2026-01-17"), "{history}");
+}
+
+/// A PEA linked on 15 January at 10,000. The member puts 500 in on the 20th; it is worth 10,600 at the end
+/// of the month and 12,000 in February. January is a month of saving, not of 900 taken out.
+#[tokio::test]
+async fn the_month_a_pea_is_linked_is_no_loss_for_its_goal() {
+    let mut f = Finary::start().await;
+    f.ready().await;
+    let pea = pea(&f).await;
+    let goal = f
+        .admin
+        .post("/api/goals")
+        .json(
+            &json!({"name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 20000,
+                      "deadline": "2026-12-31", "accountIds": [pea]}),
+        )
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal = goal.json()["id"].as_i64().unwrap();
+    let since = [
+        ("2026-01-20", "DEPOSIT", 500),
+        ("2025-12-20", "DEPOSIT", 1000),
+    ];
+    finary_says(&f, "10000", &since[1..]).await;
+    f.sync_later().await;
+    days_later(&mut f, 16).await;
+    finary_says(&f, "10600", &since).await;
+    f.sync_later().await;
+    days_later(&mut f, 15).await;
+    finary_says(&f, "12000", &since).await;
+    f.sync_later().await;
+
+    let months = f
+        .admin
+        .get(&format!("/api/goals/{goal}/months"))
+        .send()
+        .await;
+    assert_eq!(months.status, 200, "{}", months.text());
+    let months = months.json();
+    let january = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|month| month["yearMonth"] == "2026-01")
+        .expect("January");
+    let saved = d(&january["actual"].to_string());
+    assert!(saved >= d("500"), "{saved} saved in January");
 }

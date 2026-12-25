@@ -16,6 +16,7 @@ use super::decimal::{HALF_UP, divide};
 use super::model::{Account, AccountType, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
 use super::purchase_history;
+use super::reconstruct::is_drawn;
 use super::snapshots;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -235,27 +236,81 @@ pub struct Reconstruction {
     pub inserts: Vec<(NaiveDate, Decimal)>,
 }
 
-/// The points a rebuild of a ledger leaves alone: what a source gave ([`BalanceSnapshot::is_given`])
-/// before `drawn_from`, the first day it has rows for. From there on its rows draw the history.
-pub fn kept_points(
+/// The points before today that a rebuild leaves alone. `reported` are the rows the source gave.
+///
+/// On a ledger, what the source gave ([`BalanceSnapshot::is_given`]) before its first row: from there
+/// on its rows draw the history.
+///
+/// What another account is worth does not follow from its rows, so a value recorded on its own day
+/// stays, but for two kinds the rows know better:
+/// - one that repeats the value before: the daily job goes on writing the last one known. The zeros of
+///   an account added before it had a balance are of that kind;
+/// - one that misses a row, dated that day or before and stored since. A row older than all the source
+///   had given by then is no such row: its amount was in the value already.
+pub fn kept_points<'a>(
     kind: AccountType,
-    stored: &[BalanceSnapshot],
-    drawn_from: NaiveDate,
-) -> Vec<&BalanceSnapshot> {
-    let given = |s: &&BalanceSnapshot| kind.is_ledger() && s.is_given() && s.date < drawn_from;
-    stored.iter().filter(given).collect()
+    stored: &'a [BalanceSnapshot],
+    reported: &[StoredRow],
+    today: NaiveDate,
+    zone: Tz,
+) -> Vec<&'a BalanceSnapshot> {
+    if kind.is_ledger() {
+        let first_row = reported.iter().map(|(date, _, _)| *date).min();
+        let drawn_from = first_row.map_or(today, |date| date.min(today));
+        let given = |s: &&BalanceSnapshot| s.is_given() && s.date < drawn_from;
+        return stored.iter().filter(given).collect();
+    }
+    let written_that_day = |s: &&BalanceSnapshot| s.date < today && !is_drawn(s, zone);
+    let mut recorded: Vec<&BalanceSnapshot> = stored.iter().filter(written_that_day).collect();
+    recorded.sort_by_key(|s| s.date);
+    let mut last = Decimal::ZERO;
+    recorded.retain(|s| {
+        let changed = s.balance != last;
+        last = s.balance;
+        changed && s.source == SnapshotSource::Derived
+    });
+    let Some(first) = recorded.first().map(|s| s.date) else {
+        return recorded;
+    };
+    recorded.retain(|s| {
+        let had = |row: &&StoredRow| row.2 <= s.created_at;
+        let oldest_had = reported.iter().filter(had).map(|row| row.0).min();
+        let followed_from = oldest_had.map_or(first, |date| date.min(first));
+        let mut since = reported.iter().filter(|row| !had(row));
+        !since.any(|row| (followed_from..=s.date).contains(&row.0))
+    });
+    recorded
 }
 
 /// A stored row: its day, its amount in EUR, when it was stored.
 pub type StoredRow = (NaiveDate, Decimal, DateTime<Utc>);
 
 /// What the rows of a point's day moved, of those stored when it was written: its figure counts them.
-pub fn counted_by(point: &BalanceSnapshot, rows: &[StoredRow]) -> Decimal {
+fn counted_by(point: &BalanceSnapshot, rows: &[StoredRow]) -> Decimal {
     let written_at = point.statement_entered_at.unwrap_or(point.created_at);
     rows.iter()
         .filter(|(date, _, stored_at)| *date == point.date && *stored_at <= written_at)
         .map(|(_, eur, _)| *eur)
         .sum()
+}
+
+/// What the account held when each day `kept` began, for the rows before to lead up to: its figure less
+/// the rows of that day it counts. On an account that is no ledger, a value written before any of the
+/// rows still `reported` came says nothing of them: they are the first movements given since, or those
+/// of the right account where the value came from another one's file.
+pub fn held_before(
+    kind: AccountType,
+    kept: &[&BalanceSnapshot],
+    reported: &[StoredRow],
+    rows: &[StoredRow],
+) -> Vec<(NaiveDate, Decimal)> {
+    let led_up_to = |s: &&&BalanceSnapshot| {
+        kind.is_ledger() || reported.iter().any(|row| row.2 <= s.created_at)
+    };
+    kept.iter()
+        .filter(led_up_to)
+        .map(|s| (s.date, s.balance - counted_by(s, rows)))
+        .collect()
 }
 
 /// The rebuild of reconstructSnapshotsFromDb, given the current balance and the ledger
@@ -264,8 +319,8 @@ pub fn counted_by(point: &BalanceSnapshot, rows: &[StoredRow]) -> Decimal {
 /// statement reached by today (a future statement does not cut the past).
 ///
 /// `known` are the days whose balance does not come from the rows, the opening's and those `kept`
-/// ([`kept_points`]), with what the account held in EUR when each began. The rows before such a day
-/// lead up to that figure, whatever was typed since, so it cuts nothing.
+/// ([`kept_points`], [`held_before`]), with what the account held in EUR when each began. The rows
+/// before such a day lead up to that figure, whatever was typed since, so it cuts nothing.
 pub fn plan_reconstruction(
     current_balance_eur: Decimal,
     ledger_newest_first: &[(NaiveDate, Decimal)],
@@ -322,6 +377,25 @@ pub fn plan_reconstruction(
     }
 }
 
+/// Writes the day's point of a balance a source gave, unless the member typed one. No rebuild comes
+/// after to replace it, so it says what the lines cost. Returns the number of rows written.
+pub async fn record_today(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    stored: &[BalanceSnapshot],
+    balance_eur: Decimal,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    let typed = |s: &BalanceSnapshot| s.source == SnapshotSource::Manual && s.date == today;
+    if stored.iter().any(typed) {
+        return Ok(0);
+    }
+    let invested = valuation::cost_from_lines(&mut *conn, account_id, balance_eur).await?;
+    snapshots::upsert(conn, account_id, balance_eur, invested, today, now).await?;
+    Ok(1)
+}
+
 /// reconstructSnapshotsFromDb: rebuilds the account's DERIVED balance history from its
 /// persisted transactions, anchored on account.current_balance today. Every amount is
 /// converted to EUR before the stored history is touched, so a missing rate leaves it as it
@@ -330,9 +404,10 @@ pub async fn reconstruct_snapshots_from_db(
     conn: &mut DbHandle<'_>,
     account: &Account,
     prices: &dyn PriceRead,
-    today: NaiveDate,
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> AppResult<usize> {
+    let today = now.with_timezone(&zone).date_naive();
     accounts::lock(&mut *conn, account.id).await?;
     let ledger = crate::db::query_as::<(NaiveDate, Decimal, String, DateTime<Utc>, bool)>(
         "SELECT date, amount, native_currency, created_at, is_manual FROM \"transaction\" \
@@ -344,30 +419,23 @@ pub async fn reconstruct_snapshots_from_db(
     let current = to_eur_or_fail(prices, account.current_balance, &account.currency).await?;
     let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
     let mut rows = Vec::with_capacity(ledger.len());
-    let mut drawn_from = today;
+    let mut reported = Vec::new();
     for (date, amount, currency, stored_at, is_manual) in ledger {
-        if !is_manual {
-            drawn_from = drawn_from.min(date);
-        }
         let eur = to_eur_or_fail(prices, amount, &currency).await?;
         rows.push((date, eur, stored_at));
+        if !is_manual {
+            reported.push((date, eur, stored_at));
+        }
     }
-    let kept = kept_points(account.account_type, &stored, drawn_from);
+    let kept = kept_points(account.account_type, &stored, &reported, today, zone);
 
-    let mut known = Vec::new();
+    let mut known = held_before(account.account_type, &kept, &reported, &rows);
     if let Some(first) = stored.iter().find(|s| s.opening.is_some()) {
         // At today's rate, like the rows and the balance the other days are drawn from.
         let native = first.native_balance.unwrap_or(account.current_balance);
-        known.push((
-            first,
-            to_eur_or_fail(prices, native, &account.currency).await?,
-        ));
+        let held = to_eur_or_fail(prices, native, &account.currency).await?;
+        known.push((first.date, held - counted_by(first, &rows)));
     }
-    known.extend(kept.iter().map(|s| (*s, s.balance)));
-    let known: Vec<(NaiveDate, Decimal)> = known
-        .into_iter()
-        .map(|(point, figure)| (point.date, figure - counted_by(point, &rows)))
-        .collect();
     let ledger_eur: Vec<(NaiveDate, Decimal)> =
         rows.iter().map(|(date, eur, _)| (*date, *eur)).collect();
 
@@ -397,6 +465,9 @@ pub async fn reconstruct_snapshots_from_db(
                 .bind(SnapshotSource::Derived);
         }
         query.execute(&mut *conn).await?;
+    }
+    if !account.account_type.is_ledger() {
+        record_today(&mut *conn, account.id, &stored, current, today, now).await?;
     }
     // The rebuild deleted what a schedule or a purchase had drawn: a loan's days before its rebuilt
     // history come from its schedule again (#1490).

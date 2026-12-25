@@ -725,8 +725,8 @@ pub async fn update(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -962,9 +962,11 @@ async fn mark_manual(
     snapshots::set_native_balance(&mut *conn, snapshot_id, native, now).await
 }
 
-/// TransactionRepository.updateMerchantLabelForPocketWalletSide.
+/// TransactionRepository.updateMerchantLabelForPocketWalletSide. The wallet-side legs end in
+/// the bank's raw pocket id, while the stored account id may carry the `revolut_` prefix since
+/// #1447: match both forms so the rename reaches them either way.
 const POCKET_WALLET_SIDE_SQL: &str = "UPDATE \"transaction\" SET merchant_label = $3 WHERE account_id = $1 \
-    AND LOWER(description) LIKE LOWER('%mb:' || $2)";
+    AND (LOWER(description) LIKE LOWER('%mb:' || $2) OR LOWER(description) LIKE LOWER('%mb:' || $4))";
 
 async fn update_pocket_wallet_side(
     db: impl DbExec<'_>,
@@ -972,10 +974,15 @@ async fn update_pocket_wallet_side(
     pocket_external_id: &str,
     name: &str,
 ) -> sqlx::Result<()> {
+    // The raw form of a prefixed id, for wallet-side descriptions that end in the raw id.
+    let raw_id = pocket_external_id
+        .strip_prefix(crate::ledger::providers::REVOLUT_ID_PREFIX)
+        .unwrap_or(pocket_external_id);
     db::query(POCKET_WALLET_SIDE_SQL)
         .bind(parent_id)
         .bind(pocket_external_id)
         .bind(name)
+        .bind(raw_id)
         .execute(db)
         .await?;
     Ok(())
@@ -1218,8 +1225,8 @@ pub async fn add_snapshot(
             &mut tx.as_handle(),
             &account,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            state.clock.zone(),
         )
         .await?;
     }
@@ -1254,6 +1261,7 @@ fn entry_ctx(state: &AppState) -> ManualEntryContext<'_> {
         prices: &*state.ledger.prices,
         today: state.clock.today(),
         now: state.clock.now(),
+        zone: state.clock.zone(),
     }
 }
 

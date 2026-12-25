@@ -8,7 +8,6 @@ import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { Table, pixel, proportional, type TableColumn, type TablePlugin } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { PencilSimple, Tag, Trash } from '@phosphor-icons/react'
-import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { useMoney } from '@/hooks/use-money'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import type { HoldingResponse } from '@/types/api'
@@ -19,6 +18,9 @@ import { SortHeader } from '@/components/shared/SortHeader'
 import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, formatQuantity } from '@/lib/utils'
+import { isGroupamaFund, shownTicker } from '@/lib/line-code'
+
+const holdingName = (h: HoldingResponse) => h.name ?? shownTicker(h.ticker) ?? '—'
 
 type HoldingSortKey =
   | 'name' | 'quantity' | 'avgBuyIn' | 'price' | 'value' | 'pnl' | 'pnlPercent'
@@ -29,7 +31,7 @@ type HoldingSortKey =
  */
 const HOLDING_COLUMNS: SortColumns<HoldingResponse, HoldingSortKey> = {
   // Falls back to the ticker exactly as the cell does, so the column sorts on what is on screen.
-  name: { kind: 'text', value: h => h.name ?? h.ticker },
+  name: { kind: 'text', value: holdingName },
   quantity: { kind: 'number', value: h => isGroupamaFund(h.ticker) ? null : h.quantity },
   avgBuyIn: { kind: 'number', value: h => h.averageBuyIn },
   price: { kind: 'number', value: h => h.currentPrice },
@@ -152,16 +154,16 @@ export function HoldingsTable({
       width: proportional(2, { minWidth: NAME_MIN }),
       renderCell: ({ h }) => {
         const fund = isGroupamaFund(h.ticker)
-        const name = h.name ?? (fund ? '—' : h.ticker)
+        const name = holdingName(h)
         // The ticker under the name, unless the name is the ticker; the quantity joins it once its
         // own column is gone. A coin's quantity carries the ticker already.
         const sub = fund ? [] : [
-          h.name != null && !(countsInCoins && !wide) ? h.ticker : null,
+          h.name != null && !(countsInCoins && !wide) ? shownTicker(h.ticker) : null,
           wide ? null : quantityOf(h),
         ].filter(Boolean)
         return (
           <div className="flex min-w-0 items-center gap-3">
-            <HoldingLogo logoUrl={h.logoUrl} logoUrlDark={h.logoUrlDark} ticker={fund ? name : h.ticker} name={h.name} />
+            <HoldingLogo logoUrl={h.logoUrl} logoUrlDark={h.logoUrlDark} ticker={h.ticker} name={h.name} />
             <div className="min-w-0">
               {/* The name opens the position for a keyboard and a screen reader; the row around it
                   is the wider target for a pointer. */}

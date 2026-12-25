@@ -82,6 +82,16 @@ function rowFor(ticker: string) {
   return within(row)
 }
 
+describe('HoldingsTable unlisted line', () => {
+  it('prints its name and never its internal code', () => {
+    const unlisted = holding({ ticker: 'UNLISTED-0A1B2C3D4E5F6071', name: 'Acme Robotics', currentValueEur: 100 })
+    const { container } = render(<HoldingsTable holdings={[unlisted]} />)
+
+    expect(screen.getByText('Acme Robotics')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('UNLISTED')
+  })
+})
+
 describe('HoldingsTable sorting', () => {
   it('keeps a regular symbol starting with GES editable and shows its units', async () => {
     const ordinary = holding({ ticker: 'GES-ABC', name: 'Example', quantity: 3 })
