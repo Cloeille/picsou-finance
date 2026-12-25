@@ -245,7 +245,10 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         for services in (pg_services, sqlite_services):
             self.assertEqual(services["app"]["environment"]["APP_NATIVE_SIDECARS"], "${APP_NATIVE_SIDECARS:-true}")
         self.assertNotIn("depends_on", sqlite_services["app"])
-        self.assertEqual(set(sqlite_services["app"]["networks"]), {"default", "amex-auth-net", "revolut-auth-net"})
+        self.assertEqual(
+            set(sqlite_services["app"]["networks"]),
+            {"default", "amex-auth-net", "revolut-auth-net", "groupama-es-auth-net"},
+        )
 
         for name in expected_browser_sidecars:
             with self.subTest(sidecar=name):
@@ -266,31 +269,37 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("revolut_profiles", sqlite_doc["volumes"])
         self.assertIn("amex-profiles", sqlite_doc["volumes"])
-        # Only the AMEX and Revolut pairs: the other sidecars share `default`, unlike docker-compose.yml.
+        # Only these three pairs. The other SQLite sidecars share `default`.
         self.assertEqual(
             set(sqlite_doc["networks"]),
-            {"amex-auth-net", "amex-egress", "revolut-auth-net", "revolut-egress"},
+            {
+                "amex-auth-net", "amex-egress", "revolut-auth-net", "revolut-egress",
+                "groupama-es-auth-net", "groupama-es-egress",
+            },
         )
         self.assertEqual(
             sqlite_doc["networks"],
-            {k: v for k, v in _load(DOCKER_COMPOSE)["networks"].items() if k.startswith(("amex-", "revolut-"))},
+            {k: v for k, v in pg_doc["networks"].items() if k.startswith(("amex-", "revolut-", "groupama-es-"))},
         )
-        for compose_doc in (_load(DOCKER_COMPOSE), sqlite_doc):
-            self.assertEqual(compose_doc["networks"]["revolut-auth-net"], {"driver": "bridge", "internal": True})
-            self.assertEqual(compose_doc["networks"]["revolut-egress"], {"driver": "bridge"})
-            self.assertEqual(compose_doc["services"]["revolut-auth"]["networks"], ["revolut-auth-net", "revolut-egress"])
-            self.assertIn("revolut-auth-net", compose_doc["services"]["app"]["networks"])
+        for compose_doc in (pg_doc, sqlite_doc):
+            for bank in ("amex", "revolut", "groupama-es"):
+                api, egress = f"{bank}-auth-net", f"{bank}-egress"
+                with self.subTest(bank=bank):
+                    self.assertEqual(compose_doc["networks"][api], {"driver": "bridge", "internal": True})
+                    self.assertEqual(compose_doc["networks"][egress], {"driver": "bridge"})
+                    self.assertEqual(compose_doc["services"][f"{bank}-auth"]["networks"], [api, egress])
+                    self.assertIn(api, compose_doc["services"]["app"]["networks"])
+                    self.assertNotIn(egress, compose_doc["services"]["app"]["networks"])
 
     def test_sqlite_compose_app_joins_only_default_and_the_private_sidecar_networks(self):
         # An override attaching `app` to an external reverse-proxy network (e.g. Traefik's `proxy`)
         # merges with the `networks:` declared here, so `app` must not sit on any other internal
-        # networks than the ones amex-auth and revolut-auth need (docs/features/docker-deployment.md),
-        # or the proxy
-        # may pick one it cannot see and answer 502/504.
+        # networks than the three private APIs require (docs/features/docker-deployment.md).
+        # Otherwise the proxy may pick one it cannot see and answer 502/504.
         sqlite_doc = _load(SQLITE_COMPOSE)
         self.assertEqual(
             set(sqlite_doc["services"]["app"]["networks"]),
-            {"default", "amex-auth-net", "revolut-auth-net"},
+            {"default", "amex-auth-net", "revolut-auth-net", "groupama-es-auth-net"},
         )
 
     def test_every_compose_sidecar_has_a_url_in_both_profiles(self):

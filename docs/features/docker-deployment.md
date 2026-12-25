@@ -240,6 +240,13 @@ Both Compose files declare them. The Helm chart cannot split networks; its `pics
 `picsou-revolut-auth` NetworkPolicies have an Egress rule instead (DNS, then TCP 443 to the public
 internet, with private, link-local, CGNAT and loopback ranges excluded).
 
+### Groupama savings browser network
+
+Both Compose files put `groupama-es-auth` and the app on `groupama-es-auth-net`,
+an internal bridge for the browser API. Only the browser joins `groupama-es-egress`
+for outbound access. HTTP is accepted for the exact Compose service name or
+loopback. A remote browser requires [HTTPS](./groupama-epargne-salariale.md#running-and-testing).
+
 ### Opt-in connectors — Compose profiles
 
 No connector runs by default. Each `*-auth` service has two profiles: its own name without
@@ -288,7 +295,19 @@ release and serve only with `APP_NATIVE_SIDECARS=false`.
 - **Remote Firefox profiles (2):** `amex`, `revolut`
 - **Camoufox profile (1):** `bnp`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default`, `amex-auth-net` and `revolut-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` and `revolut-auth` are the exceptions (each has its own `*-auth-net` / `*-egress` pair: `amex-auth-net` / `amex-egress`, `revolut-auth-net` / `revolut-egress`), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default`, `amex-auth-net` and `revolut-auth-net` in the override (`networks: [default, amex-auth-net, revolut-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on four.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts
+only `app`. Sidecar URLs come from `backend-rs/src/sidecars.tsv`. For example,
+`TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network.
+Compose passes `APP_SIDECAR_API_KEY` to `app` and each sidecar. The app sends it
+in the `X-Picsou-Sidecar-Key` header.
+
+With SQLite, `fortuneo-auth` stays on `default`. AMEX, Revolut and Groupama each
+have a private API network and their own egress bridge. Revolut also keeps the
+`revolut_profiles` volume. An override adding an external reverse proxy should
+keep the app on all four of its existing networks. For a network named `proxy`,
+set `networks: [default, amex-auth-net, revolut-auth-net, groupama-es-auth-net, proxy]`
+under `app`. Tell the proxy which network to use, for example with the
+`traefik.docker.network` label.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
