@@ -307,6 +307,14 @@ async def _send_authn(
     return status, body
 
 
+def _join(base: str, location: str) -> str:
+    """`urljoin` for an address the bank sent, which may be malformed."""
+    try:
+        return urllib.parse.urljoin(base, location)
+    except ValueError:
+        raise UpstreamError("Provider address is malformed") from None
+
+
 async def _get_same_host(site: Site, client: httpx.AsyncClient, url: str) -> bytes:
     """GET an `iag` page, following a few redirects that stay on its own https host."""
     origin = urllib.parse.urlsplit(url).netloc.lower().removesuffix(":443")
@@ -320,7 +328,7 @@ async def _get_same_host(site: Site, client: httpx.AsyncClient, url: str) -> byt
             return body
         if not location:
             raise UpstreamError("Provider redirect without a location")
-        url = urllib.parse.urljoin(url, location)
+        url = _join(url, location)
         target = urllib.parse.urlsplit(url)
         if target.netloc.lower().removesuffix(":443") != origin or target.scheme != "https":
             raise HostNotAllowed("Refused a provider redirect to another host")
@@ -372,7 +380,7 @@ async def _iag_code(
                 # A factor is asked for: only the customer can answer, at a new login.
                 raise SessionExpired("Session no longer accepted")
             raise UpstreamError("Provider authentication step returned no address")
-        success_url = urllib.parse.urljoin(authenticate_url, success_url)
+        success_url = _join(authenticate_url, success_url)
         body = await _get_same_host(site, client, _require_allowed(site, success_url))
 
     form = _iag_form(body)

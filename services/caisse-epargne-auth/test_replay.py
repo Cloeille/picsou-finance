@@ -475,6 +475,18 @@ class IagReplayTest(unittest.IsolatedAsyncioTestCase):
         bank = IagFakeBank(redirect=f"{IAG_HOST}:443/authorize/callback")
         self.assertEqual((await self.run_chain(bank)).access_token, SECRET_TOKEN)
 
+    async def test_a_malformed_provider_address_is_an_upstream_error(self):
+        broken = "https://[x"
+        for bank in (
+            IagFakeBank(redirect=broken),
+            IagFakeBank(success_url=broken),
+            IagFakeBank(callback=broken),
+            IagFakeBank(pending={"authenticate_url": broken}),
+        ):
+            with self.subTest(), self.assertRaises(replay.UpstreamError):
+                await self.run_chain(bank)
+            self.assertNotIn("/api/oauth/v2/token", bank.paths())
+
     async def test_an_unreadable_form_or_a_redirect_loop_is_an_upstream_error(self):
         for bank in (IagFakeBank(form="<html></html>"), IagFakeBank(redirect="/am/oauth2/authorize")):
             with self.subTest(), self.assertRaises(replay.UpstreamError):
