@@ -437,6 +437,40 @@ class IagReplayTest(unittest.IsolatedAsyncioTestCase):
                 await self.run_chain(bank)
             self.assertIs(type(ctx.exception), replay.UpstreamError)
 
+    async def test_the_rotated_session_cookie_is_kept_when_the_hint_is_cleared(self):
+        host = IAG_HOST.removeprefix("https://")
+        session = {"name": "10000_iag", "value": "old", "domain": f".{host}", "path": "/"}
+        hint = {"name": "oidcLoginHint", "value": "h", "domain": host, "path": "/"}
+        raw = json.loads(make_state())
+        blank = {"name": "TEST", "value": "", "domain": ".caisse-epargne.fr", "path": "/"}
+        raw["cookies"] += [session, hint, blank]
+
+        class Rotating(IagFakeBank):
+            clear = "oidcLoginHint=; Path=/; Max-Age=0"
+
+            def handle(self, request):
+                response = super().handle(request)
+                if request.url.path == "/am/json/authenticate":
+                    response.headers["set-cookie"] = f"10000_iag=new; Domain={host}; Path=/"
+                if request.url.path == "/am/done":
+                    response.headers["set-cookie"] = self.clear
+                return response
+
+        async def renewed(bank):
+            state = replay.parse_session_state(json.dumps(raw))
+            return (await replay.replay_chain(ce_main.SITE, state, transport=bank.transport())).renewed_state
+
+        cookies = json.loads(await renewed(Rotating()))["cookies"]
+        self.assertIn({**session, "value": "new"}, cookies)
+        self.assertIn(hint, cookies)
+        self.assertIn(blank, cookies)
+        self.assertEqual(len(cookies), len(raw["cookies"]))
+
+        # Any other cleared cookie may be a logout: the saved session is left as it is.
+        bank = Rotating()
+        bank.clear = f"10000_iag=; Domain={host}; Path=/; Max-Age=0"
+        self.assertIsNone(await renewed(bank))
+
     async def test_an_explicit_default_port_is_the_same_host(self):
         bank = IagFakeBank(redirect=f"{IAG_HOST}:443/authorize/callback")
         self.assertEqual((await self.run_chain(bank)).access_token, SECRET_TOKEN)

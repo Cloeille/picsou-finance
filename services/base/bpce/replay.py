@@ -69,6 +69,9 @@ AUTHN_SUCCESS = "AUTHENTICATION_SUCCESS"
 # The hidden fields of the `iag` form that go back to the bank's callback.
 IAG_FORM_FIELDS = ("iss", "code", "state", "client_id")
 MAX_IAG_REDIRECTS = 3
+# Set and cleared by `iag` during one sign-in to carry the login hint. Losing it is not a
+# logout, and must not discard the session cookie that `iag` rotates in the same replay.
+IAG_TRANSIENT_COOKIES = frozenset({"oidcLoginHint"})
 
 REQUEST_TIMEOUT_SECONDS = 25.0
 CONNECT_TIMEOUT_SECONDS = 10.0
@@ -459,7 +462,14 @@ def _renewed_state(site: Site, state: SessionState, client: httpx.AsyncClient) -
         fresh = current.get((old["name"], old["domain"], old["path"]))
         # A missing or deleted cookie could be a logout. Never graft a new
         # cookie, path or host onto the jar captured at interactive login.
+        if fresh is not None and not fresh.is_expired() and (fresh.value or "") == old["value"]:
+            # Untouched. The login pages leave some cookies blank: that is not a deletion.
+            cookies.append(old)
+            continue
         if fresh is None or fresh.is_expired() or not (fresh.value or "").strip():
+            if old["name"] in IAG_TRANSIENT_COOKIES:
+                cookies.append(old)
+                continue
             return None
         cookies.append({**old, "value": fresh.value})
     if cookies == state.cookies:
