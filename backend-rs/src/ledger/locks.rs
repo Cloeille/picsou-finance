@@ -16,6 +16,7 @@ pub enum LockedConnection {
     Louve,
     PremiereBrique,
     Yomoni,
+    External,
 }
 
 #[async_trait]

@@ -121,12 +121,17 @@ export const adminApi = {
     api.delete<void>('/admin/enablebanking/call-log').then(r => r.data),
 }
 
-export type SidecarIssueCode = 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'
+/** The `CONNECTOR_` ones are a declared connector's (docs/features/external-connectors.md): `sidecar` is its id. */
+export type SidecarIssueCode =
+  | 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'
+  | 'CONNECTOR_UNREACHABLE' | 'CONNECTOR_UNAUTHORIZED' | 'CONNECTOR_INCOMPATIBLE' | 'CONNECTOR_MANIFEST_INVALID'
 
 export interface InstanceStatusIssue {
   code: SidecarIssueCode
   sidecar: string
   expectedBase: string | null
+  /** A declared connector's name, as its members' connections kept it; absent for a built-in service. */
+  name?: string
 }
 
 export interface InstanceStatusUpdate {

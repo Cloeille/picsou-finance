@@ -3368,7 +3368,13 @@
       "fixBuildIntro": "Beim Bau aus dem Quellcode, mit Compose v2.33 oder neuer (baut zuerst sidecar-python, sidecar-chromium und sidecar-camoufox):",
       "updateTitle": "Update verfügbar",
       "releaseNotes": "Versionshinweise",
-      "later": "Später"
+      "later": "Später",
+      "connectorUnauthorized": "Dieser externe Konnektor hat seinen Schlüssel abgelehnt.",
+      "connectorIncompatible": "Dieser externe Konnektor spricht eine andere Version des Vertrags.",
+      "connectorManifestInvalid": "Das Manifest dieses externen Konnektors verletzt den Vertrag.",
+      "connectorUnreachable": "Dieser externe Konnektor antwortet nicht wie erwartet. Prüfen Sie, ob sein Container läuft und ob seine URL stimmt.",
+      "connectorsDescription": "Ein externer Konnektor, den ein Mitglied nutzt, funktioniert nicht.",
+      "connectorsIssuesTitle": "Externe Konnektoren"
     },
     "tabs": {
       "members": "Mitglieder & Zugriff",

@@ -654,10 +654,33 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 .fetch_all(conn)
                 .await?;
             }
+            K::External => {
+                let key = session::SessionKey {
+                    bank: SidecarBank::External,
+                    connector_id: &connection.discriminator,
+                };
+                session::find_for_update(conn, key, member_id).await?;
+            }
             // The syncs of the others write the accounts first, or lock the member before both.
             _ => {}
         }
         Ok(())
+    }
+
+    async fn is_stored(
+        &self,
+        conn: &mut DbHandle<'_>,
+        connection: &ConnectionRef,
+        member_id: i64,
+    ) -> AppResult<bool> {
+        if connection.kind != ConnectionKind::External {
+            return Ok(true);
+        }
+        let key = session::SessionKey {
+            bank: SidecarBank::External,
+            connector_id: &connection.discriminator,
+        };
+        Ok(session::find(conn, key, member_id).await?.is_some())
     }
 
     async fn remove(
@@ -794,6 +817,28 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 });
             }
             K::EnableBanking => false,
+            K::External => {
+                // The deletion holds the member's lock, as a sign-in and a sync of the connector
+                // do. A source that is a script's has no session: nothing is removed.
+                let source = connection.discriminator.clone();
+                let taken =
+                    connectors::external::connection::take_stored(&state, conn, &source, member_id)
+                        .await?;
+                let removed = taken.is_some();
+                let after_commit = taken.map(|session| {
+                    let state = state.clone();
+                    Box::new(move || {
+                        tokio::spawn(async move {
+                            let connection = connectors::external::connection::sign_out;
+                            connection(&state, &source, &session, member_id).await;
+                        });
+                    }) as Box<dyn FnOnce() + Send>
+                });
+                return Ok(RemovedConnection {
+                    removed,
+                    after_commit,
+                });
+            }
         };
         Ok(RemovedConnection::simple(removed))
     }
@@ -820,6 +865,7 @@ fn sidecar_bank(kind: ConnectionKind) -> Option<SidecarBank> {
         K::Degiro
         | K::EnableBanking
         | K::Exchange
+        | K::External
         | K::Ibkr
         | K::Lbp
         | K::Louve
@@ -1556,12 +1602,22 @@ impl SidecarSources for ConnectorSidecars {
             None if source == "degiro" => {
                 connectors::degiro::resync_reporting(state, member_id).await
             }
-            // A missing dispatch must never look like a member who has no account.
-            None => SourceSyncResult {
-                source: source.to_owned(),
-                status: crate::ledger::sidecar::SyncStatus::Failed,
-                message: "Unknown sync source".to_owned(),
-            },
+            // A missing dispatch must never look like a member who has no account. No source
+            // names the external connectors as a whole: each one has a source of its own.
+            None | Some(Bank::External) => {
+                let declared = state.connectors.external.declared();
+                match declared.iter().find(|c| c.owner().source() == source) {
+                    Some(connector) => {
+                        connectors::external::sync::resync_reporting(state, connector, member_id)
+                            .await
+                    }
+                    None => SourceSyncResult {
+                        source: source.to_owned(),
+                        status: crate::ledger::sidecar::SyncStatus::Failed,
+                        message: "Unknown sync source".to_owned(),
+                    },
+                }
+            }
         }
     }
 }

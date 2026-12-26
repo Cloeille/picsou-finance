@@ -11,7 +11,7 @@ use crate::AppState;
 use crate::auth::Auth;
 use crate::connectors::snapshot::{self, ExternalSource, Snapshot, Written};
 use crate::db::AsDbHandle;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::json::StrictJson;
 use crate::ledger::transfers;
 
@@ -73,6 +73,13 @@ pub async fn push(
         )));
     }
     let source = ExternalSource::new(&req.source, &req.provider)?;
+    // A declared connector owns its id: a script pushing under it would write into the accounts
+    // that connector syncs, and the next sync would undo it.
+    if state.connectors.external.find(&req.source).is_some() {
+        let taken = "is the id of a declared external connector";
+        let errors = FieldErrors::from([("source".to_owned(), taken.to_owned())]);
+        return Err(AppError::Validation(errors));
+    }
     let checked = snapshot::validate(&req.snapshot)?;
     // A balance in another currency is converted inside the write: its rate is asked first, so
     // no provider is awaited while the transaction holds the database.

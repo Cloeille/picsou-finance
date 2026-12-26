@@ -79,6 +79,15 @@ pub struct AccountResponse {
     /// The viewer pinned the account to their dashboard; omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dashboard_pinned: bool,
+    /// The external connector, or the script, that feeds the account (its id): absent on every
+    /// other account, and once the member keeps the account by hand.
+    pub external_source: Option<String>,
+}
+
+/// The source of a synced account written for a sender outside Picsou, from its stored key.
+fn external_source(a: &Account) -> Option<String> {
+    let key = a.external_account_id.as_deref().filter(|_| !a.is_manual)?;
+    crate::connectors::snapshot::source_of(key).map(str::to_owned)
 }
 
 impl AccountResponse {
@@ -123,6 +132,7 @@ impl AccountResponse {
             can_take_over: a.can_be_taken_over(),
             provider_locked: super::connection::provider_names_the_bank(a),
             dashboard_pinned: false,
+            external_source: external_source(a),
         }
     }
 

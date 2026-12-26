@@ -14,6 +14,7 @@ pub mod cic;
 pub mod cmes;
 pub mod corum;
 pub mod degiro;
+pub mod external;
 pub mod fortuneo;
 pub mod lbp;
 pub mod linxea;
@@ -54,6 +55,7 @@ pub fn register(routes: &mut Routes) {
     cmes::register(routes);
     corum::register(routes);
     degiro::register(routes);
+    external::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
     linxea::register(routes);
@@ -85,6 +87,8 @@ pub struct Connectors {
     pub trade_republic: trade_republic::Runtime,
     /// Native in-process sidecar implementations (dispatched when a bank URL is `native://...`).
     pub native: NativeSidecars,
+    /// The connectors declared outside this repository (APP_EXTERNAL_CONNECTORS).
+    pub external: external::Registry,
 }
 
 impl Connectors {
@@ -100,14 +104,16 @@ impl Connectors {
             let base = sidecar::base_url::validate(name, url).map_err(anyhow::Error::msg)?;
             bases.insert(*service, base);
         }
+        // Only the configured endpoint may receive the sidecar key and request body.
+        // Reuse a dedicated pool so provider calls keep their own redirect policy.
+        let sidecar_http = crate::http_client_builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Self {
             bases,
             api_key: config.sidecar_api_key.clone(),
-            // Only the configured endpoint may receive the sidecar key and request body.
-            // Reuse a dedicated pool so provider calls keep their own redirect policy.
-            sidecar_http: crate::http_client_builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?,
+            external: external::Registry::new(&config.external_connectors, sidecar_http.clone())?,
+            sidecar_http,
             jobs: Jobs::default(),
             seams: Seams::new(db),
             removals: Removals::default(),
@@ -200,6 +206,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     sg::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sg", e))?;
+    external::sync::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("external connectors", e))?;
     Ok(())
 }
 

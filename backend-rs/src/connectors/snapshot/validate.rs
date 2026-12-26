@@ -155,6 +155,41 @@ impl<'a> Checked<'a> {
     }
 }
 
+/// A snapshot that passed [`validate`], kept whole: for a sender that reads it in one step and
+/// writes it in another, whose transaction must not wait for the logos to be decoded again.
+#[derive(Debug)]
+pub struct CheckedSnapshot {
+    snapshot: Snapshot,
+    /// What the checks worked out, in the order of its accounts.
+    worked: Vec<(AccountType, Decimal, String, HashMap<String, Logo>)>,
+}
+
+impl CheckedSnapshot {
+    pub fn new(snapshot: Snapshot) -> Result<Self, Refusal> {
+        let worked = validate(&snapshot)?
+            .accounts
+            .into_iter()
+            .map(|a| (a.kind, a.invested, a.path, a.logos))
+            .collect();
+        Ok(Self { snapshot, worked })
+    }
+
+    pub fn checked(&self) -> Checked<'_> {
+        let accounts = self.snapshot.accounts.iter().zip(&self.worked);
+        Checked {
+            accounts: accounts
+                .map(|(account, (kind, invested, path, logos))| CheckedAccount {
+                    account,
+                    kind: *kind,
+                    invested: *invested,
+                    path: path.clone(),
+                    logos: logos.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// One account of a checked snapshot, with what the checks worked out of it.
 #[derive(Debug)]
 pub struct CheckedAccount<'a> {
