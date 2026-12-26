@@ -3,6 +3,13 @@
 > Date: 2026-04-26
 > Status: ✅ Active
 
+> **What changed (2026-12-26).** Only the first token of a series is random. Each rotation derives
+> the next one as `HMAC-SHA512(JWT secret, series + outgoing token)`, so the concurrent requests of
+> a reopened browser all receive the same cookie. Independent random tokens orphaned all but one
+> of them and signed the device out. Changing `JWT_SECRET` does not
+> invalidate a series: after a leak of the secret, revoke the persistent sessions too, since an old
+> token and the old secret give the current token.
+
 ## Context
 
 Picsou stores sensitive financial data and is deployed on private LANs, sometimes over plain HTTP (`SECURE_COOKIES=false`). Authentication used to be single-factor (JWT cookies, 15 min access + 7 day refresh). The threat model that drove this ADR:
@@ -22,12 +29,12 @@ Concretely:
 
 - TOTP secret encrypted at rest (AES-GCM, reusing `CryptoService` from ADR `2026-03-01-aes-gcm-crypto-secrets`).
 - Recovery codes hashed with bcrypt cost 12; one-shot via `used_at`.
-- Persistent session = `<series_id>:<token>` cookie (90 days), where `series_id` is a UUID and `token` is 64 random bytes. Server stores `SHA-256(token)` only.
+- Persistent session = `<series_id>:<token>` cookie (90 days), where `series_id` is a UUID and `token` is 64 bytes, random at sign-in and derived afterwards. Server stores `SHA-256(token)` only.
 - Theft detection: if the series exists but the hash mismatches, the entire series is revoked (Improved Persistent Login Cookie pattern, Barry Jaspan).
 - Anti-replay: `user_mfa.last_used_step` rejects re-use within the ±1 step tolerance window.
 - Rate limits via Bucket4j: `mfaVerifyBuckets` (5 / 15 min per uid), `mfaEnrollBuckets` (10 / 1h per uid).
 - A short-lived `mfa_challenge` JWT (5 min, distinct `type` claim) carries the MFA-pending state between `/login` and `/mfa/verify`.
-- New `PersistentTokenAuthFilter` runs **after** `JwtAuthenticationFilter` (so an active access token short-circuits) and re-issues access+refresh from a valid persistent token, rotating the persistent cookie on every use.
+- New `PersistentTokenAuthFilter` runs **after** `JwtAuthenticationFilter` (so an active access token short-circuits) and re-issues access+refresh from a valid persistent token, rotating the persistent cookie when its current token is presented.
 - Admin can force-disable 2FA on any non-admin or non-self target (`DELETE /api/admin/members/{id}/mfa`), wiping their persistent sessions in the same transaction.
 
 Step-up reauthentication (`currentPassword` re-submitted in body) gates `enroll/init`, `disable`, and `recovery-codes/regenerate` — the same pattern used by `change-password`.
