@@ -73,7 +73,12 @@ async fn the_declared_codes_are_exactly_the_banks_branch_of_the_session_check() 
     let app = TestApp::with_admin().await;
     let db = &app.state.db;
     let branches = allowed_by_check(db).await;
-    for &bank in SidecarBank::ALL {
+    // The built-in banks, and the one value every external connector shares.
+    for bank in SidecarBank::ALL
+        .iter()
+        .copied()
+        .chain([SidecarBank::External])
+    {
         let declared: BTreeSet<String> =
             bank.codes().iter().map(|c| c.as_str().to_owned()).collect();
         let allowed = if bank.stored_in_sidecar_session() {
@@ -91,6 +96,8 @@ async fn the_session_check_has_one_branch_per_bank_stored_there() {
     let banks: BTreeSet<String> = SidecarBank::ALL
         .iter()
         .filter(|b| b.stored_in_sidecar_session())
+        // External connectors keep their sessions there too, under one value.
+        .chain([&SidecarBank::External])
         .map(|b| b.as_str().to_owned())
         .collect();
     let checked: BTreeSet<String> = allowed_by_check(&app.state.db).await.into_keys().collect();
@@ -422,4 +429,51 @@ fn from_sync_exception_simplefin_and_wise() {
         status("wise", None, "Wise is limiting requests right now."),
         SyncStatus::Failed
     );
+}
+
+/// An external connector's session stores each code of the contract, and none of the columns
+/// a built-in bank keeps for itself.
+#[tokio::test]
+async fn an_external_connector_can_store_a_session_and_each_of_its_codes() {
+    let app = TestApp::with_admin().await;
+    let db = &app.state.db;
+    let member: i64 = picsou::db::query_scalar("SELECT id FROM family_member ORDER BY id LIMIT 1")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let bank = SidecarBank::External;
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_url, connector_name) \
+         VALUES ($1, $2, '{}', 'my-club', 'http://my-club:8001', 'My Club')",
+    )
+    .bind(bank.as_str())
+    .bind(member)
+    .execute(db)
+    .await
+    .unwrap();
+    for code in bank.codes() {
+        picsou::db::query(
+            "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = $1 WHERE bank = $2",
+        )
+        .bind(code.as_str())
+        .bind(bank.as_str())
+        .execute(db)
+        .await
+        .unwrap_or_else(|e| panic!("storing {}: {e}", code.as_str()));
+    }
+    assert_eq!(bank.codes().len(), 16);
+    for refused in [
+        "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'EXTERNAL'",
+        "UPDATE sidecar_session SET connector_id = '' WHERE bank = 'EXTERNAL'",
+        "UPDATE sidecar_session SET connector_url = NULL WHERE bank = 'EXTERNAL'",
+        "UPDATE sidecar_session SET connector_name = NULL WHERE bank = 'EXTERNAL'",
+    ] {
+        assert!(
+            picsou::db::query(refused).execute(db).await.is_err(),
+            "{refused}"
+        );
+    }
+    // It is no built-in bank: nothing that walks the banks meets it.
+    assert!(!SidecarBank::ALL.contains(&bank));
+    assert_eq!("EXTERNAL".parse::<SidecarBank>().ok(), Some(bank));
 }

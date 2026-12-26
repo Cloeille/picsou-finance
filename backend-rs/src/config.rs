@@ -70,6 +70,98 @@ fn invalid(message: impl Into<String>) -> ConfigError {
     ConfigError::Invalid(message.into())
 }
 
+/// One connector declared in APP_EXTERNAL_CONNECTORS (`<id>=<url>`), with the key it alone
+/// shares with Picsou.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExternalConnectorConfig {
+    pub id: String,
+    pub url: String,
+    pub key: String,
+}
+
+impl std::fmt::Debug for ExternalConnectorConfig {
+    /// The id alone: the key is a secret, and the URL is not checked yet (it may hold a login).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.id)
+    }
+}
+
+/// The shortest key a connector may share with Picsou.
+const EXTERNAL_KEY_MIN: usize = 32;
+
+/// The variable holding a connector's key: its id in capitals, dashes as underscores.
+pub fn external_connector_key_var(id: &str) -> String {
+    format!(
+        "APP_EXTERNAL_CONNECTOR_KEY_{}",
+        id.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+/// APP_EXTERNAL_CONNECTORS, a comma-separated list of `<id>=<url>`, each with a key of its own
+/// in APP_EXTERNAL_CONNECTOR_KEY_<ID>. A third-party container never learns the key of the
+/// built-in sidecars, nor another connector's. A message names the variable, never its value.
+fn external_connectors(env: &Env) -> Result<Vec<ExternalConnectorConfig>, ConfigError> {
+    let Some(declared) = env.non_blank("APP_EXTERNAL_CONNECTORS") else {
+        return Ok(Vec::new());
+    };
+    let sidecar_key = env.non_blank("APP_SIDECAR_API_KEY");
+    let mut connectors: Vec<ExternalConnectorConfig> = Vec::new();
+    let entries = declared.split(',').map(str::trim).filter(|e| !e.is_empty());
+    for (index, entry) in entries.enumerate() {
+        let (id, url) = entry.split_once('=').ok_or_else(|| {
+            invalid("APP_EXTERNAL_CONNECTORS must be a list of <id>=<url> separated by commas")
+        })?;
+        let (id, url) = (id.trim(), url.trim());
+        if !crate::connectors::snapshot::source::is_source_id(id) {
+            // Not repeated: when the `<id>=` was forgotten, it is a URL, which may hold a login.
+            return Err(invalid(format!(
+                "APP_EXTERNAL_CONNECTORS: what entry {} starts with is not a connector id (2 to 24 \
+                 lowercase letters, digits or dashes, starting with a letter)",
+                index + 1
+            )));
+        }
+        if connectors.iter().any(|c| c.id == id) {
+            return Err(invalid(format!(
+                "APP_EXTERNAL_CONNECTORS declares '{id}' twice"
+            )));
+        }
+        let var = external_connector_key_var(id);
+        let key = env.non_blank(&var).ok_or_else(|| {
+            invalid(format!(
+                "{var} is not set: the connector '{id}' needs a key of its own"
+            ))
+        })?;
+        if key.chars().count() < EXTERNAL_KEY_MIN {
+            return Err(invalid(format!(
+                "{var} is too short: use at least {EXTERNAL_KEY_MIN} characters"
+            )));
+        }
+        // It travels in a header: any other character would make every call fail, unexplained.
+        if !key.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(invalid(format!(
+                "{var} must hold only ASCII letters, digits and punctuation, without spaces"
+            )));
+        }
+        if sidecar_key.as_deref() == Some(key.as_str()) {
+            return Err(invalid(format!(
+                "{var} must not be the key of the built-in sidecars (APP_SIDECAR_API_KEY)"
+            )));
+        }
+        if let Some(other) = connectors.iter().find(|c| c.key == key) {
+            return Err(invalid(format!(
+                "{var} must not be the key of another connector ({})",
+                external_connector_key_var(&other.id)
+            )));
+        }
+        connectors.push(ExternalConnectorConfig {
+            id: id.to_owned(),
+            url: url.to_owned(),
+            key,
+        });
+    }
+    Ok(connectors)
+}
+
 /// Target for the embedded SQLite engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SqliteTarget {
@@ -514,6 +606,8 @@ pub struct Config {
     pub native_sidecars: bool,
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
+    /// APP_EXTERNAL_CONNECTORS and the key of each: connectors that live outside this repository.
+    pub external_connectors: Vec<ExternalConnectorConfig>,
     pub mcp_enabled: bool,
     pub mcp_protocol: crate::mcp::ProtocolMode,
     pub mcp_keep_alive_interval: String,
@@ -1055,6 +1149,7 @@ impl Config {
             sidecars,
             native_sidecars,
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
+            external_connectors: external_connectors(env)?,
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
             mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))
                 .map_err(invalid)?,
@@ -1547,5 +1642,113 @@ mod tests {
         bad.set("MCP_PROTOCOL", "STREAM");
         let err = Config::load(&bad).unwrap_err();
         assert!(err.to_string().contains("MCP_PROTOCOL"), "{err}");
+    }
+
+    fn connectors_of(vars: &[(&str, &str)]) -> Result<Vec<ExternalConnectorConfig>, String> {
+        external_connectors(&Env::from_map(vars.iter().copied())).map_err(|e| e.to_string())
+    }
+
+    const CLUB_KEY: (&str, &str) = (
+        "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB",
+        "my-club-key-0123456789abcdef0123456789",
+    );
+
+    #[test]
+    fn external_connectors_are_declared_with_a_key_each() {
+        assert_eq!(connectors_of(&[]), Ok(Vec::new()));
+        let declared = connectors_of(&[
+            (
+                "APP_EXTERNAL_CONNECTORS",
+                " my-club=http://my-club:8000 , other=https://other.example ",
+            ),
+            CLUB_KEY,
+            (
+                "APP_EXTERNAL_CONNECTOR_KEY_OTHER",
+                "other-key-0123456789abcdef0123456789ab",
+            ),
+        ])
+        .expect("two connectors");
+        let seen: Vec<(&str, &str)> = declared
+            .iter()
+            .map(|c| (c.id.as_str(), c.url.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("my-club", "http://my-club:8000"),
+                ("other", "https://other.example")
+            ]
+        );
+        // A configuration is printed without its keys nor its URLs.
+        assert_eq!(format!("{:?}", declared[0]), "my-club");
+    }
+
+    #[test]
+    fn a_badly_written_declaration_names_its_variable_and_never_a_key() {
+        let club = ("APP_EXTERNAL_CONNECTORS", "my-club=http://my-club:8000");
+        let both = (
+            "APP_EXTERNAL_CONNECTORS",
+            "my-club=http://a:1,other=http://b:1",
+        );
+        let cases: [(Vec<(&str, &str)>, &str); 9] = [
+            (vec![("APP_EXTERNAL_CONNECTORS", "my-club")], "<id>=<url>"),
+            (
+                vec![("APP_EXTERNAL_CONNECTORS", "My_Club=http://a:1")],
+                "not a connector id",
+            ),
+            // The id forgotten: what stands before the first `=` is a URL.
+            (
+                vec![(
+                    "APP_EXTERNAL_CONNECTORS",
+                    "https://ada:hunter2@club.example/?v=1",
+                )],
+                "entry 1",
+            ),
+            (
+                vec![
+                    ("APP_EXTERNAL_CONNECTORS", "a-b=http://a:1,a-b=http://b:1"),
+                    ("APP_EXTERNAL_CONNECTOR_KEY_A_B", CLUB_KEY.1),
+                ],
+                "twice",
+            ),
+            (vec![club], "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB is not set"),
+            (
+                vec![club, ("APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB", "tiny-key")],
+                "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB is too short",
+            ),
+            (
+                vec![
+                    club,
+                    (
+                        "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB",
+                        "my-club-kéy-0123456789abcdef0123456789",
+                    ),
+                ],
+                "only ASCII",
+            ),
+            (
+                vec![club, CLUB_KEY, ("APP_SIDECAR_API_KEY", CLUB_KEY.1)],
+                "APP_SIDECAR_API_KEY",
+            ),
+            (
+                vec![
+                    both,
+                    CLUB_KEY,
+                    ("APP_EXTERNAL_CONNECTOR_KEY_OTHER", CLUB_KEY.1),
+                ],
+                "another connector",
+            ),
+        ];
+        for (vars, word) in cases {
+            let error = connectors_of(&vars).expect_err(word);
+            assert!(error.contains(word), "{error}");
+            assert!(
+                !error.contains(CLUB_KEY.1)
+                    && !error.contains("tiny-key")
+                    && !error.contains("kéy")
+                    && !error.contains("hunter2"),
+                "{error}"
+            );
+        }
     }
 }
