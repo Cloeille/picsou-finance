@@ -1556,8 +1556,9 @@ impl SidecarSources for ConnectorSidecars {
             None if source == "degiro" => {
                 connectors::degiro::resync_reporting(state, member_id).await
             }
-            // A missing dispatch must never look like a member who has no account.
-            None => SourceSyncResult {
+            // A missing dispatch must never look like a member who has no account. No source
+            // names the external connectors as a whole.
+            None | Some(Bank::External) => SourceSyncResult {
                 source: source.to_owned(),
                 status: crate::ledger::sidecar::SyncStatus::Failed,
                 message: "Unknown sync source".to_owned(),

@@ -83,7 +83,7 @@ pub struct AuthInitResponse {
 }
 
 /// SidecarInitiate: the sidecar's answer to /initiate.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SidecarInitiate {
     pub process_id: Option<String>,
@@ -93,10 +93,27 @@ pub struct SidecarInitiate {
 }
 
 /// SidecarSessionState: the sidecar's answer to /complete.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SidecarSessionState {
     pub session_state: Option<String>,
+}
+
+// Without the session nor the attempt's id: either lets its reader in.
+impl std::fmt::Debug for SidecarInitiate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SidecarInitiate")
+            .field("mfa_required", &self.mfa_required)
+            .field("mfa_type", &self.mfa_type)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for SidecarSessionState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SidecarSessionState")
+            .finish_non_exhaustive()
+    }
 }
 
 /// Takes one token of the client IP's authentication budget, or the 429 the controllers answer

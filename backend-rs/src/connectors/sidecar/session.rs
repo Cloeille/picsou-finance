@@ -73,6 +73,9 @@ struct Row {
     last_successful_sync_at: Option<DateTime<Utc>>,
     last_sync_error: Option<String>,
     last_sync_life_ambiguous: i32,
+    connector_id: String,
+    connector_url: Option<String>,
+    connector_name: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -100,6 +103,12 @@ pub struct SidecarSession {
     pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub last_sync_life_ambiguous: i32,
+    /// Which external connector the session is with; empty for a built-in bank.
+    pub connector_id: String,
+    /// Who an external connector's session was opened with: its URL and the
+    /// name its manifest gave. It is only ever sent back to the same. None for a built-in bank.
+    pub connector_url: Option<String>,
+    pub connector_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -148,6 +157,9 @@ impl TryFrom<Row> for SidecarSession {
                 })
                 .transpose()?,
             last_sync_life_ambiguous: row.last_sync_life_ambiguous,
+            connector_id: row.connector_id,
+            connector_url: row.connector_url,
+            connector_name: row.connector_name,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -284,6 +296,10 @@ impl SidecarSession {
 #[derive(Clone)]
 pub struct NewSession {
     pub bank: SidecarBank,
+    /// Empty for a built-in bank.
+    pub connector_id: String,
+    pub connector_url: Option<String>,
+    pub connector_name: Option<String>,
     pub member_id: i64,
     pub session_state: String,
     pub encrypted_credentials: Option<String>,
@@ -294,21 +310,43 @@ pub struct NewSession {
 
 const COLUMNS: &str = "id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, skipped_accounts, region, \
     last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_successful_sync_at, last_sync_error, \
-    last_sync_life_ambiguous, created_at, updated_at";
+    last_sync_life_ambiguous, connector_id, connector_url, connector_name, created_at, updated_at";
 
 fn decode(row: Option<Row>) -> sqlx::Result<Option<SidecarSession>> {
     row.map(SidecarSession::try_from).transpose()
 }
 
-pub async fn find<'e>(
+/// Whose session a row is: a built-in bank's (one per member), or one external connector's
+/// (one per member and connector, all under [`SidecarBank::External`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionKey<'a> {
+    pub bank: SidecarBank,
+    /// Empty for a built-in bank.
+    pub connector_id: &'a str,
+}
+
+impl From<SidecarBank> for SessionKey<'static> {
+    fn from(bank: SidecarBank) -> Self {
+        Self {
+            bank,
+            connector_id: "",
+        }
+    }
+}
+
+pub async fn find<'e, 'k>(
     db: impl DbExec<'e>,
-    bank: SidecarBank,
+    key: impl Into<SessionKey<'k>>,
     member_id: i64,
 ) -> sqlx::Result<Option<SidecarSession>> {
-    let sql = format!("SELECT {COLUMNS} FROM sidecar_session WHERE bank = $1 AND member_id = $2");
+    let key = key.into();
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sidecar_session WHERE bank = $1 AND connector_id = $2 AND member_id = $3"
+    );
     decode(
         db::query_as(&sql)
-            .bind(bank.as_str())
+            .bind(key.bank.as_str())
+            .bind(key.connector_id)
             .bind(member_id)
             .fetch_optional(db)
             .await?,
@@ -316,17 +354,20 @@ pub async fn find<'e>(
 }
 
 /// findByBankAndMemberIdForUpdate.
-pub async fn find_for_update<'e>(
+pub async fn find_for_update<'e, 'k>(
     db: impl DbExec<'e>,
-    bank: SidecarBank,
+    key: impl Into<SessionKey<'k>>,
     member_id: i64,
 ) -> sqlx::Result<Option<SidecarSession>> {
+    let key = key.into();
     let sql = format!(
-        "SELECT {COLUMNS} FROM sidecar_session WHERE bank = $1 AND member_id = $2 FOR UPDATE"
+        "SELECT {COLUMNS} FROM sidecar_session WHERE bank = $1 AND connector_id = $2 AND member_id = $3 \
+         FOR UPDATE"
     );
     decode(
         db::query_as(&sql)
-            .bind(bank.as_str())
+            .bind(key.bank.as_str())
+            .bind(key.connector_id)
             .bind(member_id)
             .fetch_optional(db)
             .await?,
@@ -358,8 +399,9 @@ pub async fn insert<'e>(
 ) -> sqlx::Result<SidecarSession> {
     let sql = format!(
         "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, unsupported_contracts, \
-         region, last_validated_at, is_active, sync_status, last_sync_life_ambiguous, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'IDLE', 0, $8, $8) RETURNING {COLUMNS}"
+         region, last_validated_at, is_active, sync_status, last_sync_life_ambiguous, created_at, updated_at, \
+         connector_id, connector_url, connector_name) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'IDLE', 0, $8, $8, $9, $10, $11) RETURNING {COLUMNS}"
     );
     let row: Row = db::query_as(&sql)
         .bind(session.bank.as_str())
@@ -370,6 +412,9 @@ pub async fn insert<'e>(
         .bind(&session.region)
         .bind(session.validated_at)
         .bind(now)
+        .bind(&session.connector_id)
+        .bind(&session.connector_url)
+        .bind(&session.connector_name)
         .fetch_one(db)
         .await?;
     row.try_into()
@@ -415,32 +460,39 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
 }
 
 /// Whether the member had a session at that bank.
-pub async fn delete_of_member<'e>(
+pub async fn delete_of_member<'e, 'k>(
     db: impl DbExec<'e>,
-    bank: SidecarBank,
+    key: impl Into<SessionKey<'k>>,
     member_id: i64,
 ) -> sqlx::Result<bool> {
-    let deleted = db::query("DELETE FROM sidecar_session WHERE bank = $1 AND member_id = $2")
-        .bind(bank.as_str())
-        .bind(member_id)
-        .execute(db)
-        .await?;
+    let key = key.into();
+    let deleted = db::query(
+        "DELETE FROM sidecar_session WHERE bank = $1 AND connector_id = $2 AND member_id = $3",
+    )
+    .bind(key.bank.as_str())
+    .bind(key.connector_id)
+    .bind(member_id)
+    .execute(db)
+    .await?;
     Ok(deleted.rows_affected() > 0)
 }
 
 /// markInterruptedSyncsFailed: every QUEUED or RUNNING row of the bank becomes an INTERNAL_ERROR
 /// failure. A bulk update, so updated_at is left as it was.
-pub async fn mark_interrupted_failed<'e>(
+pub async fn mark_interrupted_failed<'e, 'k>(
     db: impl DbExec<'e>,
-    bank: SidecarBank,
+    key: impl Into<SessionKey<'k>>,
     completed_at: DateTime<Utc>,
 ) -> sqlx::Result<u64> {
+    let key = key.into();
     Ok(db::query(
         "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_completed_at = $2, \
-         last_sync_error = 'INTERNAL_ERROR' WHERE bank = $1 AND sync_status IN ('QUEUED', 'RUNNING')",
+         last_sync_error = 'INTERNAL_ERROR' WHERE bank = $1 AND connector_id = $3 \
+         AND sync_status IN ('QUEUED', 'RUNNING')",
     )
-    .bind(bank.as_str())
+    .bind(key.bank.as_str())
     .bind(completed_at)
+    .bind(key.connector_id)
     .execute(db)
     .await?
     .rows_affected())
