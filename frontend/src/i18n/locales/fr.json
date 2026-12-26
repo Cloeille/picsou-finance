@@ -3787,7 +3787,13 @@
       "fixBuildIntro": "Depuis les sources, avec Compose v2.33 ou plus récent (il construit d'abord sidecar-python, sidecar-chromium et sidecar-camoufox) :",
       "updateTitle": "Mise à jour disponible",
       "releaseNotes": "Notes de version",
-      "later": "Plus tard"
+      "later": "Plus tard",
+      "connectorUnauthorized": "Ce connecteur externe a refusé sa clé.",
+      "connectorIncompatible": "Ce connecteur externe parle une autre version du contrat.",
+      "connectorManifestInvalid": "Le manifeste de ce connecteur externe ne respecte pas le contrat.",
+      "connectorUnreachable": "Ce connecteur externe ne répond pas comme prévu. Vérifiez que son conteneur tourne et que son URL est la bonne.",
+      "connectorsDescription": "Un connecteur externe qu'un membre utilise ne fonctionne pas.",
+      "connectorsIssuesTitle": "Connecteurs externes"
     },
     "tabs": {
       "members": "Membres et accès",

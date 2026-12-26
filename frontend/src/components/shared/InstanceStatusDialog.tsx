@@ -17,10 +17,41 @@ import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app
 import { useAuthStore } from '@/stores/auth-store'
 import { instanceStatusFingerprint } from './instance-status'
 
+/** A connector the operator declared: its fix is in its own container, not in Picsou's images. */
+const DECLARED: Partial<Record<InstanceStatusIssue['code'], string>> = {
+  CONNECTOR_UNREACHABLE: 'admin.instanceStatus.connectorUnreachable',
+  CONNECTOR_UNAUTHORIZED: 'admin.instanceStatus.connectorUnauthorized',
+  CONNECTOR_INCOMPATIBLE: 'admin.instanceStatus.connectorIncompatible',
+  CONNECTOR_MANIFEST_INVALID: 'admin.instanceStatus.connectorManifestInvalid',
+}
+
 function explanationKey(issue: InstanceStatusIssue): string {
+  const declared = DECLARED[issue.code]
+  if (declared) return declared
   if (issue.code === 'SIDECAR_OUTDATED') return 'admin.instanceStatus.outdated'
   if (issue.expectedBase != null) return 'admin.instanceStatus.unreachableWithBase'
   return 'admin.instanceStatus.unreachable'
+}
+
+function Issues({ issues }: { issues: InstanceStatusIssue[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="flex flex-col gap-3">
+      {issues.map((issue) => (
+        <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
+          {/* A declared connector is called as its members know it, once a connection kept its name. */}
+          <Text weight="semibold">{issue.name ?? issue.sidecar}</Text>
+          <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
+          {issue.expectedBase != null && (
+            <Text type="supporting" color="secondary">
+              {t('admin.instanceStatus.expectedBase')}{' '}
+              <Code>{issue.expectedBase}</Code>
+            </Text>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /**
@@ -63,6 +94,15 @@ export function InstanceStatusDialog() {
     if (fingerprint) dismiss(fingerprint)
   }
 
+  const issues = status?.issues ?? []
+  const isDeclared = (issue: InstanceStatusIssue) => issue.code in DECLARED
+  // Two sections: pulling Picsou's images fixes a built-in service, not a container of the operator's own.
+  const declared = issues.filter(isDeclared)
+  const builtIn = issues.filter((issue) => !isDeclared(issue))
+  // With nothing else to report, the alert says what it is about: a declared connector is not
+  // "misconfigured", and no release is waiting.
+  const connectorsOnly = declared.length > 0 && builtIn.length === 0 && !status?.update
+
   return (
     // "info": the alert explains and asks nothing; Escape, the close button and « Plus tard » all
     // remember the fingerprint, so the same state does not come back on the next page.
@@ -70,7 +110,7 @@ export function InstanceStatusDialog() {
       {open && status && (
         <DialogLayout
           title={t('admin.instanceStatus.title')}
-          subtitle={t('admin.instanceStatus.description')}
+          subtitle={t(connectorsOnly ? 'admin.instanceStatus.connectorsDescription' : 'admin.instanceStatus.description')}
           onClose={remember}
           footer={
             <DialogActions>
@@ -78,27 +118,21 @@ export function InstanceStatusDialog() {
             </DialogActions>
           }
         >
-          {status.issues.length > 0 && (
+          {builtIn.length > 0 && (
             <section aria-labelledby="instance-issues" className="flex flex-col gap-3">
               <Heading level={3} id="instance-issues">{t('admin.instanceStatus.issuesTitle')}</Heading>
-              <ul className="flex flex-col gap-3">
-                {status.issues.map((issue) => (
-                  <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
-                    <Text weight="semibold">{issue.sidecar}</Text>
-                    <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
-                    {issue.expectedBase != null && (
-                      <Text type="supporting" color="secondary">
-                        {t('admin.instanceStatus.expectedBase')}{' '}
-                        <Code>{issue.expectedBase}</Code>
-                      </Text>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <Issues issues={builtIn} />
               <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
               <Commands lines={['docker compose pull', 'docker compose up -d']} />
               <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
               <Commands lines={['docker compose up -d --build']} />
+            </section>
+          )}
+
+          {declared.length > 0 && (
+            <section aria-labelledby="instance-connectors" className="flex flex-col gap-3">
+              <Heading level={3} id="instance-connectors">{t('admin.instanceStatus.connectorsIssuesTitle')}</Heading>
+              <Issues issues={declared} />
             </section>
           )}
 

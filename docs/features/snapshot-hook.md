@@ -50,7 +50,9 @@ credential with the `accounts:write` scope works; the accounts belong to its own
 The envelope names the sender: `source` (2 to 24 lowercase letters, digits or dashes) is part of
 the stored key of each account, `ext_<source>_<account id>`, and `provider` is the name shown on
 them. `snapshot` is the contract itself, the same whoever sends it: its fields and its rules
-are in [the contract's note](./snapshot-contract.md).
+are in [the contract's note](./snapshot-contract.md). A `source` that is the id of a declared
+[external connector](./external-connectors.md) is refused (`422`, `errors.source`): that
+connector's syncs own those accounts.
 
 ### What is written
 

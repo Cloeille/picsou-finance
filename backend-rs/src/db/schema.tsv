@@ -696,6 +696,9 @@ column	sharing_settings	resource_type	varchar
 column	sharing_settings	sharing_level	sharing_level
 column	sharing_settings	updated_at	timestamptz
 column	sidecar_session	bank	varchar
+column	sidecar_session	connector_id	varchar
+column	sidecar_session	connector_name	varchar
+column	sidecar_session	connector_url	varchar
 column	sidecar_session	created_at	timestamptz
 column	sidecar_session	encrypted_credentials	text
 column	sidecar_session	id	int8

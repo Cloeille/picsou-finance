@@ -587,3 +587,91 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     .unwrap();
     assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
 }
+
+const V185: &str = "V185__external_connector_session.sql";
+
+/// Every column of the stored sessions, as text.
+async fn stored_sessions(conn: &mut PgConnection) -> Vec<String> {
+    sqlx::query_scalar("SELECT (to_jsonb(s) - 'connector_id' - 'connector_url' - 'connector_name')::text FROM sidecar_session s ORDER BY id")
+        .fetch_all(conn)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn v185_accepts_external_connectors_and_keeps_the_stored_sessions() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v185 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == V185)
+        .expect("V185 is embedded");
+
+    // The table as the migration before left it, with sessions stored in it.
+    sqlx::raw_sql(
+        "ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_connector;
+         ALTER TABLE sidecar_session DROP CONSTRAINT uq_sidecar_session_bank_member;
+         ALTER TABLE sidecar_session DROP COLUMN connector_id;
+         ALTER TABLE sidecar_session DROP COLUMN connector_url;
+         ALTER TABLE sidecar_session DROP COLUMN connector_name;
+         ALTER TABLE sidecar_session ADD CONSTRAINT uq_sidecar_session_bank_member UNIQUE (bank, member_id);
+         INSERT INTO family_member (id, display_name) VALUES (901, 'Alice');
+         INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+             VALUES ('BOURSO', 901, 'a', '1', '2026-01-02T03:04:05Z');
+         INSERT INTO sidecar_session (bank, member_id, session_state, region)
+             VALUES ('BANQUE_POPULAIRE', 901, 'b', 'BRED');
+         INSERT INTO sidecar_session (bank, member_id, session_state, sync_status, last_sync_error)
+             VALUES ('PREMIERE_BRIQUE', 901, 'c', 'FAILED', 'CAPTCHA_BLOCKED');
+         INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+             VALUES ('LINXEA', 901, 'd', 'enc');",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let before = stored_sessions(&mut conn).await;
+    assert_eq!(before.len(), 4);
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v185.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    // Every stored session is the row it was, and belongs to no connector.
+    assert_eq!(stored_sessions(&mut conn).await, before);
+    let named: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_url IS NOT NULL OR connector_name IS NOT NULL",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(named, 0);
+
+    // One session per member and connector, whatever the number of connectors.
+    let external = |connector: &str| {
+        format!(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_url, connector_name) \
+             VALUES ('EXTERNAL', 901, 'e', '{connector}', 'http://my-club:8001', 'My Club')"
+        )
+    };
+    for connector in ["my-club", "other"] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(external(connector)))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    // Only an external session names a connector, and it always does.
+    for refused in [
+        external("my-club"),
+        "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('EXTERNAL', 901, 'x')".to_owned(),
+        "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id) VALUES ('EXTERNAL', 901, 'x', 'third')".to_owned(),
+        "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id) VALUES ('FORTUNEO', 901, 'x', 'third')".to_owned(),
+        "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'EXTERNAL'".to_owned(),
+        "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'KEYPAD_EXPIRED' WHERE bank = 'EXTERNAL'".to_owned(),
+    ] {
+        let outcome = sqlx::raw_sql(sqlx::AssertSqlSafe(refused.clone()))
+            .execute(&mut conn)
+            .await;
+        assert!(outcome.is_err(), "{refused}");
+    }
+}

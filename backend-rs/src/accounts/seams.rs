@@ -164,6 +164,9 @@ pub enum ConnectionKind {
     PremiereBrique,
     SocieteGenerale,
     EnableBanking,
+    /// An external connector, or a script pushing snapshots: the discriminator is the source of
+    /// the accounts' keys (`ext_<source>_`). Only a connector has a connection to remove.
+    External,
 }
 
 /// Outcome of removing a sync connection inside a DB transaction, plus an optional post-commit
@@ -235,6 +238,17 @@ pub trait ConnectionRemoval: Send + Sync {
         _member_id: i64,
     ) -> AppResult<()> {
         Ok(())
+    }
+
+    /// Whether a connection is stored at all. The accounts of most kinds say so by existing; an
+    /// external source may be a script that pushes its snapshots, with no connection behind it.
+    async fn is_stored(
+        &self,
+        _conn: &mut DbHandle<'_>,
+        _connection: &ConnectionRef,
+        _member_id: i64,
+    ) -> AppResult<bool> {
+        Ok(true)
     }
 
     async fn remove(

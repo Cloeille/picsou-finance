@@ -377,7 +377,9 @@ to tell them apart.
 A sender outside Picsou is named by `ExternalSource`: a `source` id (2 to 24 lowercase letters,
 digits or dashes), which makes the stored key of each account, `ext_<source>_<account id>`, and
 a `provider`, the name shown on the accounts. A `provider` that is the name of a built-in
-connector is refused, whatever its case: built-in code still finds accounts by that name.
+connector is refused, whatever its case or its blanks: built-in code still finds accounts by that
+name. So is one with a character that is not seen (a soft hyphen, a zero-width space, a mark that
+turns the text around); what joins an emoji or the letters of a script is accepted.
 
 ### Versions
 

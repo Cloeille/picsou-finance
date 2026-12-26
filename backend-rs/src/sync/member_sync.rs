@@ -95,6 +95,13 @@ pub async fn resync_for_user(
             results.push(execute_source(state, source, member_id).await);
         }
     }
+    // The connectors the operator declared come last, in the order of the declaration.
+    for connector in state.connectors.external.declared() {
+        let source = connector.owner().source();
+        if sources.is_none_or(|s| s.contains(source)) {
+            results.push(execute_source(state, source, member_id).await);
+        }
+    }
     after_import(state, member_id, started, &results).await;
     results
 }

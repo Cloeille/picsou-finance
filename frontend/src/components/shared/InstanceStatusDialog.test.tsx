@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { instanceStatusFingerprint } from './instance-status'
 
@@ -64,7 +64,7 @@ function telemetry(available: boolean, consent: 'ENABLED' | 'DISABLED' | 'UNSET'
 function instanceStatus(body: {
   currentVersion?: string
   update: { latestVersion: string; releaseUrl: string } | null
-  issues: { code: 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'; sidecar: string; expectedBase: string | null }[]
+  issues: { code: string; sidecar: string; expectedBase: string | null; name?: string }[]
 }) {
   api.getInstanceStatus.mockResolvedValue({
     currentVersion: body.currentVersion ?? '1.1.0',
@@ -126,6 +126,47 @@ describe('InstanceStatusDialog', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(api.getInstanceStatus).not.toHaveBeenCalled()
     expect(screen.queryByText('admin.instanceStatus.title')).not.toBeInTheDocument()
+  })
+
+  it('says what is wrong with a connector the operator declared, and where to look, not which images to pull', async () => {
+    instanceStatus({
+      update: null,
+      issues: [
+        { code: 'CONNECTOR_UNREACHABLE', sidecar: 'silent-club', expectedBase: null, name: 'Silent Club' },
+        { code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null },
+        { code: 'CONNECTOR_INCOMPATIBLE', sidecar: 'second-club', expectedBase: null },
+        { code: 'CONNECTOR_MANIFEST_INVALID', sidecar: 'third-club', expectedBase: null },
+      ],
+    })
+    renderDialog()
+    expect(await screen.findByText('demo-club')).toBeInTheDocument()
+    // Called as its members know it once a connection kept its name, by its id otherwise.
+    expect(screen.getByText('Silent Club')).toBeInTheDocument()
+    expect(screen.queryByText('silent-club')).not.toBeInTheDocument()
+    // Nothing else is wrong: the alert says it is about external connectors, not a misconfiguration.
+    expect(screen.getByText('admin.instanceStatus.connectorsDescription')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'admin.instanceStatus.connectorsIssuesTitle' })).toBeInTheDocument()
+    expect(screen.queryByText('admin.instanceStatus.description')).not.toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorUnreachable')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorUnauthorized')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorIncompatible')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorManifestInvalid')).toBeInTheDocument()
+    // Picsou's own images are not what failed.
+    expect(screen.queryByText('admin.instanceStatus.fixIntro')).not.toBeInTheDocument()
+    expect(screen.queryByText(/docker compose/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the commands for a built-in service listed beside a declared connector', async () => {
+    instanceStatus({
+      update: null,
+      issues: [ISSUE, { code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null }],
+    })
+    renderDialog()
+    expect(await screen.findByText('admin.instanceStatus.fixIntro')).toBeInTheDocument()
+    // Each under its own heading: the commands say nothing of the connector.
+    const connectors = screen.getByRole('region', { name: 'admin.instanceStatus.connectorsIssuesTitle' })
+    expect(within(connectors).getByText('demo-club')).toBeInTheDocument()
+    expect(within(connectors).queryByText(/docker compose/)).not.toBeInTheDocument()
   })
 
   it('never shows (nor even fetches) for a non-admin', async () => {
