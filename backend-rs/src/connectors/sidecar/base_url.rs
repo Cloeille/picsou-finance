@@ -96,9 +96,11 @@ fn is_co_located(host: &str) -> bool {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(&lower);
-    if matches!(normalized, "localhost" | "::1" | "0:0:0:0:0:0:0:1")
-        || normalized.starts_with("127.")
-    {
+    // An address, and not a name that starts like one: `127.example.com` is somewhere else.
+    let loopback = normalized
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback());
+    if loopback || normalized == "localhost" {
         return true;
     }
     !normalized.contains('.') && !normalized.contains(':')
@@ -151,6 +153,7 @@ mod tests {
             ("", "it is not set"),
             ("http://sidecar.example.com:8001", "plain HTTP"),
             ("http://10.0.0.4:8001", "plain HTTP"),
+            ("http://127.example.com:8001", "plain HTTP"),
             ("ftp://tr-auth", "the scheme 'ftp'"),
             ("http://user:pw@tr-auth:8001", "credentials"),
             ("http://tr-auth:8001/?a=b", "query string"),
