@@ -110,7 +110,8 @@ class World:
         self.layout = layout
         self.identifier_url = identifier_url
         self.keys_url = keys_url
-        self.securpass_url = keys_url + "/(modal:icg/cloudcard)"
+        provider = "iag" if "/iag/" in keys_url else "icg"
+        self.securpass_url = f"{keys_url}/(modal:{provider}/cloudcard)"
         self.client_url = client_url
         self.error_url = error_url
         self.decoy_authorize_url = decoy_authorize_url
