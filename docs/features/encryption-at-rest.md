@@ -36,6 +36,7 @@ Picsou stores sensitive credentials in PostgreSQL: crypto exchange API keys/secr
 | Caisse d'Epargne identifier of the last successful login (JSON, no password), NULL until then | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'CAISSE_EPARGNE'`) | V145 (2026-11-09) |
 | Banque Populaire identifier of the last successful login (JSON, no password), NULL until then | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'BANQUE_POPULAIRE'`) | V148 (2026-11-09) |
 | Caisse d'Epargne and Banque Populaire session cookies (no password is stored for either) | `SidecarSession` | `sidecar_session.session_state` (`bank IN ('CAISSE_EPARGNE', 'BANQUE_POPULAIRE')`) | V109 / V134, moved by V142 / V147 |
+| Session of an [external connector](./external-connectors.md) (opaque; no login is stored); its URL and its name, `connector_url` and `connector_name`, are in clear | `SidecarSession` | `sidecar_session.session_state` (`bank = 'EXTERNAL'`) | V185 (2026-12-25) |
 | Wise personal API token | `WiseConnection` | `api_token` | V131 (2026-11-03) |
 | Natixis Interépargne session state (refresh token, device and employee ids; no password is stored) | `SidecarSession` | `sidecar_session.session_state` (`bank = 'NATIXIS'`) | V146 (2026-11-06) |
 | BNP Paribas / Hello bank! session cookie jar (no customer number, keypad click, password or code is stored) | `SidecarSession` | `sidecar_session.session_state` (`bank = 'BNP'`) | V150 (2026-11-09) |

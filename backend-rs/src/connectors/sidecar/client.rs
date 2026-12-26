@@ -65,6 +65,11 @@ pub struct SidecarHttp {
     sidecar_name: &'static str,
     native: Option<Arc<dyn NativeSidecar>>,
     native_configured: bool,
+    /// Sent with every request, beside the key.
+    headers: HeaderMap,
+    /// The variable an external connector's key is set in; None for the shared key.
+    key_variable: Option<&'static str>,
+    max_response: usize,
 }
 
 impl SidecarHttp {
@@ -85,6 +90,34 @@ impl SidecarHttp {
             sidecar_name,
             native,
             native_configured,
+            headers: HeaderMap::new(),
+            key_variable: None,
+            max_response: MAX_RESPONSE_BYTES,
+        }
+    }
+
+    /// The hop to a connector declared outside the repository: its own URL, the key it alone
+    /// shares with Picsou (set in `key_variable`), and `headers` on every request. An answer over
+    /// `max_response` bytes is not read to its end.
+    pub fn external(
+        http: reqwest::Client,
+        base: String,
+        key: String,
+        key_variable: &'static str,
+        sidecar_name: &'static str,
+        headers: HeaderMap,
+        max_response: usize,
+    ) -> Self {
+        Self {
+            http,
+            base,
+            key: Some(key),
+            sidecar_name,
+            native: None,
+            native_configured: false,
+            headers,
+            key_variable: Some(key_variable),
+            max_response,
         }
     }
 
@@ -97,6 +130,9 @@ impl SidecarHttp {
             sidecar_name,
             native: Some(native),
             native_configured: true,
+            headers: HeaderMap::new(),
+            key_variable: None,
+            max_response: MAX_RESPONSE_BYTES,
         }
     }
 
@@ -147,9 +183,17 @@ impl SidecarHttp {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
+            .headers(self.headers.clone())
             .timeout(timeout);
         if let Some(key) = &self.key {
-            request = request.header(API_KEY_HEADER, key);
+            // Marked so that no Debug of the request prints it.
+            request = match http::HeaderValue::from_str(key) {
+                Ok(mut key) => {
+                    key.set_sensitive(true);
+                    request.header(API_KEY_HEADER, key)
+                }
+                Err(_) => request.header(API_KEY_HEADER, key),
+            };
         }
         if let Some(body) = body {
             request = request.json(body);
@@ -170,16 +214,29 @@ impl SidecarHttp {
                 .iter()
                 .any(|v| v.to_str().is_ok_and(|v| v.contains(AUTH_CHALLENGE)))
         {
-            return Err(CallError::Unauthorized(unauthorized(self.sidecar_name)));
+            return Err(CallError::Unauthorized(match self.key_variable {
+                None => unauthorized(self.sidecar_name),
+                Some(variable) => refused_key(self.sidecar_name, variable),
+            }));
         }
         let mut body = BytesMut::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() > self.max_response {
                 return Err(CallError::Transport(format!(
-                    "response exceeds {MAX_RESPONSE_BYTES} bytes"
+                    "response exceeds {} bytes",
+                    self.max_response
                 )));
             }
             body.extend_from_slice(&chunk);
+        }
+        // A connector written outside Picsou may say it with the code alone.
+        if let Some(variable) = self.key_variable
+            && status == StatusCode::UNAUTHORIZED
+            && serde_json::from_slice::<serde_json::Value>(&body)
+                .is_ok_and(|answer| answer["detail"] == "UNAUTHORIZED")
+        {
+            let refused = refused_key(self.sidecar_name, variable);
+            return Err(CallError::Unauthorized(refused));
         }
         Ok(RawResponse {
             status,
@@ -210,12 +267,30 @@ pub fn unauthorized(sidecar_name: &str) -> SyncError {
     )
 }
 
+/// The same fault for a connector declared outside the repository, whose key is its own. Its
+/// variable is for the log: the message reaches any member who signs in.
+fn refused_key(connector: &str, variable: &str) -> SyncError {
+    tracing::error!("The {connector} refused the key Picsou reads from {variable}");
+    SyncError::with_code(
+        SIDECAR_UNAUTHORIZED,
+        format!(
+            "Picsou could not authenticate to the {connector}. Its administrator must give both \
+             the same key."
+        ),
+    )
+}
+
 /// SidecarClient: posts to one bank's sidecar and maps its failures onto that bank's codes.
 #[derive(Clone)]
 pub struct SidecarClient {
     http: SidecarHttp,
     bank: SidecarBank,
+    /// How logs and messages name the sidecar.
+    label: &'static str,
     attempt_expired: SidecarErrorCode,
+    /// Whether a log may quote what the sidecar answered. Never for a connector declared outside
+    /// the repository: its answers are a third party's text, and may repeat what a member typed.
+    quotes_answers: bool,
 }
 
 impl SidecarClient {
@@ -225,7 +300,25 @@ impl SidecarClient {
         Self {
             http: SidecarHttp::new(state, bank.service_name(), bank.label()),
             bank,
+            label: bank.label(),
             attempt_expired,
+            quotes_answers: true,
+        }
+    }
+
+    /// The client of a connector declared outside the repository, named `label`: it speaks the
+    /// codes of [`SidecarBank::External`], and no log quotes its answers.
+    pub fn external(
+        http: SidecarHttp,
+        label: &'static str,
+        attempt_expired: SidecarErrorCode,
+    ) -> Self {
+        Self {
+            http,
+            bank: SidecarBank::External,
+            label,
+            attempt_expired,
+            quotes_answers: false,
         }
     }
 
@@ -301,10 +394,17 @@ impl SidecarClient {
             return Ok(None);
         };
         serde_json::from_value(value).map(Some).map_err(|e| {
-            tracing::error!(
-                "{message}: could not decode the {} sidecar answer: {e}",
-                self.bank.label()
-            );
+            if self.quotes_answers {
+                tracing::error!(
+                    "{message}: could not decode the {} sidecar answer: {e}",
+                    self.label
+                );
+            } else {
+                tracing::error!(
+                    "{message}: the {} answer is outside the contract",
+                    self.label
+                );
+            }
             self.coded(SidecarErrorCode::UpstreamUnavailable, message)
         })
     }
@@ -321,7 +421,7 @@ impl SidecarClient {
         let value: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
             tracing::error!(
                 "{message}: the {} sidecar answered malformed JSON",
-                self.bank.label()
+                self.label
             );
             self.coded(SidecarErrorCode::UpstreamUnavailable, message)
         })?;
@@ -339,10 +439,7 @@ impl SidecarClient {
                 tracing::warn!("{message}: sidecar request timed out");
                 self.coded(
                     SidecarErrorCode::UpstreamUnavailable,
-                    &format!(
-                        "{} took too long to respond. Please try again.",
-                        self.bank.label()
-                    ),
+                    &format!("{} took too long to respond. Please try again.", self.label),
                 )
             }
             CallError::Unreachable => {
@@ -392,7 +489,7 @@ impl SidecarClient {
         if response.status.is_server_error() {
             tracing::warn!(
                 "{} sidecar returned status {}",
-                self.bank.label(),
+                self.label,
                 response.status.as_u16()
             );
             let mut error = self.declared(SidecarErrorCode::UpstreamUnavailable, message);
@@ -409,7 +506,7 @@ impl SidecarClient {
         let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
             tracing::warn!(
                 "Could not parse {} sidecar error response (status={})",
-                self.bank.label(),
+                self.label,
                 response.status.as_u16()
             );
             return None;
@@ -418,18 +515,20 @@ impl SidecarClient {
         let Some(detail) = detail.filter(|d| !d.trim().is_empty()) else {
             tracing::debug!(
                 "{} error response has no textual detail code (status={})",
-                self.bank.label(),
+                self.label,
                 response.status.as_u16()
             );
             return None;
         };
         let declared = self.bank.parse(Some(detail));
-        if declared.is_none() {
+        if declared.is_none() && self.quotes_answers {
             tracing::warn!(
                 "{} sidecar returned unknown error code '{}'",
-                self.bank.label(),
+                self.label,
                 detail.escape_debug()
             );
+        } else if declared.is_none() {
+            tracing::warn!("{} returned an error code outside the contract", self.label);
         }
         declared
     }

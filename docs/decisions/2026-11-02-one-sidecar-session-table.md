@@ -49,6 +49,13 @@ Caisse d'Epargne, copies every `banque_populaire_session` row as stored and
 drops that table. Both BPCE banks keep the `BpceSyncEngine` cycle rather than
 `SidecarSyncTemplate`; `SidecarSession` is now the only `BpceSession`.
 
+**External connectors joined in V185 (#1264).** The connectors an instance declares
+([external connectors](../features/external-connectors.md)) share one bank value, `EXTERNAL`,
+and are told apart by a `connector_id` column: `''` for every built-in bank, never empty for
+`EXTERNAL`. The unique key becomes `(bank, connector_id, member_id)`, so a member may hold one
+session per connector; a query for `EXTERNAL` must name the connector. `connector_url` and
+`connector_name` keep what the session was opened with, and such a session holds no credential.
+
 ## Alternatives considered
 
 ### Keep ten tables, share only the Java code
