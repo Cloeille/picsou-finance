@@ -148,8 +148,8 @@ async fn restore_from_persistent(
 ) -> Option<Principal> {
     let cookie =
         cookies::read(request.headers(), cookies::PERSISTENT).filter(|c| !c.trim().is_empty())?;
-    let issued = match persistent::validate_and_rotate(state, &cookie).await {
-        Ok(Some(issued)) => issued,
+    let restored = match persistent::validate_and_rotate(state, &cookie).await {
+        Ok(Some(restored)) => restored,
         Ok(None) => {
             cookies.clear_persistent();
             return None;
@@ -159,7 +159,7 @@ async fn restore_from_persistent(
             return None;
         }
     };
-    let session = &issued.session;
+    let session = &restored.session;
     let user = match users::find_by_id(&state.db, session.user_id).await {
         Ok(Some(user)) if user.activated => user,
         _ => {
@@ -195,10 +195,12 @@ async fn restore_from_persistent(
             .refresh_token(&user, Some(session.series_id), sso_at),
         true,
     );
-    let remaining = (session.expires_at - state.clock.now())
-        .num_seconds()
-        .max(0);
-    cookies.persistent(&issued.cookie_value, u64::try_from(remaining).unwrap_or(0));
+    if let Some(value) = &restored.cookie_value {
+        let remaining = (session.expires_at - state.clock.now())
+            .num_seconds()
+            .max(0);
+        cookies.persistent(value, u64::try_from(remaining).unwrap_or(0));
+    }
     Some(Principal::session(user))
 }
 

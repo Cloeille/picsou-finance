@@ -419,6 +419,128 @@ async fn remember_me_restores_and_detects_replay() {
     );
 }
 
+/// A browser reopened without its access token sends several requests at once, all with the same
+/// remember-me cookie. It keeps whichever Set-Cookie it processes last, in no guaranteed order.
+#[tokio::test]
+async fn every_cookie_of_a_parallel_restore_keeps_working_after_the_grace_window() {
+    const BURST: usize = 4;
+    let app = TestApp::with_admin().await;
+    for kept in 0..BURST {
+        let client = app.client();
+        client
+            .post("/api/auth/login")
+            .json(&login_body(ADMIN_USERNAME, ADMIN_PASSWORD, true))
+            .send()
+            .await;
+        let original = client.cookie("persistent_token").unwrap();
+        let tabs: Vec<_> = (0..BURST)
+            .map(|_| {
+                let tab = app.client();
+                tab.set_cookie("persistent_token", &original);
+                tab
+            })
+            .collect();
+        let (a, b, c, d) = tokio::join!(
+            tabs[0].get("/api/auth/sessions").send(),
+            tabs[1].get("/api/auth/sessions").send(),
+            tabs[2].get("/api/auth/sessions").send(),
+            tabs[3].get("/api/auth/sessions").send(),
+        );
+        for restored in [a, b, c, d] {
+            assert_eq!(restored.status, StatusCode::OK);
+        }
+
+        app.clock.advance(Duration::from_secs(16 * 60));
+        let reopened = app.client();
+        reopened.set_cookie(
+            "persistent_token",
+            &tabs[kept].cookie("persistent_token").unwrap(),
+        );
+        assert_eq!(
+            reopened.get("/api/auth/sessions").send().await.status,
+            StatusCode::OK,
+            "the cookie received by request {kept} must still restore the session"
+        );
+    }
+}
+
+/// The response carrying the rotated cookie never arrives; the browser retries with the old one.
+#[tokio::test]
+async fn a_retry_within_the_grace_window_recovers_a_lost_rotation() {
+    let app = TestApp::with_admin().await;
+    let client = app.client();
+    client
+        .post("/api/auth/login")
+        .json(&login_body(ADMIN_USERNAME, ADMIN_PASSWORD, true))
+        .send()
+        .await;
+    let original = client.cookie("persistent_token").unwrap();
+    let lost = app.client();
+    lost.set_cookie("persistent_token", &original);
+    assert_eq!(
+        lost.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+    let rotated = lost.cookie("persistent_token").unwrap();
+    assert_ne!(rotated, original);
+
+    app.clock.advance(Duration::from_secs(10));
+    client.remove_cookie("access_token");
+    client.remove_cookie("refresh_token");
+    assert_eq!(
+        client.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+    assert_eq!(client.cookie("persistent_token").unwrap(), rotated);
+
+    app.clock.advance(Duration::from_secs(16 * 60));
+    client.remove_cookie("access_token");
+    client.remove_cookie("refresh_token");
+    assert_eq!(
+        client.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+}
+
+/// The current token is not the one this server would derive: it was drawn by an earlier version,
+/// or under another secret. A grace acceptance must not send a cookie the series does not know.
+#[tokio::test]
+async fn a_grace_restore_sends_no_cookie_when_it_cannot_derive_the_current_one() {
+    let app = TestApp::with_admin().await;
+    let client = app.client();
+    client
+        .post("/api/auth/login")
+        .json(&login_body(ADMIN_USERNAME, ADMIN_PASSWORD, true))
+        .send()
+        .await;
+    let original = client.cookie("persistent_token").unwrap();
+    let series = original.split(':').next().unwrap();
+    client.remove_cookie("access_token");
+    client.remove_cookie("refresh_token");
+    client.get("/api/auth/sessions").send().await;
+    picsou::db::query("UPDATE persistent_session SET token_hash = $1")
+        .bind(picsou::auth::persistent::sha256_hex("drawn-elsewhere"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let tab = app.client();
+    tab.set_cookie("persistent_token", &original);
+    let restored = tab.get("/api/auth/sessions").send().await;
+    assert_eq!(restored.status, StatusCode::OK);
+    let set = restored.set_cookies();
+    assert_eq!(set.len(), 2);
+    assert!(set[0].starts_with("access_token=") && set[1].starts_with("refresh_token="));
+
+    app.clock.advance(Duration::from_secs(16 * 60));
+    let holder = app.client();
+    holder.set_cookie("persistent_token", &format!("{series}:drawn-elsewhere"));
+    assert_eq!(
+        holder.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+}
+
 #[tokio::test]
 async fn logout_revokes_the_series() {
     let app = TestApp::with_admin().await;

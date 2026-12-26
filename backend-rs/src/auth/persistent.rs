@@ -5,8 +5,9 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -75,6 +76,16 @@ fn generate_token() -> String {
     let mut buf = [0u8; RAW_TOKEN_BYTES];
     rand::rng().fill(&mut buf[..]);
     URL_SAFE_NO_PAD.encode(buf)
+}
+
+/// The token `token` rotates to. Deriving it from the outgoing token and the server's secret gives
+/// every request of a burst the same successor, although only hashes are stored; without the
+/// secret, a stolen token does not reveal the next one.
+fn successor_token(secret: &str, series: Uuid, token: &str) -> String {
+    let mut mac =
+        Hmac::<Sha512>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
+    mac.update(format!("persistent-token-successor:{series}:{token}").as_bytes());
+    URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -175,12 +186,19 @@ pub async fn issue(
     })
 }
 
-/// Validates the cookie and rotates its token under a row lock. A token matching neither the
-/// current hash nor, within the grace window, the previous one revokes the whole series.
+pub struct Restored {
+    /// None when the browser must keep the cookie it has or is about to receive.
+    pub cookie_value: Option<String>,
+    pub session: PersistentSession,
+}
+
+/// Validates the cookie under a row lock. The current token rotates to its successor; the previous
+/// one, within the grace window, is answered with that same successor and rotates nothing. Any
+/// other token revokes the whole series.
 pub async fn validate_and_rotate(
     state: &AppState,
     cookie: &str,
-) -> Result<Option<Issued>, sqlx::Error> {
+) -> Result<Option<Restored>, sqlx::Error> {
     let Some((series, token)) = parse_cookie(cookie) else {
         return Ok(None);
     };
@@ -213,14 +231,14 @@ pub async fn validate_and_rotate(
         tx.commit().await?;
         return Ok(None);
     }
-    let new_token = generate_token();
+    let successor = successor_token(&state.config.jwt.secret, session.series_id, token);
+    let successor_hash = sha256_hex(&successor);
     if matched == TokenMatch::Current {
-        // A genuine rotation arms the grace window with the token rotated away from; a grace
-        // acceptance leaves it anchored so every concurrent tab is accepted.
-        session.previous_token_hash = Some(session.token_hash.clone());
+        // Only a genuine rotation arms the grace window; a grace acceptance leaves it anchored.
+        session.previous_token_hash = Some(session.token_hash);
         session.previous_token_at = Some(now);
+        session.token_hash = successor_hash.clone();
     }
-    session.token_hash = sha256_hex(&new_token);
     session.last_used_at = now;
     crate::db::query(
         "UPDATE persistent_session SET token_hash = $1, previous_token_hash = $2, previous_token_at = $3, \
@@ -234,8 +252,12 @@ pub async fn validate_and_rotate(
     .execute(&mut tx)
     .await?;
     tx.commit().await?;
-    Ok(Some(Issued {
-        cookie_value: format!("{}:{new_token}", session.series_id),
+    // They differ when the secret changed, or the version did, since the rotation: sending a token
+    // the series does not know would sign the browser out at its next restore.
+    let cookie_value = constant_time_eq(&successor_hash, &session.token_hash)
+        .then(|| format!("{}:{successor}", session.series_id));
+    Ok(Some(Restored {
+        cookie_value,
         session,
     }))
 }
@@ -420,6 +442,17 @@ mod tests {
             Some((series, "tok"))
         );
         assert!(parse_cookie(&format!("{series}:")).is_none());
+    }
+
+    #[test]
+    fn a_successor_needs_the_secret_and_the_series() {
+        let (secret, other) = (generate_token(), generate_token());
+        let series = Uuid::from_u128(1);
+        let next = successor_token(&secret, series, "tok");
+        assert_eq!(next, successor_token(&secret, series, "tok"));
+        assert_ne!(next, successor_token(&other, series, "tok"));
+        assert_ne!(next, successor_token(&secret, Uuid::from_u128(2), "tok"));
+        assert_ne!(next, successor_token(&secret, series, "tok2"));
     }
 
     #[test]

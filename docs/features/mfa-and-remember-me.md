@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-26
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -122,7 +122,7 @@ Only `/api/auth/mfa/verify` reads it; no other endpoint accepts it. Implemented 
 
 `<series_id>:<token>` where:
 - `series_id` — UUID identifying the chain.
-- `token` — 64 random bytes (`SecureRandom`), base64url-encoded.
+- `token` — 64 bytes, base64url-encoded: random at sign-in, then derived at each rotation as `HMAC-SHA512(JWT secret, series + outgoing token)`.
 
 The cookie value is opaque to the client. The server splits on `:` and looks up the series.
 
@@ -131,8 +131,9 @@ The cookie value is opaque to the client. The server splits on `:` and looks up 
 **Validation:**
 1. Parse `series_id`, look up active session (`revoked_at IS NULL AND expires_at > now`).
 2. Compare `SHA-256(received_token) == stored token_hash` in constant time.
-3. **If series exists but hashes mismatch → token theft suspected** → revoke the entire series (`revoked_at = now`), clear all cookies, log warning. (Improved Persistent Login Cookie pattern, Barry Jaspan.)
-4. If match → generate a new `token`, update `token_hash` and `last_used_at`, re-issue the cookie. The previous token is now invalid; if it gets replayed later, step 3 fires.
+3. **If series exists but the hash matches neither step 4 nor step 5 → token theft suspected** → revoke the entire series (`revoked_at = now`), clear all cookies, log warning. (Improved Persistent Login Cookie pattern, Barry Jaspan.)
+4. If the hash is `previous_token_hash` and the rotation is less than `rotation-grace-seconds` old → restore the session and re-send the current token, without rotating (see "Multi-tab restore grace window").
+5. If the hash is the current `token_hash` → derive the next `token`, update `token_hash` and `last_used_at`, re-issue the cookie. The previous token stays accepted for the grace window only; replayed later, step 3 fires.
 
 ### TOTP
 
@@ -409,7 +410,7 @@ All UIs are mobile-responsive (per repo convention).
 | Stolen `access_token` cookie | TTL 15 min; persistent-token rotation invalidates if attacker rotates first |
 | Stolen `refresh_token` cookie | TTL 7 days; rotation on each refresh; password change wipes; a Remember-Me refresh carries its persistent-session `series_id` (`sid` claim), so revoking that device (`/auth/sessions`) cuts the refresh chain at the next `/auth/refresh` even while the JWT is still valid |
 | User revokes a lost/stolen device (`/auth/sessions`) | `DELETE /api/auth/sessions/{id}` sets `revoked_at`; `/auth/refresh` then refuses any refresh chain bound to that series (`PersistentSessionService.isSeriesActive`), so the device is logged out at its next refresh (≤ one 15-min access-token lifetime) instead of surviving on its independent 7-day `refresh_token` |
-| Stolen `persistent_token` cookie | Rotation + theft detection wipes the entire series on replay |
+| Stolen `persistent_token` cookie | Rotation + theft detection wipes the entire series on replay. Within the rotation grace window (30 s) a replay looks like a concurrent tab: it is accepted and receives the current token, and the theft is detected when the owner or the thief later presents a token the other has rotated away from |
 | TOTP code intercepted (network sniff or shoulder-surf) | Anti-replay via `last_used_step`; cookie SameSite=Lax + Secure on HTTPS |
 | Phished password | Stopped at MFA step (attacker has no TOTP) |
 | Phished password + phished TOTP | One-shot replay by attacker — anti-replay blocks the second use, but the first use lets them in. Mitigated by TLS + user education. Not a v1 concern (PhaaS-grade attacks are out of scope). |
@@ -441,7 +442,7 @@ All UIs are mobile-responsive (per repo convention).
 - **PostgreSQL UUID column for `series_id`**: use Hibernate's `@JdbcTypeCode(SqlTypes.UUID)` to avoid varchar fallback.
 - **MFA challenge cookie cleared on `mfaVerifyBuckets` lockout**: critical — otherwise the user is permanently stuck at the MFA screen until 5-min cookie expires anyway, but explicit clearing makes the UX cleaner (returns straight to `/login`).
 - **Demo mode**: enrollment must be rejected with 403 ProblemDetail "MFA is disabled in demo mode" to avoid leaking enrollment state in the shared demo instance.
-- **Multi-tab restore grace window (addressed)**: multiple tabs restored at once each present the *same* `persistent_token` to `PersistentTokenAuthFilter`/`validateAndRotate`; the first request rotates it and the rest used to look like a replayed token, tripping theft detection and revoking the whole series (logging the user out everywhere). Two changes fix this: (1) the rotate path is **serialized** with a row-level lock (`PersistentSessionRepository.findBySeriesIdForUpdate`, `@Lock(PESSIMISTIC_WRITE)`), so concurrent restores no longer both read the pre-rotation state and orphan each other's token; (2) `validateAndRotate` remembers the immediately-previous token hash (`previous_token_hash`/`previous_token_at`, migration `V58`) and accepts it for `app.persistent-session.rotation-grace-seconds` (default 30s). The previous slot is **anchored** — armed only when the *current* token is presented (a genuine rotation), and left untouched on a previous-token (grace) acceptance. So it keeps pointing at the one pre-burst token: every tab in the burst is accepted (not just the first two), and replaying the previous token cannot slide the window forward. The persistent cookie is shared across tabs and converges on the latest rotated value; a token presented after the window still trips theft detection.
+- **Multi-tab restore grace window (addressed)**: multiple tabs restored at once each present the *same* `persistent_token` to `PersistentTokenAuthFilter`/`validateAndRotate`; the first request rotates it and the rest used to look like a replayed token, tripping theft detection and revoking the whole series (logging the user out everywhere). Three changes fix this: (1) the rotate path is **serialized** with a row-level lock (`PersistentSessionRepository.findBySeriesIdForUpdate`, `@Lock(PESSIMISTIC_WRITE)`), so concurrent restores no longer both read the pre-rotation state and orphan each other's token; (2) `validateAndRotate` remembers the immediately-previous token hash (`previous_token_hash`/`previous_token_at`, migration `V58`) and accepts it for `app.persistent-session.rotation-grace-seconds` (default 30s). The previous slot is **anchored** — armed only when the *current* token is presented (a genuine rotation), and left untouched on a previous-token (grace) acceptance. So it keeps pointing at the one pre-burst token: every tab in the burst is accepted (not just the first two), and replaying the previous token cannot slide the window forward; (3) a grace acceptance **does not rotate**. The next token is `HMAC-SHA512(JWT secret, series + outgoing token)`, so every request of the burst is answered with the same cookie, whichever `Set-Cookie` the browser keeps, and a retry within the window recovers a rotation whose response was lost. Drawing a new random token per acceptance orphaned every cookie of the burst but the last one drawn, and the next restore revoked the series. If the derived token is not the current one (the secret or the version changed since the rotation), the acceptance sends no persistent cookie: that protects the tabs holding the current one, at the price of not recovering a response lost just before the change. A token presented after the window still trips theft detection, including when the response that carried its successor never arrived.
 - **Guards share the session probe.** `RequireAuth` restores an empty store before redirecting. `PublicOnly` also probes before showing the login form, except in demo mode or on the MFA challenge page. Demo mode renders ordinary protected pages immediately, so `RequireAdmin` waits for the shared probe and for `RequireAuth` to set the user before checking the role. This preserves a direct `/admin` visit in a fresh demo tab without granting access to a member.
 - **Frontend language**: per project memory, all `docs/` files are English; **UI copy is French** (matching existing pages); all locale files (`frontend/src/i18n/locales/{fr,en,de,es}.json`) must be updated.
 
