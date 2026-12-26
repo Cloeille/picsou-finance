@@ -346,6 +346,115 @@ export function useProviderReconnect(id: SidecarProviderId): UseMutationResult<S
   })
 }
 
+/** The BPCE banks, which can hold several connections per member. */
+export type BpceProviderId = 'caisseEpargne' | 'banquePopulaire'
+
+/** The sync outcome of a BPCE connection as the list last showed it. */
+interface ConnectionSync {
+  syncStatus: string
+  lastSyncCompletedAt: string | null
+}
+
+/**
+ * The connection list, with whether it was read after the latest status read (`isCurrent`) and
+ * whether a read after it is still owed (`readPending`: not started yet or in flight, and not
+ * failed since).
+ */
+export type BpceSessionsResult<T> = UseQueryResult<T[]> & { isCurrent: boolean, readPending: boolean }
+
+/**
+ * One status per BPCE connection, read again each time the provider's status is (`statusReadAt`
+ * is its `dataUpdatedAt`), so a row's badge follows the status poll even when the aggregate
+ * does not move. One query per provider, whatever the status read: a status poll never drops a
+ * list request in flight (a slower list would otherwise never answer), it only asks for another
+ * read once that request is over. Nested under the status key, so invalidating the status
+ * refreshes it too.
+ *
+ * `isCurrent` says the list request started after the latest status read, which is what a login
+ * baseline needs. A disabled list shows no rows: the cached ones may be those a final removal
+ * just deleted.
+ *
+ * The aggregate status stays FAILED while one connection is failed, so it never reports the
+ * others' completed syncs: the account views are refreshed from each connection's own
+ * completion instead (a transition into `SUCCESS` or a newer `lastSyncCompletedAt` after the
+ * list was first read, never for a sync that was already complete). Every screen that polls a
+ * BPCE status (the provider panel, the Sync all dialog) calls this, so none depends on another
+ * one being mounted; `listSessions` is undefined for a provider that holds one connection.
+ */
+export function useBpceSessions<T extends { id?: number | null } & ConnectionSync>(
+  id: SidecarProviderId,
+  listSessions: ((timeoutMs?: number) => Promise<T[]>) | undefined,
+  statusReadAt: number,
+  enabled: boolean,
+): BpceSessionsResult<T> {
+  const queryClient = useQueryClient()
+  const active = enabled && listSessions !== undefined
+  const seenStatusReadAt = useRef(statusReadAt)
+  // Before the query's own effects, which start the request when the list becomes enabled.
+  useEffect(() => {
+    seenStatusReadAt.current = statusReadAt
+  }, [statusReadAt])
+  const query = useQuery({
+    queryKey: [...entryOf(id).queryKey, 'sessions'],
+    // Stamped with the status read this hook had already seen when the request started, not with
+    // a clock: a list started before a status read stays older than it, even in the same
+    // millisecond, however late it answers.
+    queryFn: async (): Promise<{ rows: T[], afterStatusReadAt: number }> => {
+      const afterStatusReadAt = seenStatusReadAt.current
+      return { rows: listSessions ? await listSessions() : [], afterStatusReadAt }
+    },
+    enabled: active,
+  })
+  const { refetch, isFetching, errorUpdatedAt } = query
+  const afterStatusReadAt = query.data?.afterStatusReadAt ?? -1
+  const readPending = active && afterStatusReadAt < statusReadAt && errorUpdatedAt < statusReadAt
+  useEffect(() => {
+    if (readPending && !isFetching) void refetch({ cancelRefetch: false })
+  }, [readPending, isFetching, refetch])
+  const seenRef = useRef<{ provider: SidecarProviderId; rows: Map<number, ConnectionSync> } | null>(null)
+
+  const rows = query.data?.rows
+  useEffect(() => {
+    if (!Array.isArray(rows)) return
+    const previous = seenRef.current?.provider === id ? seenRef.current.rows : null
+    const next = new Map<number, ConnectionSync>()
+    let completed = false
+    for (const row of rows) {
+      if (row.id == null) continue
+      next.set(row.id, { syncStatus: row.syncStatus, lastSyncCompletedAt: row.lastSyncCompletedAt })
+      const before = previous?.get(row.id)
+      if (
+        previous
+        && row.syncStatus === 'SUCCESS'
+        && row.lastSyncCompletedAt
+        && (before?.syncStatus !== 'SUCCESS' || before.lastSyncCompletedAt !== row.lastSyncCompletedAt)
+      ) {
+        completed = true
+      }
+    }
+    seenRef.current = { provider: id, rows: next }
+    if (completed) for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
+  }, [id, rows, queryClient])
+
+  return {
+    ...query,
+    data: active ? rows : undefined,
+    isCurrent: active && Array.isArray(rows) && afterStatusReadAt >= statusReadAt,
+    readPending,
+  } as BpceSessionsResult<T>
+}
+
+/** Disconnects one BPCE connection by its id; the others stay. */
+export function useBpceClearSession(
+  id: BpceProviderId,
+  clearSession: (sessionId: number) => Promise<unknown>,
+): UseMutationResult<unknown, Error, number> {
+  return useInvalidatingMutation({
+    mutationFn: (sessionId: number) => clearSession(sessionId),
+    invalidates: [syncKeys[id](), ...ACCOUNT_VIEWS],
+  })
+}
+
 /** Every session hook of one provider the shared panel renders, in a single call. */
 export function useProviderSession<I extends PanelProviderId>(id: I) {
   return {

@@ -1778,6 +1778,8 @@ handlers.set(key('DELETE', '/bourso/session'), () => null)
 // Caisse d'Epargne — Sécur'Pass is a human step, so the demo skips it: initiate
 // answers a pending process and complete answers connected straight away.
 const demoCaisseEpargneStatus = {
+  id: null as number | null,
+  identifierHint: null as string | null,
   isActive: false,
   syncStatus: 'IDLE',
   lastSyncStartedAt: null,
@@ -1786,7 +1788,13 @@ const demoCaisseEpargneStatus = {
   unsupported: [],
   unsupportedCount: 0,
 }
+// One connection, as the real list answers: the id and the hint tell connections apart.
+// Like the backend, an inactive demo has no connection row at all (the panel then shows the login form).
+const demoConnection = <T extends object>(status: T) => ({ ...status, id: 1, identifierHint: '123' })
+const demoConnections = <T extends { isActive: boolean }>(status: T) =>
+  status.isActive ? [demoConnection(status)] : []
 handlers.set(key('GET', '/caisse-epargne/status'), () => demoCaisseEpargneStatus)
+handlers.set(key('GET', '/caisse-epargne/sessions'), () => demoConnections(demoCaisseEpargneStatus))
 const DEMO_PAD_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 handlers.set(key('POST', '/caisse-epargne/auth/initiate'), () => ({
@@ -1897,36 +1905,76 @@ handlers.set(key('DELETE', '/bnp/session'), () => {
 // would look like a new sync to useProviderStatus and refetch the account views forever.
 // The first sync also adds the connector's accounts, and later syncs and reconnects leave them
 // be; disconnecting resets the status and the stamp but keeps the accounts, as the backend does.
-let demoBanquePopulaireState: 'idle' | 'connected' | 'synced' = 'idle'
-let demoBanquePopulaireSyncedAt: string | null = null
+// Each login stores its own connection, as the backend does: a second identifier adds a row, the
+// same identifier again replaces its own, and ids are never handed out twice. The aggregate status
+// follows the backend precedence (RUNNING, QUEUED, FAILED, SUCCESS, IDLE as the fallback): the demo
+// only has SUCCESS and IDLE, so one synced connection is enough. A connection is told apart by its
+// full synthetic identifier and its region, as the backend does; only the last three characters
+// of an identifier of six or more ever leave this module.
+interface DemoBanquePopulaireConnection {
+  id: number
+  identifier: string
+  region: string
+  syncedAt: string | null
+}
+let demoBanquePopulaireConnections: DemoBanquePopulaireConnection[] = []
+let demoBanquePopulaireNextId = 1
+let demoBanquePopulairePending = { identifier: 'DEMO123', region: '' }
+// The backend gives no hint to a short identifier, three characters would give most of it away.
+const demoIdentifierHint = (identifier: string) => (identifier.length >= 6 ? identifier.slice(-3) : null)
 const demoBanquePopulaireStatus = () => {
-  if (demoBanquePopulaireState === 'idle') return { ...demoCaisseEpargneStatus }
-  if (demoBanquePopulaireState === 'connected') return { ...demoCaisseEpargneStatus, isActive: true }
+  const rows = demoBanquePopulaireConnections
+  if (rows.length === 0) return { ...demoCaisseEpargneStatus }
+  const syncedAt = rows.flatMap(row => (row.syncedAt === null ? [] : [row.syncedAt])).sort().at(-1) ?? null
+  if (syncedAt === null) return { ...demoCaisseEpargneStatus, isActive: true }
   return {
     ...demoCaisseEpargneStatus,
     isActive: true,
     syncStatus: 'SUCCESS',
-    lastSyncStartedAt: demoBanquePopulaireSyncedAt,
-    lastSyncCompletedAt: demoBanquePopulaireSyncedAt,
+    lastSyncStartedAt: syncedAt,
+    lastSyncCompletedAt: syncedAt,
   }
 }
+const demoBanquePopulaireSessions = () =>
+  demoBanquePopulaireConnections.map(row => ({
+    ...demoCaisseEpargneStatus,
+    id: row.id,
+    identifierHint: demoIdentifierHint(row.identifier),
+    isActive: true,
+    ...(row.syncedAt === null
+      ? {}
+      : { syncStatus: 'SUCCESS', lastSyncStartedAt: row.syncedAt, lastSyncCompletedAt: row.syncedAt }),
+  }))
 handlers.set(key('GET', '/banque-populaire/status'), () => demoBanquePopulaireStatus())
-handlers.set(key('POST', '/banque-populaire/auth/initiate'), () => ({
-  processId: 'demo',
-  keypad: { images: Array.from({ length: 10 }, () => DEMO_PAD_PNG), columns: 5 },
-  expiresInSeconds: 90,
-}))
+handlers.set(key('GET', '/banque-populaire/sessions'), () => demoBanquePopulaireSessions())
+handlers.set(key('POST', '/banque-populaire/auth/initiate'), (config) => {
+  // An empty identifier reuses the remembered one: the demo then keeps the last identifier.
+  const body = typeof config.data === 'string'
+    ? (JSON.parse(config.data) as { customerId?: string, region?: string })
+    : {}
+  const identifier = (body.customerId ?? '').trim()
+  if (identifier !== '') demoBanquePopulairePending = { identifier, region: body.region ?? '' }
+  return {
+    processId: 'demo',
+    keypad: { images: Array.from({ length: 10 }, () => DEMO_PAD_PNG), columns: 5 },
+    expiresInSeconds: 90,
+  }
+})
 handlers.set(key('POST', '/banque-populaire/auth/keypad'), () => ({
   processId: 'demo', status: 'SECURPASS_PENDING',
 }))
 handlers.set(key('POST', '/banque-populaire/auth/complete'), () => {
-  demoBanquePopulaireState = 'connected'
+  demoBanquePopulaireConnections = [
+    ...demoBanquePopulaireConnections.filter(row =>
+      row.identifier !== demoBanquePopulairePending.identifier
+      || row.region !== demoBanquePopulairePending.region),
+    { id: demoBanquePopulaireNextId++, ...demoBanquePopulairePending, syncedAt: null },
+  ]
   return { connected: true }
 })
 handlers.set(key('POST', '/banque-populaire/sync'), () => {
-  demoBanquePopulaireState = 'synced'
   const syncedAt = new Date().toISOString()
-  demoBanquePopulaireSyncedAt = syncedAt
+  demoBanquePopulaireConnections = demoBanquePopulaireConnections.map(row => ({ ...row, syncedAt }))
   // A later sync restamps the accounts it already made (createdAt kept) and adds none twice.
   const fixtureIds = new Set(mockBanquePopulaireAccounts.map(a => a.id))
   const known = new Set(_demoAccounts.map(a => a.id))
@@ -1943,10 +1991,19 @@ for (const { id } of mockBanquePopulaireAccounts) {
   handlers.set(key('GET', `/accounts/${id}`), () => _demoAccounts.find(a => a.id === id))
   handlers.set(key('GET', `/accounts/${id}/transactions`), () => [])
 }
-handlers.set(key('DELETE', '/banque-populaire/session'), () => {
-  demoBanquePopulaireState = 'idle'
-  demoBanquePopulaireSyncedAt = null
-  return { removed: true, bankSessionRevoked: false, message: '' }
+// With a `sessionId` only that connection goes, and an unknown one leaves the others alone; without
+// one every connection is removed.
+handlers.set(key('DELETE', '/banque-populaire/session'), (config) => {
+  const raw = (config.params as { sessionId?: number | string } | undefined)?.sessionId
+  const before = demoBanquePopulaireConnections.length
+  demoBanquePopulaireConnections = raw === undefined
+    ? []
+    : demoBanquePopulaireConnections.filter(row => row.id !== Number(raw))
+  return {
+    removed: raw === undefined || demoBanquePopulaireConnections.length < before,
+    bankSessionRevoked: false,
+    message: '',
+  }
 })
 
 // Demo authentication bypasses the bank's mobile/SMS confirmation.

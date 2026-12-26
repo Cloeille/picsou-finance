@@ -52,6 +52,32 @@ pub struct SyncJob {
 }
 
 impl SyncJob {
+    /// A job of a request the member made (not a history rebuild, not the member sync): the
+    /// banks that queue one job per connection build theirs from the connection's row.
+    pub fn interactive(session_id: i64, member_id: i64, plain_state: String) -> Self {
+        Self {
+            session_id,
+            member_id,
+            plain_state,
+            mode: ImportMode::interactive(false),
+        }
+    }
+
+    /// A job of the scheduled member sync, for banks that queue one job per connection.
+    pub fn member_sync(
+        bank: SidecarBank,
+        session_id: i64,
+        member_id: i64,
+        plain_state: String,
+    ) -> Self {
+        Self {
+            session_id,
+            member_id,
+            plain_state,
+            mode: ImportMode::MemberSync(bank),
+        }
+    }
+
     pub fn history(&self) -> bool {
         matches!(self.mode, ImportMode::History)
     }
@@ -78,8 +104,9 @@ impl SyncJob {
         // Stay RUNNING so a manual request joins this job. No database connection
         // is held while a just-woken device or a restarting sidecar comes back.
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let current = session::find(&state.db, bank, self.member_id).await?;
-        if !current.is_some_and(|s| s.id == self.session_id && s.active && s.is_running()) {
+        // By id: a bank that holds several connections has no single row to ask for.
+        let current = session::find_by_id(&state.db, self.session_id, self.member_id, bank).await?;
+        if !current.is_some_and(|s| s.active && s.is_running()) {
             return first;
         }
         tracing::info!(
@@ -515,6 +542,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             encrypted_credentials: None,
             unsupported_contracts: None,
             region: None,
+            identifier_fingerprint: None,
             validated_at: now,
         };
         prepare(&mut draft)?;
@@ -561,7 +589,6 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     /// Background imports use the stored session directly. Building a web status can
     /// decrypt additional fields (such as the masked phone) that a job never needs.
     pub async fn resync_reporting(&self, state: &AppState, member_id: i64) -> SourceSyncResult {
-        let label = self.bank.label();
         let source = self.bank.source();
         let result = async {
             let current = self.find(state, member_id).await?;
@@ -591,6 +618,14 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             }
         }
         .await;
+        self.report(member_id, result)
+    }
+
+    /// What the scheduled member sync reports for `result`: a failure to queue is classified,
+    /// never raised, and never carries more than a code.
+    pub fn report(&self, member_id: i64, result: AppResult<SourceSyncResult>) -> SourceSyncResult {
+        let label = self.bank.label();
+        let source = self.bank.source();
         match result {
             Ok(outcome) => outcome,
             Err(AppError::NotFound(_)) => {

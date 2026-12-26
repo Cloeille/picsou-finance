@@ -55,3 +55,37 @@ fn rejects_bad_keys_and_tampered_text() {
             .is_err()
     );
 }
+
+#[test]
+fn a_fingerprint_is_keyed_scoped_stable_and_not_the_value() {
+    let crypto = CryptoEncryption::new(KEY_256).unwrap();
+    let tag = crypto.fingerprint(&["CAISSE_EPARGNE", "1", ""], "11111111");
+    assert_eq!(
+        tag,
+        crypto.fingerprint(&["CAISSE_EPARGNE", "1", ""], "11111111")
+    );
+    assert_eq!(tag.len(), 64);
+    assert!(!tag.contains("11111111"));
+    assert_ne!(
+        tag,
+        crypto.fingerprint(&["CAISSE_EPARGNE", "1", ""], "11111112")
+    );
+    assert_ne!(
+        tag,
+        crypto.fingerprint(&["CAISSE_EPARGNE", "2", ""], "11111111")
+    );
+    assert_ne!(
+        tag,
+        crypto.fingerprint(&["BANQUE_POPULAIRE", "1", ""], "11111111")
+    );
+    assert_ne!(
+        crypto.fingerprint(&["a", "bc"], "x"),
+        crypto.fingerprint(&["ab", "c"], "x"),
+        "the parts cannot slide into each other"
+    );
+    let other = CryptoEncryption::new(KEY_128).unwrap();
+    assert_ne!(
+        tag,
+        other.fingerprint(&["CAISSE_EPARGNE", "1", ""], "11111111")
+    );
+}

@@ -24,6 +24,9 @@ vi.mock('react-i18next', () => {
 
 const { BanquePopulaireTab } = await import('./BanquePopulaireTab')
 
+/** The connection a login stores: an id the member did not have before it. */
+const NEW_CONNECTION = { id: 7, isActive: true, syncStatus: 'RUNNING', identifierHint: '678' }
+
 const DISCONNECTED = {
   isActive: false,
   syncStatus: 'IDLE',
@@ -237,9 +240,12 @@ describe('BanquePopulaireTab', () => {
 
   it('goes from region and identifier to the keypad, Sécur’Pass, then one first sync', async () => {
     let syncStatus = 'IDLE'
-    apiGet.mockImplementation(async () => ({
-      data: syncStatus === 'IDLE' ? DISCONNECTED : { ...DISCONNECTED, isActive: true, syncStatus },
-    }))
+    apiGet.mockImplementation(async (url: string) => {
+      if (url.endsWith('/sessions')) {
+        return { data: syncStatus === 'IDLE' ? [] : [{ ...DISCONNECTED, id: 7, isActive: true, syncStatus }] }
+      }
+      return { data: syncStatus === 'IDLE' ? DISCONNECTED : { ...DISCONNECTED, isActive: true, syncStatus } }
+    })
     apiPost.mockImplementation(async (url: string) => {
       if (url === '/banque-populaire/auth/initiate') return { data: INITIATED }
       if (url === '/banque-populaire/auth/keypad') return { data: KEYPAD_DONE }
@@ -339,8 +345,10 @@ describe('BanquePopulaireTab', () => {
   it('keeps waiting when the completion is lost, then queues the first sync once the session is live', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let live = false
-    apiGet.mockImplementation(async () => ({
-      data: live ? { ...DISCONNECTED, isActive: true, syncStatus: 'RUNNING' } : DISCONNECTED,
+    apiGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/sessions')
+        ? live ? [{ ...DISCONNECTED, ...NEW_CONNECTION }] : []
+        : live ? { ...DISCONNECTED, isActive: true, syncStatus: 'RUNNING' } : DISCONNECTED,
     }))
     apiPost.mockImplementation(async (url: string) => {
       if (url === '/banque-populaire/auth/initiate') return { data: INITIATED }
@@ -361,7 +369,7 @@ describe('BanquePopulaireTab', () => {
       await vi.advanceTimersByTimeAsync(3_000)
     })
     expect(screen.getByText('sync.banquePopulaire.securPassPrompt')).toBeInTheDocument()
-    expect(apiGet).toHaveBeenCalledWith('/banque-populaire/status', {
+    expect(apiGet).toHaveBeenCalledWith('/banque-populaire/sessions', {
       skipGlobalErrorRedirect: true,
       timeout: 10_000,
     })

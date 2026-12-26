@@ -121,6 +121,8 @@ interface SubmitProps {
   /** Runs on every press, before the browser checks the fields: for a check of the caller's own,
       such as a list the browser cannot see, to say its message alongside theirs. */
   onPress?: () => void
+  /** Only for a state the member cannot fix in the form, such as a read the sign-in waits on. */
+  isDisabled?: boolean
 }
 
 /**
@@ -128,7 +130,7 @@ interface SubmitProps {
  * says what is happening, so a screen reader hears "Connecting…" rather than the idle verb.
  * It is never greyed out for a missing entry: pressed, the form's fields say what is missing.
  */
-export function ConnectorSubmit({ busy, label, busyLabel = label, layout, onPress }: SubmitProps) {
+export function ConnectorSubmit({ busy, label, busyLabel = label, layout, onPress, isDisabled }: SubmitProps) {
   return (
     <div className={layout === 'full' ? undefined : 'flex'}>
       <Button
@@ -138,6 +140,7 @@ export function ConnectorSubmit({ busy, label, busyLabel = label, layout, onPres
         size={layout === 'compact' ? 'sm' : 'md'}
         width={layout === 'full' ? '100%' : undefined}
         isLoading={busy}
+        isDisabled={isDisabled}
         onClick={onPress}
       />
     </div>

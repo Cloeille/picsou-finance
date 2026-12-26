@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAuthStore } from '@/stores/auth-store'
@@ -86,6 +86,10 @@ function mockStatusEndpoints(exchanges: unknown[] = [], sidecars?: Map<string, u
         return Promise.resolve({ data: caisseEpargneStatus })
       case '/banque-populaire/status':
         return Promise.resolve({ data: banquePopulaireStatus })
+      case '/caisse-epargne/sessions':
+        return caisseEpargneListAnswer?.() ?? Promise.resolve({ data: caisseEpargneConnections })
+      case '/banque-populaire/sessions':
+        return Promise.resolve({ data: banquePopulaireConnections })
       case '/corum/status':
         return Promise.resolve({ data: corumStatus })
       case '/cmes/status':
@@ -146,6 +150,10 @@ const SIMPLEFIN_DISCONNECTED = {
 }
 let amexStatus: Record<string, unknown>
 let caisseEpargneStatus: Record<string, unknown>
+let caisseEpargneConnections: unknown[] = []
+/** Overrides how the Caisse d'Epargne connection list answers, e.g. late or failing. */
+let caisseEpargneListAnswer: (() => Promise<unknown>) | null = null
+let banquePopulaireConnections: unknown[] = []
 let banquePopulaireStatus: Record<string, unknown>
 let corumStatus: Record<string, unknown>
 let sofidyStatus: Record<string, unknown>
@@ -243,6 +251,9 @@ function resetFixtures() {
   ibkrStatus = SIMPLEFIN_DISCONNECTED
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
+  caisseEpargneConnections = []
+  caisseEpargneListAnswer = null
+  banquePopulaireConnections = []
   banquePopulaireStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
   corumStatus = AMUNDI_INACTIVE
   sofidyStatus = AMUNDI_INACTIVE
@@ -740,6 +751,8 @@ describe('SyncAllModal session providers', () => {
 
     const rows = () => screen.getAllByRole('button', { name: 'sync.all.syncOne' })
     await waitFor(() => expect(rows()).toHaveLength(ids.length))
+    // A bank holding several connections waits for its list before its row can sync.
+    await waitFor(() => rows().forEach(button => expect(button).not.toHaveAttribute('aria-disabled')))
     fireEvent.click(screen.getByRole('button', { name: /sync\.all\.syncAll/ }))
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(ids.length))
     for (const id of ids) expect(apiPost).toHaveBeenCalledWith(`/${id}/sync`)
@@ -916,6 +929,7 @@ describe('SyncAllModal session providers', () => {
     renderModal()
 
     const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+    await waitFor(() => expect(within(row).getByRole('button')).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
     expect(navigate).not.toHaveBeenCalled()
@@ -933,12 +947,200 @@ describe('SyncAllModal session providers', () => {
     expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
   })
 
+  it('refreshes the account views when one Caisse d\'Epargne connection completes while another stays failed', async () => {
+    // The aggregate status stays FAILED, so only each connection's own answer shows the completion.
+    const connection = (id: number, syncStatus: string, completedAt: string | null) => ({
+      id, syncStatus, lastSyncCompletedAt: completedAt, isActive: true,
+    })
+    const stuck = connection(2, 'FAILED', '2026-10-01T10:00:00Z')
+    caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'RUNNING' }
+    caisseEpargneConnections = [connection(1, 'RUNNING', null), stuck]
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+    try {
+      renderModal()
+      await screen.findByText("Caisse d'Epargne")
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['accounts'] })
+
+      caisseEpargneStatus = { ...caisseEpargneStatus, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS', '2026-10-02T10:00:00Z'), stuck]
+
+      await waitFor(
+        () => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['accounts'] }),
+        { timeout: 6_000 },
+      )
+    } finally {
+      invalidate.mockRestore()
+    }
+  })
+
+  it('still refreshes the account views when the dialog is closed while a connection runs and its sibling stays failed', async () => {
+    // The dashboard mounts the modal only while it is open or reports an active sync, so the
+    // connection list that shows the completion must be read before the modal can go.
+    const connection = (id: number, syncStatus: string, completedAt: string | null) => ({
+      id, syncStatus, lastSyncCompletedAt: completedAt, isActive: true,
+    })
+    const stuck = connection(2, 'FAILED', '2026-10-01T10:00:00Z')
+    caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'RUNNING' }
+    caisseEpargneConnections = [connection(1, 'RUNNING', null), stuck]
+    const client = makeClient()
+    function Dashboard() {
+      const [open, setOpen] = useState(true)
+      const [active, setActive] = useState(false)
+      return (
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <button type="button" onClick={() => setOpen(false)}>close dialog</button>
+            {(open || active) && (
+              <SyncAllModal open={open} onOpenChange={setOpen} onActiveSyncChange={setActive} />
+            )}
+          </TooltipProvider>
+        </QueryClientProvider>
+      )
+    }
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+    try {
+      render(<Dashboard />)
+      await screen.findByText("Caisse d'Epargne")
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(screen.getByText('close dialog'))
+
+      // The aggregate leaves RUNNING for FAILED and the list read that follows is slow.
+      let release!: () => void
+      const read = { promise: new Promise<void>((resolve) => { release = resolve }) }
+      const answerOf = apiGet.getMockImplementation()!
+      apiGet.mockImplementation((url: string, ...rest: unknown[]) =>
+        url === '/caisse-epargne/sessions'
+          ? read.promise.then(() => answerOf(url, ...rest))
+          : answerOf(url, ...rest),
+      )
+      caisseEpargneStatus = { ...caisseEpargneStatus, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS', '2026-10-02T10:00:00Z'), stuck]
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['sync', 'caisse-epargne'], predicate: (q) => q.queryKey.length === 2 })
+      })
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['accounts'] })
+
+      release()
+
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['accounts'] }))
+    } finally {
+      invalidate.mockRestore()
+    }
+  })
+
+  describe('Caisse d\'Epargne with several connections', () => {
+    const connection = (id: number, syncStatus: string, lastSyncError: string | null = null) => ({
+      id, syncStatus, lastSyncError, lastSyncCompletedAt: '2026-10-01T10:00:00Z', isActive: true,
+    })
+    const unreadable = { ...connection(2, 'FAILED', 'INVALID_SESSION_STATE') }
+
+    it('syncs from its row and from Sync all while another connection works next to an unreadable one', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+
+      apiPost.mockClear()
+      fireEvent.click(screen.getByText('sync.all.syncAll'))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+    })
+
+    const unavailable = connection(3, 'FAILED', 'UPSTREAM_UNAVAILABLE')
+
+    // The aggregate error is the first failed row's, so the row order must not change the routing.
+    it.each([
+      ['unreadable first', [unreadable, unavailable], 'INVALID_SESSION_STATE'],
+      ['unavailable first', [unavailable, unreadable], 'UPSTREAM_UNAVAILABLE'],
+    ])('offers Sync, not the login, when one connection is unreadable and another only failed upstream (%s)', async (_order, rows, aggregateError) => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: aggregateError }
+      caisseEpargneConnections = rows
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+    })
+
+    it('offers neither the login nor Sync all\'s exclusion while the connection list is still being read', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      caisseEpargneListAnswer = () => gate.then(() => ({ data: caisseEpargneConnections }))
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      // Neither answer is known yet: no login, and nothing sent for the bank.
+      expect(within(row).queryByRole('button', { name: 'sync.all.reconnect' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText('sync.all.syncAll'))
+      await act(async () => {})
+      expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
+      expect(navigate).not.toHaveBeenCalled()
+
+      await act(async () => { release() })
+      await waitFor(() => expect(within(row).getByRole('button', { name: /sync\.all\.syncOne/ })).toBeEnabled())
+      fireEvent.click(within(row).getByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      expect(navigate).not.toHaveBeenCalled()
+    })
+
+    it('offers a retry, not the login, when the connection list could not be read', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [connection(1, 'SUCCESS'), unreadable]
+      let failing = true
+      caisseEpargneListAnswer = () => failing
+        ? Promise.reject(new Error('Network Error'))
+        : Promise.resolve({ data: caisseEpargneConnections })
+      apiPost.mockResolvedValue({ data: caisseEpargneStatus })
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      const retry = await within(row).findByRole('button', { name: 'common.retry' })
+      expect(within(row).queryByRole('button', { name: 'sync.all.reconnect' })).not.toBeInTheDocument()
+
+      failing = false
+      fireEvent.click(retry)
+      fireEvent.click(await within(row).findByRole('button', { name: /sync\.all\.syncOne/ }))
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+    })
+
+    it('still routes to the login when the unreadable connection is the only one', async () => {
+      accountsFixture = [TR_ACCOUNT, CAISSE_EPARGNE_ACCOUNT]
+      caisseEpargneStatus = { ...caisseEpargneStatus, isActive: true, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' }
+      caisseEpargneConnections = [unreadable]
+      renderModal()
+
+      const row = (await screen.findByText("Caisse d'Epargne")).closest('li') as HTMLElement
+      await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/caisse-epargne/sessions', expect.anything()))
+      fireEvent.click(await within(row).findByRole('button', { name: 'sync.all.reconnect' }))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=caisse-epargne'))
+      expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
+    })
+  })
+
   it('lists and syncs a live Banque Populaire session', async () => {
     banquePopulaireStatus = { ...banquePopulaireStatus, isActive: true, syncStatus: 'SUCCESS' }
     apiPost.mockResolvedValue({ data: banquePopulaireStatus })
     renderModal()
 
     const row = (await screen.findByText('Banque Populaire')).closest('li') as HTMLElement
+    await waitFor(() => expect(within(row).getByRole('button')).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/banque-populaire/sync'))
     expect(apiPost).not.toHaveBeenCalledWith('/caisse-epargne/sync')
