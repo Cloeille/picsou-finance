@@ -52,6 +52,8 @@ interface UpcomingInstalmentsCardProps {
   /** The account's running loans: the late ones head the card, whether or not anything is due. */
   loans: CrowdfundingLoan[]
   onSelectLoan: (loanId: number) => void
+  /** The account's platform, named on a loan entered by hand. */
+  platform?: string | null
 }
 
 /**
@@ -61,7 +63,7 @@ interface UpcomingInstalmentsCardProps {
  * publishes every date and amount. A 0 € instalment (capitalised interest) pays nothing and is
  * left out.
  */
-export function UpcomingInstalmentsCard({ accountId, loans, onSelectLoan }: UpcomingInstalmentsCardProps) {
+export function UpcomingInstalmentsCard({ accountId, loans, onSelectLoan, platform }: UpcomingInstalmentsCardProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [period, setPeriod] = useState<Period>(storedPeriod)
@@ -169,6 +171,7 @@ export function UpcomingInstalmentsCard({ accountId, loans, onSelectLoan }: Upco
                 key={`${line.loanId}-${line.number}-${line.dueOn}-${i}`}
                 line={line}
                 loan={byId.get(line.loanId)}
+                platform={platform}
                 locale={locale}
                 onSelect={() => onSelectLoan(line.loanId)}
               />
@@ -224,11 +227,13 @@ function InstalmentRow({
   loan,
   locale,
   onSelect,
+  platform,
 }: {
   line: UpcomingCrowdfundingInstalment
   loan: CrowdfundingLoan | undefined
   locale: string
   onSelect: () => void
+  platform?: string | null
 }) {
   const { t } = useTranslation()
   const productKey = PRODUCT_LABEL_KEY[line.product]
@@ -239,7 +244,7 @@ function InstalmentRow({
     <ListItem
       onClick={onSelect}
       startContent={
-        <HoldingLogo logoUrl={loan ? loanLogoUrl(loan) : null} ticker={loan ? platformName(loan) : line.name} name={line.name} />
+        <HoldingLogo logoUrl={loan ? loanLogoUrl(loan) : null} ticker={loan ? platformName(loan, platform) : line.name} name={line.name} />
       }
       // A node, not a string: Astryx cuts a string label on one line, and a name wraps instead.
       label={<span>{line.name}</span>}

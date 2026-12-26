@@ -141,7 +141,7 @@ impl CoinGecko {
     }
 
     /// CryptoAssetRegistry.learn: persists a learned coin if absent and drops any Yahoo-era
-    /// price_snapshot rows for that ticker in the same transaction.
+    /// price_snapshot and split rows for that ticker in the same transaction.
     pub async fn learn(&self, ticker: &str, id: &str, name: &str) -> sqlx::Result<bool> {
         let key = ticker.trim().to_uppercase();
         let mut tx = self.db.begin().await?;
@@ -161,6 +161,14 @@ impl CoinGecko {
                 .execute(&mut tx)
                 .await?
                 .rows_affected();
+            // Its splits were that stock's too. Same order as splits::record, which locks the
+            // check row first.
+            for table in ["price_split_check", "price_split"] {
+                crate::db::query(&format!("DELETE FROM {table} WHERE ticker = $1"))
+                    .bind(&key)
+                    .execute(&mut tx)
+                    .await?;
+            }
             if dropped > 0 {
                 tracing::info!(
                     "Learned crypto ticker {}: dropped {dropped} price snapshots written while it was priced as a stock",
@@ -209,6 +217,47 @@ impl CoinGecko {
         result
     }
 
+    /// The logos held in memory, by ticker, and the ids of the coins that must be asked for.
+    fn known_logos(
+        &self,
+        ids: &HashMap<String, String>,
+    ) -> (HashMap<String, String>, BTreeSet<String>) {
+        let now = self.clock.now();
+        let mut known = HashMap::new();
+        let mut missing_ids = BTreeSet::new();
+        let cache = self.logo_cache.lock().unwrap_or_else(|e| e.into_inner());
+        for (ticker, id) in ids {
+            let cached = cache.get(id).and_then(|(url, at)| {
+                let ttl = if url.is_some() {
+                    LOGO_CACHE_TTL
+                } else {
+                    LOGO_MISS_CACHE_TTL
+                };
+                (now <= *at + ttl).then(|| url.clone())
+            });
+            match cached {
+                Some(Some(url)) => {
+                    known.insert(ticker.clone(), url);
+                }
+                Some(None) => {}
+                None => {
+                    missing_ids.insert(id.clone());
+                }
+            }
+        }
+        (known, missing_ids)
+    }
+
+    /// The logos held in memory, and whether `logo_urls` would send a request for others.
+    pub async fn cached_logo_urls(
+        &self,
+        tickers: &BTreeSet<String>,
+    ) -> (HashMap<String, String>, bool) {
+        let upper: BTreeSet<String> = tickers.iter().map(|t| t.to_uppercase()).collect();
+        let (known, missing_ids) = self.known_logos(&self.coin_ids(&upper).await);
+        (known, !missing_ids.is_empty() && !self.cooldown.active())
+    }
+
     /// getLogoUrls over the registry's coins (LogoProviderPort), with an in-memory TTL cache
     /// keyed by CoinGecko coin id so repeated holdings/positions reads skip `/coins/markets`.
     pub async fn logo_urls(&self, tickers: &BTreeSet<String>) -> HashMap<String, String> {
@@ -217,31 +266,7 @@ impl CoinGecko {
         if ids.is_empty() {
             return HashMap::new();
         }
-        let now = self.clock.now();
-        let mut result = HashMap::new();
-        let mut missing_ids: BTreeSet<String> = BTreeSet::new();
-        {
-            let cache = self.logo_cache.lock().unwrap_or_else(|e| e.into_inner());
-            for (ticker, id) in &ids {
-                let cached = cache.get(id).and_then(|(url, at)| {
-                    let ttl = if url.is_some() {
-                        LOGO_CACHE_TTL
-                    } else {
-                        LOGO_MISS_CACHE_TTL
-                    };
-                    (now <= *at + ttl).then(|| url.clone())
-                });
-                match cached {
-                    Some(Some(url)) => {
-                        result.insert(ticker.clone(), url);
-                    }
-                    Some(None) => {}
-                    None => {
-                        missing_ids.insert(id.clone());
-                    }
-                }
-            }
-        }
+        let (mut result, missing_ids) = self.known_logos(&ids);
         if missing_ids.is_empty() || self.cooldown.active() {
             return result;
         }

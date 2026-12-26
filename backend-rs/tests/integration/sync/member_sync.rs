@@ -154,7 +154,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
 
     let sources: Vec<&str> = results.iter().map(|r| r.source.as_str()).collect();
     assert_eq!(sources, CANONICAL_ORDER);
-    assert_eq!(results.len(), 30);
+    assert_eq!(results.len(), 31);
 
     // Revolut precedes Enable Banking; Louve is last.
     assert_eq!(results[0].source, "revolut");
@@ -162,8 +162,8 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
     assert_eq!(results[2].source, "enable-banking-retry");
     assert_eq!(results[16].source, "degiro");
     assert_eq!(results[16].status, SyncStatus::Synced);
-    assert_eq!(results[28].source, "sofidy");
-    assert_eq!(results[29].source, "louve");
+    assert_eq!(results[29].source, "sofidy");
+    assert_eq!(results[30].source, "louve");
 
     assert_eq!(
         sidecars.calls(),
@@ -185,6 +185,7 @@ async fn resync_scheduled_runs_every_connected_source_in_canonical_order() {
             "banque-populaire",
             "lbp",
             "bnp",
+            "sg",
             "bricks",
             "premiere-brique",
             "sofidy",
@@ -240,7 +241,7 @@ async fn resync_for_user_includes_degiro_and_filters_in_canonical_order() {
     let mid = member_id(&app).await;
 
     let full = member_sync::resync_for_user(&app.state, mid, None).await;
-    assert_eq!(full.len(), 30);
+    assert_eq!(full.len(), 31);
     let degiro = full.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Synced);
     assert!(sidecars.calls().contains(&"degiro"));
@@ -296,10 +297,12 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
     new_b.is_manual = false;
     let checking_b = accounts::insert(&app.state.db, &new_b, now).await.unwrap();
 
-    let tx_date = today - Days::new(2);
-    for (account_id, amount, ext_id) in [
-        (checking_a.id, Decimal::new(-25000, 2), "out-1"),
-        (checking_b.id, Decimal::new(25000, 2), "in-1"),
+    // The older pair is outside the usual window, but stored by this very sync.
+    for (account_id, amount, ext_id, age) in [
+        (checking_a.id, Decimal::new(-25000, 2), "out-1", 2),
+        (checking_b.id, Decimal::new(25000, 2), "in-1", 2),
+        (checking_a.id, Decimal::new(-4000, 2), "out-2", 200),
+        (checking_b.id, Decimal::new(4000, 2), "in-2", 200),
     ] {
         picsou::db::query(
             "INSERT INTO transaction (account_id, date, description, amount, native_currency, \
@@ -307,7 +310,7 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
              VALUES ($1, $2, 'Transfer', $3, 'EUR', $4, false, false, false, $5)",
         )
         .bind(account_id)
-        .bind(tx_date)
+        .bind(today - Days::new(age))
         .bind(amount)
         .bind(ext_id)
         .bind(now)
@@ -330,13 +333,7 @@ async fn after_import_pairs_internal_transfers_even_when_a_source_fails() {
     .fetch_all(&app.state.db)
     .await
     .unwrap();
-    assert_eq!(
-        paired_kinds,
-        vec![
-            CategoryKind::Transfer.as_str(),
-            CategoryKind::Transfer.as_str()
-        ]
-    );
+    assert_eq!(paired_kinds, vec![CategoryKind::Transfer.as_str(); 4]);
 }
 
 #[tokio::test]

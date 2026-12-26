@@ -38,7 +38,7 @@ class SharedBaseRuntimeTest(unittest.TestCase):
         self.assertIn("libatomic1", stage)
         self.assertIn('arch="${TARGETARCH:-$(dpkg --print-architecture)}"', stage)
         self.assertIn('chromium_target.py platform "$arch"', stage)
-        command = 'PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium'
+        command = 'PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium-headless-shell'
         self.assertIn(command, stage)
         self.assertIn('chromium_target.py verify "$arch"', stage.split(command)[1])
         target = dockerfile.split("FROM python AS chromium")[1].split("\nFROM ")[0]
@@ -85,9 +85,9 @@ class SharedBaseRuntimeTest(unittest.TestCase):
         )
         self.assertIsNotNone(match, "python stage must define an exec-form HEALTHCHECK")
         cmd = json.loads(match.group(1))
-        self.assertEqual(cmd[:2], ["python", "-c"])
-        self.assertIn("8001", cmd[2])
-        self.assertIn("SIDECAR_PORT", cmd[2])
+        self.assertEqual(cmd[:-1], ["python", "-I", "-S", "-c"])
+        self.assertIn("8001", cmd[-1])
+        self.assertIn("SIDECAR_PORT", cmd[-1])
 
         status = {"code": 200}
 

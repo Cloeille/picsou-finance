@@ -3,6 +3,9 @@ import { persist } from 'zustand/middleware'
 
 export type DateFormat = 'locale' | 'iso'
 
+/** What the member keeps of the Christmas mode: everything, the decor without the falling snow, or nothing. */
+export type ChristmasMode = 'snowing' | 'still' | 'off'
+
 interface AppState {
   sidebarCollapsed: boolean
   demoMode: boolean
@@ -42,6 +45,8 @@ interface AppState {
    * back with the next release.
    */
   dismissedWhatsNewVersion: string | null
+  /** The Christmas decor, on by default. No date takes it down: a release will. */
+  christmasMode: ChristmasMode
   toggleSidebar: () => void
   setDemoMode: (enabled: boolean) => void
   setDesktopStatus: (desktopMode: boolean, desktopLockEnabled: boolean, legacyPostgresDetected?: boolean) => void
@@ -56,6 +61,7 @@ interface AppState {
   setHideAmounts: (hidden: boolean) => void
   setProfilePhoto: (key: string, dataUrl: string | null) => void
   dismissWhatsNew: (version: string) => void
+  setChristmasMode: (mode: ChristmasMode) => void
 }
 
 /**
@@ -94,6 +100,7 @@ export const useAppStore = create<AppState>()(
       hideAmounts: false,
       profilePhotos: {},
       dismissedWhatsNewVersion: null,
+      christmasMode: 'snowing',
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setDemoMode: (enabled) => set({ demoMode: enabled }),
       setDesktopStatus: (desktopMode, desktopLockEnabled, legacyPostgresDetected) =>
@@ -121,6 +128,7 @@ export const useAppStore = create<AppState>()(
           return { profilePhotos: next }
         }),
       dismissWhatsNew: (version) => set({ dismissedWhatsNewVersion: version }),
+      setChristmasMode: (christmasMode) => set({ christmasMode }),
     }),
     {
       name: 'picsou-app',
@@ -136,6 +144,7 @@ export const useAppStore = create<AppState>()(
         hideAmounts: s.hideAmounts,
         profilePhotos: s.profilePhotos,
         dismissedWhatsNewVersion: s.dismissedWhatsNewVersion,
+        christmasMode: s.christmasMode,
       }),
     }
   )

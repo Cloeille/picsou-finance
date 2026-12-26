@@ -366,7 +366,9 @@ pub fn pg_numeric_column_scale(sql: &str, col_name: &str) -> Option<u32> {
         | "capital_eur"
         | "interest_eur"
         | "bonus_eur"
-        | "penalty_eur" => Some(8),
+        | "penalty_eur"
+        | "numerator"
+        | "denominator" => Some(8),
 
         // Scale 6: NUMERIC(9, 6) / NUMERIC(12, 6)
         "latitude" | "longitude" => Some(6),

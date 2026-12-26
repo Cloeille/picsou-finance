@@ -1094,6 +1094,7 @@ handlers.set(key('GET', '/accounts/2/realized-pnl'), () => ({
     { ticker: 'TSLA', name: 'Tesla Inc.', date: '2024-09-02', quantity: 3, avgCost: 250.5, proceeds: 660, realized: -91.5 },
   ],
 }))
+handlers.set(key('GET', '/accounts/:id/history-gaps'), () => [])
 handlers.set(key('GET', '/accounts/:id/realized-pnl'), () => ({
   currency: 'EUR', realizedTotal: 0, byTicker: [], lots: [],
 }))
@@ -2027,6 +2028,25 @@ handlers.set(key('POST', '/premiere-brique/sync'), () =>
   (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
 handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
+  return null
+})
+let demoSgStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoSg = () => {
+  const now = new Date().toISOString()
+  demoSgStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoSgStatus
+}
+handlers.set(key('GET', '/sg/status'), () => demoSgStatus)
+handlers.set(key('POST', '/sg/auth/initiate'), () => {
+  activateDemoSg()
+  return { processId: null, mfaRequired: false, mfaType: null }
+})
+handlers.set(key('POST', '/sg/auth/complete'), activateDemoSg)
+handlers.set(key('POST', '/sg/sync'), () => (demoSgStatus.isActive ? activateDemoSg() : demoSgStatus))
+handlers.set(key('DELETE', '/sg/session'), () => {
+  demoSgStatus = demoIdleSidecar
   return null
 })
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))

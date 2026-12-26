@@ -136,13 +136,30 @@ pub async fn find_by_external_id_and_member<'e>(
         .await
 }
 
+/// The first live account carrying any of the given external ids (a source whose stored ids
+/// gained a prefix keeps matching its legacy rows by listing both forms).
+pub async fn find_by_any_external_id_and_member<'e>(
+    db: impl DbExec<'e>,
+    external_account_ids: &[String],
+    member_id: i64,
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&select(
+        "a.external_account_id = ANY($1) AND a.member_id = $2 ORDER BY a.id",
+    ))
+    .bind(external_account_ids)
+    .bind(member_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// Whether a sync must write nothing on the account it found: see [`Account::is_kept_by_hand`].
 /// Said in the log, since the bank still lists it and its balance there no longer shows here.
 pub fn kept_by_hand(account: &Account, provider: &str) -> bool {
     let kept = account.is_kept_by_hand();
     if kept {
         tracing::info!(
-            "{provider} left an account alone: the member keeps it by hand (member={}; account={})",
+            "{} left an account alone: the member keeps it by hand (member={}; account={})",
+            crate::identity::common::log_safe(provider),
             account.member_id,
             account.id
         );
@@ -298,6 +315,72 @@ pub async fn find_first_by_iban_member_and_providers<'e>(
     .await
 }
 
+/// Lowest-id non-manual payment (checking) account of the member matching an exact IBAN and
+/// provider family.
+pub async fn find_first_payment_by_iban_member_and_providers<'e>(
+    db: impl DbExec<'e>,
+    iban: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id LIMIT 1",
+        select(
+            "a.iban = $1 AND a.member_id = $2 AND a.provider = ANY($3) \
+             AND a.type = 'CHECKING' AND a.is_manual = false"
+        )
+    ))
+    .bind(iban)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_optional(db)
+    .await
+}
+
+/// Lowest-id non-manual payment (checking) account of the member whose 27-character French IBAN
+/// carries `account_number` at positions 15..=25 (the 11-character account number after bank and
+/// branch codes).
+pub async fn find_first_payment_by_fr_account_number<'e>(
+    db: impl DbExec<'e>,
+    account_number: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<Option<Account>> {
+    crate::db::query_as(&format!(
+        "{} ORDER BY a.id LIMIT 1",
+        select(
+            "a.member_id = $2 AND a.provider = ANY($3) AND a.type = 'CHECKING' \
+             AND a.is_manual = false AND a.iban IS NOT NULL AND length(a.iban) = 27 \
+             AND substr(a.iban, 1, 2) = 'FR' AND substr(a.iban, 15, 11) = $1"
+        )
+    ))
+    .bind(account_number)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_optional(db)
+    .await
+}
+
+/// Whether a soft-deleted payment (checking) account of the member matches the 11-character
+/// account number inside a 27-character French IBAN (positions 15..=25) in the provider family.
+pub async fn exists_soft_deleted_payment_by_fr_account_number<'e>(
+    db: impl DbExec<'e>,
+    account_number: &str,
+    member_id: i64,
+    providers: &[&str],
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE member_id = $2 AND provider = ANY($3) \
+         AND type = 'CHECKING' AND iban IS NOT NULL AND length(iban) = 27 \
+         AND substr(iban, 1, 2) = 'FR' AND substr(iban, 15, 11) = $1 AND deleted_at IS NOT NULL)",
+    )
+    .bind(account_number)
+    .bind(member_id)
+    .bind(providers)
+    .fetch_one(db)
+    .await
+}
+
 /// Whether the member deleted an account with this external id: a sync must not resurrect it.
 pub async fn exists_soft_deleted_by_external_id<'e>(
     db: impl DbExec<'e>,
@@ -309,6 +392,22 @@ pub async fn exists_soft_deleted_by_external_id<'e>(
          AND deleted_at IS NOT NULL)",
     )
     .bind(external_account_id)
+    .bind(member_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Whether the member deleted an account carrying any of the given external ids.
+pub async fn exists_soft_deleted_by_any_external_id<'e>(
+    db: impl DbExec<'e>,
+    external_account_ids: &[String],
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account WHERE external_account_id = ANY($1) AND member_id = $2 \
+         AND deleted_at IS NOT NULL)",
+    )
+    .bind(external_account_ids)
     .bind(member_id)
     .fetch_one(db)
     .await
@@ -516,19 +615,24 @@ where
 pub async fn restore_soft_deleted_revolut_account<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    external_account_id: &str,
+    external_account_ids: &[String],
     iban: Option<&str>,
     currency: &str,
 ) -> sqlx::Result<u64> {
+    // Source identity is the revolut_ id prefix, never the user-editable provider label (#1447):
+    // a relabeled account must still restore. Accounts the member keeps by hand stay deleted.
     Ok(crate::db::query(
-        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND provider = 'Revolut' \
-         AND deleted_at IS NOT NULL AND (external_account_id = $2 OR ($3::text IS NOT NULL AND iban = $3 \
+        "UPDATE account SET deleted_at = NULL WHERE member_id = $1 AND deleted_at IS NOT NULL \
+         AND (provider = 'Revolut' OR substr(external_account_id, 1, length($5)) = $5) \
+         AND NOT (is_manual AND type IN ('SCPI', 'PEER_LOAN')) \
+         AND (external_account_id = ANY($2) OR ($3::text IS NOT NULL AND iban = $3 \
          AND currency = $4))",
     )
     .bind(member_id)
-    .bind(external_account_id)
+    .bind(external_account_ids)
     .bind(iban)
     .bind(currency)
+    .bind(crate::ledger::providers::REVOLUT_ID_PREFIX)
     .execute(db)
     .await?
     .rows_affected())

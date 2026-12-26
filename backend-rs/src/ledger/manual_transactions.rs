@@ -3,6 +3,7 @@
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -182,6 +183,7 @@ pub struct ManualEntryContext<'a> {
     pub prices: &'a dyn PriceRead,
     pub today: NaiveDate,
     pub now: DateTime<Utc>,
+    pub zone: Tz,
 }
 
 /// The PreciousMetal catalogue tickers, in their canonical spelling.
@@ -522,8 +524,8 @@ pub async fn recompute_derived_state(
             &mut *conn,
             &rebalanced,
             ctx.prices,
-            ctx.today,
             ctx.now,
+            ctx.zone,
         )
         .await?;
     }

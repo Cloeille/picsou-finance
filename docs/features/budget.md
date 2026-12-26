@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
 
 ## Context
 
@@ -52,10 +52,16 @@ the currency and the date ties them. Whenever `transfers::after_import` runs (af
 after transfer pairing), a synced row of a visible `CHECKING` account whose label reads
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
-signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
-those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
+signed amount, 0 to 5 days apart, and are each other's single candidate. A pushed snapshot that
+corrects operations runs it too, from the oldest one corrected; it gives back the redated rows alone
+(`connectors::snapshot::write`). A copy corrected to a label that is not PayPal's stays out, unless
+the same correction changes its amount or its type, or moves it by more than 5 days: it cannot
+follow the same purchase any more. A copy relabelled first and moved by a later push stays out.
+The pass owns the flag on those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
-is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
+is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
+older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
+a row an earlier sync left out stays out, unless pairing just took its PayPal row. Never left out:
 - a bank PayPal debit with no PayPal row (a PayPal account not linked here);
 - the bank credit for money received on PayPal and withdrawn: a PayPal credit followed within 3
   days by another debit of the same amount on its account is no refund (a debit the same day is
@@ -68,7 +74,7 @@ is gone, or whose PayPal account is hidden, counts again from the next sync. Nev
 A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
 first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
 The pass runs again after transfer pairing, in `after_import` and in recategorize, so such a purchase's bank debit
-counts from that same run. Enable Banking's PayPal feed holds no row for the bank funding of a
+counts from that same run. The two are saved together: if one fails, neither is kept. Enable Banking's PayPal feed holds no row for the bank funding of a
 purchase, only the purchase and its refund. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
 synced `CHECKING` rows.
 
@@ -84,8 +90,8 @@ Known gaps:
   amount reads as a withdrawal, so its bank credit counts as income. A refund more than 180 days
   after its purchase counts as income.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
-- A sync processes only the last 90 days: older rows stay counted twice until a recategorize, and
-  hiding or deleting the PayPal account brings back only the last 90 days of its debits.
+- A sync processes only the last 90 days and what it imports: older rows stay counted twice until a
+  recategorize, and hiding or deleting the PayPal account brings back only the last 90 days of its debits.
 - A PayPal purchase categorised by hand as a transfer gives its bank debit back at the next sync,
   or the next recategorize when it is older than 90 days; until then it counts nowhere.
 - A connection linked for the first time is processed at its next sync.
@@ -341,7 +347,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `InternalTransferPairingService` pairs the legs it can prove
+    `TRANSFER`. After each sync, `transfers::after_import` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -402,16 +408,18 @@ left untouched.
 
 ### Internal transfer pairing
 
-`InternalTransferPairingService.pairRecent(memberId, today)` finds the two legs of a transfer
-between two of a member's own accounts and categorises both `virement-interne` (#450). It runs
-through `ReceivedDividendClassifier` once an import has committed, right after dividend classification:
-after every member sync (`MemberSyncService`) and at the end of each Fortuneo and BoursoBank job.
+The pairing pass in `ledger/transfers.rs` finds the two legs of a transfer between two of a member's own accounts and
+categorises both `virement-interne` (#450). `transfers::after_import` runs it once an import has
+committed, right after dividend classification: after every member sync (`member_sync`), at the end of
+each bank sidecar job, after a Revolut import and after a Finary import run from the Sync page.
 
-- **Window**: the last 90 days of the member's owned, visible accounts (the bank sync lookback),
-  loaded 3 days wider on both sides. A row outside the window is never paired, but it still makes
-  its group ambiguous, so a leg at the edge is not taken for unique because its rival was not read.
-  Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
-  a repayment stays a `credit` expense.
+- **Window**: the last 90 days of the member's owned, visible accounts, or from 3 days before the
+  oldest row stored since the import began when that is earlier: Caisse d'Epargne and BNP read a
+  year at once. Past the 90 days, a pair needs a leg this import stored: two older rows are never
+  paired, but one can be when its other leg arrives. It is loaded 3 days wider on both sides: a row outside the window is never
+  paired, but it still makes its group ambiguous, so a leg at the edge is not taken for unique
+  because its rival was not read. Hidden accounts (often a second connector's copy) and loan and
+  peer-loan accounts are left out: a repayment stays a `credit` expense.
 - **Legs**: a debit and a credit on two different accounts, same currency, exactly opposite
   amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
   interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
@@ -426,7 +434,8 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
   by a rule, the brand base or the AI is replaced, and a pending AI suggestion is cleared.
 - **Known limits**: it pairs within one member's owned accounts only, never across family members
   or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
-  Budget) are paired by the next sync, not at import time. A transfer whose legs differ (fees,
+  Budget) and the first import of an Enable Banking connection are paired by the next sync, over
+  its own window: older rows wait for a recategorize. A transfer whose legs differ (fees,
   currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
 ### Period navigation
@@ -611,7 +620,14 @@ silently**, with a safety net so silent ≠ unexplained.
   typed as the statement shows it, and names a missing name, a zero amount or text that is not a
   date under its field when Save is pressed. Saving sends `PUT /api/recurring/{id}` with every editable
   field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
-  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  an emptied field is sent absent and cleared. The status is left as it was. A new amount,
+  due date, cadence or counterparty sets `recurring_series.edited` (V179, SQLite V26): the detection
+  leaves the figures alone until a payment that is later than the last one and not linked to the
+  series yet, then they follow the payments again. A payment that comes while the series is ignored
+  ends the edit too, so one followed again catches up. The expected amount is the median of the last
+  ones, late on a new price, so an amount typed here or with a new series (`amount_typed`) stays as
+  long as the last payment is nearer to it than to the median. It never makes a price step: only the
+  payee changes a price. A new name or category edits no figure. The form is mounted
   only while open, so it always starts from the series as listed, and it keeps an archived
   category listed when the series still points at one. With hidden amounts, the edit dialog
   keeps the saved amount out of the input until you reveal it. You can edit other fields
@@ -758,14 +774,15 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 
 ## Gotchas / Pitfalls
 
-- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros.
+- **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros. A recurring series is stored in euros, so the detection leaves out a payment without a rate (`repo::known_in_eur`) and takes it on a later run, without taking back what that payment had already moved in its own series: stored unconverted, it would weigh its foreign figure in the calendar, then read as a price change once the rate is back.
 - **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
   write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed
   it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
-  out a row filed meanwhile; pairing locks the member first, as every import that locks it does. A
-  row a sync replaces by another (an Amex pending charge once posted) hands over the category it
-  read.
+  out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected
+  meanwhile (pairing still takes it when only its label changed, say, and keeps that label);
+  pairing locks the member first, as every import that locks it does. A row a sync replaces by
+  another (an Amex pending charge once posted) hands over the category it read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
   first access. The services are `@Transactional(readOnly = true)` at class level, and the seed
@@ -811,6 +828,24 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
+- **A recurring series follows its transactions out of the budget.** The list, the calendar and the
+  activity feed leave out a series whose every linked transaction is budget-neutral or in a hidden
+  or deleted account (`recurring::COUNTED`): a second connection's copy would otherwise count the
+  same salary twice. Computed on read, so showing the account again brings the series back. A series
+  no transaction is linked to counts. While both copies are visible each payment is there twice, so
+  the group is not regular; detection then only links the copies (another account, same amount,
+  within 3 days, the same label or else the same payee) to the series of the first ones
+  (`unlinked_copies`); a copy that fits several series joins none. It also runs just before and just
+  after an account is hidden or deleted. Both copies must be visible together for that: when the old
+  account is hidden or deleted before the new one is linked, the series comes back once the new one
+  holds three regular payments. MCP `get_recurring_series` still finds a series left out by its
+  id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
+  that payment again, which overrides the rejection.
+- **A series is written back whole, so whoever writes one locks it first.** The detection
+  (`recurring::lock_by_label`) and the member's actions (`lock_series`) read it
+  `FOR NO KEY UPDATE`, which still lets a sync that holds its transactions link one to a series.
+  Without the lock, an Ignore clicked during a sync was undone, or put older figures back. An edit
+  may delete a series left out of the list (`save_typed`), so it locks them all, in the same order.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes

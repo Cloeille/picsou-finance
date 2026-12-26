@@ -94,7 +94,8 @@ and the line rebuilt from the trades takes the ISIN its ticker is known by. Deta
 ### Rewriting wrong history (#705)
 
 `market::runners::rewrite_isin_history` runs at startup, after `price_backfill` has recorded the
-ISIN daily history. On each past DERIVED balance snapshot of a live account with ISIN lines, each
+ISIN daily history and after the days drawn at restated prices are corrected
+([Fortuneo](./fortuneo.md#days-drawn-before-1651)). On each past DERIVED balance snapshot of a live account with ISIN lines, each
 line is priced by its last close on or before that day, within `MAX_FALLBACK_AGE_DAYS` (7 days), as
 the snapshot was built, so weekends and holidays are covered. A line whose ticker price that day
 contradicts its ISIN price (the #690 factor of two) gives a candidate balance: the line's

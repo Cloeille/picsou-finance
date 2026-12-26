@@ -35,6 +35,7 @@ pub struct CategorizationInput {
     pub merchant_label: String,
     pub description: String,
     pub amount: Decimal,
+    pub currency: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -440,6 +441,7 @@ async fn run_job(
                             .unwrap_or_else(|| tx.description.clone()),
                         description: tx.description.clone(),
                         amount: tx.amount,
+                        currency: tx.native_currency.clone(),
                     },
                 )
             })
@@ -624,6 +626,7 @@ mod tests {
             merchant_label: label.to_owned(),
             description: label.to_owned(),
             amount: Decimal::from(amount),
+            currency: "EUR".to_owned(),
         }
     }
 

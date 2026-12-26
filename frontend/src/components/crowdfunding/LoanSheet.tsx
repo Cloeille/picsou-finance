@@ -1,22 +1,28 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Text } from '@astryxdesign/core/Text'
+import { PencilSimple, Trash } from '@phosphor-icons/react'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { DetailPanel } from '@/components/shared/DetailPanel'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { ValueChart } from '@/components/shared/ValueChart'
-import { useCrowdfundingLoan } from '@/features/accounts/hooks'
+import { useCrowdfundingLoan, useManualLoanMutations } from '@/features/accounts/hooks'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMoney } from '@/hooks/use-money'
+import { formatApiError } from '@/lib/errors'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import type { CrowdfundingInstalment } from '@/types/api'
 import { capitalCurve, curveForRange, type LoanRange } from './loan-capital'
+import { ManualLoanDialog } from './ManualLoanDialog'
 import { RepaymentsChart } from './RepaymentsChart'
 import { lastPaidMonth, loanRepaymentMonths, repaymentSeries } from './repayment-series'
 import { LOAN_STATE_KEY, isCapitalizedInterest, knownAmount, loanLogoUrl, loanRate, loanState, platformName } from './loan-display'
@@ -35,6 +41,10 @@ interface LoanSheetProps {
   loanId: number | null
   open: boolean
   onClose: () => void
+  /** The account's platform, named on a loan entered by hand. */
+  platform?: string | null
+  /** The member may write the account's loans: its owner, and no connector imports into it. */
+  canRecord?: boolean
 }
 
 /**
@@ -42,13 +52,18 @@ interface LoanSheetProps {
  * it has owed over a period, its facts (rate, state, dates, what went in and came back), and the
  * whole schedule.
  */
-export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) {
+export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecord = false }: LoanSheetProps) {
   const { t, i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const isPhone = useIsMobile()
   // Read on each render: a phone can keep the page open past midnight.
   const today = toLocalIsoDate()
+  // The server undoes only a payment made before its due date, by its own clock: a day ahead of
+  // the browser's at most, so the undo is offered only past tomorrow, whatever the time zone.
+  const next = toDate(today)
+  next.setDate(next.getDate() + 1)
+  const tomorrow = toLocalIsoDate(next)
   // Where paid ends and scheduled begins: the same day as `today`, read on each render.
   const todayMs = toDate(today).getTime()
   const { data: loan, isError } = useCrowdfundingLoan(accountId, loanId)
@@ -87,17 +102,48 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
   const rangeLabel = (r: LoanRange) =>
     r === 'YTD' ? String(toDate(today).getFullYear()) : t(isPhone ? `holdings.rangesShort.${r}` : `holdings.ranges.${r}`)
   const productKey = current ? PRODUCT_LABEL_KEY[current.product] : undefined
+  // A loan entered by hand: the member edits it, deletes it and marks its instalments paid.
+  // Entered by hand, and still the member's to change: the server refuses the rest.
+  const manual = current?.provider === 'MANUAL' && canRecord
+  const mutations = useManualLoanMutations(accountId)
+  const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  // An action's error belongs to its loan: another loan opened in the same sheet does not show it.
+  const [actionFailure, setActionFailure] = useState<{ loanId: number | null; message: string } | null>(null)
+  const actionError = actionFailure && actionFailure.loanId === loanId ? actionFailure.message : null
+  const setActionError = (message: string | null) => setActionFailure(message == null ? null : { loanId, message })
+  // The server pays what falls due by itself. Early payments go in order: only the first owed can
+  // be marked paid, and only the last paid, when not yet due, unmarked.
+  const firstOwed = current ? current.instalments.findIndex(line => !line.paid) : -1
+  const lastPaid = current ? (firstOwed === -1 ? current.instalments.length : firstOwed) - 1 : -1
+  const toggle = async (line: CrowdfundingInstalment) => {
+    if (!current || line.number == null) return
+    setActionError(null)
+    try {
+      // No date sent: the server pays it on its due date, or on its own today when ahead of it.
+      await mutations.setPaid.mutateAsync({ loanId: current.id, number: line.number, paid: !line.paid })
+    } catch (err) {
+      setActionError(formatApiError(err, t))
+    }
+  }
 
   return (
+    <>
     <DetailPanel
       isOpen={open && loanId != null}
       onClose={onClose}
       title={current?.name ?? t('crowdfunding.sheet.title')}
       subtitle={current
-        ? [productKey ? t(productKey) : null, platformName(current)].filter(Boolean).join(' · ')
+        ? [productKey ? t(productKey) : null, platformName(current, platform)].filter(Boolean).join(' · ')
         : undefined}
       width={560}
       phoneHeight="tall"
+      footer={manual ? (
+        <div className="grid auto-cols-fr grid-flow-col gap-3">
+          <Button label={t('common.edit')} variant="secondary" icon={<Icon icon={PencilSimple} />} onClick={() => setEditing(true)} className="picsou-touch-hit" />
+          <Button label={t('common.delete')} variant="destructive" icon={<Icon icon={Trash} />} onClick={() => { setActionError(null); setDeleting(true) }} className="picsou-touch-hit" />
+        </div>
+      ) : undefined}
     >
       {current ? (
         <div className="flex min-w-0 flex-col gap-6">
@@ -106,7 +152,7 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
             <div className="flex items-center gap-3">
               <HoldingLogo
                 logoUrl={loanLogoUrl(current)}
-                ticker={platformName(current)}
+                ticker={platformName(current, platform)}
                 name={current.name}
                 className="size-11 [&_[data-slot=avatar-fallback]]:text-sm"
               />
@@ -196,6 +242,14 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
                 )}
               </span>
             </MetadataListItem>
+            {current.accruedInterestEur != null && (
+              <MetadataListItem label={t('crowdfunding.manual.accrued')}>
+                <span className="flex flex-col">
+                  <span className="tabular-nums">{money.amount(current.accruedInterestEur)}</span>
+                  <Text type="supporting" color="secondary">{t('crowdfunding.manual.accruedHint')}</Text>
+                </span>
+              </MetadataListItem>
+            )}
           </MetadataList>
           <Text type="supporting" color="secondary">{t('crowdfunding.grossNote')}</Text>
 
@@ -211,10 +265,13 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
                     line={line}
                     locale={locale}
                     capitalized={isCapitalizedInterest(line, today)}
+                    onToggle={manual && (i === firstOwed || (i === lastPaid && line.dueOn != null && line.dueOn > tomorrow)) ? () => toggle(line) : undefined}
+                    toggling={mutations.setPaid.isPending}
                   />
                 ))}
               </List>
             )}
+            {actionError && <Text color="inherit" role="alert" className="mt-2 block text-destructive">{actionError}</Text>}
           </section>
         </div>
       ) : isError ? (
@@ -226,10 +283,47 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
         </div>
       )}
     </DetailPanel>
+    {manual && current && (
+      <>
+        <ManualLoanDialog
+          open={editing}
+          onOpenChange={setEditing}
+          initial={current}
+          onSubmit={(data) => mutations.update.mutateAsync({ loanId: current.id, data })}
+          loading={mutations.update.isPending}
+        />
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={(o) => { if (!mutations.remove.isPending) setDeleting(o) }}
+          title={t('crowdfunding.manual.deleteTitle')}
+          description={t('crowdfunding.manual.deleteConfirm', { name: current.name })}
+          error={actionError ?? undefined}
+          loading={mutations.remove.isPending}
+          variant="destructive"
+          onConfirm={async () => {
+            try {
+              await mutations.remove.mutateAsync(current.id)
+              setDeleting(false)
+              onClose()
+            } catch (err) {
+              setActionError(formatApiError(err, t))
+            }
+          }}
+        />
+      </>
+    )}
+    </>
   )
 }
 
-function ScheduleRow({ line, locale, capitalized }: { line: CrowdfundingInstalment; locale: string; capitalized: boolean }) {
+function ScheduleRow({ line, locale, capitalized, onToggle, toggling }: {
+  line: CrowdfundingInstalment
+  locale: string
+  capitalized: boolean
+  /** A loan entered by hand: marks this instalment paid, or back to owed. */
+  onToggle?: () => void
+  toggling?: boolean
+}) {
   const { t } = useTranslation()
   const money = useMoney()
   // Our word for the instalment, not the platform's: late is the badge itself, and a past 0 € one
@@ -237,7 +331,8 @@ function ScheduleRow({ line, locale, capitalized }: { line: CrowdfundingInstalme
   // nor scheduled (a cancelled one) keeps the platform's own word. Only a "Programmée" line can be
   // capitalised interest, as the API reads it; a line with no status reads "Upcoming".
   const status = line.status.trim()
-  const scheduled = status.toLowerCase() === 'programmée'
+  // "SCHEDULED" is a loan entered by hand's, as the API reads it beside LPB's word.
+  const scheduled = ['programmée', 'scheduled'].includes(status.toLowerCase())
   const word = line.paid ? t('crowdfunding.instalment.paid')
     : scheduled && capitalized ? t('crowdfunding.sheet.capitalized')
       : scheduled || status === '' ? t('crowdfunding.instalment.scheduled') : status
@@ -253,6 +348,19 @@ function ScheduleRow({ line, locale, capitalized }: { line: CrowdfundingInstalme
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {line.overdue ? <Badge variant="error" label={t('crowdfunding.late')} /> : <span>{word}</span>}
           {line.extended && <Badge variant="neutral" label={t('crowdfunding.sheet.extended')} />}
+          {onToggle && (
+            <Button
+              label={t(line.paid ? 'crowdfunding.manual.markUnpaid' : 'crowdfunding.manual.markPaid')}
+              variant="ghost"
+              size="sm"
+              onClick={onToggle}
+              isDisabled={toggling}
+            >
+              {/* The row's left column is narrow on a phone: "Undo" beside "Paid" says enough, the
+                  accessible name says what is undone. */}
+              {line.paid ? t('crowdfunding.manual.undo') : undefined}
+            </Button>
+          )}
         </span>
       }
       endContent={

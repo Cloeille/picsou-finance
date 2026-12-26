@@ -28,8 +28,8 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::model::{AccountType, Transaction};
 use super::transactions;
-use super::transfers::{self, LOOKBACK_DAYS};
-use crate::db::Db;
+use super::transfers;
+use crate::db::{Db, DbHandle};
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
 pub const MAX_DAY_GAP: u64 = 5;
@@ -42,49 +42,41 @@ const PAYPAL_PROVIDER: &str = "PayPal";
 /// only: banks write `PayPal Europe` or `PAYPAL (EUROPE)`.
 const BANK_LABEL: &str = "PAYPALEUROPE";
 
-/// Recomputes, both ways, which of the member's recent bank rows are copies of a PayPal row, and
-/// returns how many rows changed. Only synced rows of visible current accounts labelled PayPal
-/// Europe are touched: a row whose PayPal row is gone, or whose PayPal account is hidden, counts
-/// again. Rows older than the window keep their flag.
+/// What a run of the PayPal pass found.
+#[derive(Debug, Default)]
+pub struct Pass {
+    /// The bank rows that are copies of a PayPal row, already out of the budget or not.
+    pub copies: HashSet<i64>,
+    /// How many rows it wrote.
+    pub changed: usize,
+}
+
+/// Recomputes, both ways, which of the member's bank rows booked from `from` on are copies of a
+/// PayPal row. Only synced rows of visible current accounts labelled PayPal Europe are touched: a row
+/// whose PayPal row is gone, or whose PayPal account is hidden, counts again when `may_give_back`
+/// accepts it. Older rows keep their flag.
 pub async fn leave_paypal_copies_out_of_budget(
-    db: &Db,
+    conn: &mut DbHandle<'_>,
     member_id: i64,
-    today: NaiveDate,
-) -> sqlx::Result<usize> {
-    recompute_since(db, member_id, today, today - Days::new(LOOKBACK_DAYS)).await
-}
-
-/// The same over the member's whole history, after `transfers::pair_all`, which may take a PayPal
-/// row of any date as a transfer leg.
-pub async fn leave_all_paypal_copies_out_of_budget(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
-) -> sqlx::Result<usize> {
-    let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
-    recompute_since(db, member_id, today, from).await
-}
-
-async fn recompute_since(
-    db: &Db,
-    member_id: i64,
-    today: NaiveDate,
     from: NaiveDate,
-) -> sqlx::Result<usize> {
-    let (paypal, others): (Vec<_>, Vec<_>) = accounts::find_visible_by_member(db, member_id)
-        .await?
-        .into_iter()
-        .partition(|a| {
-            a.provider
-                .as_deref()
-                .is_some_and(|p| p.trim().eq_ignore_ascii_case(PAYPAL_PROVIDER))
-        });
+    today: NaiveDate,
+    may_give_back: impl Fn(&Transaction) -> bool,
+) -> sqlx::Result<Pass> {
+    let (paypal, others): (Vec<_>, Vec<_>) =
+        accounts::find_visible_by_member(&mut *conn, member_id)
+            .await?
+            .into_iter()
+            .partition(|a| {
+                a.provider
+                    .as_deref()
+                    .is_some_and(|p| p.trim().eq_ignore_ascii_case(PAYPAL_PROVIDER))
+            });
     let banks: Vec<_> = others
         .into_iter()
         .filter(|a| a.account_type == AccountType::Checking)
         .collect();
     if banks.is_empty() {
-        return Ok(0);
+        return Ok(Pass::default());
     }
     // Rows up to MAX_DAY_GAP days before the window are loaded only as rivals, and PayPal rows
     // REFUND_DAYS further back only as the purchases a refund in the window may follow.
@@ -93,13 +85,13 @@ async fn recompute_since(
     let paypal_ids: Vec<i64> = paypal.iter().map(|a| a.id).collect();
     let bank_ids: Vec<i64> = banks.iter().map(|a| a.id).collect();
     let paypal_rows: Vec<Transaction> =
-        transactions::find_by_accounts_between(db, &paypal_ids, history_from, today)
+        transactions::find_by_accounts_between(&mut *conn, &paypal_ids, history_from, today)
             .await?
             .into_iter()
             .filter(|t| !t.budget_neutral && !t.amount.is_zero())
             .collect();
     let bank_rows: Vec<Transaction> =
-        transactions::find_by_accounts_between(db, &bank_ids, load_from, today)
+        transactions::find_by_accounts_between(&mut *conn, &bank_ids, load_from, today)
             .await?
             .into_iter()
             .filter(|t| is_paypal_label(&t.description))
@@ -111,7 +103,7 @@ async fn recompute_since(
         .chain(&bank_rows)
         .filter_map(|t| t.category_id)
         .collect();
-    let transfer = transfers::transfer_category_ids(db, &categories).await?;
+    let transfer = transfers::transfer_category_ids(&mut *conn, &categories).await?;
     let transfer_legs: HashSet<i64> = paypal_rows
         .iter()
         .chain(&bank_rows)
@@ -122,13 +114,14 @@ async fn recompute_since(
     let (out, back): (Vec<i64>, Vec<i64>) = bank_rows
         .iter()
         .filter(|t| !t.is_manual && t.date >= from && t.budget_neutral != copies.contains(&t.id))
+        .filter(|t| copies.contains(&t.id) || may_give_back(t))
         .map(|t| t.id)
         .partition(|id| copies.contains(id));
     if out.is_empty() && back.is_empty() {
-        return Ok(0);
+        return Ok(Pass { copies, changed: 0 });
     }
     // Opened only to write: on SQLite a transaction holds the one writer.
-    let mut tx = db.begin().await?;
+    let mut tx = conn.begin().await?;
     let mut changed = 0;
     // A row typed or categorised by hand since the read keeps counting; the second write is the
     // one that brings such a row back, so it re-checks nothing.
@@ -152,10 +145,25 @@ async fn recompute_since(
         }
     }
     tx.commit().await?;
-    Ok(usize::try_from(changed).unwrap_or(usize::MAX))
+    Ok(Pass {
+        copies,
+        changed: usize::try_from(changed).unwrap_or(usize::MAX),
+    })
 }
 
-fn is_paypal_label(description: &str) -> bool {
+/// The same over the member's whole history, which `transfers::pair_all` pairs: run before it, so
+/// that no copy is paired.
+pub async fn leave_all_paypal_copies_out_of_budget(
+    db: &Db,
+    member_id: i64,
+    today: NaiveDate,
+) -> sqlx::Result<Pass> {
+    let from = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or(today);
+    leave_paypal_copies_out_of_budget(&mut db.pool_handle(), member_id, from, today, |_| true).await
+}
+
+/// Whether a bank row carries PayPal's creditor name: only such a row is read by the pass.
+pub fn is_paypal_label(description: &str) -> bool {
     let letters: String = description
         .chars()
         .filter(|c| c.is_alphanumeric())

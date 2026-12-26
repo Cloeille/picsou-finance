@@ -171,7 +171,7 @@ export function useSetPriceAlias() {
     // The account's history is rebuilt server-side: every chart reading it is stale, the line's
     // own price curve too, which borrows the followed instrument's prices. The line's kind and
     // dividend forecast can come from the followed instrument as well.
-    invalidates: [['analysis'], ['accounts'], ['dashboard'], ['price-history'], ['security-insight'], ['dividends']],
+    invalidates: [['analysis'], ['accounts'], ['history'], ['pnl'], ['goals'], ['dashboard'], ['price-history'], ['security-insight'], ['dividends']],
     awaitRefresh: true,
   })
 }

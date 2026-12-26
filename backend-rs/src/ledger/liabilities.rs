@@ -83,6 +83,25 @@ pub async fn peer_loan_terms_of_member<'e>(
     .await
 }
 
+/// Which of the transactions a peer loan is built on: the cash that left for a loan, or a
+/// repayment that came back. Their amount and date are part of that loan's figures.
+pub async fn linked_transaction_ids(
+    conn: &mut crate::db::DbHandle<'_>,
+    ids: &[i64],
+) -> sqlx::Result<std::collections::HashSet<i64>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let linked: Vec<i64> = crate::db::query_scalar(
+        "SELECT lending_transaction_id FROM peer_loan_terms WHERE lending_transaction_id = ANY($1) \
+         UNION SELECT cash_transaction_id FROM peer_loan_repayment WHERE cash_transaction_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(linked.into_iter().collect())
+}
+
 /// The account's repayment ledger in the order the calculator replays it.
 pub async fn peer_loan_repayments_of_account<'e>(
     db: impl DbExec<'e>,

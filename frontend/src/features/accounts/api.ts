@@ -1,5 +1,5 @@
 import { api } from '@/lib/api-client'
-import type { Account, AccountDeletionImpact, CrowdfundingLoan, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
+import type { Account, AccountDeletionImpact, CrowdfundingLoan, ManualLoanRequest, LoanRepaymentMonth, CrowdfundingLoanDetail, UpcomingCrowdfundingInstalment, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HistoryGap, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
 /** The line a price chart draws: its account and ticker. */
 export type PriceLine = { accountId: number; ticker: string | null }
@@ -95,6 +95,9 @@ export const accountsApi = {
   },
   importExecute: (id: number, data: TransactionImportRequest) =>
     api.post<TransactionImportResultResponse>(`/accounts/${id}/transactions/import`, data).then(r => r.data),
+  /** The lines whose missing prices keep the account's past days undrawn (#1513). */
+  historyGaps: (id: number) =>
+    api.get<HistoryGap[]>(`/accounts/${id}/history-gaps`).then(r => r.data),
   realizedPnl: (id: number) =>
     api.get<RealizedPnlResponse>(`/accounts/${id}/realized-pnl`).then(r => r.data),
   crowdfundingLoans: (id: number) =>
@@ -103,6 +106,13 @@ export const accountsApi = {
     api.get<LoanRepaymentMonth[]>(`/accounts/${id}/loans/repayments`).then(r => r.data),
   crowdfundingLoan: (id: number, loanId: number) =>
     api.get<CrowdfundingLoanDetail>(`/accounts/${id}/loans/${loanId}`).then(r => r.data),
+  createManualLoan: (id: number, data: ManualLoanRequest) =>
+    api.post<CrowdfundingLoanDetail>(`/accounts/${id}/loans`, data).then(r => r.data),
+  updateManualLoan: (id: number, loanId: number, data: ManualLoanRequest) =>
+    api.put<CrowdfundingLoanDetail>(`/accounts/${id}/loans/${loanId}`, data).then(r => r.data),
+  deleteManualLoan: (id: number, loanId: number) => api.delete(`/accounts/${id}/loans/${loanId}`),
+  setInstalmentPaid: (id: number, loanId: number, number: number, paid: boolean) =>
+    api.put<CrowdfundingLoanDetail>(`/accounts/${id}/loans/${loanId}/instalments/${number}`, { paid }).then(r => r.data),
   upcomingInstalments: (id: number, months: number) =>
     api.get<UpcomingCrowdfundingInstalment[]>(`/accounts/${id}/instalments/upcoming`, { params: { months } }).then(r => r.data),
   listAll: () => api.get<Account[]>('/accounts', { params: { includeHidden: true } }).then(r => r.data),

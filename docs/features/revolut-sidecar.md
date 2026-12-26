@@ -75,7 +75,11 @@ Enable Banking's IBAN fallback, so later syncs leave the sidecar row and its tra
 See [bank-sync.md](./bank-sync.md#account-matching-resilience-enable-banking-0164).
 
 Discovery and persistence use the same currency-aware IBAN match, then fall back to the external
-account id and member. EUR and GBP accounts imported by Enable Banking can share an IBAN without
+account id and member. The stored `external_account_id` carries a stable **`revolut_` prefix**
+(`revolut_<externalId>`), so source identity never depends on the user-editable `provider`
+label — the member-wide history sweep allow-lists the prefix, not the label (#1447). Rows synced
+before the prefix existed keep the raw id; lookups match both forms, and the next sync rewrites the
+stored id to the prefixed form. EUR and GBP accounts imported by Enable Banking can share an IBAN without
 breaking Revolut's selection preview or overwriting each other's balances. Missing or blank Revolut
 currencies default to EUR; other values are trimmed and uppercased before matching and creation.
 The IBAN-based soft-delete guard also includes currency. Deleting one currency leaves other
@@ -212,7 +216,7 @@ authentication, `/health`, and sanitized logging.
 - `services/revolut-auth/Dockerfile` — non-root `revoauth` (UID 999, existing volumes) on the `python` base,
   plus Mozilla's Firefox release, `tigervnc-standalone-server`, `matchbox-window-manager` and fonts, like
   AMEX; copies `main.py`, `remote.py`, `session.py` and `harvest.py` only; profiles in
-  `/data/revolut-profiles` (`REVOLUT_PROFILES_DIR`), port 8002, `uvicorn main:app`.
+  `/data/revolut-profiles` (`REVOLUT_PROFILES_DIR`), port 8002 (`SIDECAR_PORT` tells the shared health check), `uvicorn main:app`.
 - `backend-rs/src/connectors/revolut/adapter.rs` — `SidecarWebClientFactory` client → sidecar `/sync` (480 s
   timeout) + a best-effort `/progress` poll side-channel relayed into `SyncProgressService`; maps
   `401`/`408`/`409`/`503`. A 401 carrying the `Picsou-Sidecar-Key` challenge is a key mismatch

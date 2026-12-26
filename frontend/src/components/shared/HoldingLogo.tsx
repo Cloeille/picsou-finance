@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useDarkTheme } from '@/hooks/use-dark-theme'
+import { lineCodeOrName } from '@/lib/line-code'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
 import { cn, deriveMonogram } from '@/lib/utils'
 
@@ -44,7 +45,7 @@ export function HoldingLogo({
 }: {
   logoUrl: string | null | undefined
   logoUrlDark?: string | null
-  /** The image's accessible name, so the asset is read whether or not the mark loads. */
+  /** The image's accessible name (the name for an unlisted line), read whether or not the mark loads. */
   ticker: string
   /** The holding's name, whose initials stand in for a missing mark. Blank, or equal to the ticker, the disc stays empty. */
   name?: string | null
@@ -67,7 +68,7 @@ export function HoldingLogo({
         <AvatarImage
           key={src}
           src={src}
-          alt={ticker}
+          alt={lineCodeOrName(ticker, name)}
           className="object-contain"
           onError={() => setFailedUrl(src)}
         />

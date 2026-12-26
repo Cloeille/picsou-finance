@@ -62,6 +62,20 @@ const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
 const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
     include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
 
+const V26_RECURRING_SERIES_EDITED: &str =
+    include_str!("migrations/V26__recurring_series_edited.sql");
+
+const V27_OPENING_BALANCE_STATEMENTS: &str =
+    include_str!("migrations/V27__opening_balance_statements.sql");
+
+const V28_POINTS_A_SOURCE_GAVE: &str = include_str!("migrations/V28__points_a_source_gave.sql");
+
+const V29_ACCOUNT_CASH_HISTORY: &str = include_str!("migrations/V29__account_cash_history.sql");
+
+const V30_PRICE_SPLIT: &str = include_str!("migrations/V30__price_split.sql");
+
+const V31_SG_SIDECAR_SESSION: &str = include_str!("migrations/V31__sg_sidecar_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -301,6 +315,48 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V25_REVOLUT_FORGET_STORED_CREDENTIALS,
             checksum: sha256_checksum(V25_REVOLUT_FORGET_STORED_CREDENTIALS),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "26",
+            description: "recurring series edited",
+            sql: V26_RECURRING_SERIES_EDITED,
+            checksum: sha256_checksum(V26_RECURRING_SERIES_EDITED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "27",
+            description: "opening balance statements",
+            sql: V27_OPENING_BALANCE_STATEMENTS,
+            checksum: sha256_checksum(V27_OPENING_BALANCE_STATEMENTS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "28",
+            description: "points a source gave",
+            sql: V28_POINTS_A_SOURCE_GAVE,
+            checksum: sha256_checksum(V28_POINTS_A_SOURCE_GAVE),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "29",
+            description: "account cash history",
+            sql: V29_ACCOUNT_CASH_HISTORY,
+            checksum: sha256_checksum(V29_ACCOUNT_CASH_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "30",
+            description: "price split",
+            sql: V30_PRICE_SPLIT,
+            checksum: sha256_checksum(V30_PRICE_SPLIT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "31",
+            description: "sg sidecar session",
+            sql: V31_SG_SIDECAR_SESSION,
+            checksum: sha256_checksum(V31_SG_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -914,6 +970,130 @@ mod tests {
     }
 
     #[test]
+    fn v27_makes_the_balance_typed_with_an_account_its_first_statement() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..26])?, 26);
+            conn.execute_batch(
+                r#"INSERT INTO family_member (id, display_name, is_managed) VALUES (900, 'Doe', 0);
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id, created_at) VALUES
+                 (1, 'Typed once', 'CHECKING', 'EUR', '1000', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (2, 'Typed twice', 'SAVINGS', 'EUR', '1200', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (3, 'Has a row', 'CHECKING', 'EUR', '-50', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (4, 'Has a statement', 'CHECKING', 'EUR', '300', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (5, 'Loan', 'LOAN', 'EUR', '5000', 1, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (6, 'From a file', 'CHECKING', 'EUR', '700', 1, 900, 'finary_1', '2026-01-02T08:00:00.000000Z'),
+                 (7, 'Synced', 'CHECKING', 'EUR', '800', 0, 900, NULL, '2026-01-02T08:00:00.000000Z'),
+                 (8, 'Taken over', 'CHECKING', 'EUR', '900', 1, 900, 'bank-1', '2026-01-02T08:00:00.000000Z');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at, statement_entered_at) VALUES
+                 (8, '2026-01-03', '900', '900', 'MANUAL', '2026-01-03T07:00:00.000000Z', '2026-01-03T07:00:00.000000Z'),
+                 (8, '2026-01-04', '950', '950', 'MANUAL', '2026-01-04T07:00:00.000000Z', '2026-01-04T09:00:00.000000Z');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency) VALUES
+                 (3, '2026-01-04', 'Expense', '-50', 'EUR');
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) VALUES
+                 (1, '2026-01-02', '1000', '1000', 'DERIVED'),
+                 (1, '2026-01-03', '1000', '1000', 'DERIVED'),
+                 (2, '2026-01-02', '1000', '1000', 'DERIVED'),
+                 (2, '2026-01-03', '1200', '1200', 'DERIVED'),
+                 (2, '2026-01-04', '1200', '1200', 'DERIVED'),
+                 (3, '2026-01-04', '-50', '-50', 'DERIVED'),
+                 (4, '2026-01-02', '300', '300', 'DERIVED'),
+                 (4, '2026-01-03', '300', '300', 'MANUAL'),
+                 (5, '2026-01-02', '5000', '5000', 'DERIVED'),
+                 (6, '2026-01-02', '700', '700', 'DERIVED'),
+                 (7, '2026-01-02', '800', '800', 'DERIVED');"#,
+            )?;
+            assert_eq!(migrate_with(conn, &all[..27])?, 1);
+
+            let mut stmt = conn.prepare(
+                "SELECT s.account_id, s.date, s.native_balance FROM balance_snapshot s \
+                 JOIN account a ON a.id = s.account_id \
+                 WHERE s.source = 'MANUAL' AND s.opening = 'GIVEN' AND s.statement_entered_at = a.created_at \
+                 ORDER BY s.account_id",
+            )?;
+            let statements: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            let statement = |id, date: &str, balance: &str| (id, date.to_owned(), balance.to_owned());
+            assert_eq!(
+                statements,
+                [
+                    statement(1, "2026-01-02", "1000"),
+                    statement(2, "2026-01-03", "1200"),
+                ]
+            );
+            // The bank gave the first at its sync, the member typed the second over it.
+            let typed: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM balance_snapshot \
+                 WHERE account_id = 8 AND (statement_entered_at IS NOT NULL) = (date = '2026-01-04')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(typed, 2);
+            drop(stmt);
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v27 statements");
+        db.verify_schema().expect("schema parity after V27");
+    }
+
+    #[test]
+    fn v28_marks_the_points_finary_gave() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..27])?, 27);
+            conn.execute_batch(
+                r#"INSERT INTO family_member (id, display_name, is_managed) VALUES (900, 'Doe', 0);
+             INSERT INTO account (id, name, type, currency, current_balance, is_manual, member_id, external_account_id) VALUES
+                 (1, 'By its balance', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_1'),
+                 (2, 'With a hand entry', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_2'),
+                 (3, 'Loan', 'LOAN', 'EUR', '1500', 1, 900, 'finary_loans_3'),
+                 (4, 'By hand', 'SAVINGS', 'EUR', '1500', 1, 900, NULL),
+                 (5, 'Emptied by a deleted entry', 'SAVINGS', 'EUR', '1500', 1, 900, 'finary_savings_5'),
+                 (6, 'Securities', 'PEA', 'EUR', '1500', 1, 900, 'finary_investments_6');
+             INSERT INTO "transaction" (account_id, date, description, amount, native_currency, is_manual) VALUES
+                 (1, '2026-01-02', 'Expense', '-50', 'EUR', 0),
+                 (2, '2026-01-02', 'Expense', '-50', 'EUR', 1);
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) VALUES
+                 (1, '2026-01-02', '1400', '1400', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (1, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (1, '2026-01-06', '1500', '1500', 'DERIVED', '2026-01-05T23:05:00.000000Z'),
+                 (2, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (3, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (4, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (5, '2026-01-04', '0', '0', 'DERIVED', '2026-01-04T09:00:00.000000Z'),
+                 (5, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z'),
+                 (6, '2026-01-05', '1500', '1500', 'DERIVED', '2026-01-05T07:00:00.000000Z');"#,
+            )?;
+            assert_eq!(migrate_with(conn, &all[..28])?, 1);
+
+            let mut stmt = conn.prepare(
+                "SELECT account_id, date FROM balance_snapshot \
+                 WHERE statement_entered_at = created_at ORDER BY account_id, date",
+            )?;
+            let given: Vec<(i64, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                given,
+                [
+            (1, "2026-01-05".to_owned()),
+            (1, "2026-01-06".to_owned()),
+            (5, "2026-01-05".to_owned()),
+        ]
+            );
+            drop(stmt);
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v28 points");
+        db.verify_schema().expect("schema parity after V28");
+    }
+
+    #[test]
     fn v3_refuses_a_malformed_isin() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         assert_eq!(db.migrate().expect("migrate"), migrations().len());
@@ -1507,5 +1687,74 @@ mod tests {
         })
         .expect("v23");
         db.verify_schema().expect("schema parity after V23");
+    }
+
+    #[test]
+    fn v31_accepts_sg_and_keeps_existing_rows() {
+        let db = super::super::SqliteDb::open_in_memory().expect("open");
+        let all = migrations();
+        type Stored = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let read = |conn: &Connection| -> rusqlite::Result<Vec<Stored>> {
+            conn.prepare(
+                "SELECT bank, session_state, encrypted_credentials, region, skipped_accounts, last_successful_sync_at
+                   FROM sidecar_session ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..30])?, 30);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('BRICKS', 1, 'b', '2026-01-03T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('AMEX', 1, 'x', 'c');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('LINXEA', 1, 'l', 'linxea-enc');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state)
+                     VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let sg =
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SOCIETE_GENERALE', 1, 'c')";
+            assert!(
+                conn.execute(sg, []).is_err(),
+                "the old CHECK refuses the new bank"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 4);
+
+            assert_eq!(migrate_with(conn, &all[..31])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(sg, [])?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("v31");
+        db.verify_schema().expect("schema parity after V31");
     }
 }

@@ -1,10 +1,13 @@
+import asyncio
 import unittest
+from decimal import Decimal
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
 from fortuneo_parser import (
+    BALANCE_ONLY_TYPES,
     PortfolioFormatError,
     decimal_value,
     extract_accounts_from_equipment,
@@ -12,6 +15,7 @@ from fortuneo_parser import (
     optional_decimal_value,
     parse_equipment_multipart,
     parse_legacy_account_ids,
+    parse_life_insurance_positions,
     parse_portfolio_positions,
     parse_portfolio_summary,
 )
@@ -262,6 +266,43 @@ class EquipmentGraphqlTest(unittest.TestCase):
         self.assertIsNone(folded[0]["cashBalance"])
         self.assertEqual(folded[1]["cashBalance"], decimal_value("4.7"))
 
+    def test_life_insurance_and_per_are_read_as_balance_only_accounts(self):
+        equipment = {
+            "financialPortfolio": {
+                "lifeInsurance": {"accounts": [{
+                    "id": "AVWEBID", "label": "SYNTHETIC HOLDER", "accountNumber": "0000AV",
+                    "type": {"label": "Assurance vie", "value": "life-insurance"},
+                    "balance": {"amount": "2500.50", "currency": "EUR"},
+                }]},
+                "retirementSavingsPlan": {"accounts": [{
+                    "id": "PERWEBID", "label": "SYNTHETIC HOLDER", "accountNumber": "0000PER",
+                    "type": {"label": "PER", "value": "retirement-savings-plan"},
+                    "balance": {"amount": "800", "currency": "EUR"},
+                }]},
+            },
+        }
+        folded = fold_cash_pockets_into_securities_accounts(extract_accounts_from_equipment(equipment))
+        by_web_id = {a["webId"]: a for a in folded}
+        self.assertEqual(by_web_id["AVWEBID"]["type"], "ASSURANCE_VIE")
+        self.assertEqual(by_web_id["PERWEBID"]["type"], "PER")
+        self.assertEqual(by_web_id["AVWEBID"]["balanceEur"], decimal_value("2500.50"))
+        self.assertIsNone(by_web_id["AVWEBID"]["cashBalance"])
+        self.assertIsNone(by_web_id["PERWEBID"]["cashBalance"])
+        self.assertEqual({"ASSURANCE_VIE", "PER"}, set(BALANCE_ONLY_TYPES))
+
+    def test_a_life_insurance_with_no_balance_is_kept_with_none_for_the_caller_to_reject(self):
+        equipment = {"financialPortfolio": {"lifeInsurance": {"accounts": [
+            {"id": "AVWEBID", "type": {"label": "Assurance vie", "value": "life-insurance"}},
+        ]}}}
+        self.assertIsNone(extract_accounts_from_equipment(equipment)[0]["balanceEur"])
+
+    def test_mortgages_and_external_accounts_stay_out_of_scope(self):
+        equipment = {"financialPortfolio": {
+            "mortgages": {"accounts": [{"id": "LOANID", "balance": {"amount": "1", "currency": "EUR"}}]},
+            "external": {"accounts": [{"id": "EXTID", "balance": {"amount": "1", "currency": "EUR"}}]},
+        }}
+        self.assertEqual(extract_accounts_from_equipment(equipment), [])
+
     def test_pea_cto_checking_and_cto_cash_pocket_are_all_kept_consistent(self):
         equipment = parse_equipment_multipart(EQUIPMENT_MULTIPART_FIXTURE)
 
@@ -320,6 +361,19 @@ class EquipmentGraphqlTest(unittest.TestCase):
 
 
 class AccountPayloadContractTest(unittest.TestCase):
+    def test_account_payload_accepts_balance_only_products_without_cash(self):
+        from main import AccountPayload
+
+        for account_type in ("ASSURANCE_VIE", "PER"):
+            payload = AccountPayload.model_validate({
+                "externalId": "acc-1", "name": "Account", "type": account_type,
+                "balanceEur": "100.00", "cashBalance": None, "positions": None,
+                "transactions": [], "snapshotComplete": True,
+            })
+            self.assertEqual(payload.type, account_type)
+            self.assertIsNone(payload.cashBalance)
+            self.assertIsNone(payload.positions)
+
     def test_account_payload_accepts_all_four_supported_types(self):
         from main import AccountPayload
 
@@ -746,6 +800,166 @@ class SecuritiesHistoryRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE")
 
 
+class CashHistoryTest(unittest.IsolatedAsyncioTestCase):
+    """The cash history page. Structure from the provider, every value invented."""
+
+    @staticmethod
+    def row(value_date, label, debit="&nbsp;", credit="&nbsp;", operation_date="31/03/2020"):
+        return (
+            '<tr class="l1">\n<td>&nbsp;</td>'
+            f'<td class="ct" align="center">{operation_date}</td>'
+            f'<td class="ct" align="center">{value_date}</td>'
+            f'<td class="uppercaseLibelle" align="left">\n\t{label}\n</td>'
+            f'<td class="numb" align="right">{debit}</td>'
+            f'<td class="numb" align="right">{credit}</td></tr>'
+        )
+
+    @staticmethod
+    def page(total, *rows, cash="234,50"):
+        found = (
+            f"Il y a {total} opérations trouvée(s) pour la période."
+            if total else "Aucune valeur n'a été trouvée pour les critères indiqués"
+        )
+        return (
+            "<span>Solde au 31/03/2020 (Titres + Espèces) : <strong>1&nbsp;234,50 EUR</strong>"
+            f" (1&nbsp;000,00 + {cash})</span>"
+            f'<div class="criteres f_infos"><strong>\n\t{found}\n</strong></div>'
+            '<table id="tabHistoriqueOperations"><thead><tr><th>&nbsp;</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>'
+        )
+
+    async def read(self, *pages):
+        from main import _fetch_cash_history
+
+        fetch = AsyncMock(side_effect=[
+            page if isinstance(page, dict) else {"status": 200, "text": page} for page in pages
+        ])
+        with patch("main._page_fetch", new=fetch):
+            return await _fetch_cash_history(
+                object(), "pea", "legacy-id", Decimal("234.50"), 5, has_operations=True
+            ), fetch
+
+    async def test_reads_trades_and_transfers_with_their_sign_and_value_date(self):
+        movements, _ = await self.read(self.page(
+            3,
+            self.row("30/03/2020", "achat 3 societe test", debit="-1&nbsp;000,50"),
+            self.row("03/03/2020", "versement", credit="+1 500,00"),
+            self.row("11/02/2020", "retrait", debit="-20,00"),
+        ))
+
+        self.assertEqual(
+            [
+                (str(m.date), str(m.operationDate), m.label, m.amount, m.txType)
+                for m in movements
+            ],
+            [
+                ("2020-03-30", "2020-03-31", "achat 3 societe test", Decimal("-1000.50"), None),
+                ("2020-03-03", "2020-03-31", "versement", Decimal("1500.00"), "DEPOSIT"),
+                ("2020-02-11", "2020-03-31", "retrait", Decimal("-20.00"), "WITHDRAWAL"),
+            ],
+        )
+
+    async def test_two_identical_transfers_keep_two_stable_ids(self):
+        twice = self.page(2, *[self.row("14/01/2020", "versement", credit="+10,00")] * 2)
+        first, _ = await self.read(twice)
+        again, _ = await self.read(twice)
+
+        self.assertEqual(len({m.externalId for m in first}), 2)
+        self.assertEqual(first, again)
+        self.assertTrue(all(m.externalId.startswith("ft_c_") for m in first))
+
+    async def test_asks_for_the_whole_lifetime_and_follows_the_offset(self):
+        movements, fetch = await self.read(
+            self.page(2, self.row("30/03/2020", "versement", credit="+5,00")),
+            self.page(2, self.row("11/02/2020", "retrait", debit="-5,00")),
+        )
+
+        self.assertEqual(len(movements), 2)
+        first, second = (call.args for call in fetch.await_args_list)
+        self.assertIn("/pea/historique/historique-especes.jsp?ca=legacy-id", first[1])
+        self.assertIn("dateDebut=01%2F01%2F1990", first[4])
+        self.assertIn("&offset=1", second[1])
+        self.assertIn("dateDebut=01%2F01%2F1990", second[1])
+
+    async def test_a_period_without_movement_is_not_an_unread_page(self):
+        movements, _ = await self.read(self.page(0))
+        self.assertEqual(movements, [])
+
+    async def test_an_incomplete_or_unreadable_page_is_not_known_and_never_fails(self):
+        row = self.row("30/03/2020", "versement", credit="+5,00")
+        cases = {
+            "http error": [{"status": 502, "text": ""}],
+            "refused": [{"status": 403, "text": ""}],
+            "login page": [{"status": 200, "text": '<input name="LOGIN">'}],
+            "network failure": [{"status": 0, "text": ""}],
+            "no declared total": [self.page(1, row).replace("Il y a 1", "")],
+            "another cash than the portfolio's": [self.page(1, row, cash="234,51")],
+            "no announced cash": [self.page(1, row).replace("Titres + Espèces", "Total")],
+            "offset not followed": [self.page(4, row), self.page(4, row)],
+            "pages end early": [self.page(2, row), self.page(2)],
+            "total changes": [self.page(3, row), self.page(4, self.row("01/02/2020", "retrait", debit="-1,00"))],
+            "more rows than declared": [self.page(1, row, self.row("01/02/2020", "retrait", debit="-1,00"))],
+            "column removed": [self.page(1, row.replace("<td>&nbsp;</td>", "", 1))],
+            "no amount": [self.page(1, self.row("30/03/2020", "versement"))],
+            "both amounts": [self.page(1, self.row("30/03/2020", "x", debit="-1,00", credit="+1,00"))],
+            "wrong sign": [self.page(1, self.row("30/03/2020", "x", debit="+1,00"))],
+            "bad date": [self.page(1, self.row("2020", "x", debit="-1,00"))],
+            "impossible date": [self.page(1, self.row("31/02/2020", "x", debit="-1,00"))],
+        }
+        for name, pages in cases.items():
+            with self.subTest(name):
+                movements, _ = await self.read(*pages)
+                self.assertIsNone(movements)
+
+    async def test_a_browser_error_or_a_slow_page_never_fails_the_import(self):
+        from main import _fetch_cash_history
+
+        async def hangs(*_):
+            await asyncio.sleep(60)
+
+        for failure in (AsyncMock(side_effect=PlaywrightError("context destroyed")), hangs):
+            with (
+                self.subTest(failure=failure),
+                patch("main._page_fetch", new=failure),
+            ):
+                self.assertIsNone(
+                    await _fetch_cash_history(
+                        object(), "pea", "legacy-id", Decimal("234.50"), 0.05,
+                        has_operations=True,
+                    )
+                )
+
+    async def test_an_account_without_operations_warns_of_nothing(self):
+        from main import _fetch_cash_history
+
+        fetch = AsyncMock(return_value={"status": 200, "text": "<p>another layout</p>"})
+        for has_operations, level in ((True, "WARNING"), (False, "INFO")):
+            with (
+                self.subTest(has_operations=has_operations),
+                patch("main._page_fetch", new=fetch),
+                self.assertLogs("fortuneo-auth", "INFO") as logs,
+            ):
+                self.assertIsNone(await _fetch_cash_history(
+                    object(), "compte-titres-pea", "legacy-id", Decimal("1"), 5,
+                    has_operations=has_operations,
+                ))
+                self.assertEqual([record.levelname for record in logs.records], [level])
+
+    async def test_layout_rows_are_skipped_and_long_labels_cut(self):
+        movements, _ = await self.read(self.page(
+            1,
+            '<tr class="l1"><td colspan="6">&nbsp;</td></tr>',
+            self.row("30/03/2020", "x" * 300, debit="-1,00"),
+        ))
+        self.assertEqual([len(m.label) for m in movements], [255])
+
+    async def test_only_a_plain_transfer_label_gets_a_type(self):
+        movements, _ = await self.read(self.page(
+            1, self.row("30/03/2020", "versement dividende test", credit="+1,00")
+        ))
+        self.assertIsNone(movements[0].txType)
+
+
 class PageFetchTest(unittest.IsolatedAsyncioTestCase):
     async def test_an_opaque_response_never_invites_a_second_read(self):
         from main import _fetch_equipment
@@ -879,6 +1093,19 @@ class TransactionParsingTest(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertEqual(transactions, [])
 
+        cash_fetch.assert_not_awaited()
+
+    async def test_balance_only_accounts_never_call_the_cash_api(self):
+        from main import _transactions_for_account
+
+        cash_fetch = AsyncMock(return_value=[{"date": "2026-01-01"}])
+        with patch("main._fetch_transactions", new=cash_fetch):
+            for account_type in ("ASSURANCE_VIE", "PER"):
+                with self.subTest(account_type=account_type):
+                    txs = await _transactions_for_account(
+                        object(), "api-key", {"webId": "account-id", "type": account_type}, []
+                    )
+                    self.assertEqual(txs, [])
         cash_fetch.assert_not_awaited()
 
     async def test_cash_accounts_use_the_transaction_api(self):
@@ -1361,6 +1588,134 @@ class NbspRepresentationTest(unittest.TestCase):
         summary = parse_portfolio_summary(self._page("&nbsp;"))
         self.assertEqual(str(summary["securitiesEur"]), "12500.00")
         self.assertEqual(str(summary["cashEur"]), "1234.56")
+
+
+LIFE_INSURANCE_HTML = """
+<table class="css-x"><thead><tr>
+<th>Code ISIN Libellé</th><th>Performance</th><th>+/- Value financière</th><th>Montant</th>
+<th>Poids</th><th>Prix de revient</th><th>Nombre de parts</th><th>Valeur Liquidative</th><th>Date de valeur</th>
+</tr></thead><tbody>
+<tr><td><span>FR0000000001</span> <span>SYNTHETIC EURO FUND</span></td><td>-</td><td>-</td>
+<td>1&nbsp;000,00 €</td><td>50,00 %</td><td>-</td><td>-</td><td>-</td><td>01/01/2026</td></tr>
+<tr><td><span>FR0000000002</span> <span>SYNTHETIC UNIT FUND</span></td><td>+10,00 %</td><td>+100,00 €</td>
+<td>1&nbsp;100,00 €</td><td>50,00 %</td><td>{cost}</td><td>10,00</td><td>110,00 €</td><td>01/01/2026</td></tr>
+</tbody></table>
+"""
+
+
+class LifeInsurancePositionsTest(unittest.TestCase):
+    def test_euro_fund_is_an_amount_and_unit_fund_keeps_its_isin(self):
+        euro, unit = parse_life_insurance_positions(LIFE_INSURANCE_HTML.format(cost="1 000,00 €"))
+        self.assertIsNone(euro["isin"])
+        self.assertEqual(("FR0000000001", "SYNTHETIC EURO FUND"), (euro["symbol"], euro["label"]))
+        self.assertEqual((Decimal("1000.00"), Decimal("1"), Decimal("1")), (euro["quantity"], euro["currentPrice"], euro["buyingPriceEur"]))
+        self.assertEqual(Decimal("1000.00"), euro["currentValueEur"])
+        self.assertEqual(("FR0000000002", Decimal("10.00"), Decimal("110.00")), (unit["isin"], unit["quantity"], unit["currentPrice"]))
+        self.assertEqual((Decimal("1100.00"), Decimal("100.00")), (unit["currentValueEur"], unit["pnlEur"]))
+
+    def test_cost_is_read_as_a_total_when_it_matches_amount_minus_gain(self):
+        unit = parse_life_insurance_positions(LIFE_INSURANCE_HTML.format(cost="1 000,00 €"))[1]
+        self.assertEqual(Decimal("100"), unit["buyingPriceEur"])
+
+    def test_cost_is_read_as_per_unit_when_it_matches_units_times_cost(self):
+        unit = parse_life_insurance_positions(LIFE_INSURANCE_HTML.format(cost="100,00 €"))[1]
+        self.assertEqual(Decimal("100.00"), unit["buyingPriceEur"])
+
+    def test_ambiguous_cost_is_not_guessed(self):
+        unit = parse_life_insurance_positions(LIFE_INSURANCE_HTML.format(cost="555,00 €"))[1]
+        self.assertIsNone(unit["buyingPriceEur"])
+        self.assertEqual(Decimal("100.00"), unit["pnlEur"])
+
+    def test_page_without_the_table_has_no_positions(self):
+        self.assertEqual([], parse_life_insurance_positions("<html>login</html>"))
+
+    def test_row_that_does_not_fit_the_headers_is_rejected(self):
+        broken = LIFE_INSURANCE_HTML.format(cost="-").replace("<td>01/01/2026</td></tr>\n</tbody>", "</tr></tbody>")
+        with self.assertRaises(PortfolioFormatError):
+            parse_life_insurance_positions(broken)
+
+    def test_row_with_only_one_of_units_or_nav_is_rejected(self):
+        missing_nav = LIFE_INSURANCE_HTML.format(cost="-").replace("<td>110,00 €</td>", "<td>-</td>")
+        with self.assertRaises(PortfolioFormatError):
+            parse_life_insurance_positions(missing_nav)
+        missing_units = LIFE_INSURANCE_HTML.format(cost="-").replace("<td>10,00</td>", "<td>-</td>")
+        with self.assertRaises(PortfolioFormatError):
+            parse_life_insurance_positions(missing_units)
+
+
+class LifeInsuranceFetchTest(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _context_with(html: str):
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.locator.return_value.first.wait_for = AsyncMock()
+        page.wait_for_load_state = AsyncMock()
+        page.content = AsyncMock(return_value=html)
+        page.close = AsyncMock()
+        context = MagicMock()
+        context.new_page = AsyncMock(return_value=page)
+        return context, page
+
+    async def test_funds_matching_the_balance_are_kept(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100.04"))
+        self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
+
+    async def test_funds_that_do_not_add_up_leave_a_balance_only_account(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("5000"))
+        self.assertIsNone(positions)
+        page.close.assert_awaited_once()
+
+    async def test_login_bounce_leaves_a_balance_only_account(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, page = self._context_with('<input name="LOGIN">')
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertIsNone(positions)
+        page.close.assert_awaited_once()
+
+    async def test_unsafe_web_id_is_rejected_without_opening_a_page(self):
+        from main import _fetch_life_insurance_positions
+
+        ctx, _ = self._context_with("")
+        positions = await _fetch_life_insurance_positions(ctx, "../evil", Decimal("2100"))
+        self.assertIsNone(positions)
+        ctx.new_page.assert_not_awaited()
+
+    async def test_new_page_failure_leaves_a_balance_only_account(self):
+        from main import PlaywrightError, _fetch_life_insurance_positions
+
+        ctx = MagicMock()
+        ctx.new_page = AsyncMock(side_effect=PlaywrightError("new_page failed"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertIsNone(positions)
+
+    async def test_close_failure_does_not_override_result(self):
+        from main import PlaywrightError, _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        page.close = AsyncMock(side_effect=PlaywrightError("close failed"))
+        positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
+
+    async def test_close_timeout_does_not_override_result(self):
+        import asyncio
+        from main import _fetch_life_insurance_positions
+
+        ctx, page = self._context_with(LIFE_INSURANCE_HTML.format(cost="-"))
+        hang = asyncio.Event()
+        page.close = AsyncMock(side_effect=hang.wait)
+        with patch("main.LIFE_INSURANCE_CLOSE_TIMEOUT_S", 0.05):
+            positions = await _fetch_life_insurance_positions(ctx, "SYNTHETIC_AV_ID", Decimal("2100"))
+        self.assertEqual(2, len(positions))
+        page.close.assert_awaited_once()
 
 
 if __name__ == "__main__":

@@ -122,6 +122,11 @@ pub fn supports(ticker: &str) -> bool {
     product(ticker).is_some()
 }
 
+/// Whether the ticker is priced from the gold future rather than from the coins' page.
+pub fn is_gram(ticker: &str) -> bool {
+    product(ticker).is_some_and(|p| p.2 == Unit::Gram)
+}
+
 /// PreciousMetalProductResponse.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProductResponse {

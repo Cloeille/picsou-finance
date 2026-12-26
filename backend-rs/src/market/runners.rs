@@ -576,7 +576,9 @@ pub async fn rewrite_isin_history(
     let ids: Vec<i64> = by_account.keys().copied().collect();
     let mut rewritten = 0;
     for account in accounts::find_by_ids(&state.db, &ids).await? {
-        if crate::ledger::providers::is_never_market_priced(&account) {
+        if crate::ledger::providers::is_never_market_priced(&account)
+            || crate::ledger::providers::is_pushed(&account)
+        {
             continue;
         }
         let flag = format!("{ISIN_HISTORY_REWRITE_PREFIX}{}", account.id);

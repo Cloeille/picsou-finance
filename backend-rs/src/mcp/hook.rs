@@ -140,6 +140,7 @@ pub async fn add(
         prices: &*state.ledger.prices,
         today,
         now: state.clock.now(),
+        zone: state.clock.zone(),
     };
     let mut tx = state.db.begin().await?;
     let added = manual_transactions::add_transaction(

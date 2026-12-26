@@ -17,6 +17,7 @@ import {
   axisUnclassifiedValue,
   type DiversificationAxis,
 } from './unclassified'
+import { lineCodeOrName, shownTicker } from '@/lib/line-code'
 
 // Aggregates of whole holdings: cents would only lengthen every amount on the tab.
 const WHOLE = { maximumFractionDigits: 0 }
@@ -122,7 +123,7 @@ export function UnclassifiedBreakdownDialog({
                 const share = formatPercent(item.unclassifiedPercent, {
                   fractionDigits: item.unclassifiedPercent === 100 ? 0 : 1,
                 })
-                const meta = [item.ticker, showIsin ? item.isin : null, item.accountName].filter(Boolean)
+                const meta = [shownTicker(item.ticker), showIsin ? item.isin : null, item.accountName].filter(Boolean)
                 return (
                   <li
                     key={item.ticker}
@@ -154,7 +155,7 @@ export function UnclassifiedBreakdownDialog({
                           variant="secondary"
                           size="sm"
                           icon={<Icon icon={Tag} />}
-                          label={t('analysis.classification.editAria', { ticker: item.ticker })}
+                          label={t('analysis.classification.editAria', { ticker: lineCodeOrName(item.ticker, item.name) })}
                           onClick={() => onClassify(item)}
                         >
                           {t('analysis.classification.action')}
