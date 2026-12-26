@@ -146,7 +146,17 @@ pub fn spend_token(
     ip: &ClientIp,
     detail: &str,
 ) -> Option<Response> {
-    let probe = state.limits.probe(policy, &ip.as_java_string());
+    spend_token_of(state, policy, &ip.as_java_string(), detail)
+}
+
+/// As [`spend_token`], for a budget kept by `key` (an address and what it signs in to).
+pub fn spend_token_of(
+    state: &AppState,
+    policy: &Policy,
+    key: &str,
+    detail: &str,
+) -> Option<Response> {
+    let probe = state.limits.probe(policy, key);
     if probe == Probe::Consumed {
         return None;
     }

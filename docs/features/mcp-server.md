@@ -312,6 +312,10 @@ sessions/credentials as the documented side effect of deleting a connection's la
   a minute later: asking again meanwhile never starts a second sync over the first one's result.
 - **Sofidy participates in full and broker sync.** It only reads positions with an active
   session. The status tool lists typed bank connectors in member sync order.
+- **Full sync includes the [external connectors](./external-connectors.md) the instance declares**,
+  last and in the order of the declaration, when their manifest allows a sync nobody asked for; the
+  bank and broker tools leave them out. `get_sync_status` has a line `ext-<id>` for each one the
+  member is connected to, and none for the others.
 - **Status reflects the last recorded result.** `get_sync_status` does not decrypt
   sessions or ask a bank whether they are valid. It can still show `CONNECTED`
   until a sync detects and records an expired Sofidy session or an unreadable

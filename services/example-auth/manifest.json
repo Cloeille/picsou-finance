@@ -1,0 +1,31 @@
+{
+  "contractVersion": 1,
+  "name": "Example Club",
+  "version": "0.1.0",
+  "description": {
+    "en": "A reference connector with invented data, to copy from.",
+    "fr": "Un connecteur de référence aux données inventées, à copier."
+  },
+  "category": "investing",
+  "keywords": ["example", "reference"],
+  "color": "#0f766e",
+  "logo": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA+ElEQVR42u2bwQ2AMAwD2YBNebI+jABCsePQs8SX4msrmibZNoRs2s/jevMsZ/hXQKpMj4OhNh4Lwm08CkS3+TYIKcZbQKSat0BINy+FMMW8BELlhz0pDoLasBpIG4BqtQBIMd8CIcl4BQg5ALekANLNyyFMMP8FQszsO971GYLKvBJsCwDH70sxhn32XSfJklWQZl41ngVAdXQ3CoAqxJUCSA1pVeOOWv6WbZA++/JtAAAAAAAAAOA3uPBBaPmjMMEQ4TAXIlyJcSnKtTiJEVJjJEdJj1MgQYkMRVKUyVEoSaksxdKUy9MwQcsMTVO0zdE4Sess+rluqwD+ztimaJwAAAAASUVORK5CYII=",
+  "logoDark": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA+UlEQVR42u2bwQ2AMAwDmZSpmYIlYAQQih2HniW+FF9b0TTJtiFk034e15tnOcO/AlJlehwMtfFYEG7jUSC6zbdBSDHeAiLVvAVCunkphCnmJRAqP+xJcRDUhtVA2gBUqwVAivkWCEnGK0DIAbglBZBuXg5hgvkvEGJm3/GuzxBU5pVgWwA4fl+KMeyz7zpJlqyCNPOq8SwAqqO7UQBUIa4UQGpIqxp31PK3bIP02ZdvAwAAAAAAAAC/wYUPQssfhQmGCIe5EOFKjEtRrsVJjJAaIzlKepwCCUpkKJKiTI5CSUplKZamXJ6GCVpmaJqibY7GSVpn0c91A/faHaDK+C5LAAAAAElFTkSuQmCC",
+  "accountTypes": ["BROKERAGE", "CHECKING"],
+  "login": {
+    "type": "form",
+    "notice": {
+      "en": "Any e-mail works. The password is \"open-sesame\" and the code 424242.",
+      "fr": "N'importe quel e-mail convient. Le mot de passe est « open-sesame » et le code 424242."
+    },
+    "fields": [
+      { "id": "email", "type": "email", "label": { "en": "E-mail", "fr": "E-mail" }, "required": true, "maxLength": 254 },
+      { "id": "password", "type": "password", "label": { "en": "Password", "fr": "Mot de passe" }, "required": true, "maxLength": 200 }
+    ],
+    "secondFactors": [
+      { "id": "OTP", "type": "code", "label": { "en": "Code received by e-mail", "fr": "Code reçu par e-mail" }, "length": 6, "numeric": true }
+    ]
+  },
+  "capabilities": { "transactions": true, "logout": true, "unattendedSync": true },
+  "timeouts": { "initiateSeconds": 30, "completeSeconds": 30, "syncSeconds": 60 }
+}

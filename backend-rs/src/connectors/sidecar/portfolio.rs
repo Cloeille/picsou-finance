@@ -124,10 +124,12 @@ pub async fn upsert_account(
             if accounts::exists_soft_deleted_by_external_id(&mut *conn, data.external_id, member_id)
                 .await?
             {
-                tracing::info!(
-                    "{} skipped a soft-deleted account (member={member_id})",
-                    crate::identity::common::log_safe(data.provider)
-                );
+                // A source outside Picsou is logged by its id: its name is its own words.
+                let source = match crate::connectors::snapshot::source_of(data.external_id) {
+                    Some(id) => format!("External source {id}"),
+                    None => crate::identity::common::log_safe(data.provider),
+                };
+                tracing::info!("{source} skipped a soft-deleted account (member={member_id})");
                 return Ok(None);
             }
             Ok(Some(create(state, conn, member_id, data, synced_at).await?))

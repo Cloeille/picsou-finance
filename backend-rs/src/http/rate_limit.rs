@@ -94,6 +94,9 @@ pub mod policies {
         LOUVE_AUTH = "louveAuthBuckets": [10 / 15];
         SOFIDY_AUTH = "sofidyAuthBuckets": [5 / 15];
         PREMIERE_BRIQUE_AUTH = "premiereBriqueAuthBuckets": [3 / 15];
+        // Per address and external connector: a refused sign-in may cost its provider a captcha.
+        EXTERNAL_AUTH = "externalAuthBuckets": [3 / 15];
+        EXTERNAL_COMPLETE = "externalCompleteBuckets": [10 / 15];
         GEOCODE = "geocodeBuckets": [60 / 1];
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];

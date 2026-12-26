@@ -5,6 +5,7 @@ no workflow file.
 
   sidecars.py                  JSON list of {"service", "base"}, one per sidecar
   sidecars.py --publish        docker.yml's build matrix: the app image, the demo frontend, then every sidecar
+                               but the reference connector (REFERENCE_ONLY)
   sidecars.py --select         ci.yml: writes `jobs` (the path filters that matched, $CHANGES,
                                without `sidecar` when no sidecar leg is left) and `matrix`
                                (affected services grouped by base and native architecture) to
@@ -37,6 +38,11 @@ def inventory():
     return sidecars
 
 
+# The reference connector of the external connector contract holds invented data: its tests run
+# with the others, and it is never published, nor a service of the Compose files or the chart.
+REFERENCE_ONLY = {"example-auth"}
+
+
 def publish_matrix(repository):
     app = {"name": "app", "image": repository, "context": ".", "dockerfile": "docker/Dockerfile", "versioned": True}
     demo = {
@@ -56,6 +62,7 @@ def publish_matrix(repository):
             "versioned": False,
         }
         for sidecar in inventory()
+        if sidecar["service"] not in REFERENCE_ONLY
     ]
 
 
