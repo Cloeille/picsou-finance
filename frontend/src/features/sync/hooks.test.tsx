@@ -379,6 +379,26 @@ describe("useBpceSessions", () => {
     expect(client.getQueryCache().findAll({ queryKey: ["sync", "caisse-epargne", "sessions"] })).toHaveLength(1)
   })
 
+  it("does not call a list current when a status read lands in the millisecond its request started", async () => {
+    const { wrapper } = createHarness()
+    const answers: Array<(rows: ReturnType<typeof connection>[]) => void> = []
+    const listSessions = vi.fn(() => new Promise<ReturnType<typeof connection>[]>(resolve => { answers.push(resolve) }))
+    const { result, rerender } = renderHook(
+      ({ readAt }) => useBpceSessions("caisseEpargne", listSessions, readAt, true),
+      { wrapper, initialProps: { readAt: clock - 500 } },
+    )
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1))
+
+    // The status answers in the same millisecond the list request went out.
+    rerender({ readAt: clock })
+    await act(async () => { answers[0]([connection(1, "SUCCESS", null)]) })
+
+    expect(result.current.isCurrent).toBe(false)
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2))
+    await act(async () => { answers[1]([connection(1, "SUCCESS", null)]) })
+    await waitFor(() => expect(result.current.isCurrent).toBe(true))
+  })
+
   it("does not call a list current when its request started before the latest status read", async () => {
     const { wrapper } = createHarness()
     const answers: Array<(rows: ReturnType<typeof connection>[]) => void> = []

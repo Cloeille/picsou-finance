@@ -389,19 +389,25 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
 ): BpceSessionsResult<T> {
   const queryClient = useQueryClient()
   const active = enabled && listSessions !== undefined
+  const seenStatusReadAt = useRef(statusReadAt)
+  // Before the query's own effects, which start the request when the list becomes enabled.
+  useEffect(() => {
+    seenStatusReadAt.current = statusReadAt
+  }, [statusReadAt])
   const query = useQuery({
     queryKey: [...entryOf(id).queryKey, 'sessions'],
-    // Stamped when the request starts: a list read before a status read stays older than it,
-    // however late it answers.
-    queryFn: async (): Promise<{ rows: T[], readStartedAt: number }> => {
-      const readStartedAt = Date.now()
-      return { rows: listSessions ? await listSessions() : [], readStartedAt }
+    // Stamped with the status read this hook had already seen when the request started, not with
+    // a clock: a list started before a status read stays older than it, even in the same
+    // millisecond, however late it answers.
+    queryFn: async (): Promise<{ rows: T[], afterStatusReadAt: number }> => {
+      const afterStatusReadAt = seenStatusReadAt.current
+      return { rows: listSessions ? await listSessions() : [], afterStatusReadAt }
     },
     enabled: active,
   })
   const { refetch, isFetching, errorUpdatedAt } = query
-  const readStartedAt = query.data?.readStartedAt ?? 0
-  const readPending = active && Math.max(readStartedAt, errorUpdatedAt) < statusReadAt
+  const afterStatusReadAt = query.data?.afterStatusReadAt ?? -1
+  const readPending = active && afterStatusReadAt < statusReadAt && errorUpdatedAt < statusReadAt
   useEffect(() => {
     if (readPending && !isFetching) void refetch({ cancelRefetch: false })
   }, [readPending, isFetching, refetch])
@@ -433,7 +439,7 @@ export function useBpceSessions<T extends { id?: number | null } & ConnectionSyn
   return {
     ...query,
     data: active ? rows : undefined,
-    isCurrent: active && Array.isArray(rows) && readStartedAt >= statusReadAt,
+    isCurrent: active && Array.isArray(rows) && afterStatusReadAt >= statusReadAt,
     readPending,
   } as BpceSessionsResult<T>
 }
